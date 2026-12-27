@@ -2,7 +2,56 @@
 ;; module layout and why the ids are unchanged.
 
 
-{:namespace "web.crud"
+{:private-fns [{:name :_anon-30ab0b78083a28f6, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_seq-move-item-id-raw]}}
+   {:name :_anon-126755557eeedf4e, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :request {:type :any, :required false}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_tighten-type-val]]}], :keys [:list-builder {:tail :append-only, :items [[:value :type]]}], [:vals :item-0 :request] [:project [:request]]}}
+   {:name :_anon-5b1744fdc701211b, :input {:parsed {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:parsed]], :key [:value :body]}}
+   {:name :_anon-e51aaedde4eab379, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_seq-remove-item-id-raw]}}
+   {:name :_anon-9a3eae95503b9724, :input {:result {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:result]], :default [:value nil], :key [:value :binding-id]}}
+   {:name :_anon-6f8c7bd85a09fcb9, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :message] [:value :type-warnings]]}], :vals [:list-builder {:tail :append-only, :items [[:value "Sequence item updated"] [:ref :web.crud/_seq-update-apply-type-warnings]]}]}, :public-names {[:vals :item-1 :result] :result}}
+   {:name :_anon-fca9a99dfac89e4b, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-e60ff6e0119d34da], :type [:value :map]}, :public-names {[:value :parsed] :parsed}}
+   {:name :_anon-526dd814a5ca7ab6, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_seq-append-fn-id-raw]}}
+   {:name :_anon-337325a1874c42e7, :input {:result {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :position], :coll [:project [:result]]}}
+   {:name :_anon-cca36591e7d409ae, :input {:value {:type :any, :description "Value to test for nilness.", :required true}, :request {:type :any, :required false}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_tighten-args-val], [:value :request] [:project [:request]]}}
+   {:name :_anon-1445ee11909f7136, :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}, :parent :core.system/to-json-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:data [:ref :web.crud/_anon-6f8c7bd85a09fcb9]}, :public-names {[:data :vals :item-1 :result] :result}}
+   {:name :_anon-c02a2f04e5f60ded, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_seq-move-apply-type-warnings]}, :public-names {[:value :result] :result}}
+   {:name :_anon-84691dd3f38d724b, :input {:result {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :moved], :coll [:project [:result]], :default [:value nil]}}
+   {:name :_anon-3a6d02c1dcc46343, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:parsed]], :default [:value nil], :key [:value :item-id]}}
+   {:name :_anon-0cb1f090e1d64b11, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_seq-update-apply-type-warnings]}, :public-names {[:value :result] :result}}
+   {:name :_anon-393569438f5c88d6, :input {:parsed {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :item-id], :coll [:project [:parsed]], :default [:value nil]}}
+   {:name :_anon-b13d8e91133021ed, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :request {:type :any, :required false}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :ret]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_tighten-ret-val]]}], [:vals :item-0 :request] [:project [:request]]}}
+   {:name :_anon-030f3bd7d7a653a3, :input {:parsed {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :effects-val], :coll [:project [:parsed]], :default [:value nil]}}
+   {:name :_anon-c4a760fc27f2232e, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-77f8cc708b7ecf51]}, :public-names {[:value :parsed] :parsed}}
+   {:name :_anon-596fcf6e057607ee, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :delta], :coll [:project [:parsed]], :default [:value nil]}}
+   {:name :_anon-53a1473ca9693af0, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_seq-append-apply-type-warnings]}, :public-names {[:value :result] :result}}
+   {:name :_anon-307df24c3f4e2426, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-fca9a99dfac89e4b]}, :public-names {[:value :value :parsed] :parsed}}
+   {:name :_anon-ddd26dc5093f0a61, :input {:result {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:result]], :key [:value :created], :default [:value nil]}}
+   {:name :_anon-0d636fa6db57266a, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :binding-id], :default [:value nil], :coll [:project [:parsed]]}}
+   {:name :_anon-e60ff6e0119d34da, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:parsed]], :default [:value nil], :key [:value :args-val]}}
+   {:name :_anon-1e0d76c687fd6801, :input {:result {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:result]], :key [:value :position]}}
+   {:name :_anon-f17b8bbdbfbb418a, :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}, :parent :core.system/to-json-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:data [:ref :web.crud/_tighten-apply-success-result]}, :public-names {[:data :result] :result}}
+   {:name :_anon-23da706c9578eb7a, :input {:parsed {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:parsed]], :default [:value nil], :key [:value :body]}}
+   {:name :_anon-fe06c05e50100286, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :result {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :created], :coll [:project [:result]], :default [:value nil]}}
+   {:name :_anon-8bcb69ea524cdab6, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :request {:type :any, :required false}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_tighten-effects-val]]}], :keys [:list-builder {:tail :append-only, :items [[:value :effects]]}], [:vals :item-0 :request] [:project [:request]]}}
+   {:name :_anon-2b79666ec023637e, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :result {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :moved], :coll [:project [:result]], :default [:value nil]}}
+   {:name :_anon-9090f6508168ad31, :input {:result {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :position], :default [:value nil], :coll [:project [:result]]}}
+   {:name :_anon-58962a93107fa17f, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :body], :default [:value nil], :coll [:project [:parsed]]}}
+   {:name :_anon-462881d88455dff5, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:parsed]], :default [:value nil], :key [:value :effects-val]}}
+   {:name :_anon-2a73fc2075ec072c, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:parsed]], :default [:value nil], :key [:value :fn-id]}}
+   {:name :_anon-9aa07e599e0075f3, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-75e81fbbbc04db72]}, :public-names {[:value :value :parsed] :parsed}}
+   {:name :_anon-fbbd6024f35f9e61, :input {:value {:type :any, :description "Value to test for nilness.", :required true}, :request {:type :any, :required false}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_tighten-effects-val], [:value :request] [:project [:request]]}}
+   {:name :_anon-845407f06b9d4abf, :input {:value {:type :any, :description "Value to test for nilness.", :required true}, :request {:type :any, :required false}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_tighten-ret-val], [:value :request] [:project [:request]]}}
+   {:name :_anon-42842fc3d9cbf003, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-462881d88455dff5]}, :public-names {[:value :parsed] :parsed}}
+   {:name :_anon-6c43618bbcfb3c83, :input {:value {:type :any, :description "Value to test for nilness.", :required true}, :request {:type :any, :required false}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_tighten-type-val], [:value :request] [:project [:request]]}}
+   {:name :_anon-03ec1318d55fb181, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :result {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:result]], :key [:value :created], :default [:value nil]}}
+   {:name :_anon-6e05a2b81356d2ed, :input {:parsed {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :item-id], :coll [:project [:parsed]], :default [:value nil]}}
+   {:name :_anon-75e81fbbbc04db72, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :sequence], :value [:ref :web.crud/_anon-030f3bd7d7a653a3]}, :public-names {[:value :parsed] :parsed}}
+   {:name :_anon-3642a38afec77237, :input {:result {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:result]], :key [:value :reason]}}
+   {:name :_anon-dd100ce6fff5e776, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :request {:type :any, :required false}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :args]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_tighten-args-val]]}], [:vals :item-0 :request] [:project [:request]]}}
+   {:name :_anon-2dd11e24da87b1eb, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :result {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :position], :default [:value nil], :coll [:project [:result]]}}
+   {:name :_anon-8a8abd27895fdc4c, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_seq-remove-item-id-raw]}}
+   {:name :_anon-bc4256ad3a6f3158, :input {:parsed {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :item-id], :coll [:project [:parsed]]}}
+   {:name :_anon-77f8cc708b7ecf51, :input {:parsed {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :args-val], :default [:value nil], :coll [:project [:parsed]]}}]
+ :input-format 2 :namespace "web.crud"
  :description "Sequence bindings — append / remove / update / move — plus the fn-effects tighten chain."
  :fns
  [;; Sequence operations: append/remove items of a sequence arg on any fn
@@ -16,49 +65,55 @@
   ;; "append/". Body is parsed JSON (nil when missing).
   {:name :_seq-append-fn-id-from-path
    :parent :get-in
-   :args {:map {:as :request}
-          :path [{:value :path-params} {:value :fn-id}]
-          :default nil}}
+   :input {:request {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}
+   :bind {:map [:project [:request]], :default [:value nil], :path [:list-builder {:tail :append-only, :items [[:value :path-params] [:value :fn-id]]}]}}
 
   {:name :_seq-append-fn-id-from-uri
    :parent :uri-segment-after
-   :args {:marker {:value "append"}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :marker {:type :text, :description "Path segment to search for — caller supplies the literal (e.g. `\"fns\"`, `\"branches\"`, `\"secrets\"`).", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:marker [:value "append"]}}
 
   {:name :_seq-append-fn-id-raw
    :parent :coalesce
-   :args {:value :_seq-append-fn-id-from-path
-          :default :_seq-append-fn-id-from-uri}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:ref :web.crud/_seq-append-fn-id-from-uri], :value [:ref :web.crud/_seq-append-fn-id-from-path]}}
 
-  {:name :_seq-append-body
+  {:input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}}
+   :bind {}
+   :name :_seq-append-body
    :parent :parse-json-body}
 
   {:name :_seq-append-parsed
    :description "Parse the URI + body of `POST /api/sequence/append/:fn-id` into `{:fn-id <uuid|nil> :body <map|nil>}`."
    :parent :zipmap
-   :args {:keys [{:value :fn-id} {:value :body}]
-          :vals [{:parent :parse-uuid :args {:string :_seq-append-fn-id-raw}}
-                 :_seq-append-body]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :fn-id] [:value :body]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-526dd814a5ca7ab6] [:ref :web.crud/_seq-append-body]]}]}}
 
   {:name :_seq-append-fn-id-invalid?
    :description "Guard #1 — the fn-id path-segment didn't parse as a UUID."
    :parent :nil?
-   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :fn-id} :default nil}}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-2a73fc2075ec072c]}
+   :public-names {[:value :parsed] :parsed}}
 
   {:name :_seq-append-body-invalid?
    :description "Guard #2 — the request body didn't parse as JSON."
    :parent :nil?
-   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :body} :default nil}}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-5b1744fdc701211b]}
+   :public-names {[:value :parsed] :parsed}}
 
   {:name :_seq-append-load-binding
    :description "Read-only sequence-binding lookup. Returns an existing binding row, a synthetic placeholder with the function and slot IDs, or nil when the fn has no sequence slot. Apply materializes the placeholder."
-   :args {:parsed {:type :_seq-append-parsed-shape}}
+   :input {:parsed {:type :_seq-append-parsed-shape}}
    :return-type [:union :null :binding-row-shape {:fn-id :uuid :slot-id :uuid :synthetic :bool}]
    :effects #{:db}}
 
   {:name :_seq-append-no-seq-slot?
    :description "Guard #3 — the target fn has no sequence-typed slot in its inheritance closure."
    :parent :nil?
-   :args {:value {:as :seq-binding}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}, :seq-binding {:type :any, :description nil, :required false}}
+   :bind {:value [:project [:seq-binding]]}}
 
   ;; §3.3 atomic write unit `:try-apply-seq-append` returns
   ;; `{:created :position :fn-id}` or `{:error}`. Graph dispatches on
@@ -67,93 +122,93 @@
   {:name :_seq-append-apply
    :description "Success branch — materializes a synthetic binding if needed, appends the item, invalidates caches. Either 200 (with JSON `{:item-id :position}`) or 400 with the write-rej reason."
    :parent :if
-   :args {:test :_seq-append-apply-error?
-          :then :_apply-err-response
-          :else :_seq-append-apply-success
-          :result :_seq-append-apply-result}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type :any, :description nil, :required false}}
+   :bind {:then [:ref :web.crud/_apply-err-response], :test [:ref :web.crud/_seq-append-apply-error?], :result [:ref :web.crud/_seq-append-apply-result], :else [:ref :web.crud/_seq-append-apply-success]}}
 
   {:name :_seq-append-apply-result
    :parent :try-apply-seq-append
-   :args {:parsed {:as :parsed}
-          :seq-binding {:as :seq-binding}}}
+   :input {:parsed {:type {:fn-id [:union :null :uuid], :body :jsonb}, :description nil, :required true}, :value {:type :any, :description "Value to validate; never included in error data.", :required true}, :type {:type :any, :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return.", :required true}, :seq-binding {:type [:union :null [:map :keyword :any]], :description nil, :required true}}
+   :bind {}
+   :configure {[:parsed] {}, [:seq-binding] {}}}
 
   {:name :_seq-append-apply-error?
    :parent :some?
-   :args {:value :_apply-error-msg}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_apply-error-msg]}
+   :public-names {[:value :result] :result}}
 
   {:name :_seq-append-apply-success
    :parent :do
-   :args {:steps [:_seq-append-apply-do-invalidate
-                  :_seq-append-apply-ok-response]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :web.crud/_seq-append-apply-do-invalidate] [:ref :web.crud/_seq-append-apply-ok-response]]}]}}
 
   {:name :_seq-append-apply-do-invalidate
    :description "Full invalidate (like update/move/remove), NOT a bare graph-cache clear: `invalidate!` also restarts cron/loop services holding the pre-append closure. entity-data carries `:binding-id` so `affected-fn-ids` derives the owning fn (+ `:id` of the new item for the delete-safe path)."
    :parent :invalidate-after-write
-   :args {:entity-type {:value "binding-list-item"}
-          :entity-data :_seq-append-apply-item-data}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation).", :required true}}
+   :bind {:entity-type [:value "binding-list-item"], :entity-data [:ref :web.crud/_seq-append-apply-item-data]}}
 
   {:name :_seq-append-apply-item-data
    :parent :zipmap
-   :args {:keys [{:value :id} {:value :binding-id}]
-          :vals [{:parent :get :args {:coll {:as :result} :key {:value :created} :default nil}}
-                 {:parent :get :args {:coll {:as :result} :key {:value :binding-id} :default nil}}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :id] [:value :binding-id]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-ddd26dc5093f0a61] [:ref :web.crud/_anon-9a3eae95503b9724]]}]}}
 
   {:name :_seq-append-apply-ok-response
    :parent :json-ok-response
-   :args {:body :_seq-append-apply-ok-body}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :web.crud/_seq-append-apply-ok-body]}}
 
   {:name :_seq-append-apply-ok-body
    :description "JSON body `{:item-id :position}` rendered via `:to-json-string` over the result map — plus `:type-warnings` additively when the write landed but the owning fn now fails the aggregate type-check (error-tolerance Phase 3)."
    :parent :to-json-string
-   :args {:data :_seq-append-apply-ok-body-chosen}}
+   :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}
+   :bind {:data [:ref :web.crud/_seq-append-apply-ok-body-chosen]}}
 
   {:name :_seq-append-apply-type-warnings
    :parent :get
-   :args {:coll {:as :result} :key {:value :type-warnings} :default nil}}
+   :input {:result {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:project [:result]], :key [:value :type-warnings]}}
 
   {:name :_seq-append-apply-ok-body-chosen
    :parent :if
-   :args {:test {:parent :some? :args {:value :_seq-append-apply-type-warnings}}
-          :then :_seq-append-apply-ok-body-warn
-          :else :_seq-append-apply-ok-body-data}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-53a1473ca9693af0], :else [:ref :web.crud/_seq-append-apply-ok-body-data], :then [:ref :web.crud/_seq-append-apply-ok-body-warn]}}
 
   {:name :_seq-append-apply-ok-body-data
    :parent :zipmap
-   :args {:keys [{:value :item-id} {:value :position}]
-          :vals [{:parent :get :args {:coll {:as :result} :key {:value :created} :default nil}}
-                 {:parent :get :args {:coll {:as :result} :key {:value :position} :default nil}}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-03ec1318d55fb181] [:ref :web.crud/_anon-337325a1874c42e7]]}], :keys [:list-builder {:tail :append-only, :items [[:value :item-id] [:value :position]]}]}}
 
   {:name :_seq-apply-ok-body-warn
    :description "`{:item-id :position :type-warnings}` over `:vals` — the success-with-warnings body of a sequence write."
    :parent :zipmap
-   :args {:keys [{:value :item-id} {:value :position} {:value :type-warnings}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :item-id] [:value :position] [:value :type-warnings]]}]}}
 
   {:name :_seq-append-apply-ok-body-warn
    :description "Success-with-warnings body — `{:item-id :position :type-warnings [...]}` (row kept, diagnostic recorded per-branch)."
    :parent :_seq-apply-ok-body-warn
-   :args {:vals [{:parent :get :args {:coll {:as :result} :key {:value :created} :default nil}}
-                 {:parent :get :args {:coll {:as :result} :key {:value :position} :default nil}}
-                 :_seq-append-apply-type-warnings]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-fe06c05e50100286] [:ref :web.crud/_anon-1e0d76c687fd6801] [:ref :web.crud/_seq-append-apply-type-warnings]]}]}}
 
   {:name :_seq-append-err-invalid-fn-id
    :parent :const
    :return-type :_partial-response-shape
-   :args {:value {:status 400 :body "<p class=\"error\">Invalid fn-id</p>"}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:body "<p class=\"error\">Invalid fn-id</p>", :status 400}]}}
 
   {:name :_seq-append-err-no-seq-slot
    :parent :const
    :return-type :_partial-response-shape
-   :args {:value {:status 404 :body "<p class=\"error\">Fn has no sequence slot</p>"}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:body "<p class=\"error\">Fn has no sequence slot</p>", :status 404}]}}
 
   {:name :process-sequence-append
    :description "POST /api/sequence/append/:fn-id — append an item to a `:sequence`-typed arg. Validation guards + success path are a flat `:cond` — `[invalid-fn-id? → 400, invalid-body? → 400, no-seq-slot? → 404, true → apply]`. `:cond` is lazy, so the synthetic-binding materialization + the item write only run when every guard passes. `parsed` + `seq-binding` are shared sub-results bound once at the `:cond` fn-def."
    :parent :cond
-   :args {:clauses [:_seq-append-fn-id-invalid?  :_seq-append-err-invalid-fn-id
-                    :_seq-append-body-invalid?   :_html-err-invalid-body
-                    :_seq-append-no-seq-slot?    :_seq-append-err-no-seq-slot
-                    {:value true}                :_seq-append-apply]
-          :parsed :_seq-append-parsed
-          :seq-binding :_seq-append-load-binding}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}, :parsed {:type :any, :description nil, :required false}, :seq-binding {:type :any, :description nil, :required false}}
+   :bind {:seq-binding [:ref :web.crud/_seq-append-load-binding], :parsed [:ref :web.crud/_seq-append-parsed], :clauses [:list-builder {:tail :append-only, :items [[:ref :web.crud/_seq-append-fn-id-invalid?] [:ref :web.crud/_seq-append-err-invalid-fn-id] [:ref :web.crud/_seq-append-body-invalid?] [:ref :web.crud/_html-err-invalid-body] [:ref :web.crud/_seq-append-no-seq-slot?] [:ref :web.crud/_seq-append-err-no-seq-slot] [:value true] [:ref :web.crud/_seq-append-apply]]}]}
+   :shared-order [:parsed :seq-binding]}
 
   ;; --- sequence-remove primitives. The handler
   ;; itself is the `:process-sequence-remove` `:cond` graph fn-def
@@ -162,39 +217,41 @@
   ;; or the URI segment after "item/".
   {:name :_seq-remove-item-id-from-path
    :parent :get-in
-   :args {:map {:as :request}
-          :path [{:value :path-params} {:value :item-id}]
-          :default nil}}
+   :input {:map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :request {:type :any, :description nil, :required false}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}
+   :bind {:default [:value nil], :map [:project [:request]], :path [:list-builder {:tail :append-only, :items [[:value :path-params] [:value :item-id]]}]}}
 
   {:name :_seq-remove-item-id-from-uri
    :parent :uri-segment-after
-   :args {:marker {:value "item"}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :marker {:type :text, :description "Path segment to search for — caller supplies the literal (e.g. `\"fns\"`, `\"branches\"`, `\"secrets\"`).", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:marker [:value "item"]}}
 
   {:name :_seq-remove-item-id-raw
    :parent :coalesce
-   :args {:value :_seq-remove-item-id-from-path
-          :default :_seq-remove-item-id-from-uri}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:value [:ref :web.crud/_seq-remove-item-id-from-path], :default [:ref :web.crud/_seq-remove-item-id-from-uri]}}
 
   {:name :_seq-remove-parsed
    :description "Parse the URI path of `DELETE /api/sequence/item/:item-id` into `{:item-id <uuid|nil>}`."
    :parent :zipmap
-   :args {:keys [{:value :item-id}]
-          :vals [{:parent :parse-uuid :args {:string :_seq-remove-item-id-raw}}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-e51aaedde4eab379]]}], :keys [:list-builder {:tail :append-only, :items [[:value :item-id]]}]}}
 
   {:name :_seq-remove-item-id-invalid?
    :description "Guard #1 — the item-id path-segment didn't parse as a UUID."
    :parent :nil?
-   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :item-id} :default nil}}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-3a6d02c1dcc46343]}
+   :public-names {[:value :parsed] :parsed}}
 
   {:name :_seq-remove-load-item
    :description "Read the binding-list-item row for the parsed item-id. Returns nil when the id is invalid (caught by guard #1) OR when no row matches."
-   :args {:parsed {:type {:item-id :uuid}}}
+   :input {:parsed {:type {:item-id :uuid}}}
    :return-type [:union :null :binding-list-item-row-shape]
    :effects #{:db}}
 
   {:name :pkg-delete-guard-reason
    :description "Reason string when deleting `row` of `entity-type` would damage a PACKAGE-SYNCED fn — the fn row itself, or a binding-family row it owns. nil when the delete is fine. Package fns are declaratively re-synced on boot, so an API delete against one silently mutates every descendant until the next restart (the :add poisoning class). Shared by the generic entity-delete flow and sequence-remove."
-   :args {:entity-type {:type :text
+   :input {:entity-type {:type :text
                         :description "Entity-type name (\"fn\", \"binding\", \"binding-list-item\", \"fn-slot\")."}
           :row {:type :nullable-keyword-map
                 :description "The row about to be deleted (pre-read snapshot); nil short-circuits to nil."}}
@@ -203,7 +260,7 @@
 
   {:name :pkg-write-guard-reason
    :description "Reason string when a create/update of `row` of `entity-type` targets a PACKAGE-SYNCED fn — the fn row itself (rename / re-describe / re-shape), or a binding-family row it owns. nil when the write is fine. The write twin of `:pkg-delete-guard-reason`; the entity-write cores apply the same guard in Clojure, compound endpoints (record-type update) consult it from the graph."
-   :args {:entity-type {:type :text
+   :input {:entity-type {:type :text
                         :description "Entity-type name (\"fn\", \"binding\", \"binding-list-item\", \"fn-slot\", \"slot\")."}
           :row {:type :nullable-keyword-map
                 :description "The row being written (entity-data for a create, the pre-image for an update); nil short-circuits to nil."}}
@@ -213,7 +270,8 @@
   {:name :_seq-remove-item-not-found?
    :description "Guard #2 — no binding-list-item matches the parsed id."
    :parent :nil?
-   :args {:value {:as :item}}}
+   :input {:item {:type :any, :description nil, :required false}, :value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:project [:item]]}}
 
   ;; delete → 200. The `:delete-entity` base-fn invalidates the compiled
   ;; registry itself — its own pre-read snapshot carries `:binding-id`, so
@@ -222,106 +280,112 @@
   {:name :_seq-remove-apply
    :description "Success branch — delete the row (base-fn invalidates + NOTIFYs), return 200."
    :parent :do
-   :args {:steps [:_seq-remove-apply-do-delete
-                  :_apply-ok-empty-response]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :web.crud/_seq-remove-apply-do-delete] [:ref :web.crud/_apply-ok-empty-response]]}]}
+   :public-names {[:steps :item-0 :id :parsed] :parsed}}
 
   {:name :_seq-remove-apply-do-delete
    :parent :delete-entity
-   :args {:entity-type {:value "binding-list-item"}
-          ;; `:type :uuid` author-assertion — the validation guard
-          ;; upstream rejects the request when `:item-id` is missing
-          ;; or malformed, so by the time this fn runs the parsed
-          ;; UUID is non-null. (Phase #170 control-flow narrowing
-          ;; cannot eliminate this assertion because the inline
-          ;; `:get` here is a per-use-site anon, distinct from the
-          ;; one in the upstream `:nil?` guard.)
-          :id {:parent :get :type :uuid
-               :args {:coll {:as :parsed} :key {:value :item-id} :default nil}}}}
+   :input ;; `:type :uuid` author-assertion — the validation guard
+   ;; upstream rejects the request when `:item-id` is missing
+   ;; or malformed, so by the time this fn runs the parsed
+   ;; UUID is non-null. (Phase #170 control-flow narrowing
+   ;; cannot eliminate this assertion because the inline
+   ;; `:get` here is a per-use-site anon, distinct from the
+   ;; one in the upstream `:nil?` guard.)
+   {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :id {:type :uuid, :description "Entity UUID to delete.", :required true}}
+   :bind {:id [:ref :web.crud/_anon-6e05a2b81356d2ed], :entity-type [:value "binding-list-item"]}
+   :configure {[:id] {:type :uuid}}
+   :public-names {[:id :parsed] :parsed}}
 
   ;; Package-guard clause pieces for sequence-remove — same reason
   ;; base-fn as the generic delete flow, applied to the loaded item.
   {:name :_seq-remove-pkg-reason
    :parent :pkg-delete-guard-reason
-   :args {:entity-type {:value "binding-list-item"}
-          :row {:as :item}}}
+   :input {:item {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :entity-type {:type :text, :description "Entity-type name (\"fn\", \"binding\", \"binding-list-item\", \"fn-slot\").", :required true}, :row {:type [:union :null [:map :keyword :any]], :description "The row about to be deleted (pre-read snapshot); nil short-circuits to nil.", :required true}}
+   :bind {:row [:project [:item]], :entity-type [:value "binding-list-item"]}}
 
   {:name :_seq-remove-pkg-blocked?
    :description "Guard — the item belongs to a package-synced fn's chain."
    :parent :some?
-   :args {:value {:as :pkg-reason}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}, :pkg-reason {:type :any, :description nil, :required false}}
+   :bind {:value [:project [:pkg-reason]]}}
 
   {:name :_seq-remove-err-pkg
    :parent :html-error-response
-   :args {:status {:value 403}
-          :reason {:as :pkg-reason}}}
+   :input {:pkg-reason {:type [:union :null :text], :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :status {:type :any, :description "HTTP status code (e.g. 400, 409, 500). Flows into the response's `:status` field.", :required false, :default nil}, :reason {:type :any, :description "Human-readable failure reason — rendered inside the `<p class=\"error\">…</p>` body.", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:reason [:project [:pkg-reason]], :status [:value 403]}}
 
   {:name :process-sequence-remove
    :description "DELETE /api/sequence/item/:item-id — remove one binding-list-item. The validation guards and the success path are a flat `:cond` — `[invalid-id? → 400, not-found? → 404, pkg-owned? → 403, true → apply]`. `:cond` is lazy, so the DB delete runs only when every guard passes. `parsed`, `item`, `pkg-reason` are shared sub-results bound once at the `:cond` fn-def."
    :parent :cond
-   :args {:clauses [:_seq-remove-item-id-invalid?  :_html-err-invalid-item-id
-                    :_seq-remove-item-not-found?   :_html-err-item-not-found
-                    :_seq-remove-pkg-blocked?      :_seq-remove-err-pkg
-                    {:value true}                  :_seq-remove-apply]
-          :parsed :_seq-remove-parsed
-          :item :_seq-remove-load-item
-          :pkg-reason :_seq-remove-pkg-reason}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}, :item {:type :any, :description nil, :required false}, :parsed {:type :any, :description nil, :required false}, :pkg-reason {:type :any, :description nil, :required false}}
+   :bind {:pkg-reason [:ref :web.crud/_seq-remove-pkg-reason], :item [:ref :web.crud/_seq-remove-load-item], :parsed [:ref :web.crud/_seq-remove-parsed], :clauses [:list-builder {:tail :append-only, :items [[:ref :web.crud/_seq-remove-item-id-invalid?] [:ref :web.crud/_html-err-invalid-item-id] [:ref :web.crud/_seq-remove-item-not-found?] [:ref :web.crud/_html-err-item-not-found] [:ref :web.crud/_seq-remove-pkg-blocked?] [:ref :web.crud/_seq-remove-err-pkg] [:value true] [:ref :web.crud/_seq-remove-apply]]}]}
+   :shared-order [:item :parsed :pkg-reason]}
 
   ;; --- sequence-update primitives.
   ;; Shares `:_seq-remove-item-id-raw` (same URL shape — both routes
   ;; have :item-id at the same path position) with `:_seq-remove-parsed`.
-  {:name :_seq-update-body
+  {:input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}}
+   :bind {}
+   :name :_seq-update-body
    :parent :parse-json-body}
 
   {:name :_seq-update-parsed
    :description "Parse `PUT /api/sequence/item/:item-id` into `{:item-id <uuid|nil> :body <map|nil>}`. Reuses `:_seq-remove-item-id-raw` for URL extraction."
    :parent :zipmap
-   :args {:keys [{:value :item-id} {:value :body}]
-          :vals [{:parent :parse-uuid :args {:string :_seq-remove-item-id-raw}}
-                 :_seq-update-body]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :item-id] [:value :body]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-8a8abd27895fdc4c] [:ref :web.crud/_seq-update-body]]}]}}
 
   {:name :_seq-update-item-id-invalid?
    :description "Guard #1 — bad UUID in the path-segment."
    :parent :nil?
-   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :item-id} :default nil}}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-bc4256ad3a6f3158]}
+   :public-names {[:value :parsed] :parsed}}
 
   {:name :_seq-update-body-invalid?
    :description "Guard #2 — the request body didn't parse as JSON."
    :parent :nil?
-   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :body} :default nil}}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-23da706c9578eb7a]}
+   :public-names {[:value :parsed] :parsed}}
 
   {:name :_seq-update-load-item
    :description "Read the binding-list-item row for the parsed id."
-   :args {:parsed {:type :_seq-update-parsed-shape}}
+   :input {:parsed {:type :_seq-update-parsed-shape}}
    :return-type [:union :null :binding-list-item-row-shape]
    :effects #{:db}}
 
   {:name :_seq-update-item-not-found?
    :description "Guard #3 — no binding-list-item matches the parsed id."
    :parent :nil?
-   :args {:value {:as :item}}}
+   :input {:item {:type :any, :description nil, :required false}, :value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:project [:item]]}}
 
   ;; Same pattern as seq-append.
   {:name :_seq-update-apply
    :description "Success branch — resolve body payload, run write-rej, update the row. Returns 200 or 400."
    :parent :if
-   :args {:test :_seq-update-apply-error?
-          :then :_apply-err-response
-          :else :_seq-update-apply-success
-          :result :_seq-update-apply-result}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type :any, :description nil, :required false}}
+   :bind {:else [:ref :web.crud/_seq-update-apply-success], :result [:ref :web.crud/_seq-update-apply-result], :test [:ref :web.crud/_seq-update-apply-error?], :then [:ref :web.crud/_apply-err-response]}}
 
   {:name :_seq-update-apply-result
    :parent :try-apply-seq-update
-   :args {:parsed {:as :parsed}
-          :item {:as :item}}}
+   :input {:value {:type :any, :description "Value to validate; never included in error data.", :required true}, :parsed {:type {:item-id [:union :null :uuid], :body :jsonb}, :description nil, :required true}, :item {:type [:union :null [:map :keyword :any]], :description nil, :required true}, :type {:type :any, :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return.", :required true}}
+   :bind {}
+   :configure {[:parsed] {}, [:item] {}}}
 
   {:name :_seq-update-apply-error?
    :parent :some?
-   :args {:value :_apply-error-msg}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_apply-error-msg]}
+   :public-names {[:value :result] :result}}
 
   {:name :_seq-update-apply-success
    :parent :do
-   :args {:steps [:_seq-update-apply-do-invalidate
-                  :_seq-update-apply-ok-response]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :web.crud/_seq-update-apply-do-invalidate] [:ref :web.crud/_seq-update-apply-ok-response]]}]}}
 
   ;; 200 response — legacy empty body when the write is fully clean;
   ;; JSON `{message, type-warnings}` when the atomic unit reports
@@ -329,37 +393,32 @@
   ;; create/update envelopes).
   {:name :_seq-update-apply-type-warnings
    :parent :get
-   :args {:coll {:as :result} :key {:value :type-warnings} :default nil}}
+   :input {:result {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:project [:result]], :key [:value :type-warnings]}}
 
   {:name :_seq-update-apply-ok-response
    :parent :if
-   :args {:test {:parent :some? :args {:value :_seq-update-apply-type-warnings}}
-          :then :_seq-update-apply-ok-warn-response
-          :else :_apply-ok-empty-response}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :web.crud/_apply-ok-empty-response], :then [:ref :web.crud/_seq-update-apply-ok-warn-response], :test [:ref :web.crud/_anon-0cb1f090e1d64b11]}}
 
   {:name :_seq-update-apply-ok-warn-response
    :description "200 JSON success-with-warnings envelope — `{\"message\": \"Sequence item updated\", \"type-warnings\": [...]}`."
    :parent :json-ok-response
-   :args {:body {:parent :to-json-string
-                 :args {:data {:parent :zipmap
-                               :args {:keys [{:value :message} {:value :type-warnings}]
-                                      :vals [{:value "Sequence item updated"}
-                                             :_seq-update-apply-type-warnings]}}}}}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :web.crud/_anon-1445ee11909f7136]}
+   :public-names {[:body :data :vals :item-1 :result] :result}}
 
   {:name :_seq-update-apply-do-invalidate
    :parent :invalidate-after-write
-   :args {:entity-type {:value "binding-list-item"}
-          :entity-data {:as :item}}}
+   :input {:item {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation).", :required true}}
+   :bind {:entity-type [:value "binding-list-item"], :entity-data [:project [:item]]}}
 
   {:name :process-sequence-update
    :description "PUT /api/sequence/item/:item-id — replace the value/ref of one existing binding-list-item. Validation guards + success path are a flat `:cond` — `[invalid-id? → 400, invalid-body? → 400, item-not-found? → 404, true → apply]`. `:cond` is lazy, so the DB update + write-rej payload-resolution only run when every guard passes."
    :parent :cond
-   :args {:clauses [:_seq-update-item-id-invalid?  :_html-err-invalid-item-id
-                    :_seq-update-body-invalid?     :_html-err-invalid-body
-                    :_seq-update-item-not-found?   :_html-err-item-not-found
-                    {:value true}                  :_seq-update-apply]
-          :parsed :_seq-update-parsed
-          :item :_seq-update-load-item}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}, :parsed {:type :any, :description nil, :required false}, :item {:type :any, :description nil, :required false}}
+   :bind {:item [:ref :web.crud/_seq-update-load-item], :parsed [:ref :web.crud/_seq-update-parsed], :clauses [:list-builder {:tail :append-only, :items [[:ref :web.crud/_seq-update-item-id-invalid?] [:ref :web.crud/_html-err-invalid-item-id] [:ref :web.crud/_seq-update-body-invalid?] [:ref :web.crud/_html-err-invalid-body] [:ref :web.crud/_seq-update-item-not-found?] [:ref :web.crud/_html-err-item-not-found] [:value true] [:ref :web.crud/_seq-update-apply]]}]}
+   :shared-order [:parsed :item]}
 
   ;; --- sequence-move primitives. The handler itself is the
   ;; `:process-sequence-move` `:cond` graph fn-def below; these are
@@ -370,118 +429,122 @@
   ;; position share invariants that can't split across graph nodes).
   {:name :_seq-move-item-id-from-path
    :parent :get-in
-   :args {:map {:as :request}
-          :path [{:value :path-params} {:value :item-id}]
-          :default nil}}
+   :input {:map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :request {:type :any, :description nil, :required false}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}
+   :bind {:default [:value nil], :map [:project [:request]], :path [:list-builder {:tail :append-only, :items [[:value :path-params] [:value :item-id]]}]}}
 
   {:name :_seq-move-item-id-from-uri
    :parent :uri-segment-after
-   :args {:marker {:value "move"}}}
+   :input {:marker {:type :text, :description "Path segment to search for — caller supplies the literal (e.g. `\"fns\"`, `\"branches\"`, `\"secrets\"`).", :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:marker [:value "move"]}}
 
   {:name :_seq-move-item-id-raw
    :parent :coalesce
-   :args {:value :_seq-move-item-id-from-path
-          :default :_seq-move-item-id-from-uri}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:ref :web.crud/_seq-move-item-id-from-uri], :value [:ref :web.crud/_seq-move-item-id-from-path]}}
 
-  {:name :_seq-move-body
+  {:input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}}
+   :bind {}
+   :name :_seq-move-body
    :parent :parse-json-body}
 
   {:name :_seq-move-parsed
    :description "Parse `POST /api/sequence/move/:item-id` into `{:item-id <uuid|nil> :body <map|nil>}`."
    :parent :zipmap
-   :args {:keys [{:value :item-id} {:value :body}]
-          :vals [{:parent :parse-uuid :args {:string :_seq-move-item-id-raw}}
-                 :_seq-move-body]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :item-id] [:value :body]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-30ab0b78083a28f6] [:ref :web.crud/_seq-move-body]]}]}}
 
   {:name :_seq-move-item-id-invalid?
    :description "Guard #1 — bad UUID in the path-segment."
    :parent :nil?
-   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :item-id} :default nil}}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-393569438f5c88d6]}
+   :public-names {[:value :parsed] :parsed}}
 
   {:name :_seq-move-body-invalid?
    :description "Guard #2 — the request body didn't parse as JSON."
    :parent :nil?
-   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :body} :default nil}}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-58962a93107fa17f]}
+   :public-names {[:value :parsed] :parsed}}
 
   {:name :_seq-move-load-item
    :description "Read the binding-list-item row for the parsed id (shares the update-flow loader impl — same parsed shape)."
-   :args {:parsed {:type :_seq-update-parsed-shape}}
+   :input {:parsed {:type :_seq-update-parsed-shape}}
    :return-type [:union :null :binding-list-item-row-shape]
    :effects #{:db}}
 
   {:name :_seq-move-item-not-found?
    :description "Guard #3 — no binding-list-item matches the parsed id."
    :parent :nil?
-   :args {:value {:as :item}}}
+   :input {:item {:type :any, :description nil, :required false}, :value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:project [:item]]}}
 
   ;; Same shape-dispatch pattern as seq-append / seq-update.
   {:name :_seq-move-apply
    :description "Success branch — swap the item with its neighbour, invalidate, return 200 JSON `{item-id, position}` (or 400 with the reject reason)."
    :parent :if
-   :args {:test :_seq-move-apply-error?
-          :then :_apply-err-response
-          :else :_seq-move-apply-success
-          :result :_seq-move-apply-result}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type :any, :description nil, :required false}}
+   :bind {:else [:ref :web.crud/_seq-move-apply-success], :result [:ref :web.crud/_seq-move-apply-result], :then [:ref :web.crud/_apply-err-response], :test [:ref :web.crud/_seq-move-apply-error?]}}
 
   {:name :_seq-move-apply-result
    :parent :try-apply-seq-move
-   :args {:parsed {:as :parsed}
-          :item {:as :item}}}
+   :input {:parsed {:type {:item-id [:union :null :uuid], :body :jsonb}, :description nil, :required true}, :value {:type :any, :description "Value to validate; never included in error data.", :required true}, :item {:type [:union :null [:map :keyword :any]], :description nil, :required true}, :type {:type :any, :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return.", :required true}}
+   :bind {}
+   :configure {[:parsed] {}, [:item] {}}}
 
   {:name :_seq-move-apply-error?
    :parent :some?
-   :args {:value :_apply-error-msg}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_apply-error-msg]}
+   :public-names {[:value :result] :result}}
 
   {:name :_seq-move-apply-success
    :parent :do
-   :args {:steps [:_seq-move-apply-do-invalidate
-                  :_seq-move-apply-ok-response]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :web.crud/_seq-move-apply-do-invalidate] [:ref :web.crud/_seq-move-apply-ok-response]]}]}}
 
   {:name :_seq-move-apply-do-invalidate
    :parent :invalidate-after-write
-   :args {:entity-type {:value "binding-list-item"}
-          :entity-data {:as :item}}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :item {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :entity-data {:type [:union :null [:map :keyword :any]], :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation).", :required true}}
+   :bind {:entity-data [:project [:item]], :entity-type [:value "binding-list-item"]}}
 
   {:name :_seq-move-apply-ok-response
    :parent :json-ok-response
-   :args {:body :_seq-move-apply-ok-body}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :web.crud/_seq-move-apply-ok-body]}}
 
   {:name :_seq-move-apply-ok-body
    :description "JSON body `{:item-id :position}` — plus `:type-warnings` additively when the move landed but the owning fn now fails the aggregate type-check (order can matter, e.g. a nav-typed path)."
    :parent :to-json-string
-   :args {:data :_seq-move-apply-ok-body-chosen}}
+   :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}
+   :bind {:data [:ref :web.crud/_seq-move-apply-ok-body-chosen]}}
 
   {:name :_seq-move-apply-type-warnings
    :parent :get
-   :args {:coll {:as :result} :key {:value :type-warnings} :default nil}}
+   :input {:result {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:project [:result]], :key [:value :type-warnings]}}
 
   {:name :_seq-move-apply-ok-body-chosen
    :parent :if
-   :args {:test {:parent :some? :args {:value :_seq-move-apply-type-warnings}}
-          :then :_seq-move-apply-ok-body-warn
-          :else :_seq-move-apply-ok-body-data}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_seq-move-apply-ok-body-warn], :test [:ref :web.crud/_anon-c02a2f04e5f60ded], :else [:ref :web.crud/_seq-move-apply-ok-body-data]}}
 
   {:name :_seq-move-apply-ok-body-data
    :parent :zipmap
-   :args {:keys [{:value :item-id} {:value :position}]
-          :vals [{:parent :get :args {:coll {:as :result} :key {:value :moved} :default nil}}
-                 {:parent :get :args {:coll {:as :result} :key {:value :position} :default nil}}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-84691dd3f38d724b] [:ref :web.crud/_anon-2dd11e24da87b1eb]]}], :keys [:list-builder {:tail :append-only, :items [[:value :item-id] [:value :position]]}]}}
 
   {:name :_seq-move-apply-ok-body-warn
    :parent :_seq-apply-ok-body-warn
-   :args {:vals [{:parent :get :args {:coll {:as :result} :key {:value :moved} :default nil}}
-                 {:parent :get :args {:coll {:as :result} :key {:value :position} :default nil}}
-                 :_seq-move-apply-type-warnings]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-2b79666ec023637e] [:ref :web.crud/_anon-9090f6508168ad31] [:ref :web.crud/_seq-move-apply-type-warnings]]}]}}
 
   {:name :process-sequence-move
    :description "POST /api/sequence/move/:item-id — swap one binding-list-item with its up/down neighbour. Validation guards + success path are a flat `:cond` — `[invalid-id? → 400, invalid-body? → 400, item-not-found? → 404, true → apply]`. `:cond` is lazy, so the swap writes only run when every guard passes."
    :parent :cond
-   :args {:clauses [:_seq-move-item-id-invalid?  :_html-err-invalid-item-id
-                    :_seq-move-body-invalid?     :_html-err-invalid-body
-                    :_seq-move-item-not-found?   :_html-err-item-not-found
-                    {:value true}                :_seq-move-apply]
-          :parsed :_seq-move-parsed
-          :item :_seq-move-load-item}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}, :item {:type :any, :description nil, :required false}, :parsed {:type :any, :description nil, :required false}}
+   :bind {:item [:ref :web.crud/_seq-move-load-item], :parsed [:ref :web.crud/_seq-move-parsed], :clauses [:list-builder {:tail :append-only, :items [[:ref :web.crud/_seq-move-item-id-invalid?] [:ref :web.crud/_html-err-invalid-item-id] [:ref :web.crud/_seq-move-body-invalid?] [:ref :web.crud/_html-err-invalid-body] [:ref :web.crud/_seq-move-item-not-found?] [:ref :web.crud/_html-err-item-not-found] [:value true] [:ref :web.crud/_seq-move-apply]]}]}
+   :shared-order [:item :parsed]}
 
   ;; --- tighten-fn-effects primitives. The handler itself is a
   ;; `:cond` graph fn-def (`:process-tighten-binding-effects` below);
@@ -497,120 +560,106 @@
 
   {:name :_tighten-binding-id-from-path-params
    :parent :get-in
-   :args {:map {:as :request}
-          :path [{:value :path-params} {:value :binding-id}]
-          :default nil}}
+   :input {:request {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}
+   :bind {:default [:value nil], :map [:project [:request]], :path [:list-builder {:tail :append-only, :items [[:value :path-params] [:value :binding-id]]}]}}
 
   {:name :_tighten-binding-id-from-uri
    :parent :uri-segment-after
-   :args {:marker {:value "bindings"}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :marker {:type :text, :description "Path segment to search for — caller supplies the literal (e.g. `\"fns\"`, `\"branches\"`, `\"secrets\"`).", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:marker [:value "bindings"]}}
 
   {:name :_tighten-binding-id-str
    :parent :coalesce
-   :args {:value :_tighten-binding-id-from-path-params
-          :default :_tighten-binding-id-from-uri}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:ref :web.crud/_tighten-binding-id-from-uri], :value [:ref :web.crud/_tighten-binding-id-from-path-params]}}
 
   {:name :_tighten-binding-id
    :parent :parse-uuid
-   :args {:string :_tighten-binding-id-str}}
+   :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}
+   :bind {:string [:ref :web.crud/_tighten-binding-id-str]}}
 
-  {:name :_tighten-body
+  {:input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}}
+   :bind {}
+   :name :_tighten-body
    :parent :parse-json-body}
 
   {:name :_tighten-effects-val
    :parent :get
-   :args {:coll :_tighten-body :key {:value :effects} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :request {:type :any, :required false}}
+   :bind {:default [:value nil], :key [:value :effects], :coll [:ref :web.crud/_tighten-body], [:coll :request] [:project [:request]]}}
 
   {:name :_tighten-args-val
    :parent :get
-   :args {:coll :_tighten-body :key {:value :args} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :request {:type :any, :required false}}
+   :bind {:default [:value nil], :coll [:ref :web.crud/_tighten-body], :key [:value :args], [:coll :request] [:project [:request]]}}
 
   {:name :_tighten-ret-val
    :parent :get
-   :args {:coll :_tighten-body :key {:value :ret} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :request {:type :any, :required false}}
+   :bind {:coll [:ref :web.crud/_tighten-body], :default [:value nil], :key [:value :ret], [:coll :request] [:project [:request]]}}
 
   {:name :_tighten-type-val
    :parent :get
-   :args {:coll :_tighten-body :key {:value :type} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :request {:type :any, :required false}}
+   :bind {:key [:value :type], :default [:value nil], :coll [:ref :web.crud/_tighten-body], [:coll :request] [:project [:request]]}}
 
   {:name :_tighten-delta-type-fragment
    :parent :if
-   :args {:test {:parent :some? :args {:value :_tighten-type-val}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :type}] :vals [:_tighten-type-val]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}}
+   :bind {:test [:ref :web.crud/_anon-6c43618bbcfb3c83], :then [:ref :web.crud/_anon-126755557eeedf4e], :else [:value {}], [:then :request] [:project [:request]], [:test :request] [:project [:request]]}}
 
   ;; --- :delta = (cond-> {} (some? effects-val) (assoc :effects ...) …)
   {:name :_tighten-delta-effects-fragment
    :parent :if
-   :args {:test {:parent :some? :args {:value :_tighten-effects-val}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :effects}] :vals [:_tighten-effects-val]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}}
+   :bind {:test [:ref :web.crud/_anon-fbbd6024f35f9e61], :else [:value {}], :then [:ref :web.crud/_anon-8bcb69ea524cdab6], [:test :request] [:project [:request]], [:then :request] [:project [:request]]}}
 
   {:name :_tighten-delta-args-fragment
    :parent :if
-   :args {:test {:parent :some? :args {:value :_tighten-args-val}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :args}] :vals [:_tighten-args-val]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}}
+   :bind {:then [:ref :web.crud/_anon-dd100ce6fff5e776], :test [:ref :web.crud/_anon-cca36591e7d409ae], :else [:value {}], [:test :request] [:project [:request]], [:then :request] [:project [:request]]}}
 
   {:name :_tighten-delta-ret-fragment
    :parent :if
-   :args {:test {:parent :some? :args {:value :_tighten-ret-val}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :ret}] :vals [:_tighten-ret-val]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}}
+   :bind {:then [:ref :web.crud/_anon-b13d8e91133021ed], :test [:ref :web.crud/_anon-845407f06b9d4abf], :else [:value {}], [:test :request] [:project [:request]], [:then :request] [:project [:request]]}}
 
   {:name :_tighten-delta
    :parent :merge
-   :args {:maps [{:value {}}
-                 :_tighten-delta-type-fragment
-                 :_tighten-delta-effects-fragment
-                 :_tighten-delta-args-fragment
-                 :_tighten-delta-ret-fragment]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}, :request {:type :any, :required false}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:value {}] [:ref :web.crud/_tighten-delta-type-fragment] [:ref :web.crud/_tighten-delta-effects-fragment] [:ref :web.crud/_tighten-delta-args-fragment] [:ref :web.crud/_tighten-delta-ret-fragment]]}], [:maps :item-2 :request] [:project [:request]], [:maps :item-1 :request] [:project [:request]], [:maps :item-4 :request] [:project [:request]], [:maps :item-3 :request] [:project [:request]]}}
 
   {:name :_tighten-parsed
    :description "Parse a tighten-fn-effects request into `{:binding-id :effects-val :args-val :ret-val :delta}` — no validation."
    :parent :zipmap
-   :args {:keys [{:value :binding-id}
-                 {:value :effects-val}
-                 {:value :args-val}
-                 {:value :ret-val}
-                 {:value :delta}]
-          :vals [:_tighten-binding-id
-                 :_tighten-effects-val
-                 :_tighten-args-val
-                 :_tighten-ret-val
-                 :_tighten-delta]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_tighten-binding-id] [:ref :web.crud/_tighten-effects-val] [:ref :web.crud/_tighten-args-val] [:ref :web.crud/_tighten-ret-val] [:ref :web.crud/_tighten-delta]]}], :keys [:list-builder {:tail :append-only, :items [[:value :binding-id] [:value :effects-val] [:value :args-val] [:value :ret-val] [:value :delta]]}]}}
 
   {:name :_tighten-binding-id-invalid?
    :description "Guard predicate — true when the request carries no valid binding-id."
    :parent :nil?
-   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :binding-id} :default nil}}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-0d636fa6db57266a]}
+   :public-names {[:value :parsed] :parsed}}
 
   {:name :_tighten-effects-invalid?
    :description "Guard predicate — true when `effects` is present but not a JSON array. `:and [some? :_effects-val] [not :is-a? :sequence :_effects-val]`."
    :parent :and
-   :args {:values [{:parent :some? :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :effects-val} :default nil}}}}
-                   {:parent :not
-                    :args {:value {:parent :is-a?
-                                   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :effects-val} :default nil}}
-                                          :type {:value :sequence}}}}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-42842fc3d9cbf003] [:ref :web.crud/_anon-9aa07e599e0075f3]]}]}}
 
   {:name :_tighten-args-invalid?
    :description "Guard predicate — true when `args` is present but not a JSON object. `:and [some? :_args-val] [not :is-a? :map :_args-val]`."
    :parent :and
-   :args {:values [{:parent :some? :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :args-val} :default nil}}}}
-                   {:parent :not
-                    :args {:value {:parent :is-a?
-                                   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :args-val} :default nil}}
-                                          :type {:value :map}}}}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-c4a760fc27f2232e] [:ref :web.crud/_anon-307df24c3f4e2426]]}]}}
 
   {:name :_tighten-delta-empty?
    :description "Guard predicate — true when the body carried none of type / args / ret / effects. `:empty? (get parsed :delta)`."
    :parent :empty?
-   :args {:coll {:parent :get :args {:coll {:as :parsed} :key {:value :delta} :default nil}}}}
+   :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}
+   :bind {:coll [:ref :web.crud/_anon-596fcf6e057607ee]}
+   :public-names {[:coll :parsed] :parsed}}
 
   ;; §3.3 atomic write unit `:try-apply-tighten` returns `{:status
   ;; :reason :result}`. Graph dispatches on `:status`, runs delta-
@@ -619,48 +668,55 @@
   {:name :_tighten-apply
    :description "Success branch — narrow the binding-local callable or map/list contract, dedupe the canonical anonymous type rows, write the binding's `:type-override-fn-id`, and return the partial Ring response."
    :parent :if
-   :args {:test :_tighten-apply-ok?
-          :then :_tighten-apply-success
-          :else :_tighten-apply-err-response
-          :result :_tighten-apply-result}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type :any, :description nil, :required false}}
+   :bind {:then [:ref :web.crud/_tighten-apply-success], :result [:ref :web.crud/_tighten-apply-result], :test [:ref :web.crud/_tighten-apply-ok?], :else [:ref :web.crud/_tighten-apply-err-response]}}
 
   {:name :_tighten-apply-result
    :parent :try-apply-tighten
-   :args {:parsed {:as :parsed}}}
+   :input {:parsed {:type {:binding-id :uuid, :effects-val :jsonb, :args-val :jsonb, :ret-val :jsonb, :delta :jsonb}, :description nil, :required true}}
+   :bind {}
+   :configure {[:parsed] {}}}
 
   {:name :_tighten-apply-status
    :parent :get
-   :args {:coll {:as :result} :key {:value :status} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :result {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :status], :default [:value nil], :coll [:project [:result]]}}
 
   {:name :_tighten-apply-ok?
    :parent :equal?
-   :args {:a :_tighten-apply-status :b {:value 200}}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :web.crud/_tighten-apply-status], :b [:value 200]}
+   :public-names {[:a :result] :result}}
 
   {:name :_tighten-apply-err-response
    :parent :html-error-response
-   :args {:status :_tighten-apply-status
-          :reason {:parent :get :args {:coll {:as :result} :key {:value :reason} :default nil}}}}
+   :input {:status {:type :any, :description "HTTP status code (e.g. 400, 409, 500). Flows into the response's `:status` field.", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :reason {:type :any, :description "Human-readable failure reason — rendered inside the `<p class=\"error\">…</p>` body.", :required false, :default nil}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:status [:ref :web.crud/_tighten-apply-status], :reason [:ref :web.crud/_anon-3642a38afec77237]}}
 
   {:name :_tighten-apply-success
    :parent :do
-   :args {:steps [:_tighten-apply-do-invalidate
-                  :_tighten-apply-ok-response]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :web.crud/_tighten-apply-do-invalidate] [:ref :web.crud/_tighten-apply-ok-response]]}]}}
 
   {:name :_tighten-apply-success-result
    :parent :get
-   :args {:coll {:as :result} :key {:value :result} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :result {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:project [:result]], :key [:value :result]}}
 
   {:name :_tighten-apply-do-invalidate
    :parent :invalidate-after-write
-   :args {:entity-type {:value "binding"}
-          :entity-data :_tighten-apply-success-result}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation).", :required true}}
+   :bind {:entity-data [:ref :web.crud/_tighten-apply-success-result], :entity-type [:value "binding"]}
+   :public-names {[:entity-data :result] :result}}
 
   {:name :_tighten-apply-ok-response
    :parent :json-ok-response
-   :args {:body {:parent :to-json-string :args {:data :_tighten-apply-success-result}}}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :web.crud/_anon-f17b8bbdbfbb418a]}
+   :public-names {[:body :data :result] :result}}
 
   {:name :try-apply-tighten
    :description "§3.3 core of tighten-fn-effects: narrows the fn-typed binding's effective type. Returns `{:status :reason :result}` — graph dispatches on `:status`. Error-tolerance Phase 2: when the post-write aggregate type-check fails the override is KEPT, the failure is recorded as a per-branch diagnostic, and `:result` carries `:type-warnings [<diagnostic> …]` in the 200 JSON body. The subtype-safety pre-checks (widening / bound-callable effect escape / non-fn slot) still return 400."
-   :args {:parsed {:type :_tighten-parsed-shape}}
+   :input {:parsed {:type :_tighten-parsed-shape}}
    :return-type :keyword-map
    :effects #{:db}}]}

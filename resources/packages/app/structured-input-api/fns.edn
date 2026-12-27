@@ -1,21 +1,23 @@
-{:namespace "app.structured-input"
+{:private-fns [{:name :_anon-e2709f89ff62bc72, :input {:phase {:type :text, :description nil, :required true}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required true}}, :parent :app.structured-input/_structured-input-command, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:phase [:value "apply"]}}
+   {:name :_anon-e0b9a18cae89d012, :input {:phase {:type :text, :description nil, :required true}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required true}}, :parent :app.structured-input/_structured-input-command, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:phase [:value "preview"]}}]
+ :input-format 2 :namespace "app.structured-input"
  :description "Authenticated structured input command transport."
  :fns
  [{:name :_structured-input-command
    :description "Run a structured input preview or a version-checked mutation in the request context."
-   :args {:phase {:type :text} :request {:type :ring-request-shape}}
+   :input {:phase {:type :text} :request {:type :ring-request-shape}}
    :return-type :keyword-map
    :effects #{:db}}
 
   {:name :_structured-input-mcp-command
    :description "Run a structured input command on an explicitly selected working branch."
-   :args {:request {:type :ring-request-shape} :command {:type :keyword-map}}
+   :input {:request {:type :ring-request-shape} :command {:type :keyword-map}}
    :return-type :keyword-map
    :effects #{:db}}
 
   {:name :_structured-binding-type
    :description "Checked type of an occupied input visible to the editor on this branch. Nil for stale or inaccessible bindings."
-   :args {:fn-id {:type :nullable-uuid}
+   :input {:fn-id {:type :nullable-uuid}
           :binding-id {:type :nullable-uuid}
           :version-id {:type :nullable-uuid}}
    :return-type [:union :null :type-expression]
@@ -24,9 +26,13 @@
   {:name :_structured-input-preview-handler
    :lambda-params [:request]
    :parent :json-envelope-response
-   :args {:envelope {:parent :_structured-input-command :args {:phase "preview"}}}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:envelope [:ref :app.structured-input/_anon-e0b9a18cae89d012]}
+   :public-names {[:envelope :request] :request}}
 
   {:name :_structured-input-apply-handler
    :lambda-params [:request]
    :parent :json-envelope-response
-   :args {:envelope {:parent :_structured-input-command :args {:phase "apply"}}}}]}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:envelope [:ref :app.structured-input/_anon-e2709f89ff62bc72]}
+   :public-names {[:envelope :request] :request}}]}

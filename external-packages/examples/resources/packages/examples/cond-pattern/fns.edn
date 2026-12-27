@@ -7,7 +7,8 @@
 ;; `:lazy-seq-args` slot, so an un-taken clause's result never runs.
 
 
-{:namespace "examples.cond-pattern"
+{:private-fns [{:name :_anon-dc4cbf211bbcc608, :input {:value {:type :any, :description "Keyword, string, or nil.", :required true}}, :parent :core.strings/name, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:value] {}}}]
+ :input-format 2 :namespace "examples.cond-pattern"
  :description "Multi-branch dispatch with `:cond` — flat alternating test / result clauses."
  :fns
  [;; Classifier: -1 / 0 / +1 by sign of `:n`. Demonstrates :cond with
@@ -17,17 +18,19 @@
   {:name :ex-sign
    :description "Returns `\"neg\"` / `\"zero\"` / `\"pos\"` depending on the sign of free arg `:n`. Three flat `:cond` branches."
    :parent :cond
-   :args {:clauses [:_ex-n-negative? {:value "neg"}
-                    :_ex-n-zero?     {:value "zero"}
-                    {:value true}    {:value "pos"}]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :examples.cond-pattern/_ex-n-negative?] [:value "neg"] [:ref :examples.cond-pattern/_ex-n-zero?] [:value "zero"] [:value true] [:value "pos"]]}], [:clauses :item-0 :n] [:project [:clauses :item-2 :n]]}
+   :public-names {[:clauses :item-2 :n] :n}}
 
   {:name :_ex-n-negative?
    :parent :lt
-   :args {:nums [{:as :n} {:value 0}]}}
+   :input {:n {:type :any, :description nil, :required false}, :nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:project [:n]] [:value 0]]}]}}
 
   {:name :_ex-n-zero?
    :parent :equal?
-   :args {:a {:as :n} :b {:value 0}}}
+   :input {:n {:type :any, :description nil, :required false}, :a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:project [:n]], :b [:value 0]}}
 
   ;; ==========================================================================
   ;; :case — exact-match dispatch via a `{match-value result}` map.
@@ -46,25 +49,19 @@
   {:name :ex-status-label
    :description "Map a status string (`\"active\"` / `\"banned\"` / `\"pending\"`) to a human label via `:case`. Routes the literal clauses map through `:update-keys` + `:name` to undo the keyword-key roundtrip. Defaults to `\"Unknown\"`."
    :parent :case
-   :args {:value {:as :status}
-          :clauses :_ex-status-table-strings
-          :default "Unknown"}}
+   :input {:status {:type :any, :description nil, :required false}, :value {:type :any, :description "Value to look up in the clauses map.", :required true}, :clauses {:type :jsonb, :description "Map of `{match-value result}` — the dispatch table. Pass either a literal map or a fn-ref that returns one.", :required true}, :default {:type :any, :description "Fallback returned when `value` isn't a key in `:clauses`. Same type as the clause results. Defaults to nil.", :required false}}
+   :bind {:clauses [:ref :examples.cond-pattern/_ex-status-table-strings], :value [:project [:status]], :default [:value "Unknown"]}}
 
   {:name :_ex-status-table-strings
    :description "Status table with re-stringified keys. JSONB stored the literal as `{:active …}`; this re-coerces back to `{\"active\" …}` so a string `:value` matches."
    :parent :update-keys
-   :args {:m {:value {"active" "Active"
-                      "banned" "Banned"
-                      "pending" "Pending"}}
-          :f {:parent :name :args {:value {:as :value}}}}}
+   :input {:m {:type :any, :description "Map whose keys to transform. Nil treated as empty.", :required true}, :f {:type [:fn {:value v} w :any :unknown], :description "Callable receiving each key under the convention name `:value`, returning the new key. If two old keys map to the same new key, the latter overrides.", :required true}}
+   :bind {:f [:ref :examples.cond-pattern/_anon-dc4cbf211bbcc608], :m [:value {"active" "Active", "banned" "Banned", "pending" "Pending"}]}}
 
   ;; Dispatch on a KEYWORD key — straightforward, no JSONB workaround
   ;; needed because the keywordized roundtrip matches the keyword input.
   {:name :ex-status-label-by-kw
    :description "Same dispatch but the caller's `:status-kw` is a keyword. The literal clauses keep their keyword keys after JSONB roundtrip, so the lookup matches directly."
    :parent :case
-   :args {:value {:as :status-kw}
-          :clauses {:value {:active "Active"
-                            :banned "Banned"
-                            :pending "Pending"}}
-          :default "Unknown"}}]}
+   :input {:value {:type :any, :description "Value to look up in the clauses map.", :required true}, :status-kw {:type :any, :description nil, :required false}, :clauses {:type :jsonb, :description "Map of `{match-value result}` — the dispatch table. Pass either a literal map or a fn-ref that returns one.", :required true}, :default {:type :any, :description "Fallback returned when `value` isn't a key in `:clauses`. Same type as the clause results. Defaults to nil.", :required false}}
+   :bind {:value [:project [:status-kw]], :clauses [:value {:active "Active", :banned "Banned", :pending "Pending"}], :default [:value "Unknown"]}}]}

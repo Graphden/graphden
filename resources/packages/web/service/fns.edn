@@ -28,7 +28,25 @@
 ;; plus http-client's `:headers` / `:auth-value` / `:timeout-ms` (and
 ;; `:body` on the POST rung).
 
-{:namespace "web.service"
+{:private-fns [{:name :_anon-78e5e3791f96ae51, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :instance-facts {:type {:instances [:list {:host [:union :null :text], :port [:union :null [:refine :int [:and [:>= 1] [:<= 65535]]]], :executor-id [:union :null :text], :seen-at-ms [:union :int :null]}], :now-ms :int, :stale-after-ms :int, :self-executor-id :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value 45000], :key [:value :stale-after-ms], :coll [:project [:instance-facts]]}, :configure {[:coll] {:type :web.service/_service-instance-facts-shape}}}
+   {:name :_anon-55e7f814fecf6ea5, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.service/_live-port]}, :public-names {[:value :coll :coll :rows] :rows}}
+   {:name :_anon-f0c3e37562e6c23a, :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}, :parent :core.arithmetic/gte, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.service/_anon-dd3aacfa1843ba6b] [:ref :web.service/_live-cutoff]]}]}}
+   {:name :_anon-bd8797f77970cf67, :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}, :parent :core.logic/and, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.service/_anon-a9885525817b4054] [:ref :web.service/_anon-55e7f814fecf6ea5]]}]}, :public-names {[:values :item-0 :value :coll :coll :rows] :rows, [:values :item-1 :value :coll :coll :rows] [:project [:values :item-0 :value :coll :coll :rows]]}}
+   {:name :_anon-5f15d76b8b37a1e2, :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the sort key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to sort.", :required true}, :rows {:type :sequence, :description nil, :required true}, :instance-facts {:type {:instances [:list {:host [:union :null :text], :port [:union :null [:refine :int [:and [:>= 1] [:<= 65535]]]], :executor-id [:union :null :text], :seen-at-ms [:union :int :null]}], :now-ms :int, :stale-after-ms :int, :self-executor-id :text}, :description nil, :required false}}, :parent :core.hof/sort-by, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key-fn [:ref :web.service/_live-rank], :coll [:ref :web.service/_anon-4e698046ebebff83], :instance-facts [:ref :web.service/_service-instance-facts], [:instance-facts :rows] [:project [:rows]], [:key-fn :coll :items :item-0 :test :b :instance-facts] [:project [:instance-facts]], [:coll :coll :coll :rows] [:project [:rows]], [:coll :instance-facts :rows] [:project [:rows]]}, :shared-order [:rows :instance-facts]}
+   {:name :_anon-dd3aacfa1843ba6b, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.service/_live-row-seen], :default [:value 0]}, :public-names {[:value :row] :row}}
+   {:name :_anon-462c7c4b6451c689, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:else [:value 1], :test [:ref :web.service/_anon-2affd2e4e0aca4bd], :then [:value 0]}, :public-names {[:test :b :instance-facts] :instance-facts, [:test :a :row] :row}}
+   {:name :_anon-f099ea20245ae4ca, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.service/_live-row-seen]}, :public-names {[:value :row] :row}}
+   {:name :_anon-2affd2e4e0aca4bd, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :web.service/_live-row-executor], :b [:ref :web.service/_live-self]}, :public-names {[:b :instance-facts] :instance-facts, [:a :row] :row}}
+   {:name :_anon-40f845b2168c7e7b, :input {:instance-facts {:type {:instances [:list {:host [:union :null :text], :port [:union :null [:refine :int [:and [:>= 1] [:<= 65535]]]], :executor-id [:union :null :text], :seen-at-ms [:union :int :null]}], :now-ms :int, :stale-after-ms :int, :self-executor-id :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :now-ms], :default [:value 0], :coll [:project [:instance-facts]]}, :configure {[:coll] {:type :web.service/_service-instance-facts-shape}}}
+   {:name :_anon-4e698046ebebff83, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :instance-facts {:type {:instances [:list {:host [:union :null :text], :port [:union :null [:refine :int [:and [:>= 1] [:<= 65535]]]], :executor-id [:union :null :text], :seen-at-ms [:union :int :null]}], :now-ms :int, :stale-after-ms :int, :self-executor-id :text}, :description nil, :required false}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:instance-facts [:ref :web.service/_service-instance-facts], :coll [:ref :web.service/_live-instances], :pred [:ref :web.service/_live-fresh?], [:pred :values :item-2 :nums :item-1 :nums :item-1 :instance-facts] [:project [:instance-facts]], [:pred :values :item-2 :nums :item-1 :nums :item-0 :instance-facts] [:project [:instance-facts]]}, :public-names {[:instance-facts :rows] :rows, [:coll :coll :rows] [:project [:instance-facts :rows]]}, :alias-sources {:instance-facts {:path [:pred :values :item-2 :nums :item-1 :nums :item-0 :instance-facts], :shared true}}}
+   {:name :_anon-af79be5297bb8dca, :input {:value {:type :any, :description "Maybe-nil value the caller has audited as unreachable-nil.", :required true}}, :parent :core.logic/assert-some, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.service/_live-port]}, :public-names {[:value :coll :coll :rows] :rows}}
+   {:name :_anon-2bfe6c9967391634, :input {:value {:type :any, :description "Maybe-nil value the caller has audited as unreachable-nil.", :required true}}, :parent :core.logic/assert-some, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.service/_live-host]}, :public-names {[:value :coll :coll :rows] :rows}}
+   {:name :_anon-cb9896f1a76e11a4, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.service/_live-row-port]}, :public-names {[:value :row] :row}}
+   {:name :_anon-a9885525817b4054, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.service/_live-host]}, :public-names {[:value :coll :coll :rows] :rows}}
+   {:name :_anon-c7a394e62ffb3bf5, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.service/_anon-2bfe6c9967391634] [:ref :web.service/_anon-af79be5297bb8dca] [:ref :web.service/_live-url]]}], :keys [:list-builder {:tail :append-only, :items [[:value :host] [:value :port] [:value :url]]}]}, :public-names {[:vals :item-2 :parts :item-1 :coll :coll :rows] [:project [:vals :item-0 :value :coll :coll :rows]], [:vals :item-0 :value :coll :coll :rows] :rows, [:vals :item-2 :parts :item-3 :coll :coll :rows] [:project [:vals :item-0 :value :coll :coll :rows]], [:vals :item-1 :value :coll :coll :rows] [:project [:vals :item-0 :value :coll :coll :rows]]}}
+   {:name :_anon-4649ebfdd623068b, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value 0], :value [:ref :web.service/_live-row-seen]}, :public-names {[:value :row] :row}}
+   {:name :_anon-d0b377ff562ac799, :input {:number {:type :numeric, :description "Number to negate.", :required true}}, :parent :core.arithmetic/neg, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:number [:ref :web.service/_anon-4649ebfdd623068b]}, :public-names {[:number :value :row] :row}}]
+ :input-format 2 :namespace "web.service"
  :description "Service-to-service: resolve a service fn to the address it answers on (the fn IS the value) and call it over HTTP; the contract is fn-defs both sides share."
  :fns
  [{:name :service-endpoint-shape
@@ -39,7 +57,7 @@
 
   {:name :_service-rows
    :description "Enabled service rows on the caller's branch. Native storage read."
-   :args {:service {:type :fn-ref}}
+   :input {:service {:type :fn-ref}}
    :return-type [:list :keyword-map]
    :effects #{:db}}
 
@@ -51,139 +69,156 @@
           :now-ms :int :stale-after-ms :int :self-executor-id :text}}
   {:name :_service-instance-facts
    :description "One scoped instance batch and clock capture; no caller-selected owner or executor identity."
-   :args {:rows {:type [:list :keyword-map]}}
+   :input {:rows {:type [:list :keyword-map]}}
    :return-type :_service-instance-facts-shape
    :effects #{:db}}
   {:name :_live-instances :parent :get
-   :args {:coll :_service-instance-facts :key {:value :instances} :default []}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :web.service/_service-instance-facts], :default [:value []], :key [:value :instances]}
+   :public-names {[:coll :rows] :rows}}
   {:name :_live-self :parent :get
-   :args {:coll {:as :instance-facts :type :_service-instance-facts-shape} :key {:value :self-executor-id} :default "local"}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :instance-facts {:type {:instances [:list {:host [:union :null :text], :port [:union :null [:refine :int [:and [:>= 1] [:<= 65535]]]], :executor-id [:union :null :text], :seen-at-ms [:union :int :null]}], :now-ms :int, :stale-after-ms :int, :self-executor-id :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value "local"], :key [:value :self-executor-id], :coll [:project [:instance-facts]]}
+   :configure {[:coll] {:type :web.service/_service-instance-facts-shape}}}
   {:name :_live-cutoff :parent :sub
-   :args {:nums [{:parent :get :args {:coll {:as :instance-facts :type :_service-instance-facts-shape} :key {:value :now-ms} :default 0}}
-                 {:parent :get :args {:coll {:as :instance-facts :type :_service-instance-facts-shape} :key {:value :stale-after-ms} :default 45000}}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers; first is the minuend.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.service/_anon-40f845b2168c7e7b] [:ref :web.service/_anon-78e5e3791f96ae51]]}]}}
   {:name :_live-row-seen :parent :get
-   :args {:coll {:as :row :type :_service-instance-shape} :key {:value :seen-at-ms} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :row {:type {:host [:union :null :text], :port [:union :null [:refine :int [:and [:>= 1] [:<= 65535]]]], :executor-id [:union :null :text], :seen-at-ms [:union :int :null]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:row]], :key [:value :seen-at-ms], :default [:value nil]}
+   :configure {[:coll] {:type :web.service/_service-instance-shape}}}
   {:name :_live-row-port :parent :get
-   :args {:coll {:as :row :type :_service-instance-shape} :key {:value :port} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :row {:type {:host [:union :null :text], :port [:union :null [:refine :int [:and [:>= 1] [:<= 65535]]]], :executor-id [:union :null :text], :seen-at-ms [:union :int :null]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :port], :coll [:project [:row]]}
+   :configure {[:coll] {:type :web.service/_service-instance-shape}}}
   {:name :_live-row-executor :parent :get
-   :args {:coll {:as :row :type :_service-instance-shape} :key {:value :executor-id} :default nil}}
+   :input {:row {:type {:host [:union :null :text], :port [:union :null [:refine :int [:and [:>= 1] [:<= 65535]]]], :executor-id [:union :null :text], :seen-at-ms [:union :int :null]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :executor-id], :coll [:project [:row]]}
+   :configure {[:coll] {:type :web.service/_service-instance-shape}}}
   {:name :_live-fresh? :parent :and :lambda-params [:row]
-   :args {:values [{:parent :some? :args {:value :_live-row-seen}}
-                   {:parent :some? :args {:value :_live-row-port}}
-                   {:parent :gte :args {:nums [{:parent :coalesce :args {:value :_live-row-seen :default 0}} :_live-cutoff]}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.service/_anon-f099ea20245ae4ca] [:ref :web.service/_anon-cb9896f1a76e11a4] [:ref :web.service/_anon-f0c3e37562e6c23a]]}]}}
   {:name :_live-rank-value :parent :list
-   :args {:items [{:parent :if :args {:test {:parent :equal? :args {:a :_live-row-executor :b :_live-self}}
-                                      :then 0 :else 1}}
-                  {:parent :neg :args {:number {:parent :coalesce :args {:value :_live-row-seen :default 0}}}}]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :web.service/_anon-462c7c4b6451c689] [:ref :web.service/_anon-d0b377ff562ac799]]}]}}
   {:name :_live-rank :parent :vec :lambda-params [:row]
-   :args {:coll :_live-rank-value}}
+   :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:ref :web.service/_live-rank-value]}}
   {:name :_live-preferred :parent :first
-   :args {:coll {:parent :sort-by
-                 :args {:key-fn :_live-rank :instance-facts :_service-instance-facts
-                        :coll {:parent :filter :args {:pred :_live-fresh? :coll :_live-instances :instance-facts :_service-instance-facts}}}}}}
+   :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+   :bind {:coll [:ref :web.service/_anon-5f15d76b8b37a1e2]}
+   :public-names {[:coll :rows] :rows}}
   {:name :_live-host :parent :get
-   :args {:coll :_live-preferred :key {:value :host} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :host], :coll [:ref :web.service/_live-preferred]}
+   :public-names {[:coll :coll :rows] :rows}}
   {:name :_live-port :parent :get
-   :args {:coll :_live-preferred :key {:value :port} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:ref :web.service/_live-preferred], :key [:value :port]}
+   :public-names {[:coll :coll :rows] :rows}}
   {:name :_live-url :parent :str
-   :args {:parts ["http://" :_live-host ":" :_live-port]}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "http://"] [:ref :web.service/_live-host] [:value ":"] [:ref :web.service/_live-port]]}]}
+   :public-names {[:parts :item-3 :coll :coll :rows] [:project [:parts :item-1 :coll :coll :rows]], [:parts :item-1 :coll :coll :rows] :rows}
    :return-type :url}
   {:name :_live-service-endpoint
    :description "Prefer this executor's fresh listener, then newest heartbeat. A winning row without host yields nil; it does not retry another row."
    :parent :if
-   :args {:test {:parent :and :args {:values [{:parent :some? :args {:value :_live-host}}
-                                              {:parent :some? :args {:value :_live-port}}]}}
-          :then {:parent :zipmap :args {:keys [{:value :host} {:value :port} {:value :url}]
-                                        :vals [{:parent :assert-some :args {:value :_live-host}}
-                                               {:parent :assert-some :args {:value :_live-port}} :_live-url]}}
-          :else nil}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.service/_anon-bd8797f77970cf67], :else [:value nil], :then [:ref :web.service/_anon-c7a394e62ffb3bf5]}
+   :public-names {[:test :values :item-0 :value :coll :coll :rows] :rows, [:then :vals :item-2 :parts :item-1 :coll :coll :rows] [:project [:test :values :item-0 :value :coll :coll :rows]], [:then :vals :item-1 :value :coll :coll :rows] [:project [:test :values :item-0 :value :coll :coll :rows]], [:then :vals :item-0 :value :coll :coll :rows] [:project [:test :values :item-0 :value :coll :coll :rows]], [:test :values :item-1 :value :coll :coll :rows] [:project [:test :values :item-0 :value :coll :coll :rows]], [:then :vals :item-2 :parts :item-3 :coll :coll :rows] [:project [:test :values :item-0 :value :coll :coll :rows]]}
    :return-type [:union :null :service-endpoint-shape]}
 
   {:name :_temporary-service-endpoint
    :description "Deployment's finite HTTP publication lookup, or nil. Native resolver seam."
-   :args {:service {:type :fn-ref}}
+   :input {:service {:type :fn-ref}}
    :return-type [:union :null :service-endpoint-shape]
    :effects #{:db}}
 
   {:name :_addon-service-endpoint
    :description "Deployment's app-route lookup, or nil. Native resolver seam."
-   :args {:service {:type :fn-ref}}
+   :input {:service {:type :fn-ref}}
    :return-type [:union :null :service-endpoint-shape]
    :effects #{:db}}
 
   {:name :_service-no-rows?
    :parent :empty?
-   :args {:coll :_service-rows}}
+   :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}
+   :bind {:coll [:ref :web.service/_service-rows]}
+   :public-names {[:coll :service] :service}}
 
   {:name :_service-missing-detail
    :parent :if
-   :args {:test :_service-no-rows?
-          :then " (no enabled service row on this branch)"
-          :else " (the service row exists but no copy is alive, or it is not a listener)"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.service/_service-no-rows?], :then [:value " (no enabled service row on this branch)"], :else [:value " (the service row exists but no copy is alive, or it is not a listener)"]}
+   :public-names {[:test :coll :service] :service}}
 
   {:name :_service-missing-message
    :parent :str
-   :args {:parts ["Service is not running: no live instance for fn "
-                  {:as :service :type :fn-ref}
-                  :_service-missing-detail]}}
+   :input {:service {:type :fn-ref, :description nil, :required false}, :parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Service is not running: no live instance for fn "] [:project [:service]] [:ref :web.service/_service-missing-detail]]}]}}
 
   {:name :_service-missing-id
    :parent :assoc
-   :args {:map {:value {:type :service/not-running}}
-          :key {:value :fn-id}
-          :value {:as :service :type :fn-ref}}}
+   :input {:service {:type :fn-ref, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :fn-id], :value [:project [:service]], :map [:value {:type :service/not-running}]}
+   :configure {[:value] {:type :fn-ref}}}
 
   {:name :_service-rows-count
    :parent :count
-   :args {:coll :_service-rows}}
+   :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+   :bind {:coll [:ref :web.service/_service-rows]}
+   :public-names {[:coll :service] :service}}
 
   {:name :_service-missing-data
    :parent :assoc
-   :args {:map :_service-missing-id
-          :key {:value :service-rows}
-          :value :_service-rows-count}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :web.service/_service-missing-id], :key [:value :service-rows], :value [:ref :web.service/_service-rows-count]}}
 
   {:name :_service-missing-ex
    :parent :ex-info
-   :args {:message :_service-missing-message
-          :data :_service-missing-data}}
+   :input {:message {:type :text, :description "Human-readable error message.", :required true}, :data {:type :jsonb, :description "Structured `:data` payload attached to the exception.", :required true}}
+   :bind {:data [:ref :web.service/_service-missing-data], :message [:ref :web.service/_service-missing-message]}}
 
   {:name :_service-not-running
    :parent :throw
-   :args {:exception :_service-missing-ex}}
+   :input {:exception {:type :any, :description "Exception to raise (typically built via `:ex-info`).", :required true}}
+   :bind {:exception [:ref :web.service/_service-missing-ex]}}
 
   {:name :_service-listener-endpoint
    :parent :_live-service-endpoint
-   :args {:rows :_service-rows}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :rows {:type :sequence, :description nil, :required true}}
+   :bind {:rows [:ref :web.service/_service-rows], [:test :values :item-1 :value :coll :coll :rows] [:project [:rows]], [:then :vals :item-1 :value :coll :coll :rows] [:project [:rows]], [:then :vals :item-0 :value :coll :coll :rows] [:project [:rows]], [:then :vals :item-2 :parts :item-3 :coll :coll :rows] [:project [:rows]], [:test :values :item-0 :value :coll :coll :rows] [:project [:rows]], [:then :vals :item-2 :parts :item-1 :coll :coll :rows] [:project [:rows]]}
+   :public-names {[:rows :service] :service}}
 
   {:name :_service-addon-or-miss
    :parent :coalesce
-   :args {:value :_addon-service-endpoint
-          :default :_service-not-running}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:ref :web.service/_service-not-running], :value [:ref :web.service/_addon-service-endpoint]}}
 
   {:name :_service-public-or-addon
    :parent :coalesce
-   :args {:value :_temporary-service-endpoint
-          :default :_service-addon-or-miss}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:ref :web.service/_service-addon-or-miss], :value [:ref :web.service/_temporary-service-endpoint]}}
 
   {:name :service-endpoint
    :description "The address the service named by `:service` currently answers on. The graph selects a live listener, then a finite HTTP publication, then an app-route resolver. Throws `service/not-running` when every source misses. The `:fn-ref` identity is never evaluated."
    :parent :coalesce
-   :args {:value :_service-listener-endpoint
-          :default :_service-public-or-addon}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:ref :web.service/_service-public-or-addon], :value [:ref :web.service/_service-listener-endpoint]}
    :return-type :service-endpoint-shape
    :expects-effects #{:db}}
 
   {:name :service-url
    :description "The complete base URL a service or published handler answers on — `:service-endpoint`'s `url` field. Free: `:service`."
    :parent :get
-   :args {:coll :service-endpoint
-          :key {:value :url}
-          :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :url], :coll [:ref :web.service/service-endpoint]}}
 
   {:name :_service-url-join
    :parent :str
-   :args {:parts [:service-url {:as :path :type :text}]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}, :path {:type :text, :description nil, :required false}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :web.service/service-url] [:project [:path]]]}]}}
 
   ;; --- Call templates over web/http-client -------------------------
   ;; `:url` is pinned to the joined origin+path; the `:type :url`
@@ -195,19 +230,28 @@
   ;; handles to this execution (docs/EXECUTION.md § Tracing).
   {:name :_service-headers
    :parent :merge
-   :args {:maps [{:as :headers :type :text-map} :trace-headers]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}, :headers {:type [:map :text :text], :description nil, :required false}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:project [:headers]] [:ref :web.http-client/trace-headers]]}]}}
 
   {:name :service-get
    :description "HTTP GET against a service: `:http-get` with `:url` = the service's base URL + `:path`, and the caller's trace header merged into `:headers`. Free: `:service` (the service fn), `:path` (e.g. `\"/orders\"`), `:headers`, `:auth-value`, `:timeout-ms`. Returns `{:status :headers :body}`."
    :parent :http-get
-   :args {:url {:ref :_service-url-join :type :url}
-          :headers :_service-headers}}
+   :input {:path {:type :text, :description nil, :required false}, :service {:type :fn-ref, :description nil, :required false}, :method {:type [:refine :text [:in #{"delete" "put" "post" "patch" "head" "options" "get"}]], :description nil, :required true}, :caller-headers {:type [:map :text :text], :description nil, :required false}, :headers {:type [:map :text :text], :description "Header map. Keys + values are strings. Defaults to empty. Plain `:text` values only — secret-typed values are rejected at sync-time; auth flows go through `:auth-value`.", :required false}, :url {:type [:refine :text [:matches "^https?://"]], :description "Absolute URL, e.g. `https://httpbin.org/anything`.", :required true}, :auth-value {:type :any, :description "Full `Authorization` header value (e.g. `\"Bearer xxx\"`), or nil for unauthenticated requests. The slot accepts `[:secret :text]` structurally — a vault-sourced token never crosses the generic `:headers` map; the impl injects it at the wire boundary (auth wins on key collision).", :required false}, :body {:type [:union :null :text], :description "Request body as text (JSON-encode upstream via `:to-json-string`; set the `Content-Type` header alongside). nil = no body (methods that require one on the wire send an empty body).", :required false}, :timeout-ms {:type [:refine :int [:> 0]], :description "Connect+read timeout in milliseconds. Defaults to 10s.", :required false}}
+   :bind {[:url :parts :item-0 :coll :default :default :value :service] [:project [:service]], [:url :parts :item-0 :coll :default :default :default :exception :data :value :coll :service] [:project [:service]], :headers [:ref :web.service/_service-headers], [:url :path] [:project [:path]], :url [:ref :web.service/_service-url-join], [:headers :headers] [:project [:caller-headers]], [:url :parts :item-0 :coll :default :value :service] [:project [:service]], [:url :parts :item-0 :coll :value :rows :service] [:project [:service]], [:url :parts :item-0 :coll :default :default :default :exception :data :map :service] [:project [:service]], [:url :parts :item-0 :coll :default :default :default :exception :message :service] [:project [:service]], [:url :parts :item-0 :coll :default :default :default :exception :message :parts :item-2 :test :coll :service] [:project [:service]]}
+   :configure {[:url] {:type :core.refinements/url}}
+   :alias-sources {:service {:path [:url :parts :item-0 :coll :default :default :default :exception :data :map :service], :shared true}}
+   :shared-order [:service :path :caller-headers]
+   :public-names {:caller-headers :headers, :headers :merged-headers, :method :preset-method}}
 
   {:name :service-post
    :description "HTTP POST against a service: `:http-post` with `:url` = the service's base URL + `:path`, and the caller's trace header merged into `:headers`. Free: `:service`, `:path`, `:body` (text — JSON-encode upstream via `:to-json-string`), `:headers`, `:auth-value`, `:timeout-ms`."
    :parent :http-post
-   :args {:url {:ref :_service-url-join :type :url}
-          :headers :_service-headers}}
+   :input {:path {:type :text, :description nil, :required false}, :service {:type :fn-ref, :description nil, :required false}, :method {:type [:refine :text [:in #{"delete" "put" "post" "patch" "head" "options" "get"}]], :description nil, :required true}, :caller-headers {:type [:map :text :text], :description nil, :required false}, :headers {:type [:map :text :text], :description "Header map. Keys + values are strings. Defaults to empty. Plain `:text` values only — secret-typed values are rejected at sync-time; auth flows go through `:auth-value`.", :required false}, :url {:type [:refine :text [:matches "^https?://"]], :description "Absolute URL, e.g. `https://httpbin.org/anything`.", :required true}, :auth-value {:type :any, :description "Full `Authorization` header value (e.g. `\"Bearer xxx\"`), or nil for unauthenticated requests. The slot accepts `[:secret :text]` structurally — a vault-sourced token never crosses the generic `:headers` map; the impl injects it at the wire boundary (auth wins on key collision).", :required false}, :body {:type [:union :null :text], :description "Request body as text (JSON-encode upstream via `:to-json-string`; set the `Content-Type` header alongside). nil = no body (methods that require one on the wire send an empty body).", :required false}, :timeout-ms {:type [:refine :int [:> 0]], :description "Connect+read timeout in milliseconds. Defaults to 10s.", :required false}}
+   :bind {[:url :parts :item-0 :coll :default :default :value :service] [:project [:service]], [:url :parts :item-0 :coll :default :default :default :exception :data :value :coll :service] [:project [:service]], :headers [:ref :web.service/_service-headers], [:url :path] [:project [:path]], :url [:ref :web.service/_service-url-join], [:headers :headers] [:project [:caller-headers]], [:url :parts :item-0 :coll :default :value :service] [:project [:service]], [:url :parts :item-0 :coll :value :rows :service] [:project [:service]], [:url :parts :item-0 :coll :default :default :default :exception :data :map :service] [:project [:service]], [:url :parts :item-0 :coll :default :default :default :exception :message :service] [:project [:service]], [:url :parts :item-0 :coll :default :default :default :exception :message :parts :item-2 :test :coll :service] [:project [:service]]}
+   :configure {[:url] {:type :core.refinements/url}}
+   :alias-sources {:service {:path [:url :parts :item-0 :coll :default :default :default :exception :data :map :service], :shared true}}
+   :shared-order [:service :path :caller-headers]
+   :public-names {:headers :merged-headers, :method :preset-method, :caller-headers :headers}}
 
   ;; --- Decoded rungs: the response body parsed as JSON --------------
   ;; Narrow the result to the contract's response type-row on the
@@ -215,9 +259,8 @@
   ;; the same type-row the producer's handler returns.
   {:name :_service-get-body
    :parent :get
-   :args {:coll :service-get
-          :key {:value :body}
-          :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:ref :web.service/service-get], :key [:value :body]}}
 
   ;; `:keywordize` is PINNED — a base-fn spec's `:value` is a default for
   ;; the editor, not a binding, so an unpinned slot would surface free
@@ -225,15 +268,16 @@
   {:name :service-get-json
    :description "`:service-get` with the response body parsed as JSON (keywordized). Free: `:service`, `:path`, `:headers`, `:auth-value`, `:timeout-ms`."
    :parent :parse-json
-   :args {:string :_service-get-body :keywordize true}}
+   :input {:string {:type :text, :description "JSON text to parse.", :required true}, :keywordize {:type :bool, :description "When true, convert string keys to keywords.", :required false}}
+   :bind {:keywordize [:value true], :string [:ref :web.service/_service-get-body]}}
 
   {:name :_service-post-body
    :parent :get
-   :args {:coll :service-post
-          :key {:value :body}
-          :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :body], :coll [:ref :web.service/service-post], :default [:value nil]}}
 
   {:name :service-post-json
    :description "`:service-post` with the response body parsed as JSON (keywordized). Free: `:service`, `:path`, `:body`, `:headers`, `:auth-value`, `:timeout-ms`."
    :parent :parse-json
-   :args {:string :_service-post-body :keywordize true}}]}
+   :input {:string {:type :text, :description "JSON text to parse.", :required true}, :keywordize {:type :bool, :description "When true, convert string keys to keywords.", :required false}}
+   :bind {:keywordize [:value true], :string [:ref :web.service/_service-post-body]}}]}

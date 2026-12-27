@@ -1,4 +1,15 @@
-{:namespace "app.ui-feedback"
+{:private-fns [{:name :_anon-70e5e0b309b01aee, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:tag [:value "option"], :attrs [:value {:value "bug"}], :children [:list-builder {:tail :append-only, :items [[:value "Bug"]]}]}}
+   {:name :_anon-55bf3e28dd459dd9, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:tag [:value "span"], :attrs [:value {}], :children [:list-builder {:tail :append-only, :items [[:value "Category"]]}]}}
+   {:name :_anon-61c2cf321de11776, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:attrs [:value {:type "checkbox", :class "feedback-location"}], :tag [:value "input"], :children [:list-builder {:tail :append-only, :items []}]}}
+   {:name :_anon-cc5da40f6d731560, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :input {:type {:inputs {:error-count :int, :authenticated :bool}}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:input]], :key [:value :inputs]}, :configure {[:coll] {:type :app.ui-feedback/_feedback-envelope}}}
+   {:name :_anon-1bf26db246a36bb1, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:tag [:value "input"], :attrs [:value {:type "checkbox", :class "feedback-env", :checked true}], :children [:list-builder {:tail :append-only, :items []}]}}
+   {:name :_anon-dcf9b2bf2296d3f7, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:attrs [:value {:value "question"}], :tag [:value "option"], :children [:list-builder {:tail :append-only, :items [[:value "Question"]]}]}}
+   {:name :_anon-7123b479c0b82f6c, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:attrs [:value {}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:value "Description"]]}]}}
+   {:name :_anon-0c5cb954c1555430, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:attrs [:value {:type "checkbox", :class "feedback-errors", :checked true}], :tag [:value "input"], :children [:list-builder {:tail :append-only, :items []}]}}
+   {:name :_anon-f5c0d8fd28b5cec1, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:attrs [:value {:value "idea"}], :tag [:value "option"], :children [:list-builder {:tail :append-only, :items [[:value "Idea"]]}]}}
+   {:name :_anon-4711f3d5363f2370, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:tag [:value "input"], :attrs [:value {:type "checkbox", :class "feedback-failures"}], :children [:list-builder {:tail :append-only, :items []}]}}
+   {:name :_anon-ef86385ba5f650f1, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:tag [:value "span"], :attrs [:value {}], :children [:list-builder {:tail :append-only, :items [[:value "Email"]]}]}}]
+ :input-format 2 :namespace "app.ui-feedback"
  :description "Offline-capable feedback form presentation. The editor owns delivery, context collection, focus and event handlers."
  :fns
  [{:name :_feedback-inputs :type {:error-count :int :authenticated :bool}}
@@ -8,113 +19,99 @@
           :styles [:list {:selector :text :declarations [:map [:union :keyword :text] :text]}]}}
   {:name :_feedback-callable :fn-type [{:input :_feedback-envelope} :_feedback-result]}
   {:name :feedback-component :type {:view :_feedback-callable}}
-  {:name :_state :parent :const :args {:value {:as :inputs :type :_feedback-inputs}}}
-  {:name :_error-count :parent :get :args {:coll :_state :key {:value :error-count} :default 0}}
-  {:name :_authenticated :parent :get :args {:coll :_state :key {:value :authenticated} :default false}}
+  {:name :_state :parent :const :input {:inputs {:type {:error-count :int, :authenticated :bool}, :description nil, :required false}, :value {:type :any, :description "Value to return as-is.", :required true}}
+                                :bind {:value [:project [:inputs]]}
+                                :configure {[:value] {:type :app.ui-feedback/_feedback-inputs}}}
+  {:name :_error-count :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                    :bind {:default [:value 0], :coll [:ref :app.ui-feedback/_state], :key [:value :error-count]}
+                                    :public-names {[:coll :inputs] :inputs}}
+  {:name :_authenticated :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                      :bind {:key [:value :authenticated], :coll [:ref :app.ui-feedback/_state], :default [:value false]}
+                                      :public-names {[:coll :inputs] :inputs}}
   {:name :_title :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "feedback-title"}} :children ["Report a problem"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "feedback-title"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:value "Report a problem"]]}]}}
   {:name :_category-control :parent :hiccup
-   :args {:tag "select" :attrs {:value {:class "feedback-category"}}
-          :children [{:parent :hiccup :args {:tag "option" :attrs {:value {:value "bug"}} :children ["Bug"]}}
-                     {:parent :hiccup :args {:tag "option" :attrs {:value {:value "idea"}} :children ["Idea"]}}
-                     {:parent :hiccup :args {:tag "option" :attrs {:value {:value "question"}} :children ["Question"]}}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "feedback-category"}], :tag [:value "select"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-feedback/_anon-70e5e0b309b01aee] [:ref :app.ui-feedback/_anon-f5c0d8fd28b5cec1] [:ref :app.ui-feedback/_anon-dcf9b2bf2296d3f7]]}]}}
   {:name :_category-row :parent :hiccup
-   :args {:tag "label" :attrs {:value {:class "feedback-row"}}
-          :children [{:parent :hiccup :args {:tag "span" :attrs {:value {}} :children ["Category"]}}
-                     :_category-control]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "label"], :attrs [:value {:class "feedback-row"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-feedback/_anon-55bf3e28dd459dd9] [:ref :app.ui-feedback/_category-control]]}]}}
   {:name :_description-control :parent :hiccup
-   :args {:tag "textarea"
-          :attrs {:value {:class "feedback-description" :rows 5 :maxlength 10000
-                          :placeholder "What happened? What did you expect?"}}
-          :children []}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "textarea"], :attrs [:value {:rows 5, :class "feedback-description", :maxlength 10000, :placeholder "What happened? What did you expect?"}], :children [:list-builder {:tail :append-only, :items []}]}}
   {:name :_description-row :parent :hiccup
-   :args {:tag "label" :attrs {:value {:class "feedback-row"}}
-          :children [{:parent :hiccup :args {:tag "span" :attrs {:value {}} :children ["Description"]}}
-                     :_description-control]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "feedback-row"}], :tag [:value "label"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-feedback/_anon-7123b479c0b82f6c] [:ref :app.ui-feedback/_description-control]]}]}}
   {:name :_email-control :parent :hiccup
-   :args {:tag "input"
-          :attrs {:value {:class "feedback-email" :type "email" :maxlength 200
-                          :placeholder "you@example.com (optional, for follow-up)"}}
-          :children []}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:type "email", :class "feedback-email", :maxlength 200, :placeholder "you@example.com (optional, for follow-up)"}], :tag [:value "input"], :children [:list-builder {:tail :append-only, :items []}]}}
   {:name :_email-row :parent :hiccup
-   :args {:tag "label" :attrs {:value {:class "feedback-row"}}
-          :children [{:parent :hiccup :args {:tag "span" :attrs {:value {}} :children ["Email"]}}
-                     :_email-control]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "label"], :attrs [:value {:class "feedback-row"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-feedback/_anon-ef86385ba5f650f1] [:ref :app.ui-feedback/_email-control]]}]}}
   {:name :_honeypot-input :parent :hiccup
-   :args {:tag "input"
-          :attrs {:value {:name "website" :tabindex -1 :autocomplete "off"}}
-          :children []}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:name "website", :tabindex -1, :autocomplete "off"}], :tag [:value "input"], :children [:list-builder {:tail :append-only, :items []}]}}
   {:name :_honeypot :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "feedback-honeypot" :aria-hidden "true"}}
-          :children [:_honeypot-input]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "feedback-honeypot", :aria-hidden "true"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-feedback/_honeypot-input]]}]}}
   {:name :_attach-title :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "feedback-attach-title"}}
-          :children ["Attach (sent only on submit):"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "feedback-attach-title"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:value "Attach (sent only on submit):"]]}]}}
   {:name :_env-label :parent :hiccup
-   :args {:tag "label" :attrs {:value {:class "feedback-check"}}
-          :children [{:parent :hiccup
-                      :args {:tag "input" :attrs {:value {:type "checkbox" :checked true :class "feedback-env"}}
-                             :children []}}
-                     " Build & environment (versions, browser)"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "feedback-check"}], :tag [:value "label"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-feedback/_anon-1bf26db246a36bb1] [:value " Build & environment (versions, browser)"]]}]}}
   {:name :_errors-label-text :parent :str
-   :args {:parts [" Recent console errors (" :_error-count ")"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value " Recent console errors ("] [:ref :app.ui-feedback/_error-count] [:value ")"]]}]}
+   :public-names {[:parts :item-1 :coll :inputs] :inputs}}
   {:name :_errors-label :parent :hiccup
-   :args {:tag "label" :attrs {:value {:class "feedback-check"}}
-          :children [{:parent :hiccup
-                      :args {:tag "input" :attrs {:value {:type "checkbox" :checked true :class "feedback-errors"}}
-                             :children []}}
-                     :_errors-label-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "label"], :attrs [:value {:class "feedback-check"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-feedback/_anon-0c5cb954c1555430] [:ref :app.ui-feedback/_errors-label-text]]}]}
+   :public-names {[:children :item-1 :parts :item-1 :coll :inputs] :inputs}}
   {:name :_location-label :parent :hiccup
-   :args {:tag "label" :attrs {:value {:class "feedback-check"}}
-          :children [{:parent :hiccup
-                      :args {:tag "input" :attrs {:value {:type "checkbox" :class "feedback-location"}}
-                             :children []}}
-                     " Current location (instance URL, branch, open fn)"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "label"], :attrs [:value {:class "feedback-check"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-feedback/_anon-61c2cf321de11776] [:value " Current location (instance URL, branch, open fn)"]]}]}}
   {:name :_failures-label :parent :hiccup
-   :args {:tag "label" :attrs {:value {:class "feedback-check"}}
-          :children [{:parent :hiccup
-                      :args {:tag "input" :attrs {:value {:type "checkbox" :class "feedback-failures"}}
-                             :children []}}
-                     " Recent failed executions (fn names + counts, last 7 days)"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "label"], :attrs [:value {:class "feedback-check"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-feedback/_anon-4711f3d5363f2370] [:value " Recent failed executions (fn names + counts, last 7 days)"]]}]}}
   {:name :_optional-failures :parent :if
-   :args {:test :_authenticated :then :_failures-label :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-feedback/_authenticated], :then [:ref :app.ui-feedback/_failures-label], :else [:value nil]}
+   :public-names {[:test :coll :inputs] :inputs}}
   {:name :_attachments :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "feedback-attach"}}
-          :children [:_attach-title :_env-label :_errors-label :_location-label :_optional-failures]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "feedback-attach"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-feedback/_attach-title] [:ref :app.ui-feedback/_env-label] [:ref :app.ui-feedback/_errors-label] [:ref :app.ui-feedback/_location-label] [:ref :app.ui-feedback/_optional-failures]]}]}
+   :public-names {[:children :item-4 :test :coll :inputs] :inputs, [:children :item-2 :children :item-1 :parts :item-1 :coll :inputs] [:project [:children :item-4 :test :coll :inputs]]}}
   {:name :_send :parent :hiccup
-   :args {:tag "button" :attrs {:value {:class "feedback-send" :type "button"}}
-          :children ["Send"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "button"], :attrs [:value {:type "button", :class "feedback-send"}], :children [:list-builder {:tail :append-only, :items [[:value "Send"]]}]}}
   {:name :_cancel :parent :hiccup
-   :args {:tag "button" :attrs {:value {:class "feedback-cancel" :type "button"}}
-          :children ["Cancel"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:type "button", :class "feedback-cancel"}], :tag [:value "button"], :children [:list-builder {:tail :append-only, :items [[:value "Cancel"]]}]}}
   {:name :_actions :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "feedback-actions"}}
-          :children [:_send :_cancel]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "feedback-actions"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-feedback/_send] [:ref :app.ui-feedback/_cancel]]}]}}
   {:name :_status :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "feedback-status"}} :children []}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "feedback-status"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items []}]}}
   {:name :_form-tree :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "feedback-popover" :role "dialog"
-                                     :aria-modal "true" :aria-label "Report a problem"}}
-          :children [:_title :_category-row :_description-row :_email-row
-                     :_honeypot :_attachments :_actions :_status]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:role "dialog", :class "feedback-popover", :aria-label "Report a problem", :aria-modal "true"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-feedback/_title] [:ref :app.ui-feedback/_category-row] [:ref :app.ui-feedback/_description-row] [:ref :app.ui-feedback/_email-row] [:ref :app.ui-feedback/_honeypot] [:ref :app.ui-feedback/_attachments] [:ref :app.ui-feedback/_actions] [:ref :app.ui-feedback/_status]]}]}
+   :public-names {[:children :item-5 :children :item-4 :test :coll :inputs] :inputs, [:children :item-5 :children :item-2 :children :item-1 :parts :item-1 :coll :inputs] [:project [:children :item-5 :children :item-4 :test :coll :inputs]]}}
   {:name :feedback-styles :parent :list
-   :args {:items [{:value {:selector "& .feedback-title"
-                           :declarations {"color" "var(--fg)" "border-bottom-color" "var(--border)"}}}
-                  {:value {:selector "& .feedback-row span"
-                           :declarations {"color" "var(--muted-fg)"}}}
-                  {:value {:selector "& .feedback-send"
-                           :declarations {"background-color" "var(--accent)" "color" "var(--on-accent)"}}}
-                  {:value {:selector "& .feedback-cancel"
-                           :declarations {"background-color" "var(--bg)" "color" "var(--fg)"}}}
-                  {:value {:selector "& .feedback-status"
-                           :declarations {"color" "var(--muted-fg)"}}}]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value {:selector "& .feedback-title", :declarations {"color" "var(--fg)", "border-bottom-color" "var(--border)"}}] [:value {:selector "& .feedback-row span", :declarations {"color" "var(--muted-fg)"}}] [:value {:selector "& .feedback-send", :declarations {"background-color" "var(--accent)", "color" "var(--on-accent)"}}] [:value {:selector "& .feedback-cancel", :declarations {"background-color" "var(--bg)", "color" "var(--fg)"}}] [:value {:selector "& .feedback-status", :declarations {"color" "var(--muted-fg)"}}]]}]}}
   {:name :feedback-view :parent :zipmap :return-type :_feedback-result
-   :args {:keys [{:value :tree} {:value :styles}]
-          :vals [:_form-tree :feedback-styles]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :inputs {:type {:error-count :int, :authenticated :bool}, :required false}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :tree] [:value :styles]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-feedback/_form-tree] [:ref :app.ui-feedback/feedback-styles]]}], [:vals :item-0 :children :item-5 :children :item-4 :test :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-5 :children :item-2 :children :item-1 :parts :item-1 :coll :inputs] [:project [:inputs]]}}
   {:name :root-view :parent :feedback-view :lambda-params [:input] :return-type :_feedback-result
-   :args {:inputs {:parent :get
-                   :args {:coll {:as :input :type :_feedback-envelope} :key {:value :inputs}}}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :inputs {:type {:error-count :int, :authenticated :bool}, :required false}, :$lexical-838aa85c-6035-5767-99b0-1c5c5008f877 {:type {:error-count :int, :authenticated :bool}, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :input {:type {:inputs {:error-count :int, :authenticated :bool}}, :description nil, :required false}}
+   :bind {:inputs [:project [:$lexical-838aa85c-6035-5767-99b0-1c5c5008f877]], :$lexical-838aa85c-6035-5767-99b0-1c5c5008f877 [:ref :app.ui-feedback/_anon-cc5da40f6d731560], [:$lexical-838aa85c-6035-5767-99b0-1c5c5008f877 :default] [:project [:default]], [:$lexical-838aa85c-6035-5767-99b0-1c5c5008f877 :input] [:project [:input]]}}
   {:name :_view-assoc :parent :assoc-fn
-   :args {:value {:as :value :type :_feedback-callable}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {}
+   :configure {[:value] {:type :app.ui-feedback/_feedback-callable}}}
   {:name :feedback-component-value :parent :_view-assoc :return-type :feedback-component
-   :args {:map {} :key {:value :view} :value {:ref :root-view}}}]}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-feedback/root-view], :map [:value {}], :key [:value :view]}}]}

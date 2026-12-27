@@ -17,7 +17,7 @@
 ;;   own; they inherit whatever their body composes.
 
 
-{:namespace "core.concurrency"
+{:input-format 2 :namespace "core.concurrency"
  :description "Concurrency / time primitives: sequencing, sleep, future spawning, interruption-bounded loops."
  :fns
  [;; ---------------------------------------------------------------------
@@ -30,7 +30,7 @@
   ;; ---------------------------------------------------------------------
   {:name :do
    :description "Evaluate `:steps` in declaration order (left-to-right) and return the LAST. Use when a fn-graph needs explicit sequencing of effectful steps — e.g. inside a cron loop: `(do (sleep until-next) (invoke target))`."
-   :args {:steps {:type [:list :any]
+   :input {:steps {:type [:list :any]
                   :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned."}}
    :return-type :any}
 
@@ -40,7 +40,7 @@
   ;; ---------------------------------------------------------------------
   {:name :sleep
    :description "Block the current thread for `:ms` milliseconds. Honors Thread.interrupt — InterruptedException propagates so a cron loop's `:sleep` can be cut short when the parent :future's stopper fires. Returns nil. Non-positive `:ms` is treated as no-op."
-   :args {:ms {:type :int
+   :input {:ms {:type :int
                :description "Milliseconds to block. Non-positive → returns immediately."}}
    :return-type :null
    :effects #{:time}}
@@ -61,13 +61,13 @@
   ;; ---------------------------------------------------------------------
   {:name :sleep-until-ms
    :description "Block until the given epoch-ms target — or return immediately if already past. Honors Thread.interrupt. Composes with `:cron-next-after` for cron-driven loops."
-   :args {:target-ms {:type :int :description "Wall-clock target in epoch milliseconds."}}
+   :input {:target-ms {:type :int :description "Wall-clock target in epoch milliseconds."}}
    :return-type :null
    :effects #{:time}}
 
   {:name :with-timeout
    :description "Run the 0-arg `:body` and return its value — unless `:timeout-ms` pass first: then the body's thread is interrupted and `:execution-error/timeout` is thrown. The bounded call a slow dependency needs; pair with `:retry` for \"try again after a timeout\"."
-   :args {:body {:type [:fn {} a]
+   :input {:body {:type [:fn {} a]
                  :description "Zero-arg callable whose value is wanted."}
           :timeout-ms {:type :positive-int
                        :description "How long to wait, in milliseconds."}}
@@ -84,15 +84,15 @@
   {:name :retry
    :description "Call the 0-arg `:func` and return its value; when it throws, wait `:delay-ms` and try again, `:attempts` tries in all — the last failure is rethrown. Three free args: bind `:func` to the callable, `:attempts` (3) and `:delay-ms` (1000) to your numbers. Composition over `:fix` + `:try` + `:sleep`."
    :parent :fix
-   :args {:step :_retry-step
-          :input :_retry-initial
-          :func {:type [:fn {} :any] :description "What to try — a 0-arg callable; its effects are the retry's."}
-          :attempts {:type :positive-int :description "Tries in all, the first one included — 3 is the usual number."}
-          :delay-ms {:type :non-negative-int :description "Pause between two tries, in milliseconds."}}}
+   :input {:step {:type [:fn {:self [:fn {:arg :any} :any :any :unknown], :input :any} :any :any :unknown], :description "Step fn. Receives `:input` (the current iteration's value) and `:self` (a 1-arg callable that re-enters the step with a new input). MUST have a base case that does NOT invoke `:self`.", :required true}, :func {:type [:fn {} :any :any :unknown], :description "What to try — a 0-arg callable; its effects are the retry's.", :required true}, :input {:type :any, :description "Initial value passed to the first invocation of `:step`.", :required true}, :attempts {:type [:refine :int [:> 0]], :description "Tries in all, the first one included — 3 is the usual number.", :required true}, :delay-ms {:type [:refine :int [:>= 0]], :description "Pause between two tries, in milliseconds.", :required true}}
+   :bind {:step [:ref :core.concurrency/_retry-step], :input [:ref :core.concurrency/_retry-initial], [:step :test :coll :body :vals :item-0 :func] [:project [:func]], [:step :then :then :steps :item-0 :delay-ms] [:project [:delay-ms]], [:step :then :else :exception :coll :body :vals :item-0 :func] [:project [:func]], [:step :else :coll :body :vals :item-0 :func] [:project [:func]], [:step :then :test :attempts] [:project [:attempts]]}
+   :alias-order [:func :attempts :delay-ms]
+   :alias-sources {:delay-ms {:path [:step :then :then :steps :item-0 :delay-ms], :type :core.refinements/non-negative-int}, :func {:path [:step :else :coll :body :vals :item-0 :func], :type [:fn {} :any]}, :attempts {:path [:step :then :test :attempts], :type :core.refinements/positive-int}}}
 
   {:name :_retry-initial
    :parent :zipmap
-   :args {:keys [{:value :attempt}] :vals [{:value 1}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :attempt]]}], :vals [:list-builder {:tail :append-only, :items [[:value 1]]}]}}
 
   ;; The step keeps `:input` / `:self` OUT of the try's callbacks: a free
   ;; arg captured across a HOF boundary surfaces as a captured free, not
@@ -101,77 +101,96 @@
   {:name :_retry-step
    :description "One attempt: run the callable behind `:try`; on an outcome that failed decide between another try and giving up, else hand back the value."
    :parent :if
-   :args {:test :_retry-failed?
-          :then :_retry-decide
-          :else :_retry-value}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :input {:type :any, :description nil, :required false}, :self {:type [:fn {:arg a} b :any :unknown], :description nil, :required false}}
+   :bind {:then [:ref :core.concurrency/_retry-decide], :else [:ref :core.concurrency/_retry-value], :test [:ref :core.concurrency/_retry-failed?], [:then :then :steps :item-1 :arg :input] [:project [:input]], [:then :test :nums :item-0 :input] [:project [:input]], [:then :then :steps :item-1 :arg :value :nums :item-0 :input] [:project [:input]], [:then :then :steps :item-1 :self] [:project [:self]]}
+   :alias-sources {:input {:path [:then :test :nums :item-0 :input], :shared true}}
+   :shared-order [:input :self]
+   :lambda-params [:input :self]}
 
   {:name :_retry-outcome
    :description "`{:value v}` when the callable returned, `{:failed true :ex e}` when it threw."
    :parent :try
-   :args {:body :_retry-body
-          :on-throw :_retry-catch}}
+   :input {:body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}}
+   :bind {:body [:ref :core.concurrency/_retry-body], :on-throw [:ref :core.concurrency/_retry-catch]}}
 
   {:name :_retry-body
    :parent :zipmap
-   :args {:keys [{:value :value}] :vals [:_retry-call]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :core.concurrency/_retry-call]]}], :keys [:list-builder {:tail :append-only, :items [[:value :value]]}]}
+   :public-names {[:vals :item-0 :func] :func}}
 
-  {:name :_retry-call
+  {:input {:func {:type [:fn {} a :any :unknown], :description "Fn-graph wrapped as a 0-arg callable. Captured args resolve from the calling fn's binding-chain at wrap time.", :required true}}
+   :bind {}
+   :name :_retry-call
    :parent :call-noargs}
 
   {:name :_retry-catch
    :parent :zipmap
-   :args {:keys [{:value :failed} {:value :ex}] :vals [{:value true} {:as :exception}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :exception {:type :any, :description nil, :required false}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value true] [:project [:exception]]]}], :keys [:list-builder {:tail :append-only, :items [[:value :failed] [:value :ex]]}]}}
 
   {:name :_retry-failed?
    :parent :get
-   :args {:coll :_retry-outcome :key {:value :failed} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :core.concurrency/_retry-outcome], :default [:value false], :key [:value :failed]}}
 
   {:name :_retry-value
    :parent :get
-   :args {:coll :_retry-outcome :key {:value :value} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :value], :coll [:ref :core.concurrency/_retry-outcome]}}
 
   {:name :_retry-ex
    :parent :get
-   :args {:coll :_retry-outcome :key {:value :ex} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :core.concurrency/_retry-outcome], :default [:value nil], :key [:value :ex]}}
 
   {:name :_retry-attempt
    :parent :get
-   :args {:coll {:as :input} :key {:value :attempt} :default nil}}
+   :input {:input {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :attempt], :default [:value nil], :coll [:project [:input]]}}
 
   {:name :_retry-decide
    :parent :if
-   :args {:test :_retry-again?
-          :then :_retry-again
-          :else :_retry-rethrow}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :core.concurrency/_retry-again?], :then [:ref :core.concurrency/_retry-again], :else [:ref :core.concurrency/_retry-rethrow]}}
 
   {:name :_retry-again?
    :description "True while the attempt just failed was not the last one allowed."
    :parent :lt
-   :args {:nums [:_retry-attempt {:as :attempts}]}}
+   :input {:attempts {:type :any, :description nil, :required false}, :nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :core.concurrency/_retry-attempt] [:project [:attempts]]]}]}
+   :public-names {[:nums :item-0 :input] :input}}
 
   {:name :_retry-rethrow
    :parent :throw
-   :args {:exception :_retry-ex}}
+   :input {:exception {:type :any, :description "Exception to raise (typically built via `:ex-info`).", :required true}}
+   :bind {:exception [:ref :core.concurrency/_retry-ex]}}
 
   {:name :_retry-again
    :parent :do
-   :args {:steps [:_retry-pause :_retry-recurse]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :core.concurrency/_retry-pause] [:ref :core.concurrency/_retry-recurse]]}]}}
 
   {:name :_retry-pause
    :parent :sleep
-   :args {:ms {:as :delay-ms}}}
+   :input {:ms {:type :int, :description "Milliseconds to block. Non-positive → returns immediately.", :required true}, :delay-ms {:type :int, :description nil, :required false}}
+   :bind {:ms [:project [:delay-ms]]}}
 
   {:name :_retry-recurse
    :parent :invoke
-   :args {:func {:as :self} :arg :_retry-next}}
+   :input {:func {:type [:fn {:arg a} b :any :unknown], :description "Bound fn-graph whose `:return-type` is a fn-type — its evaluation produces a Clojure callable.", :required true}, :self {:type [:fn {:arg a} b :any :unknown], :description nil, :required false}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:func [:project [:self]], :arg [:ref :core.concurrency/_retry-next]}}
 
   {:name :_retry-next
    :parent :assoc
-   :args {:map {:as :input} :key {:value :attempt} :value :_retry-attempt-next}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :input {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :attempt], :map [:project [:input]], :value [:ref :core.concurrency/_retry-attempt-next]}}
 
   {:name :_retry-attempt-next
    :parent :add
-   :args {:nums [:_retry-attempt {:value 1}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers to add.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :core.concurrency/_retry-attempt] [:value 1]]}]}
+   :public-names {[:nums :item-0 :input] :input}}
 
   ;; ---------------------------------------------------------------------
   ;; :future — spawn body in a daemon thread; return stopper-thunk.
@@ -183,14 +202,14 @@
   ;; ---------------------------------------------------------------------
   {:name :future
    :description "Spawn `:body` in a daemon thread, return a stopper-thunk. The returned `(fn [] ...)` interrupts the thread when invoked — InterruptedException propagates through any blocking call (`:sleep`, IO with interrupt support) inside the body. Body errors are logged but don't crash the spawner."
-   :args {:body {:type [:fn {} :any]
+   :input {:body {:type [:fn {} :any]
                  :description "Zero-arg callable to run in the background thread. Typically wraps `:loop-until-interrupted` for long-lived patterns."}}
    :return-type [:fn {} :null]
    :effects #{:process}}
 
   {:name :with-heartbeat
    :description "Run `:body` on this thread while a daemon thread calls `:beat` every `:every-ms` — a lease renewal, a liveness ping — and stop the beat when the body returns or throws. Returns the body's value. A beat that throws is logged and skipped; the body is never interrupted by it."
-   :args {:body {:type [:fn {} a]
+   :input {:body {:type [:fn {} a]
                  :description "Zero-arg callable — the work."}
           :beat {:type [:fn {} :any]
                  :description "Zero-arg callable run every `:every-ms` while the body runs."}
@@ -208,7 +227,7 @@
   ;; ---------------------------------------------------------------------
   {:name :loop-until-interrupted
    :description "Run `:body` repeatedly while `(Thread/isInterrupted)` is false. Exits cleanly when the parent :future's stopper interrupts the thread — either at the next loop boundary or via InterruptedException thrown from inside the body (e.g. by `:sleep`). Catches the exception so shutdown is clean."
-   :args {:body {:type [:fn {} :any]
+   :input {:body {:type [:fn {} :any]
                  :description "Zero-arg callable invoked each iteration."}}
    :return-type :null}
 
@@ -227,13 +246,13 @@
   ;; ---------------------------------------------------------------------
   {:name :cron-parse
    :description "Parse a Quartz cron-6 expression (`sec min hr day-of-month mon day-of-week`) into an opaque `CronExpression` handle. Throws `:cron/parse-error` on malformed input. Compose with `:cron-fire-after` for cron-loop driving."
-   :args {:cron {:type :text
+   :input {:cron {:type :text
                  :description "Quartz cron-6 expression: `sec min hr day-of-month mon day-of-week`."}}
    :return-type :any}
 
   {:name :cron-fire-after
    :description "Given a parsed `CronExpression` and current epoch-ms, return the NEXT epoch-ms that satisfies the cron. Pure arithmetic over a parsed handle — no string parsing per call."
-   :args {:expr {:type :any
+   :input {:expr {:type :any
                  :description "Parsed handle from `:cron-parse`."}
           :now-ms {:type :int
                    :description "Current epoch milliseconds (from `:current-time-ms`)."}}
@@ -247,14 +266,16 @@
   {:name :_cron-parsed
    :description "Parse the supplied `:cron` (free arg) into a `CronExpression` handle. Result-cached per top-level invocation."
    :parent :cron-parse
-   :args {:cron {:as :cron}}}
+   :input {:cron {:type :text, :description "Quartz cron-6 expression: `sec min hr day-of-month mon day-of-week`.", :required true}}
+   :bind {}
+   :configure {[:cron] {}}}
 
   {:name :cron-next-after
    :description "Pure cron arithmetic — given a cron-6 expression and current epoch-ms, return the NEXT epoch-ms that satisfies the cron. Composition: `(cron-fire-after :_cron-parsed now-ms)`. The parse + fire are separated so admins can hoist parsing out of a tight loop by binding `:expr` to `:cron-parse` directly."
    :parent :cron-fire-after
-   :args {:expr :_cron-parsed
-          :cron {:type :text
-                 :description "Cron-6 expression (sec min hour day mon dow) — parsed via `:_cron-parsed`'s result-cached `:cron-parse`."}}}
+   :input {:cron {:type :text, :description "Cron-6 expression (sec min hour day mon dow) — parsed via `:_cron-parsed`'s result-cached `:cron-parse`.", :required true}, :expr {:type :any, :description "Parsed handle from `:cron-parse`.", :required true}, :now-ms {:type :int, :description "Current epoch milliseconds (from `:current-time-ms`).", :required true}}
+   :bind {:expr [:ref :core.concurrency/_cron-parsed], [:expr :cron] [:project [:cron]]}
+   :alias-sources {:cron {:path [:expr :cron], :type :text, :via :direct}}}
 
   ;; ---------------------------------------------------------------------
   ;; :schedule — pure fn-def composition over the concurrency primitives.
@@ -286,7 +307,8 @@
   {:name :schedule
    :description "Run `:fn` on every fire of a cron schedule. Spawns a daemon thread (inherits `:process` effect from `:future`), loops with cooperative shutdown via Thread.interrupt. Derivatives that bind `:cron` and `:fn` are service-eligible."
    :parent :future
-   :args {:body :_cron-loop}
+   :input {:body {:type [:fn {} :any :any :unknown], :description "Zero-arg callable to run in the background thread. Typically wraps `:loop-until-interrupted` for long-lived patterns.", :required true}}
+   :bind {:body [:ref :core.concurrency/_cron-loop]}
    ;; Runtime-config marker — see graphden.versioning.branch-local.
    ;; A cron schedule (string) is per-environment (dev → every 5s for
    ;; fast iteration, prod → hourly). Sticky-local so `{:parent :schedule}`
@@ -296,27 +318,32 @@
   {:name :_cron-loop
    :description "Cron-driven cooperative loop body — sleeps to the next fire then invokes the captured `:fn`, repeating until interrupted."
    :parent :loop-until-interrupted
-   :args {:body :_cron-step}}
+   :input {:body {:type [:fn {} :any :any :unknown], :description "Zero-arg callable invoked each iteration.", :required true}}
+   :bind {:body [:ref :core.concurrency/_cron-step]}}
 
   {:name :_cron-step
    :description "One iteration of the cron loop: sleep until next fire, then invoke `:fn`. Steps fire left-to-right (:do's :lazy-seq-args semantics)."
    :parent :do
-   :args {:steps [:_sleep-to-next :_fire-target]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :core.concurrency/_sleep-to-next] [:ref :core.concurrency/_fire-target]]}]}}
 
   {:name :_sleep-to-next
    :description "Sleep until the next cron fire — `:sleep-until-ms` consumes `:_next-fire-ms` (epoch target). Honors Thread.interrupt so the parent :future's stopper can cut the sleep short."
    :parent :sleep-until-ms
-   :args {:target-ms :_next-fire-ms}}
+   :input {:target-ms {:type :int, :description "Wall-clock target in epoch milliseconds.", :required true}}
+   :bind {:target-ms [:ref :core.concurrency/_next-fire-ms]}}
 
   {:name :_next-fire-ms
    :description "Epoch-ms of the next cron fire after the current time."
    :parent :cron-next-after
-   :args {:now-ms :current-time-ms}}
+   :input {:expr {:type :any, :description "Parsed handle from `:cron-parse`.", :required true}, :cron {:type :text, :description "Cron-6 expression (sec min hour day mon dow) — parsed via `:_cron-parsed`'s result-cached `:cron-parse`.", :required true}, :now-ms {:type :int, :description "Current epoch milliseconds (from `:current-time-ms`).", :required true}}
+   :bind {:now-ms [:ref :core.system/current-time-ms]}}
 
   {:name :_fire-target
    :description "Invoke the captured `:fn` with no arguments. The slot's bare `[:fn {} a]` shape makes the binding-site hof-wrap, capturing the calling scope's `:fn` value."
    :parent :call-noargs
-   :args {:func {:as :fn}}}
+   :input {:func {:type [:fn {} a :any :unknown], :description "Fn-graph wrapped as a 0-arg callable. Captured args resolve from the calling fn's binding-chain at wrap time.", :required true}, :fn {:type [:fn {} a :any :unknown], :description nil, :required false}}
+   :bind {:func [:project [:fn]]}}
 
   ;; ---------------------------------------------------------------------
   ;; :interval — the fixed-period sibling of :schedule.
@@ -328,24 +355,29 @@
   {:name :interval
    :description "Run `:fn` every `:every-ms` milliseconds (sleep, then fire, repeat) in a daemon thread — the fixed-period sibling of `:schedule`. Derivatives that bind `:every-ms` and `:fn` are service-eligible (inherit `:process` via `:future`)."
    :parent :future
-   :args {:body :_interval-loop}
+   :input {:body {:type [:fn {} :any :any :unknown], :description "Zero-arg callable to run in the background thread. Typically wraps `:loop-until-interrupted` for long-lived patterns.", :required true}}
+   :bind {:body [:ref :core.concurrency/_interval-loop]}
    ;; A period is per-environment config, like a cron string.
    :branch-local? true}
 
   {:name :_interval-loop
    :description "Interval-driven cooperative loop body — sleeps `:every-ms` then invokes the captured `:fn`, repeating until interrupted."
    :parent :loop-until-interrupted
-   :args {:body :_interval-step}}
+   :input {:body {:type [:fn {} :any :any :unknown], :description "Zero-arg callable invoked each iteration.", :required true}}
+   :bind {:body [:ref :core.concurrency/_interval-step]}}
 
   {:name :_interval-step
    :description "One iteration of the interval loop: sleep `:every-ms`, then invoke `:fn`. Steps fire left-to-right (:do's :lazy-seq-args semantics)."
    :parent :do
-   :args {:steps [:_interval-sleep :_fire-target]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :core.concurrency/_interval-sleep] [:ref :core.concurrency/_fire-target]]}]}
+   :public-names {[:steps :item-1 :fn] :fn, [:steps :item-0 :every-ms] :every-ms}}
 
   {:name :_interval-sleep
    :description "Sleep one period — `:sleep` under the public name `:every-ms`. Honors Thread.interrupt so the parent :future's stopper cuts the sleep short."
    :parent :sleep
-   :args {:ms {:as :every-ms}}}
+   :input {:ms {:type :int, :description "Milliseconds to block. Non-positive → returns immediately.", :required true}, :every-ms {:type :int, :description nil, :required false}}
+   :bind {:ms [:project [:every-ms]]}}
 
   ;; :interval fires after the FIRST period; :interval-now fires at start
   ;; and then every period — the shape for a poll whose first result is
@@ -353,13 +385,15 @@
   {:name :interval-now
    :description "`:interval` that also fires `:fn` once at start (fire, then sleep `:every-ms` and fire, repeat). Free: `:every-ms`, `:fn`; service-eligible like `:interval`."
    :parent :future
-   :args {:body :_interval-now-body}
+   :input {:body {:type [:fn {} :any :any :unknown], :description "Zero-arg callable to run in the background thread. Typically wraps `:loop-until-interrupted` for long-lived patterns.", :required true}}
+   :bind {:body [:ref :core.concurrency/_interval-now-body]}
    :branch-local? true}
 
   {:name :_interval-now-body
    :description "Fire once, then the ordinary interval loop."
    :parent :do
-   :args {:steps [:_fire-target :_interval-loop]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :core.concurrency/_fire-target] [:ref :core.concurrency/_interval-loop]]}]}}
 
   ;; ---------------------------------------------------------------------
   ;; :start-all — one service, many triggers.
@@ -381,7 +415,7 @@
   ;; ---------------------------------------------------------------------
   {:name :start-all
    :description "A service with N triggers: start each of `:triggers` (`:schedule` / `:interval` derivatives, each spawning its own daemon thread when run) and return ONE stopper that stops them all; liveness is the children's combined (alive while any is, `:failed` once any failed)."
-   :args {:triggers {:type [:list [:fn {} :null]]
+   :input {:triggers {:type [:list [:fn {} :null]]
                      :description "The triggers — service-shaped fn-defs, in start order; each yields its stopper when run."}}
    :return-type [:fn {} :null]
    :effects #{:process}}
@@ -403,19 +437,19 @@
 
   {:name :atom
    :description "Create a fresh `clojure.core/atom` holding `:initial-value`. The same fn-def (referenced multiple times in one composition) hands back the SAME atom instance per top-level call — that's the mechanism that lets every `:try`-body phase share a journal. For state that must persist ACROSS calls (a cache), use `:cell`."
-   :args {:initial-value {:type :any
+   :input {:initial-value {:type :any
                           :description "Value the atom starts holding."}}
    :return-type :any}
 
   {:name :cell
    :description "Create a PERSISTENT `clojure.core/atom` holding `:initial-value`. Unlike `:atom`, the instance is allocated ONCE per compiled registry and baked into the closure (like a `:const` literal), so it survives across `execute`s — `:cell` + `:swap` + `:deref` composes an in-process cache. Scope is the compiling registry (per-JVM for the server handler); NOT shared across executor instances. Re-allocated on recompile = cache reset. Persistence requires `:initial-value` to be a LITERAL (compile-time constant); bound to a fn-ref instead, a `:cell` degrades to per-call `:atom` semantics (a fresh instance each call)."
-   :args {:initial-value {:type :any
+   :input {:initial-value {:type :any
                           :description "Literal value the cell starts holding. A fn-ref works but forfeits persistence (per-call, like `:atom`)."}}
    :return-type :any}
 
   {:name :swap
    :description "`(swap! :a :func)` — atomically apply the 1-arg `:func` to the atom's current value and install the result (`clojure.core/swap!`). Returns the new value. `:func` is `:fn`-typed; fold extra data in by closure-capturing it in the callback (see `:swap-conj`). `:func` must be pure so a CAS retry is safe."
-   :args {:a {:type :any :description "Atom (from `:atom` or `:cell`)."}
+   :input {:a {:type :any :description "Atom (from `:atom` or `:cell`)."}
           :func {:type [:fn {:current a} a #{}]
                  :description "Pure 1-arg callable `a → a` — receives the current value, returns the next of the same type. Type var `a` lets the callback narrow the value type (e.g. a map for a keyed cache) without an `:any`-param contravariance clash. Extra inputs are closure-captured."}}
    :return-type :any
@@ -429,22 +463,25 @@
   {:name :_conj-into
    :description "`(conj current value)` as a 1-arg swap callback — `:current` supplied per-swap, `:value` closure-captured."
    :parent :conj
-   :args {:coll {:as :current :type :any}
-          :item {:as :value}}}
+   :input {:coll {:type :any, :description "Collection to add to. Nil treated as empty (becomes a vector).", :required true}, :value {:type :any, :description nil, :required false}, :item {:type :any, :description "Item to add.", :required true}, :current {:type :any, :description nil, :required false}}
+   :bind {:item [:project [:value]], :coll [:project [:current]]}
+   :configure {[:coll] {:type :any}}
+   :alias-order [:value :current]}
 
   {:name :swap-conj
    :description "`(swap! :a conj :value)` — append `:value` to a vector-holding atom. Returns the new vector. Now a fn-def over `:swap` + `:_conj-into` (the conj is graph-visible composition, not a bespoke impl). Atomic at the JVM level."
    :parent :swap
-   :args {:func :_conj-into}}
+   :input {:a {:type :any, :description "Atom (from `:atom` or `:cell`).", :required true}, :func {:type [:fn {:current a} a #{} :unknown], :description "Pure 1-arg callable `a → a` — receives the current value, returns the next of the same type. Type var `a` lets the callback narrow the value type (e.g. a map for a keyed cache) without an `:any`-param contravariance clash. Extra inputs are closure-captured.", :required true}}
+   :bind {:func [:ref :core.concurrency/_conj-into]}}
 
   {:name :reset
    :description "`(reset! :a :v)` — install `:v` as the atom's value, ignoring the current one (`clojure.core/reset!`). Returns `:v`. No read-modify-write, so unlike `:swap` it is NOT atomic against concurrent writers — use only where a lost write is harmless (an idempotent cache). Composes deref → transform → reset without capturing the new value in a `:swap` callback (which a HOF-blind layout walker can't trace)."
-   :args {:a {:type :any :description "Atom (from `:atom` or `:cell`)."}
+   :input {:a {:type :any :description "Atom (from `:atom` or `:cell`)."}
           :v {:type :any :description "New value to install."}}
    :return-type :any
    :effects #{:state}}
 
   {:name :deref
    :description "`@:a` — read the current value of an atom (`clojure.core/deref`). Works on both `:atom` and `:cell`."
-   :args {:a {:type :any :description "Atom to read."}}
+   :input {:a {:type :any :description "Atom to read."}}
    :return-type :any}]}

@@ -30,7 +30,11 @@
 ;; descendant can specialize past it.
 
 
-{:namespace "web.http-client"
+{:private-fns [{:name :_anon-4b6b302d20618fc2, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.http-client/_current-execution-trace], :default [:value nil], :key [:value :trace-id]}}
+   {:name :_anon-36074edbd99e77c9, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value "X-Graphden-Trace"]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.http-client/_trace-header-value]]}]}}
+   {:name :_anon-45b273b71159c100, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}, :$lexical-de5dfd8a-bcb6-546a-b944-1ffffd463b63 {:type :any, :required false}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.http-client/_anon-4b6b302d20618fc2], :default [:project [:$lexical-de5dfd8a-bcb6-546a-b944-1ffffd463b63]], :$lexical-de5dfd8a-bcb6-546a-b944-1ffffd463b63 [:ref :web.http-client/_trace-execution-id]}}
+   {:name :_anon-53f2c71f45e6a27e, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.http-client/_trace-execution-id]}}]
+ :input-format 2 :namespace "web.http-client"
  :description "Outgoing HTTP — the universal :http-request primitive and its per-method preset ladder."
  :fns
  [;; Return shape: same keys http-kit emits, but stringified at the
@@ -45,51 +49,46 @@
 
   {:name :_current-execution-trace
    :description "Snapshot the dynamically bound execution identity, without header policy."
-   :args {}
+   :input {}
    :return-type :keyword-map}
 
   {:name :_trace-execution-id
    :parent :get
-   :args {:coll :_current-execution-trace :key {:value :id} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :id], :coll [:ref :web.http-client/_current-execution-trace], :default [:value nil]}}
 
   {:name :_trace-header-value
    :parent :str
-   :args {:parts [{:parent :coalesce
-                   :args {:value {:parent :get
-                                  :args {:coll :_current-execution-trace
-                                         :key {:value :trace-id} :default nil}}
-                          :default :_trace-execution-id}}
-                  ";" :_trace-execution-id]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :web.http-client/_anon-45b273b71159c100] [:value ";"] [:ref :web.http-client/_trace-execution-id]]}]}}
 
   {:name :trace-headers
    :description "Outbound cross-service trace headers. A persisted execution supplies X-Graphden-Trace as trace-id;execution-id, falling back to the execution id for the root trace. Without an execution, returns an empty map."
    :parent :if
-   :args {:test {:parent :some? :args {:value :_trace-execution-id}}
-          :then {:parent :zipmap
-                 :args {:keys ["X-Graphden-Trace"] :vals [:_trace-header-value]}}
-          :else {:value {}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value {}], :test [:ref :web.http-client/_anon-53f2c71f45e6a27e], :then [:ref :web.http-client/_anon-36074edbd99e77c9]}
    :return-type :text-map}
 
   {:name :http-request
    :description "Universal outbound HTTP request — method carried as DATA (`:http-method-token`, any RFC 9110 token). Returns `{:status :headers :body}` — body slurped to text, headers stringified; non-2xx responses are returned with their actual status so callers can branch. Throws `http-client/request-failed` on transport errors. Prefer the per-method presets (`:http-get`, `:http-post`, …) — a preset node states its intent in the graph; use this root directly only when the method itself is dynamic or non-standard."
-   :args {:method {:type :text
+   :input {:method {:type :text
                    :description "HTTP request method, lower-case by convention (`\"get\"`, `\"post\"`, custom tokens allowed — any RFC 9110 token; the impl validates the grammar and upper-cases at the wire boundary)."}
           :url {:type :url
                 :description "Absolute URL, e.g. `https://httpbin.org/anything`."}
           :headers {:type :text-map
-                    :value {}
+                    :default {}
                     :required false
                     :description "Header map. Keys + values are strings. Defaults to empty. Plain `:text` values only — secret-typed values are rejected at sync-time; auth flows go through `:auth-value`."}
           :body {:type :nullable-text
-                 :value nil
+                 :default nil
                  :required false
                  :description "Request body as text (JSON-encode upstream via `:to-json-string`; set the `Content-Type` header alongside). nil = no body (methods that require one on the wire send an empty body)."}
           :auth-value {:type [:union :null [:secret :text]]
-                       :value nil
+                       :default nil
                        :required false
                        :description "Full `Authorization` header value (e.g. `\"Bearer xxx\"`), or nil for unauthenticated requests. The slot accepts `[:secret :text]` structurally — a vault-sourced token never crosses the generic `:headers` map; the impl injects it at the wire boundary (auth wins on key collision)."}
           :timeout-ms {:type :positive-int
-                       :value 10000
+                       :default 10000
                        :required false
                        :description "Connect+read timeout in milliseconds. Defaults to 10s."}}
    :return-type :http-response-shape
@@ -99,7 +98,8 @@
   {:name :standard-http-request
    :description "`:http-request` with `:method` narrowed to the standard set (`:http-method` — get/post/put/delete/patch/head/options), still free. Parent this when the method is chosen at composition time but not fixed yet (e.g. a `:case` dispatch); parent `:http-request` itself for custom protocol tokens."
    :parent :http-request
-   :args {:method {:type :http-method}}}
+   :input {:method {:type [:refine :text [:in #{"delete" "put" "post" "patch" "head" "options" "get"}]], :description nil, :required true}, :url {:type [:refine :text [:matches "^https?://"]], :description "Absolute URL, e.g. `https://httpbin.org/anything`.", :required true}, :headers {:type [:map :text :text], :description "Header map. Keys + values are strings. Defaults to empty. Plain `:text` values only — secret-typed values are rejected at sync-time; auth flows go through `:auth-value`.", :required false}, :body {:type [:union :null :text], :description "Request body as text (JSON-encode upstream via `:to-json-string`; set the `Content-Type` header alongside). nil = no body (methods that require one on the wire send an empty body).", :required false}, :auth-value {:type :any, :description "Full `Authorization` header value (e.g. `\"Bearer xxx\"`), or nil for unauthenticated requests. The slot accepts `[:secret :text]` structurally — a vault-sourced token never crosses the generic `:headers` map; the impl injects it at the wire boundary (auth wins on key collision).", :required false}, :timeout-ms {:type [:refine :int [:> 0]], :description "Connect+read timeout in milliseconds. Defaults to 10s.", :required false}}
+   :bind {}}
 
   ;; --- Per-method presets: value-PIN ------------------------------------
   ;; Bare literals: the sweep validates them against :http-method's
@@ -108,27 +108,32 @@
   {:name :http-get
    :description "HTTP GET preset — `:standard-http-request` with the method pinned; body stays at the root's nil default. Free: `:url`, `:headers`, `:auth-value` (secret-friendly Authorization), `:timeout-ms`."
    :parent :standard-http-request
-   :args {:method "get"}}
+   :input {:method {:type [:refine :text [:in #{"delete" "put" "post" "patch" "head" "options" "get"}]], :description nil, :required true}, :url {:type [:refine :text [:matches "^https?://"]], :description "Absolute URL, e.g. `https://httpbin.org/anything`.", :required true}, :headers {:type [:map :text :text], :description "Header map. Keys + values are strings. Defaults to empty. Plain `:text` values only — secret-typed values are rejected at sync-time; auth flows go through `:auth-value`.", :required false}, :body {:type [:union :null :text], :description "Request body as text (JSON-encode upstream via `:to-json-string`; set the `Content-Type` header alongside). nil = no body (methods that require one on the wire send an empty body).", :required false}, :auth-value {:type :any, :description "Full `Authorization` header value (e.g. `\"Bearer xxx\"`), or nil for unauthenticated requests. The slot accepts `[:secret :text]` structurally — a vault-sourced token never crosses the generic `:headers` map; the impl injects it at the wire boundary (auth wins on key collision).", :required false}, :timeout-ms {:type [:refine :int [:> 0]], :description "Connect+read timeout in milliseconds. Defaults to 10s.", :required false}}
+   :bind {:method [:value "get"]}}
 
   {:name :http-post
    :description "HTTP POST preset. Free: `:url`, `:body` (text — JSON-encode upstream and set `Content-Type`), `:headers`, `:auth-value`, `:timeout-ms`."
    :parent :standard-http-request
-   :args {:method "post"}}
+   :input {:method {:type [:refine :text [:in #{"delete" "put" "post" "patch" "head" "options" "get"}]], :description nil, :required true}, :url {:type [:refine :text [:matches "^https?://"]], :description "Absolute URL, e.g. `https://httpbin.org/anything`.", :required true}, :headers {:type [:map :text :text], :description "Header map. Keys + values are strings. Defaults to empty. Plain `:text` values only — secret-typed values are rejected at sync-time; auth flows go through `:auth-value`.", :required false}, :body {:type [:union :null :text], :description "Request body as text (JSON-encode upstream via `:to-json-string`; set the `Content-Type` header alongside). nil = no body (methods that require one on the wire send an empty body).", :required false}, :auth-value {:type :any, :description "Full `Authorization` header value (e.g. `\"Bearer xxx\"`), or nil for unauthenticated requests. The slot accepts `[:secret :text]` structurally — a vault-sourced token never crosses the generic `:headers` map; the impl injects it at the wire boundary (auth wins on key collision).", :required false}, :timeout-ms {:type [:refine :int [:> 0]], :description "Connect+read timeout in milliseconds. Defaults to 10s.", :required false}}
+   :bind {:method [:value "post"]}}
 
   {:name :http-put
    :description "HTTP PUT preset. Free: `:url`, `:body`, `:headers`, `:auth-value`, `:timeout-ms`."
    :parent :standard-http-request
-   :args {:method "put"}}
+   :input {:method {:type [:refine :text [:in #{"delete" "put" "post" "patch" "head" "options" "get"}]], :description nil, :required true}, :url {:type [:refine :text [:matches "^https?://"]], :description "Absolute URL, e.g. `https://httpbin.org/anything`.", :required true}, :headers {:type [:map :text :text], :description "Header map. Keys + values are strings. Defaults to empty. Plain `:text` values only — secret-typed values are rejected at sync-time; auth flows go through `:auth-value`.", :required false}, :body {:type [:union :null :text], :description "Request body as text (JSON-encode upstream via `:to-json-string`; set the `Content-Type` header alongside). nil = no body (methods that require one on the wire send an empty body).", :required false}, :auth-value {:type :any, :description "Full `Authorization` header value (e.g. `\"Bearer xxx\"`), or nil for unauthenticated requests. The slot accepts `[:secret :text]` structurally — a vault-sourced token never crosses the generic `:headers` map; the impl injects it at the wire boundary (auth wins on key collision).", :required false}, :timeout-ms {:type [:refine :int [:> 0]], :description "Connect+read timeout in milliseconds. Defaults to 10s.", :required false}}
+   :bind {:method [:value "put"]}}
 
   {:name :http-delete
    :description "HTTP DELETE preset. Free: `:url`, `:headers`, `:auth-value`, `:timeout-ms`; `:body` stays available (rare but legal on the wire)."
    :parent :standard-http-request
-   :args {:method "delete"}}
+   :input {:method {:type [:refine :text [:in #{"delete" "put" "post" "patch" "head" "options" "get"}]], :description nil, :required true}, :url {:type [:refine :text [:matches "^https?://"]], :description "Absolute URL, e.g. `https://httpbin.org/anything`.", :required true}, :headers {:type [:map :text :text], :description "Header map. Keys + values are strings. Defaults to empty. Plain `:text` values only — secret-typed values are rejected at sync-time; auth flows go through `:auth-value`.", :required false}, :body {:type [:union :null :text], :description "Request body as text (JSON-encode upstream via `:to-json-string`; set the `Content-Type` header alongside). nil = no body (methods that require one on the wire send an empty body).", :required false}, :auth-value {:type :any, :description "Full `Authorization` header value (e.g. `\"Bearer xxx\"`), or nil for unauthenticated requests. The slot accepts `[:secret :text]` structurally — a vault-sourced token never crosses the generic `:headers` map; the impl injects it at the wire boundary (auth wins on key collision).", :required false}, :timeout-ms {:type [:refine :int [:> 0]], :description "Connect+read timeout in milliseconds. Defaults to 10s.", :required false}}
+   :bind {:method [:value "delete"]}}
 
   {:name :http-patch
    :description "HTTP PATCH preset. Free: `:url`, `:body`, `:headers`, `:auth-value`, `:timeout-ms`."
    :parent :standard-http-request
-   :args {:method "patch"}}
+   :input {:method {:type [:refine :text [:in #{"delete" "put" "post" "patch" "head" "options" "get"}]], :description nil, :required true}, :url {:type [:refine :text [:matches "^https?://"]], :description "Absolute URL, e.g. `https://httpbin.org/anything`.", :required true}, :headers {:type [:map :text :text], :description "Header map. Keys + values are strings. Defaults to empty. Plain `:text` values only — secret-typed values are rejected at sync-time; auth flows go through `:auth-value`.", :required false}, :body {:type [:union :null :text], :description "Request body as text (JSON-encode upstream via `:to-json-string`; set the `Content-Type` header alongside). nil = no body (methods that require one on the wire send an empty body).", :required false}, :auth-value {:type :any, :description "Full `Authorization` header value (e.g. `\"Bearer xxx\"`), or nil for unauthenticated requests. The slot accepts `[:secret :text]` structurally — a vault-sourced token never crosses the generic `:headers` map; the impl injects it at the wire boundary (auth wins on key collision).", :required false}, :timeout-ms {:type [:refine :int [:> 0]], :description "Connect+read timeout in milliseconds. Defaults to 10s.", :required false}}
+   :bind {:method [:value "patch"]}}
 
   ;; --- Back-compat rename preset ----------------------------------------
   ;; Pre-ladder callers bound `:extra-headers`; keep their surface as a
@@ -140,5 +145,5 @@
   {:name :http-get-with-authorization
    :description "Auth-aware HTTP GET — `:http-request` with the method pinned and `:headers` re-exposed as `:extra-headers` (back-compat surface). Bind `:auth-value` with the full Authorization header value; its `[:secret :text]`-accepting slot is the secret-flow boundary — vault tokens never cross a generic `:text-map` slot."
    :parent :http-request
-   :args {:method "get"
-          :headers {:as :extra-headers}}}]}
+   :input {:method {:type :text, :description "HTTP request method, lower-case by convention (`\"get\"`, `\"post\"`, custom tokens allowed — any RFC 9110 token; the impl validates the grammar and upper-cases at the wire boundary).", :required true}, :extra-headers {:type [:map :text :text], :description nil, :required false}, :url {:type [:refine :text [:matches "^https?://"]], :description "Absolute URL, e.g. `https://httpbin.org/anything`.", :required true}, :headers {:type [:map :text :text], :description "Header map. Keys + values are strings. Defaults to empty. Plain `:text` values only — secret-typed values are rejected at sync-time; auth flows go through `:auth-value`.", :required false}, :body {:type [:union :null :text], :description "Request body as text (JSON-encode upstream via `:to-json-string`; set the `Content-Type` header alongside). nil = no body (methods that require one on the wire send an empty body).", :required false}, :auth-value {:type :any, :description "Full `Authorization` header value (e.g. `\"Bearer xxx\"`), or nil for unauthenticated requests. The slot accepts `[:secret :text]` structurally — a vault-sourced token never crosses the generic `:headers` map; the impl injects it at the wire boundary (auth wins on key collision).", :required false}, :timeout-ms {:type [:refine :int [:> 0]], :description "Connect+read timeout in milliseconds. Defaults to 10s.", :required false}}
+   :bind {:headers [:project [:extra-headers]], :method [:value "get"]}}]}

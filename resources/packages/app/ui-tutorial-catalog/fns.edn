@@ -1,4 +1,6 @@
-{:namespace "app.ui-tutorial-catalog"
+{:private-fns [{:name :_anon-7cd5a75e890bc533, :input {:input {:type {:inputs {:next-label :text, :index :int, :title :text, :manual :bool, :total :int, :lesson :text, :body :text, :surface [:refine :text [:in #{"end" "step"}]], :next-note :text}}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:input]], :key [:value :inputs]}, :configure {[:coll] {:type :app.ui-tutorial-catalog/_root-query-input}}}
+   {:name :_anon-6e47cb57ba07ea3d, :input {:input {:type {:inputs {:lessons [:list {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}], :query :text, :resume {:active :bool, :ended :bool, :id :text, :title :text, :step :int, :steps :int}, :text-only-copy :text}}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :inputs], :coll [:project [:input]]}, :configure {[:coll] {:type :app.ui-tutorial-catalog/_root-view-input}}}]
+ :input-format 2 :namespace "app.ui-tutorial-catalog"
  :description "Pure browser-local presentation of the lesson catalogue, active step, and end card. History, requirements, links, and actions remain editor-owned."
  :fns
  [{:name :_root-view-input :type {:inputs :_catalog-inputs}}
@@ -17,68 +19,122 @@
                                 :query :app.ui-tutorial-catalog/_root-query-callable}}
   {:name :root-view :parent :catalog-view :lambda-params [:input]
    :return-type :app.ui-tutorial-catalog/_root-view-result
-   :args {:inputs {:parent :get :args {:coll {:as :input :type :app.ui-tutorial-catalog/_root-view-input} :key {:value :inputs}}}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :inputs {:type {:lessons [:list {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}], :query :text, :resume {:active :bool, :ended :bool, :id :text, :title :text, :step :int, :steps :int}, :text-only-copy :text}, :description nil, :required false}, :input {:type {:inputs {:lessons [:list {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}], :query :text, :resume {:active :bool, :ended :bool, :id :text, :title :text, :step :int, :steps :int}, :text-only-copy :text}}, :description nil, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:inputs [:ref :app.ui-tutorial-catalog/_anon-6e47cb57ba07ea3d], [:inputs :default] [:project [:default]], [:inputs :input] [:project [:input]]}
+   :shared-order [:inputs :input :default]}
   {:name :_root-view-assoc :parent :assoc-fn
-   :args {:value {:as :value :type :app.ui-tutorial-catalog/_root-view-callable}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {}
+   :configure {[:value] {:type :app.ui-tutorial-catalog/_root-view-callable}}}
   {:name :_root-query-assoc :parent :assoc-fn
-   :args {:value {:as :value :type :app.ui-tutorial-catalog/_root-query-callable}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {}
+   :configure {[:value] {:type :app.ui-tutorial-catalog/_root-query-callable}}}
   {:name :_query-component :parent :_root-query-assoc
-   :args {:map {} :key {:value :query} :value {:ref :catalog-query}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:value {}], :value [:ref :app.ui-tutorial-catalog/catalog-query], :key [:value :query]}}
   {:name :catalog-component :parent :_root-view-assoc :return-type :app.ui-tutorial-catalog/root-component
-   :args {:map :_query-component :key {:value :view} :value {:ref :root-view}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-tutorial-catalog/root-view], :key [:value :view], :map [:ref :app.ui-tutorial-catalog/_query-component]}}
   {:name :catalog-query :parent :session-view :lambda-params [:input]
    :return-type :app.ui-tutorial-catalog/_session-result
-   :args {:inputs {:parent :get :args {:coll {:as :input :type :app.ui-tutorial-catalog/_root-query-input}
-                                       :key {:value :inputs}}}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :inputs {:type {:next-label :text, :index :int, :title :text, :manual :bool, :total :int, :lesson :text, :body :text, :surface [:refine :text [:in #{"end" "step"}]], :next-note :text}, :description nil, :required false}}
+   :bind {[:vals :item-0 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :then :children :item-0 :children :item-0 :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-0 :then :children :item-0 :children :item-0 :parts :item-5 :inputs] [:project [:inputs]], [:vals :item-4 :else :children :item-0 :children :item-0 :inputs] [:project [:inputs]], [:vals :item-3 :children :item-0 :test :inputs] [:project [:inputs]], [:vals :item-2 :children :item-0 :inputs] [:project [:inputs]], :inputs [:ref :app.ui-tutorial-catalog/_anon-7cd5a75e890bc533], [:vals :item-4 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :then :children :item-0 :children :item-0 :parts :item-3 :inputs] [:project [:inputs]], [:vals :item-1 :children :item-0 :inputs] [:project [:inputs]], [:vals :item-4 :else :children :item-1 :else :children :item-0 :inputs] [:project [:inputs]], [:vals :item-4 :else :children :item-1 :test :a :inputs] [:project [:inputs]]}
+   :alias-sources {:inputs {:path [:vals :item-0 :test :a :inputs], :shared true}}
+   :public-names {[:vals :item-0 :test :a :default] [:project [:inputs :default]], [:inputs :input] :input, [:inputs :default] :default}}
   {:name :_session-surface-type :refine {:base :text :constraint [:in #{"step" "end"}]}}
   {:name :_session-input
    :type {:surface :_session-surface-type
           :lesson :text :index :int :total :int :title :text :body :text :manual :bool
           :next-label :text :next-note :text}}
   {:name :_session-surface :parent :get
-   :args {:coll {:as :inputs :type :_session-input} :key {:value :surface}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:next-label :text, :index :int, :title :text, :manual :bool, :total :int, :lesson :text, :body :text, :surface [:refine :text [:in #{"end" "step"}]], :next-note :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :surface], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-tutorial-catalog/_session-input}}}
   {:name :_session-lesson :parent :get
-   :args {:coll {:as :inputs :type :_session-input} :key {:value :lesson} :default ""}}
-  {:name :_session-index :parent :get :args {:coll {:as :inputs :type :_session-input} :key {:value :index} :default 0}}
-  {:name :_session-total :parent :get :args {:coll {:as :inputs :type :_session-input} :key {:value :total} :default 0}}
-  {:name :_session-title-text :parent :get :args {:coll {:as :inputs :type :_session-input} :key {:value :title} :default ""}}
-  {:name :_session-body-text :parent :get :args {:coll {:as :inputs :type :_session-input} :key {:value :body} :default ""}}
-  {:name :_session-manual :parent :get :args {:coll {:as :inputs :type :_session-input} :key {:value :manual} :default true}}
-  {:name :_session-next-label :parent :get :args {:coll {:as :inputs :type :_session-input} :key {:value :next-label} :default ""}}
-  {:name :_session-next-note :parent :get :args {:coll {:as :inputs :type :_session-input} :key {:value :next-note} :default ""}}
-  {:name :_session-step? :parent :equal? :args {:a :_session-surface :b "step"}}
+   :input {:inputs {:type {:next-label :text, :index :int, :title :text, :manual :bool, :total :int, :lesson :text, :body :text, :surface [:refine :text [:in #{"end" "step"}]], :next-note :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :lesson], :default [:value ""], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-tutorial-catalog/_session-input}}}
+  {:name :_session-index :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:next-label :text, :index :int, :title :text, :manual :bool, :total :int, :lesson :text, :body :text, :surface [:refine :text [:in #{"end" "step"}]], :next-note :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                      :bind {:default [:value 0], :key [:value :index], :coll [:project [:inputs]]}
+                                      :configure {[:coll] {:type :app.ui-tutorial-catalog/_session-input}}}
+  {:name :_session-total :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:next-label :text, :index :int, :title :text, :manual :bool, :total :int, :lesson :text, :body :text, :surface [:refine :text [:in #{"end" "step"}]], :next-note :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                      :bind {:default [:value 0], :key [:value :total], :coll [:project [:inputs]]}
+                                      :configure {[:coll] {:type :app.ui-tutorial-catalog/_session-input}}}
+  {:name :_session-title-text :parent :get :input {:inputs {:type {:next-label :text, :index :int, :title :text, :manual :bool, :total :int, :lesson :text, :body :text, :surface [:refine :text [:in #{"end" "step"}]], :next-note :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                           :bind {:key [:value :title], :coll [:project [:inputs]], :default [:value ""]}
+                                           :configure {[:coll] {:type :app.ui-tutorial-catalog/_session-input}}}
+  {:name :_session-body-text :parent :get :input {:inputs {:type {:next-label :text, :index :int, :title :text, :manual :bool, :total :int, :lesson :text, :body :text, :surface [:refine :text [:in #{"end" "step"}]], :next-note :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                          :bind {:default [:value ""], :coll [:project [:inputs]], :key [:value :body]}
+                                          :configure {[:coll] {:type :app.ui-tutorial-catalog/_session-input}}}
+  {:name :_session-manual :parent :get :input {:inputs {:type {:next-label :text, :index :int, :title :text, :manual :bool, :total :int, :lesson :text, :body :text, :surface [:refine :text [:in #{"end" "step"}]], :next-note :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                       :bind {:default [:value true], :key [:value :manual], :coll [:project [:inputs]]}
+                                       :configure {[:coll] {:type :app.ui-tutorial-catalog/_session-input}}}
+  {:name :_session-next-label :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:next-label :text, :index :int, :title :text, :manual :bool, :total :int, :lesson :text, :body :text, :surface [:refine :text [:in #{"end" "step"}]], :next-note :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                           :bind {:coll [:project [:inputs]], :default [:value ""], :key [:value :next-label]}
+                                           :configure {[:coll] {:type :app.ui-tutorial-catalog/_session-input}}}
+  {:name :_session-next-note :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:next-label :text, :index :int, :title :text, :manual :bool, :total :int, :lesson :text, :body :text, :surface [:refine :text [:in #{"end" "step"}]], :next-note :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                          :bind {:coll [:project [:inputs]], :default [:value ""], :key [:value :next-note]}
+                                          :configure {[:coll] {:type :app.ui-tutorial-catalog/_session-input}}}
+  {:name :_session-step? :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                         :bind {:b [:value "step"], :a [:ref :app.ui-tutorial-catalog/_session-surface]}
+                                         :public-names {[:a :default] :default, [:a :inputs] :inputs}}
   {:name :_session-progress-text :parent :str
-   :args {:parts ["Lesson " :_session-lesson " · step " :_session-index "/" :_session-total]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Lesson "] [:ref :app.ui-tutorial-catalog/_session-lesson] [:value " · step "] [:ref :app.ui-tutorial-catalog/_session-index] [:value "/"] [:ref :app.ui-tutorial-catalog/_session-total]]}]}}
   {:name :_session-progress :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-tour-progress"}} :children [:_session-progress-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-tour-progress"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_session-progress-text]]}]}}
   {:name :_session-head-tree :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-tour-head"}} :children [:_session-progress]}}
-  {:name :_session-head :parent :if :args {:test :_session-step? :then :_session-head-tree :else nil}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-tour-head"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_session-progress]]}]}}
+  {:name :_session-head :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                    :bind {:then [:ref :app.ui-tutorial-catalog/_session-head-tree], :test [:ref :app.ui-tutorial-catalog/_session-step?], :else [:value nil]}}
   {:name :_session-title :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-tour-title" :id "gd-tour-title"}} :children [:_session-title-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:id "gd-tour-title", :class "gd-tour-title"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_session-title-text]]}]}
+   :public-names {[:children :item-0 :inputs] :inputs}}
   {:name :_session-body :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-tour-body" :id "gd-tour-body"}} :children [:_session-body-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:id "gd-tour-body", :class "gd-tour-body"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_session-body-text]]}]}
+   :public-names {[:children :item-0 :inputs] :inputs}}
   {:name :_session-hint :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-tour-hint"}} :children ["Advances automatically when done"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-tour-hint"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:value "Advances automatically when done"]]}]}}
   {:name :_session-maybe-hint :parent :if
-   :args {:test :_session-manual :then nil :else :_session-hint}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value nil], :else [:ref :app.ui-tutorial-catalog/_session-hint], :test [:ref :app.ui-tutorial-catalog/_session-manual]}
+   :public-names {[:test :inputs] :inputs}}
   {:name :_session-foot :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-tour-foot"}} :children [:_session-maybe-hint]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-tour-foot"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_session-maybe-hint]]}]}
+   :public-names {[:children :item-0 :test :inputs] :inputs}}
   {:name :_session-next-head :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-tour-next-label"}} :children [:_session-next-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-tour-next-label"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_session-next-label]]}]}
+   :public-names {[:children :item-0 :inputs] :inputs}}
   {:name :_session-next-note-tree :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-tour-hint gd-tour-next-note"}} :children [:_session-next-note]}}
-  {:name :_session-no-next-note :parent :equal? :args {:a :_session-next-note :b ""}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "gd-tour-hint gd-tour-next-note"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_session-next-note]]}]}
+   :public-names {[:children :item-0 :inputs] :inputs}}
+  {:name :_session-no-next-note :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                                :bind {:a [:ref :app.ui-tutorial-catalog/_session-next-note], :b [:value ""]}
+                                                :public-names {[:a :inputs] :inputs}}
   {:name :_session-maybe-next-note :parent :if
-   :args {:test :_session-no-next-note :then nil :else :_session-next-note-tree}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-tutorial-catalog/_session-no-next-note], :then [:value nil], :else [:ref :app.ui-tutorial-catalog/_session-next-note-tree]}
+   :public-names {[:test :a :inputs] :inputs, [:else :children :item-0 :inputs] [:project [:test :a :inputs]]}}
   {:name :_session-next-tree :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-tour-next"}}
-          :children [:_session-next-head :_session-maybe-next-note]}}
-  {:name :_session-has-next :parent :equal? :args {:a :_session-next-label :b ""}}
-  {:name :_session-next :parent :if :args {:test :_session-has-next :then nil :else :_session-next-tree}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-tour-next"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_session-next-head] [:ref :app.ui-tutorial-catalog/_session-maybe-next-note]]}]}}
+  {:name :_session-has-next :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                            :bind {:a [:ref :app.ui-tutorial-catalog/_session-next-label], :b [:value ""]}
+                                            :public-names {[:a :inputs] :inputs}}
+  {:name :_session-next :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                    :bind {:test [:ref :app.ui-tutorial-catalog/_session-has-next], :else [:ref :app.ui-tutorial-catalog/_session-next-tree], :then [:value nil]}}
   {:name :session-view :parent :zipmap :return-type :_session-result
-   :args {:keys [{:value :head} {:value :title} {:value :body} {:value :foot} {:value :next}]
-          :vals [:_session-head :_session-title :_session-body :_session-foot :_session-next]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :head] [:value :title] [:value :body] [:value :foot] [:value :next]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_session-head] [:ref :app.ui-tutorial-catalog/_session-title] [:ref :app.ui-tutorial-catalog/_session-body] [:ref :app.ui-tutorial-catalog/_session-foot] [:ref :app.ui-tutorial-catalog/_session-next]]}]}}
   {:name :_catalog-lesson
    :type {:id :text :title :text :chapter :text :done :bool :stale :bool :fresh :bool
           :allowed :bool :text-only :bool :need-short :text :done-version :int :version :int}}
@@ -91,165 +147,333 @@
   {:name :_catalog-sections :list :_catalog-section}
 
   {:name :_catalog-lessons-input :parent :get
-   :args {:coll {:as :inputs :type :_catalog-inputs} :key {:value :lessons} :default {:value []}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:lessons [:list {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}], :query :text, :resume {:active :bool, :ended :bool, :id :text, :title :text, :step :int, :steps :int}, :text-only-copy :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value []], :coll [:project [:inputs]], :key [:value :lessons]}
+   :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-inputs}}}
   {:name :_catalog-query-input :parent :get
-   :args {:coll {:as :inputs :type :_catalog-inputs} :key {:value :query} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:lessons [:list {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}], :query :text, :resume {:active :bool, :ended :bool, :id :text, :title :text, :step :int, :steps :int}, :text-only-copy :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :query], :default [:value ""], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-inputs}}}
   {:name :_catalog-resume-input :parent :get
-   :args {:coll {:as :inputs :type :_catalog-inputs} :key {:value :resume}
-          :default {:value {:active false :ended false :id "" :title "" :step 0 :steps 0}}}}
+   :input {:inputs {:type {:lessons [:list {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}], :query :text, :resume {:active :bool, :ended :bool, :id :text, :title :text, :step :int, :steps :int}, :text-only-copy :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :resume], :coll [:project [:inputs]], :default [:value {:id "", :step 0, :ended false, :steps 0, :title "", :active false}]}
+   :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-inputs}}}
   {:name :_catalog-text-only-copy :parent :get
-   :args {:coll {:as :inputs :type :_catalog-inputs} :key {:value :text-only-copy} :default "text only"}}
-  {:name :_catalog-query-trim :parent :str-trim :args {:string :_catalog-query-input}}
-  {:name :_catalog-query :parent :str-lower :args {:string :_catalog-query-trim}}
-  {:name :_catalog-no-query :parent :equal? :args {:a :_catalog-query :b ""}}
+   :input {:inputs {:type {:lessons [:list {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}], :query :text, :resume {:active :bool, :ended :bool, :id :text, :title :text, :step :int, :steps :int}, :text-only-copy :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :text-only-copy], :coll [:project [:inputs]], :default [:value "text only"]}
+   :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-inputs}}}
+  {:name :_catalog-query-trim :parent :str-trim :input {:string {:type :text, :description "String to trim.", :required true}}
+                                                :bind {:string [:ref :app.ui-tutorial-catalog/_catalog-query-input]}
+                                                :public-names {[:string :inputs] :inputs}}
+  {:name :_catalog-query :parent :str-lower :input {:string {:type :text, :description "String to lower-case.", :required true}}
+                                            :bind {:string [:ref :app.ui-tutorial-catalog/_catalog-query-trim]}
+                                            :public-names {[:string :string :inputs] :inputs}}
+  {:name :_catalog-no-query :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                            :bind {:b [:value ""], :a [:ref :app.ui-tutorial-catalog/_catalog-query]}
+                                            :public-names {[:a :string :string :inputs] :inputs}}
 
-  {:name :_lesson-id :parent :get :args {:coll {:as :lesson :type :_catalog-lesson} :key {:value :id} :default ""}}
-  {:name :_lesson-title :parent :get :args {:coll {:as :lesson :type :_catalog-lesson} :key {:value :title} :default ""}}
+  {:name :_lesson-id :parent :get :input {:lesson {:type {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                  :bind {:coll [:project [:lesson]], :default [:value ""], :key [:value :id]}
+                                  :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-lesson}}}
+  {:name :_lesson-title :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :lesson {:type {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                     :bind {:coll [:project [:lesson]], :key [:value :title], :default [:value ""]}
+                                     :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-lesson}}}
   {:name :_lesson-chapter :parent :get :lambda-params [:lesson]
-   :args {:coll {:as :lesson :type :_catalog-lesson} :key {:value :chapter} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :lesson {:type {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :coll [:project [:lesson]], :key [:value :chapter]}
+   :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-lesson}}}
   {:name :_lesson-done :parent :get :lambda-params [:lesson]
-   :args {:coll {:as :lesson :type :_catalog-lesson} :key {:value :done} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :lesson {:type {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :done], :coll [:project [:lesson]], :default [:value false]}
+   :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-lesson}}}
   {:name :_lesson-stale :parent :get :lambda-params [:lesson]
-   :args {:coll {:as :lesson :type :_catalog-lesson} :key {:value :stale} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :lesson {:type {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :key [:value :stale], :coll [:project [:lesson]]}
+   :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-lesson}}}
   {:name :_lesson-fresh :parent :get :lambda-params [:lesson]
-   :args {:coll {:as :lesson :type :_catalog-lesson} :key {:value :fresh} :default false}}
-  {:name :_lesson-allowed :parent :get :args {:coll {:as :lesson :type :_catalog-lesson} :key {:value :allowed} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :lesson {:type {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :key [:value :fresh], :coll [:project [:lesson]]}
+   :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-lesson}}}
+  {:name :_lesson-allowed :parent :get :input {:lesson {:type {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                       :bind {:key [:value :allowed], :default [:value false], :coll [:project [:lesson]]}
+                                       :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-lesson}}}
   {:name :_lesson-text-only :parent :get :lambda-params [:lesson]
-   :args {:coll {:as :lesson :type :_catalog-lesson} :key {:value :text-only} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :lesson {:type {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :coll [:project [:lesson]], :key [:value :text-only]}
+   :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-lesson}}}
   {:name :_lesson-need-short :parent :get
-   :args {:coll {:as :lesson :type :_catalog-lesson} :key {:value :need-short} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :lesson {:type {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:lesson]], :key [:value :need-short], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-lesson}}}
   {:name :_lesson-done-version :parent :get
-   :args {:coll {:as :lesson :type :_catalog-lesson} :key {:value :done-version} :default 0}}
+   :input {:lesson {:type {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:lesson]], :default [:value 0], :key [:value :done-version]}
+   :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-lesson}}}
   {:name :_lesson-version :parent :get
-   :args {:coll {:as :lesson :type :_catalog-lesson} :key {:value :version} :default 1}}
-  {:name :_lesson-label :parent :str :args {:parts [:_lesson-id " · " :_lesson-title]}}
-  {:name :_lesson-label-lower :parent :str-lower :args {:string :_lesson-label}}
-  {:name :_lesson-chapter-lower :parent :str-lower :args {:string :_lesson-chapter}}
+   :input {:lesson {:type {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value 1], :coll [:project [:lesson]], :key [:value :version]}
+   :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-lesson}}}
+  {:name :_lesson-label :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                     :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_lesson-id] [:value " · "] [:ref :app.ui-tutorial-catalog/_lesson-title]]}]}}
+  {:name :_lesson-label-lower :parent :str-lower :input {:string {:type :text, :description "String to lower-case.", :required true}}
+                                                 :bind {:string [:ref :app.ui-tutorial-catalog/_lesson-label]}}
+  {:name :_lesson-chapter-lower :parent :str-lower :input {:string {:type :text, :description "String to lower-case.", :required true}}
+                                                   :bind {:string [:ref :app.ui-tutorial-catalog/_lesson-chapter]}
+                                                   :public-names {[:string :lesson] :lesson}}
   {:name :_lesson-label-matches :parent :str-contains?
-   :args {:string :_lesson-label-lower :substring :_catalog-query}}
+   :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}, :$lexical-48b03d4d-4b7a-5f11-8459-0a2b1c0dbb63 {:type :text, :required false}, :lesson {:type {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}, :description nil, :required false}}
+   :bind {:substring [:ref :app.ui-tutorial-catalog/_catalog-query], :$lexical-48b03d4d-4b7a-5f11-8459-0a2b1c0dbb63 [:ref :app.ui-tutorial-catalog/_lesson-label-lower], :string [:project [:$lexical-48b03d4d-4b7a-5f11-8459-0a2b1c0dbb63]], [:$lexical-48b03d4d-4b7a-5f11-8459-0a2b1c0dbb63 :string :parts :item-0 :lesson] [:project [:lesson]], [:$lexical-48b03d4d-4b7a-5f11-8459-0a2b1c0dbb63 :string :parts :item-2 :lesson] [:project [:lesson]]}}
   {:name :_lesson-chapter-matches :parent :str-contains?
-   :args {:string :_lesson-chapter-lower :substring :_catalog-query}}
+   :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}, :$lexical-791c7067-8665-58b9-9ae4-4c830833e199 {:type :text, :required false}, :lesson {:type {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}, :description nil, :required false}}
+   :bind {:$lexical-791c7067-8665-58b9-9ae4-4c830833e199 [:ref :app.ui-tutorial-catalog/_lesson-chapter-lower], :substring [:ref :app.ui-tutorial-catalog/_catalog-query], :string [:project [:$lexical-791c7067-8665-58b9-9ae4-4c830833e199]], [:$lexical-791c7067-8665-58b9-9ae4-4c830833e199 :string :lesson] [:project [:lesson]]}
+   :public-names {[:substring :string :string :inputs] :inputs}}
   {:name :_lesson-match-chapter :parent :if :lambda-params [:lesson]
-   :args {:test :_lesson-label-matches :then true :else :_lesson-chapter-matches}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-tutorial-catalog/_lesson-label-matches], :then [:value true], :else [:ref :app.ui-tutorial-catalog/_lesson-chapter-matches]}}
   {:name :_lesson-visible :parent :if :lambda-params [:lesson]
-   :args {:test :_catalog-no-query :then true :else :_lesson-match-chapter}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-tutorial-catalog/_lesson-match-chapter], :then [:value true], :test [:ref :app.ui-tutorial-catalog/_catalog-no-query]}}
   {:name :_catalog-visible :parent :filter :return-type :_catalog-lessons
-   :args {:pred :_lesson-visible :coll :_catalog-lessons-input}}
-  {:name :_catalog-runs :parent :partition-by :args {:key-fn :_lesson-chapter :coll :_catalog-visible}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:pred [:ref :app.ui-tutorial-catalog/_lesson-visible], :coll [:ref :app.ui-tutorial-catalog/_catalog-lessons-input]}}
+  {:name :_catalog-runs :parent :partition-by :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure key for each item; a later equal key starts a new run after any intervening key.", :required true}, :coll {:type :sequence, :description "Collection to partition; nil yields an empty list.", :required true}}
+                                              :bind {:coll [:ref :app.ui-tutorial-catalog/_catalog-visible], :key-fn [:ref :app.ui-tutorial-catalog/_lesson-chapter]}}
 
-  {:name :_lesson-not-text-only :parent :equal? :args {:a :_lesson-text-only :b false}}
+  {:name :_lesson-not-text-only :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                                :bind {:a [:ref :app.ui-tutorial-catalog/_lesson-text-only], :b [:value false]}
+                                                :public-names {[:a :lesson] :lesson}}
   {:name :_lesson-runnable :parent :if :lambda-params [:lesson]
-   :args {:test :_lesson-not-text-only :then :_lesson-allowed :else false}}
-  {:name :_lesson-unavailable :parent :equal? :args {:a :_lesson-allowed :b false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-tutorial-catalog/_lesson-not-text-only], :else [:value false], :then [:ref :app.ui-tutorial-catalog/_lesson-allowed]}}
+  {:name :_lesson-unavailable :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                              :bind {:a [:ref :app.ui-tutorial-catalog/_lesson-allowed], :b [:value false]}
+                                              :public-names {[:a :lesson] :lesson}}
   {:name :_lesson-locked :parent :if
-   :args {:test :_lesson-text-only :then false :else :_lesson-unavailable}}
-  {:name :_catalog-done :parent :filter :args {:pred :_lesson-done :coll :_catalog-lessons-input}}
-  {:name :_catalog-runnable :parent :filter :args {:pred :_lesson-runnable :coll :_catalog-lessons-input}}
-  {:name :_catalog-text-only :parent :filter :args {:pred :_lesson-text-only :coll :_catalog-lessons-input}}
-  {:name :_catalog-fresh :parent :filter :args {:pred :_lesson-fresh :coll :_catalog-lessons-input}}
-  {:name :_catalog-stale :parent :filter :args {:pred :_lesson-stale :coll :_catalog-lessons-input}}
-  {:name :_done-count :parent :count :args {:coll :_catalog-done}}
-  {:name :_available-count :parent :count :args {:coll :_catalog-runnable}}
-  {:name :_catalog-total-count :parent :count :args {:coll :_catalog-lessons-input}}
-  {:name :_text-count :parent :count :args {:coll :_catalog-text-only}}
-  {:name :_fresh-count :parent :count :args {:coll :_catalog-fresh}}
-  {:name :_stale-count :parent :count :args {:coll :_catalog-stale}}
-  {:name :_shown-count :parent :count :args {:coll :_catalog-visible}}
-  {:name :_no-shown :parent :equal? :args {:a :_shown-count :b 0}}
-  {:name :_singular-total :parent :equal? :args {:a :_catalog-total-count :b 1}}
-  {:name :_total-suffix :parent :if :args {:test :_singular-total :then "" :else "s"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-tutorial-catalog/_lesson-unavailable], :then [:value false], :test [:ref :app.ui-tutorial-catalog/_lesson-text-only]}}
+  {:name :_catalog-done :parent :filter :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+                                        :bind {:coll [:ref :app.ui-tutorial-catalog/_catalog-lessons-input], :pred [:ref :app.ui-tutorial-catalog/_lesson-done]}
+                                        :public-names {[:coll :inputs] :inputs}}
+  {:name :_catalog-runnable :parent :filter :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+                                            :bind {:pred [:ref :app.ui-tutorial-catalog/_lesson-runnable], :coll [:ref :app.ui-tutorial-catalog/_catalog-lessons-input]}
+                                            :public-names {[:coll :inputs] :inputs}}
+  {:name :_catalog-text-only :parent :filter :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+                                             :bind {:pred [:ref :app.ui-tutorial-catalog/_lesson-text-only], :coll [:ref :app.ui-tutorial-catalog/_catalog-lessons-input]}
+                                             :public-names {[:coll :inputs] :inputs}}
+  {:name :_catalog-fresh :parent :filter :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+                                         :bind {:pred [:ref :app.ui-tutorial-catalog/_lesson-fresh], :coll [:ref :app.ui-tutorial-catalog/_catalog-lessons-input]}
+                                         :public-names {[:coll :inputs] :inputs}}
+  {:name :_catalog-stale :parent :filter :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+                                         :bind {:coll [:ref :app.ui-tutorial-catalog/_catalog-lessons-input], :pred [:ref :app.ui-tutorial-catalog/_lesson-stale]}
+                                         :public-names {[:coll :inputs] :inputs}}
+  {:name :_done-count :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                                     :bind {:coll [:ref :app.ui-tutorial-catalog/_catalog-done]}
+                                     :public-names {[:coll :coll :inputs] :inputs}}
+  {:name :_available-count :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                                          :bind {:coll [:ref :app.ui-tutorial-catalog/_catalog-runnable]}
+                                          :public-names {[:coll :coll :inputs] :inputs}}
+  {:name :_catalog-total-count :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                                              :bind {:coll [:ref :app.ui-tutorial-catalog/_catalog-lessons-input]}
+                                              :public-names {[:coll :inputs] :inputs}}
+  {:name :_text-count :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                                     :bind {:coll [:ref :app.ui-tutorial-catalog/_catalog-text-only]}
+                                     :public-names {[:coll :coll :inputs] :inputs}}
+  {:name :_fresh-count :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                                      :bind {:coll [:ref :app.ui-tutorial-catalog/_catalog-fresh]}
+                                      :public-names {[:coll :coll :inputs] :inputs}}
+  {:name :_stale-count :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                                      :bind {:coll [:ref :app.ui-tutorial-catalog/_catalog-stale]}
+                                      :public-names {[:coll :coll :inputs] :inputs}}
+  {:name :_shown-count :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                                      :bind {:coll [:ref :app.ui-tutorial-catalog/_catalog-visible]}}
+  {:name :_no-shown :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                    :bind {:b [:value 0], :a [:ref :app.ui-tutorial-catalog/_shown-count]}}
+  {:name :_singular-total :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                          :bind {:b [:value 1], :a [:ref :app.ui-tutorial-catalog/_catalog-total-count]}
+                                          :public-names {[:a :coll :inputs] :inputs}}
+  {:name :_total-suffix :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                    :bind {:then [:value ""], :test [:ref :app.ui-tutorial-catalog/_singular-total], :else [:value "s"]}
+                                    :public-names {[:test :a :coll :inputs] :inputs}}
 
-  {:name :_count-done-text :parent :str :args {:parts [:_done-count " done"]}}
-  {:name :_count-available-text :parent :str :args {:parts [:_available-count " available"]}}
-  {:name :_count-total-text :parent :str :args {:parts [:_catalog-total-count " lesson" :_total-suffix]}}
-  {:name :_count-text-only-text :parent :str :args {:parts [:_text-count " " :_catalog-text-only-copy]}}
-  {:name :_count-fresh-text :parent :str :args {:parts [:_fresh-count " new"]}}
-  {:name :_count-stale-text :parent :str :args {:parts [:_stale-count " updated"]}}
+  {:name :_count-done-text :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                        :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_done-count] [:value " done"]]}]}
+                                        :public-names {[:parts :item-0 :coll :coll :inputs] :inputs}}
+  {:name :_count-available-text :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                             :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_available-count] [:value " available"]]}]}
+                                             :public-names {[:parts :item-0 :coll :coll :inputs] :inputs}}
+  {:name :_count-total-text :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                         :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_catalog-total-count] [:value " lesson"] [:ref :app.ui-tutorial-catalog/_total-suffix]]}]}
+                                         :public-names {[:parts :item-0 :coll :inputs] :inputs, [:parts :item-2 :test :a :coll :inputs] [:project [:parts :item-0 :coll :inputs]]}}
+  {:name :_count-text-only-text :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                             :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_text-count] [:value " "] [:ref :app.ui-tutorial-catalog/_catalog-text-only-copy]]}]}}
+  {:name :_count-fresh-text :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                         :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_fresh-count] [:value " new"]]}]}
+                                         :public-names {[:parts :item-0 :coll :coll :inputs] :inputs}}
+  {:name :_count-stale-text :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                         :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_stale-count] [:value " updated"]]}]}
+                                         :public-names {[:parts :item-0 :coll :coll :inputs] :inputs}}
   {:name :_count-done-node :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-tour-count gd-tour-count-done"}} :children [:_count-done-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-tour-count gd-tour-count-done"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_count-done-text]]}]}
+   :public-names {[:children :item-0 :parts :item-0 :coll :coll :inputs] :inputs}}
   {:name :_count-available-node :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-tour-count gd-tour-count-available"}} :children [:_count-available-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "gd-tour-count gd-tour-count-available"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_count-available-text]]}]}
+   :public-names {[:children :item-0 :parts :item-0 :coll :coll :inputs] :inputs}}
   {:name :_count-total-node :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-tour-count gd-tour-count-total"}} :children [:_count-total-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-tour-count gd-tour-count-total"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_count-total-text]]}]}
+   :public-names {[:children :item-0 :parts :item-0 :coll :inputs] :inputs, [:children :item-0 :parts :item-2 :test :a :coll :inputs] [:project [:children :item-0 :parts :item-0 :coll :inputs]]}}
   {:name :_count-text-node :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-tour-count gd-tour-count-text"}} :children [:_count-text-only-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "gd-tour-count gd-tour-count-text"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_count-text-only-text]]}]}}
   {:name :_count-fresh-node :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-tour-count gd-tour-count-new"}} :children [:_count-fresh-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "gd-tour-count gd-tour-count-new"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_count-fresh-text]]}]}
+   :public-names {[:children :item-0 :parts :item-0 :coll :coll :inputs] :inputs}}
   {:name :_count-stale-node :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-tour-count gd-tour-count-updated"}} :children [:_count-stale-text]}}
-  {:name :_has-text :parent :equal? :args {:a :_text-count :b 0}}
-  {:name :_has-fresh :parent :equal? :args {:a :_fresh-count :b 0}}
-  {:name :_has-stale :parent :equal? :args {:a :_stale-count :b 0}}
-  {:name :_maybe-text-node :parent :if :args {:test :_has-text :then nil :else :_count-text-node}}
-  {:name :_maybe-fresh-node :parent :if :args {:test :_has-fresh :then nil :else :_count-fresh-node}}
-  {:name :_maybe-stale-node :parent :if :args {:test :_has-stale :then nil :else :_count-stale-node}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "gd-tour-count gd-tour-count-updated"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_count-stale-text]]}]}
+   :public-names {[:children :item-0 :parts :item-0 :coll :coll :inputs] :inputs}}
+  {:name :_has-text :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                    :bind {:a [:ref :app.ui-tutorial-catalog/_text-count], :b [:value 0]}
+                                    :public-names {[:a :coll :coll :inputs] :inputs}}
+  {:name :_has-fresh :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                     :bind {:a [:ref :app.ui-tutorial-catalog/_fresh-count], :b [:value 0]}
+                                     :public-names {[:a :coll :coll :inputs] :inputs}}
+  {:name :_has-stale :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                     :bind {:a [:ref :app.ui-tutorial-catalog/_stale-count], :b [:value 0]}
+                                     :public-names {[:a :coll :coll :inputs] :inputs}}
+  {:name :_maybe-text-node :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                       :bind {:test [:ref :app.ui-tutorial-catalog/_has-text], :then [:value nil], :else [:ref :app.ui-tutorial-catalog/_count-text-node]}}
+  {:name :_maybe-fresh-node :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                        :bind {:then [:value nil], :test [:ref :app.ui-tutorial-catalog/_has-fresh], :else [:ref :app.ui-tutorial-catalog/_count-fresh-node]}
+                                        :public-names {[:else :children :item-0 :parts :item-0 :coll :coll :inputs] [:project [:test :a :coll :coll :inputs]], [:test :a :coll :coll :inputs] :inputs}}
+  {:name :_maybe-stale-node :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                        :bind {:then [:value nil], :else [:ref :app.ui-tutorial-catalog/_count-stale-node], :test [:ref :app.ui-tutorial-catalog/_has-stale]}
+                                        :public-names {[:test :a :coll :coll :inputs] :inputs, [:else :children :item-0 :parts :item-0 :coll :coll :inputs] [:project [:test :a :coll :coll :inputs]]}}
   {:name :_counts-tree :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-tour-graph-counts"}}
-          :children [:_count-done-node :_count-available-node :_count-total-node :_maybe-text-node :_maybe-fresh-node :_maybe-stale-node]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-tour-graph-counts"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_count-done-node] [:ref :app.ui-tutorial-catalog/_count-available-node] [:ref :app.ui-tutorial-catalog/_count-total-node] [:ref :app.ui-tutorial-catalog/_maybe-text-node] [:ref :app.ui-tutorial-catalog/_maybe-fresh-node] [:ref :app.ui-tutorial-catalog/_maybe-stale-node]]}]}}
 
   {:name :_lesson-done-note :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-tour-lesson-note"}} :children [" ✓ done"]}}
-  {:name :_lesson-text-note-text :parent :str :args {:parts [" — " :_catalog-text-only-copy " ↗"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "gd-tour-lesson-note"}], :children [:list-builder {:tail :append-only, :items [[:value " ✓ done"]]}]}}
+  {:name :_lesson-text-note-text :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                              :bind {:parts [:list-builder {:tail :append-only, :items [[:value " — "] [:ref :app.ui-tutorial-catalog/_catalog-text-only-copy] [:value " ↗"]]}]}
+                                              :public-names {[:parts :item-1 :inputs] :inputs}}
   {:name :_lesson-text-note :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-tour-lesson-note"}} :children [:_lesson-text-note-text]}}
-  {:name :_lesson-locked-note-text :parent :str :args {:parts [" — needs " :_lesson-need-short]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-tour-lesson-note"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_lesson-text-note-text]]}]}
+   :public-names {[:children :item-0 :parts :item-1 :inputs] :inputs}}
+  {:name :_lesson-locked-note-text :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                                :bind {:parts [:list-builder {:tail :append-only, :items [[:value " — needs "] [:ref :app.ui-tutorial-catalog/_lesson-need-short]]}]}
+                                                :public-names {[:parts :item-1 :lesson] :lesson}}
   {:name :_lesson-locked-note :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-tour-lesson-note"}} :children [:_lesson-locked-note-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-tour-lesson-note"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_lesson-locked-note-text]]}]}
+   :public-names {[:children :item-0 :parts :item-1 :lesson] :lesson}}
   {:name :_lesson-updated-title :parent :str
-   :args {:parts ["Changed since you finished it (edition " :_lesson-done-version " → " :_lesson-version ") — worth taking again"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Changed since you finished it (edition "] [:ref :app.ui-tutorial-catalog/_lesson-done-version] [:value " → "] [:ref :app.ui-tutorial-catalog/_lesson-version] [:value ") — worth taking again"]]}]}}
   {:name :_lesson-fresh-badge :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-tour-lesson-badge gd-tour-lesson-badge-new"
-                                      :title "Added since you last opened the catalogue"}}
-          :children ["new"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-tour-lesson-badge gd-tour-lesson-badge-new", :title "Added since you last opened the catalogue"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:value "new"]]}]}}
   {:name :_lesson-stale-attrs :parent :zipmap
-   :args {:keys [{:value :class} {:value :title}]
-          :vals ["gd-tour-lesson-badge gd-tour-lesson-badge-updated" :_lesson-updated-title]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "gd-tour-lesson-badge gd-tour-lesson-badge-updated"] [:ref :app.ui-tutorial-catalog/_lesson-updated-title]]}], :keys [:list-builder {:tail :append-only, :items [[:value :class] [:value :title]]}]}}
   {:name :_lesson-stale-badge :parent :hiccup
-   :args {:tag "span" :attrs :_lesson-stale-attrs :children ["updated"]}}
-  {:name :_lesson-maybe-done :parent :if :args {:test :_lesson-done :then :_lesson-done-note :else nil}}
-  {:name :_lesson-maybe-fresh :parent :if :args {:test :_lesson-fresh :then :_lesson-fresh-badge :else nil}}
-  {:name :_lesson-maybe-stale :parent :if :args {:test :_lesson-stale :then :_lesson-stale-badge :else nil}}
-  {:name :_lesson-maybe-text :parent :if :args {:test :_lesson-text-only :then :_lesson-text-note :else nil}}
-  {:name :_lesson-maybe-locked :parent :if :args {:test :_lesson-locked :then :_lesson-locked-note :else nil}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-tutorial-catalog/_lesson-stale-attrs], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:value "updated"]]}]}}
+  {:name :_lesson-maybe-done :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                         :bind {:else [:value nil], :test [:ref :app.ui-tutorial-catalog/_lesson-done], :then [:ref :app.ui-tutorial-catalog/_lesson-done-note]}
+                                         :public-names {[:test :lesson] :lesson}}
+  {:name :_lesson-maybe-fresh :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                          :bind {:else [:value nil], :test [:ref :app.ui-tutorial-catalog/_lesson-fresh], :then [:ref :app.ui-tutorial-catalog/_lesson-fresh-badge]}
+                                          :public-names {[:test :lesson] :lesson}}
+  {:name :_lesson-maybe-stale :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                          :bind {:test [:ref :app.ui-tutorial-catalog/_lesson-stale], :then [:ref :app.ui-tutorial-catalog/_lesson-stale-badge], :else [:value nil]}}
+  {:name :_lesson-maybe-text :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                         :bind {:then [:ref :app.ui-tutorial-catalog/_lesson-text-note], :test [:ref :app.ui-tutorial-catalog/_lesson-text-only], :else [:value nil]}
+                                         :public-names {[:then :children :item-0 :parts :item-1 :inputs] :inputs, [:test :lesson] :lesson}}
+  {:name :_lesson-maybe-locked :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                           :bind {:test [:ref :app.ui-tutorial-catalog/_lesson-locked], :else [:value nil], :then [:ref :app.ui-tutorial-catalog/_lesson-locked-note]}}
   {:name :_lesson-tree :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-tour-graph-row-body"}}
-          :children [:_lesson-label :_lesson-maybe-text :_lesson-maybe-done :_lesson-maybe-fresh :_lesson-maybe-stale :_lesson-maybe-locked]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "gd-tour-graph-row-body"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_lesson-label] [:ref :app.ui-tutorial-catalog/_lesson-maybe-text] [:ref :app.ui-tutorial-catalog/_lesson-maybe-done] [:ref :app.ui-tutorial-catalog/_lesson-maybe-fresh] [:ref :app.ui-tutorial-catalog/_lesson-maybe-stale] [:ref :app.ui-tutorial-catalog/_lesson-maybe-locked]]}]}}
   {:name :_catalog-row-output :parent :zipmap :lambda-params [:lesson] :return-type :_catalog-row
-   :args {:keys [{:value :id} {:value :tree} {:value :done} {:value :fresh} {:value :stale} {:value :locked} {:value :text-only}]
-          :vals [:_lesson-id :_lesson-tree :_lesson-done :_lesson-fresh :_lesson-stale :_lesson-locked :_lesson-text-only]}}
-  {:name :_section-first :parent :get :args {:coll {:as :run :type :_catalog-lessons} :key 0 :default {:value nil}}}
-  {:name :_section-chapter :parent :get :args {:coll :_section-first :key {:value :chapter} :default ""}}
-  {:name :_section-rows :parent :map :return-type :_catalog-rows :args {:func :_catalog-row-output :coll {:as :run :type :_catalog-lessons}}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :id] [:value :tree] [:value :done] [:value :fresh] [:value :stale] [:value :locked] [:value :text-only]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_lesson-id] [:ref :app.ui-tutorial-catalog/_lesson-tree] [:ref :app.ui-tutorial-catalog/_lesson-done] [:ref :app.ui-tutorial-catalog/_lesson-fresh] [:ref :app.ui-tutorial-catalog/_lesson-stale] [:ref :app.ui-tutorial-catalog/_lesson-locked] [:ref :app.ui-tutorial-catalog/_lesson-text-only]]}]}}
+  {:name :_section-first :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :run {:type [:list {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                      :bind {:key [:value 0], :default [:value nil], :coll [:project [:run]]}
+                                      :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-lessons}}}
+  {:name :_section-chapter :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                        :bind {:default [:value ""], :coll [:ref :app.ui-tutorial-catalog/_section-first], :key [:value :chapter]}
+                                        :public-names {[:coll :run] :run}}
+  {:name :_section-rows :parent :map :return-type :_catalog-rows :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :run {:type [:list {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}], :description nil, :required false}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}, :inputs {:type {:lessons [:list {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}], :query :text, :resume {:active :bool, :ended :bool, :id :text, :title :text, :step :int, :steps :int}, :text-only-copy :text}, :description nil, :required false}, :fallback-text-only-copy {:type :text, :description nil, :required true}, :fallback-lessons {:type [:list {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}], :description nil, :required true}, :fallback-resume {:type {:active :bool, :ended :bool, :id :text, :title :text, :step :int, :steps :int}, :description nil, :required true}, :fallback-query {:type :text, :description nil, :required true}}
+                                                                 :bind {:fallback-resume [:value {:id "", :step 0, :ended false, :steps 0, :title "", :active false}], :fallback-lessons [:value []], :fallback-text-only-copy [:value "text only"], :coll [:project [:run]], :fallback-query [:value ""], :func [:ref :app.ui-tutorial-catalog/_catalog-row-output], [:func :vals :item-1 :children :item-1 :then :children :item-0 :parts :item-1 :inputs] [:project [:inputs]]}
+                                                                 :configure {[:coll] {:type :app.ui-tutorial-catalog/_catalog-lessons}, [:inputs :query] {:default [:project [:fallback-query]]}, [:inputs :lessons] {:default [:project [:fallback-lessons]]}, [:inputs :text-only-copy] {:default [:project [:fallback-text-only-copy]]}, [:inputs :resume] {:default [:project [:fallback-resume]]}}
+                                                                 :shared-order [:inputs :fallback-text-only-copy :fallback-lessons :fallback-resume :fallback-query]}
   {:name :_catalog-section-output :parent :zipmap :lambda-params [:run] :return-type :_catalog-section
-   :args {:keys [{:value :chapter} {:value :rows}] :vals [:_section-chapter :_section-rows]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_section-chapter] [:ref :app.ui-tutorial-catalog/_section-rows]]}], :keys [:list-builder {:tail :append-only, :items [[:value :chapter] [:value :rows]]}]}}
   {:name :_catalog-sections-output :parent :map :return-type :_catalog-sections
-   :args {:func :_catalog-section-output :coll :_catalog-runs}}
-  {:name :_empty-copy :parent :str :args {:parts ["No lesson matches “" :_catalog-query "”."]}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-tutorial-catalog/_catalog-runs], :func [:ref :app.ui-tutorial-catalog/_catalog-section-output]}}
+  {:name :_empty-copy :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "No lesson matches “"] [:ref :app.ui-tutorial-catalog/_catalog-query] [:value "”."]]}]}
+                                   :public-names {[:parts :item-1 :string :string :inputs] :inputs}}
   {:name :_empty-tree :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-tour-hint"}} :children [:_empty-copy]}}
-  {:name :_maybe-empty-tree :parent :if :args {:test :_no-shown :then :_empty-tree :else nil}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "gd-tour-hint"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_empty-copy]]}]}
+   :public-names {[:children :item-0 :parts :item-1 :string :string :inputs] :inputs}}
+  {:name :_maybe-empty-tree :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                        :bind {:else [:value nil], :then [:ref :app.ui-tutorial-catalog/_empty-tree], :test [:ref :app.ui-tutorial-catalog/_no-shown]}}
   {:name :_intro-tree :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-tour-intro-text"}}
-          :children ["Pick a lesson. In an organization workspace the lesson runs on its own branch, so ending it can roll everything back in one step."]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-tour-intro-text"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:value "Pick a lesson. In an organization workspace the lesson runs on its own branch, so ending it can roll everything back in one step."]]}]}}
 
-  {:name :_resume-active :parent :get :args {:coll :_catalog-resume-input :key {:value :active} :default false}}
-  {:name :_resume-ended :parent :get :args {:coll :_catalog-resume-input :key {:value :ended} :default false}}
-  {:name :_resume-id :parent :get :args {:coll :_catalog-resume-input :key {:value :id} :default ""}}
-  {:name :_resume-title :parent :get :args {:coll :_catalog-resume-input :key {:value :title} :default ""}}
-  {:name :_resume-step :parent :get :args {:coll :_catalog-resume-input :key {:value :step} :default 0}}
-  {:name :_resume-steps :parent :get :args {:coll :_catalog-resume-input :key {:value :steps} :default 0}}
-  {:name :_resume-next-step :parent :add :args {:nums [:_resume-step 1]}}
-  {:name :_resume-prefix :parent :if :args {:test :_resume-ended :then "Clean up " :else "Continue "}}
-  {:name :_resume-suffix :parent :str :args {:parts [" — step " :_resume-next-step "/" :_resume-steps]}}
-  {:name :_resume-maybe-suffix :parent :if :args {:test :_resume-ended :then "" :else :_resume-suffix}}
-  {:name :_resume-label :parent :str :args {:parts [:_resume-prefix :_resume-id " · " :_resume-title :_resume-maybe-suffix]}}
-  {:name :_resume-visible-label :parent :if :args {:test :_resume-active :then :_resume-label :else ""}}
+  {:name :_resume-active :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                      :bind {:key [:value :active], :default [:value false], :coll [:ref :app.ui-tutorial-catalog/_catalog-resume-input]}
+                                      :public-names {[:coll :inputs] :inputs}}
+  {:name :_resume-ended :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                     :bind {:coll [:ref :app.ui-tutorial-catalog/_catalog-resume-input], :default [:value false], :key [:value :ended]}
+                                     :public-names {[:coll :inputs] :inputs}}
+  {:name :_resume-id :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                  :bind {:default [:value ""], :coll [:ref :app.ui-tutorial-catalog/_catalog-resume-input], :key [:value :id]}
+                                  :public-names {[:coll :inputs] :inputs}}
+  {:name :_resume-title :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                     :bind {:coll [:ref :app.ui-tutorial-catalog/_catalog-resume-input], :default [:value ""], :key [:value :title]}
+                                     :public-names {[:coll :inputs] :inputs}}
+  {:name :_resume-step :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                    :bind {:coll [:ref :app.ui-tutorial-catalog/_catalog-resume-input], :default [:value 0], :key [:value :step]}
+                                    :public-names {[:coll :inputs] :inputs}}
+  {:name :_resume-steps :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                     :bind {:default [:value 0], :key [:value :steps], :coll [:ref :app.ui-tutorial-catalog/_catalog-resume-input]}
+                                     :public-names {[:coll :inputs] :inputs}}
+  {:name :_resume-next-step :parent :add :input {:nums {:type [:list :numeric], :description "Vector of numbers to add.", :required true}}
+                                         :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_resume-step] [:value 1]]}]}
+                                         :public-names {[:nums :item-0 :coll :inputs] :inputs}}
+  {:name :_resume-prefix :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                     :bind {:test [:ref :app.ui-tutorial-catalog/_resume-ended], :else [:value "Continue "], :then [:value "Clean up "]}
+                                     :public-names {[:test :coll :inputs] :inputs}}
+  {:name :_resume-suffix :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                      :bind {:parts [:list-builder {:tail :append-only, :items [[:value " — step "] [:ref :app.ui-tutorial-catalog/_resume-next-step] [:value "/"] [:ref :app.ui-tutorial-catalog/_resume-steps]]}]}
+                                      :public-names {[:parts :item-1 :nums :item-0 :coll :inputs] [:project [:parts :item-3 :coll :inputs]], [:parts :item-3 :coll :inputs] :inputs}}
+  {:name :_resume-maybe-suffix :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                           :bind {:test [:ref :app.ui-tutorial-catalog/_resume-ended], :then [:value ""], :else [:ref :app.ui-tutorial-catalog/_resume-suffix]}
+                                           :public-names {[:else :parts :item-3 :coll :inputs] [:project [:test :coll :inputs]], [:test :coll :inputs] :inputs, [:else :parts :item-1 :nums :item-0 :coll :inputs] [:project [:test :coll :inputs]]}}
+  {:name :_resume-label :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                     :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_resume-prefix] [:ref :app.ui-tutorial-catalog/_resume-id] [:value " · "] [:ref :app.ui-tutorial-catalog/_resume-title] [:ref :app.ui-tutorial-catalog/_resume-maybe-suffix]]}]}
+                                     :public-names {[:parts :item-0 :test :coll :inputs] [:project [:parts :item-1 :coll :inputs]], [:parts :item-3 :coll :inputs] [:project [:parts :item-1 :coll :inputs]], [:parts :item-4 :test :coll :inputs] [:project [:parts :item-1 :coll :inputs]], [:parts :item-4 :else :parts :item-3 :coll :inputs] [:project [:parts :item-1 :coll :inputs]], [:parts :item-4 :else :parts :item-1 :nums :item-0 :coll :inputs] [:project [:parts :item-1 :coll :inputs]], [:parts :item-1 :coll :inputs] :inputs}}
+  {:name :_resume-visible-label :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                            :bind {:else [:value ""], :then [:ref :app.ui-tutorial-catalog/_resume-label], :test [:ref :app.ui-tutorial-catalog/_resume-active]}
+                                            :public-names {[:then :parts :item-4 :else :parts :item-1 :nums :item-0 :coll :inputs] [:project [:test :coll :inputs]], [:then :parts :item-0 :test :coll :inputs] [:project [:test :coll :inputs]], [:test :coll :inputs] :inputs, [:then :parts :item-1 :coll :inputs] [:project [:test :coll :inputs]], [:then :parts :item-4 :test :coll :inputs] [:project [:test :coll :inputs]], [:then :parts :item-4 :else :parts :item-3 :coll :inputs] [:project [:test :coll :inputs]], [:then :parts :item-3 :coll :inputs] [:project [:test :coll :inputs]]}}
 
   {:name :catalog-styles :parent :list
-   :args {:items [{:value {:selector "& .gd-tour-graph-row-body" :declarations {"display" "inline"}}}
-                  {:value {:selector "& .gd-tour-graph-counts" :declarations {"display" "contents"}}}]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value {:selector "& .gd-tour-graph-row-body", :declarations {"display" "inline"}}] [:value {:selector "& .gd-tour-graph-counts", :declarations {"display" "contents"}}]]}]}}
   {:name :catalog-view :parent :zipmap
-   :args {:keys [{:value :counts} {:value :sections} {:value :empty} {:value :intro}
-                 {:value :resume-label} {:value :styles}]
-          :vals [:_counts-tree :_catalog-sections-output :_maybe-empty-tree :_intro-tree
-                 :_resume-visible-label :catalog-styles]}}]}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :inputs {:type {:lessons [:list {:done :bool, :title :text, :stale :bool, :chapter :text, :need-short :text, :id :text, :text-only :bool, :version :int, :done-version :int, :fresh :bool, :allowed :bool}], :query :text, :resume {:active :bool, :ended :bool, :id :text, :title :text, :step :int, :steps :int}, :text-only-copy :text}, :description nil, :required false}}
+   :bind {[:vals :item-4 :then :parts :item-1 :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-4 :test :a :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-3 :test :a :coll :coll :inputs] [:project [:inputs]], [:vals :item-2 :then :children :item-0 :parts :item-1 :string :string :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :children :item-0 :parts :item-0 :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-5 :test :a :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-1 :children :item-0 :parts :item-0 :coll :coll :inputs] [:project [:inputs]], [:vals :item-2 :test :a :coll :pred :else :test :substring :string :string :inputs] [:project [:inputs]], [:vals :item-4 :test :coll :inputs] [:project [:inputs]], [:vals :item-4 :then :parts :item-4 :else :parts :item-3 :coll :inputs] [:project [:inputs]], [:vals :item-2 :test :a :coll :pred :else :else :substring :string :string :inputs] [:project [:inputs]], [:vals :item-4 :then :parts :item-0 :test :coll :inputs] [:project [:inputs]], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-tutorial-catalog/_counts-tree] [:ref :app.ui-tutorial-catalog/_catalog-sections-output] [:ref :app.ui-tutorial-catalog/_maybe-empty-tree] [:ref :app.ui-tutorial-catalog/_intro-tree] [:ref :app.ui-tutorial-catalog/_resume-visible-label] [:ref :app.ui-tutorial-catalog/catalog-styles]]}], [:vals :item-0 :children :item-4 :else :children :item-0 :parts :item-0 :coll :coll :inputs] [:project [:inputs]], [:vals :item-1 :coll :coll :coll :inputs] [:project [:inputs]], :keys [:list-builder {:tail :append-only, :items [[:value :counts] [:value :sections] [:value :empty] [:value :intro] [:value :resume-label] [:value :styles]]}], [:vals :item-1 :coll :coll :pred :test :a :string :string :inputs] [:project [:inputs]], [:vals :item-2 :test :a :coll :coll :inputs] [:project [:inputs]], [:vals :item-4 :then :parts :item-4 :test :coll :inputs] [:project [:inputs]], [:vals :item-1 :coll :coll :pred :else :else :substring :string :string :inputs] [:project [:inputs]], [:vals :item-1 :func :vals :item-1 :inputs] [:project [:inputs]], [:vals :item-0 :children :item-2 :children :item-0 :parts :item-2 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-1 :coll :coll :pred :else :test :substring :string :string :inputs] [:project [:inputs]], [:vals :item-4 :then :parts :item-3 :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-3 :else :children :item-0 :parts :item-0 :coll :coll :inputs] [:project [:inputs]], [:vals :item-4 :then :parts :item-4 :else :parts :item-1 :nums :item-0 :coll :inputs] [:project [:inputs]], [:vals :item-2 :test :a :coll :pred :test :a :string :string :inputs] [:project [:inputs]], [:vals :item-0 :children :item-5 :else :children :item-0 :parts :item-0 :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-3 :else :children :item-0 :parts :item-2 :inputs] [:project [:inputs]], [:vals :item-0 :children :item-2 :children :item-0 :parts :item-0 :coll :inputs] [:project [:inputs]]}
+   :alias-sources {:inputs {:path [:vals :item-1 :coll :coll :coll :inputs], :shared true}}}]}

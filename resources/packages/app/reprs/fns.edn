@@ -15,134 +15,183 @@
 ;; refused), and its output is allowlist-sanitized before it is
 ;; inlined into the editor DOM.
 
-{:namespace "app.reprs"
+{:private-fns [{:name :_anon-6cc1aee4b6d2035d, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :value {:type :sequence, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:value]], :key [:value 1], :default [:value nil]}, :configure {[:coll] {:type :sequence}}}
+   {:name :_anon-71e72474667d67db, :input {:fn-id {:type :any, :description "fn id — UUID, or its string form.", :required true}}, :parent :app.reprs/fn-return-type, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:fn-id] {}}}
+   {:name :_anon-6b90b761875f64a7, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :uuid], :value [:ref :app.reprs/_tabulate-cell-value]}, :public-names {[:value :column] :column, [:value :record] :record}}
+   {:name :_anon-7f64c4c1f8c82bfc, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_repr-at-src]}, :public-names {[:value :coll :value :value] :value}}
+   {:name :_anon-594063119e7c75f7, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_repr-at-tag-raw]}, :public-names {[:value :value] :value}}
+   {:name :_anon-57407a1b717b1d07, :input {:value {:type :any, :description "Value to return as-is.", :required true}}, :parent :core.logic/const, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:value nil]}}
+   {:name :_anon-1ee3d8927304a8ec, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :text], :value [:ref :app.reprs/_repr-at-body]}, :public-names {[:value :value] :value}}
+   {:name :_anon-9fba6beb2d69a3a6, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :bool], :value [:ref :app.reprs/_tabulate-cell-value]}, :public-names {[:value :column] :column, [:value :record] :record}}
+   {:name :_anon-9482644f9e6db66a, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}, :parent :core.collections/vec, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.reprs/_anon-a3c3a973eebd8670]}, :public-names {[:coll :map :value :value] :value}}
+   {:name :_anon-a5490cbdc6ebe053, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_repr-value-type]}, :public-names {[:value :then :declared :fn-id] :fn-id, [:value :test :values :item-1 :value :a :declared :fn-id] [:project [:value :then :declared :fn-id]], [:value :else :value] :value, [:value :test :values :item-0 :value :declared :fn-id] [:project [:value :then :declared :fn-id]]}}
+   {:name :_anon-424a44210a3630a9, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.reprs/_repr-declared-type], :b [:value :any]}, :public-names {[:a :declared :fn-id] :fn-id}}
+   {:name :_private-d58aa561-da44-306a-8be1-e2b003cd7a07, :input {:value {:type :any, :description nil, :required true}, :body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :fn-id {:type :any, :description nil, :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}}, :parent :core.system/try, :description "Render a present value through its declared or runtime type and the scoped repr registry. Missing or failed representations fall back to nil; execution denies effects and sanitizes output.", :return-type :any, :bind {[:body :then :then :target :type-expr :value :test :values :item-0 :value :declared :fn-id] [:project [:fn-id]], [:body :then :test :value :then :declared :fn-id] [:project [:fn-id]], [:body :test :value] [:project [:value]], [:body :then :test :value :test :values :item-0 :value :declared :fn-id] [:project [:fn-id]], [:body :then :then :target :type-expr :value :then :declared :fn-id] [:project [:fn-id]], [:body :then :then :value] [:project [:value]], [:body :then :test :value :else :value] [:project [:value]], [:body :then :test :value :test :values :item-1 :value :a :declared :fn-id] [:project [:fn-id]], :on-throw [:ref :app.reprs/_anon-57407a1b717b1d07], [:body :then :then :target :type-expr :value :test :values :item-1 :value :a :declared :fn-id] [:project [:fn-id]], :body [:ref :app.reprs/_private-1e493c07-17a5-3a1e-a884-536e15eb3b4c], [:body :then :then :target :type-expr :value :else :value] [:project [:value]]}}
+   {:name :_anon-9a86578c43e96e6a, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :keyword], :value [:ref :app.reprs/_repr-at-tag-raw]}, :public-names {[:value :value] :value}}
+   {:name :_anon-7ca3ccb8a8d4a1e8, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_anon-424a44210a3630a9]}, :public-names {[:value :a :declared :fn-id] :fn-id}}
+   {:name :_anon-865e04625d9c25f1, :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}, :parent :core.system/to-json-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:data [:ref :app.reprs/_tabulate-cell-value]}, :public-names {[:data :record] :record, [:data :column] :column}}
+   {:name :_anon-93d3f4e4b1d503e2, :input {:value {:type :any, :description "Keyword, string, or nil.", :required true}}, :parent :core.strings/name, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_repr-at-tag-raw]}, :public-names {[:value :value] :value}}
+   {:name :_anon-377de3316149ce00, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "showing "] [:ref :app.reprs/_anon-58781ec041772a08] [:value " of "] [:ref :app.reprs/_anon-6c1438bc3c2fc88a] [:value " rows"]]}]}, :public-names {[:parts :item-3 :value :value] :value}}
+   {:name :_anon-7522f1794dc60445, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.reprs/_repr-rl-cols], :func [:ref :app.reprs/_repr-rl-th-cb]}, :public-names {[:coll :value] :value}}
+   {:name :_private-0e90ebba-c778-3568-a252-e96d07386a29, :input {:target {:type [:union :null :text], :description nil, :required true}, :value {:type :any, :description nil, :required true}}, :parent :app.reprs/_repr-render-safe, :bind {:target [:ref :app.reprs/_private-53f1a332-8070-3cf1-b492-490366a63fa7]}, :configure {[:value] {}}}
+   {:name :_anon-6fd7a1af4d4b69bf, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "src: "] [:ref :app.reprs/_anon-7f64c4c1f8c82bfc]]}]}, :public-names {[:parts :item-1 :value :coll :value :value] :value}}
+   {:name :_anon-42580827bb7517ef, :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}, :parent :core.logic/and, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_anon-dc37557860860cfb] [:ref :app.reprs/_anon-7ca3ccb8a8d4a1e8]]}]}, :public-names {[:values :item-1 :value :a :declared :fn-id] [:project [:values :item-0 :value :declared :fn-id]], [:values :item-0 :value :declared :fn-id] :fn-id}}
+   {:name :_private-1e493c07-17a5-3a1e-a884-536e15eb3b4c, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :bind {:else [:value nil], :then [:ref :app.reprs/_private-38209e6b-a7f0-375d-bf98-bceafee63028], :test [:ref :app.reprs/_anon-2e1c3c6c1225cc22]}}
+   {:name :_anon-08121d4c9d48c4c9, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_tabulate-cell-value], :type [:value :text]}, :public-names {[:value :column] :column, [:value :record] :record}}
+   {:name :_anon-a3c3a973eebd8670, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.reprs/_repr-rl-first]}, :public-names {[:map :value :value] :value}}
+   {:name :_anon-1d56aa53e5df8317, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_repr-at-src]}, :public-names {[:value :coll :value :value] :value}}
+   {:name :_anon-d1dab10e27758202, :input {:colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}}, :parent :core.collections/concat, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_repr-rl-header-list] [:ref :app.reprs/_repr-rl-rows]]}]}}
+   {:name :_anon-c2600fdf829bcd3e, :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}, :value {:type :sequence, :description nil, :required false}}, :parent :core.system/to-json-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:data [:project [:value]]}}
+   {:name :_anon-ad35fcd2b13bfa0e, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_anon-cdc041f6625bd153]}, :public-names {[:value :value :record] :record, [:value :value :column] :column}}
+   {:name :_anon-43d02be2f575325e, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_tabulate-cell-value], :type [:value :keyword]}, :public-names {[:value :record] :record, [:value :column] :column}}
+   {:name :_anon-d003cfcffd4b6fac, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_anon-208c36076bb3aaf4] [:value " rows"]]}]}, :public-names {[:parts :item-0 :value :value] :value}}
+   {:name :_anon-ec656e30b0f51f57, :input {:item {:type :sequence, :description nil, :required false}, :func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]], :func [:ref :app.reprs/_repr-rl-td-cb]}}
+   {:name :_private-38209e6b-a7f0-375d-bf98-bceafee63028, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :bind {:then [:ref :app.reprs/_private-0e90ebba-c778-3568-a252-e96d07386a29], :else [:value nil], :test [:ref :app.reprs/_anon-a5490cbdc6ebe053]}}
+   {:name :_anon-58781ec041772a08, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_repr-rl-row-cap]}}
+   {:name :_anon-0902863a2e010253, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :$lexical-89350689-154c-5101-8228-8fae465a16f1 {:type :sequence, :required false}, :type-expr {:type [:union :keyword :text [:list :any] [:map :keyword :any]], :description nil, :required false}}, :parent :app.forms/form-registry-target, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type-expr [:ref :app.reprs/_repr-value-type], :$lexical-89350689-154c-5101-8228-8fae465a16f1 [:ref :app.reprs/_repr-registry], [:coll :value :coll :coll :registry] [:project [:$lexical-89350689-154c-5101-8228-8fae465a16f1]], [:coll :value :coll :pred :coll :registry] [:project [:$lexical-89350689-154c-5101-8228-8fae465a16f1]], [:coll :default :coll :registry] [:project [:$lexical-89350689-154c-5101-8228-8fae465a16f1]]}, :configure {[:coll :default :coll :type-expr] {:default [:project [:type-expr]]}, [:coll :value :coll :pred :coll :type-expr] {:default [:project [:type-expr]]}, [:coll :value :coll :coll :type-expr] {:default [:project [:type-expr]]}}}
+   {:name :_anon-9d8d950892137fe2, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_tabulate-cell-value], :type [:value :null]}, :public-names {[:value :column] :column, [:value :record] :record}}
+   {:name :_anon-208c36076bb3aaf4, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_repr-rl-total]}, :public-names {[:value :value] :value}}
+   {:name :_anon-fc8780e8a590ea47, :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}, :parent :core.arithmetic/gt, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_repr-rl-total] [:ref :app.reprs/_repr-rl-row-cap]]}]}, :public-names {[:nums :item-0 :value] :value}}
+   {:name :_anon-6c1438bc3c2fc88a, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_repr-rl-total]}, :public-names {[:value :value] :value}}
+   {:name :_private-53f1a332-8070-3cf1-b492-490366a63fa7, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :$lexical-89350689-154c-5101-8228-8fae465a16f1 {:type :sequence, :required false}, :type-expr {:type [:union :keyword :text [:list :any] [:map :keyword :any]], :description nil, :required false}}, :parent :app.forms/form-registry-target, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:coll :value :coll :coll :type-expr] [:project [:type-expr]], [:type-expr :value] [:ref :app.reprs/_repr-value-type], [:coll :default :coll :type-expr] [:project [:type-expr]], :$lexical-89350689-154c-5101-8228-8fae465a16f1 [:ref :app.reprs/_repr-registry], [:coll :value :coll :coll :registry] [:project [:$lexical-89350689-154c-5101-8228-8fae465a16f1]], :type-expr [:ref :core.logic/assert-some], [:coll :value :coll :pred :coll :type-expr] [:project [:type-expr]], [:coll :value :coll :pred :coll :registry] [:project [:$lexical-89350689-154c-5101-8228-8fae465a16f1]], [:coll :default :coll :registry] [:project [:$lexical-89350689-154c-5101-8228-8fae465a16f1]]}}
+   {:name :_anon-01e5eac51b8d2a56, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_tabulate-cell-value]}, :public-names {[:value :record] :record, [:value :column] :column}}
+   {:name :_anon-bbdc92b77025d451, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :numeric], :value [:ref :app.reprs/_tabulate-cell-value]}, :public-names {[:value :record] :record, [:value :column] :column}}
+   {:name :_anon-f5f735e05a0c4c50, :input {:item {:type :any, :description nil, :required false}, :value {:type :any, :description "Keyword, string, or nil.", :required true}}, :parent :core.strings/name, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:item]]}}
+   {:name :_anon-a03481e9e71bcaff, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_repr-nl-count]}, :public-names {[:value :value] :value}}
+   {:name :_anon-cdc041f6625bd153, :input {:value {:type :any, :description "Keyword, string, or nil.", :required true}}, :parent :core.strings/name, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_tabulate-cell-value]}, :public-names {[:value :column] :column, [:value :record] :record}}
+   {:name :_anon-2e1c3c6c1225cc22, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:value] {}}}
+   {:name :_anon-d71fabaa9f8ac490, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:value {:rx "2", :width "12", :height "12"}], :key [:value :fill]}, :configure {[:value] {:type :core.refinements/color}}}
+   {:name :_anon-dc37557860860cfb, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_repr-declared-type]}, :public-names {[:value :declared :fn-id] :fn-id}}
+   {:name :_anon-210161d4644373f6, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.reprs/_anon-6cc1aee4b6d2035d], :default [:value {}]}, :public-names {[:value :value] :value}}
+   {:name :_anon-c07cb29e5040f3f2, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :value {:type [:list [:map :keyword :any]], :description nil, :required false}}, :parent :core.collections/first, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:value]]}, :configure {[:coll] {:type [:list :core.refinements/keyword-map]}}}
+   {:name :_anon-cd455fd05a72d5cb, :input {:value {:type :any, :description nil, :required true}}, :parent :app.reprs/_repr-runtime-type, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:value] {}}}]
+ :input-format 2 :namespace "app.reprs"
  :description "Typed value representations — the type -> repr-fn dispatch registry consumed by the execute-result pane, the repr resolver base-fns, and the built-in numeric-series sparkline repr."
  :fns
  [;; --- resolver base-fns ---
 
   {:name :fn-return-type
    :description "Declared/inferred return type of fn `fn-id`, read from the id-keyed rich-types registry — nil when the registry has no entry. Lets graph code branch on WHAT a fn returns (the execute-result component-preview clause) without a DB read. Accepts a UUID or its string form (the inline execute path round-trips ids through JSON)."
-   :args {:fn-id {:type [:union :null :uuid :text]
+   :input {:fn-id {:type [:union :null :uuid :text]
                   :description "fn id — UUID, or its string form."}}
    :return-type [:union :null :type-expression]}
 
   {:name :_repr-canonical-declared-type
    :description "Canonical alias resolution, without declared/runtime selection policy."
-   :args {:declared {:type [:union :null :type-expression]}}
+   :input {:declared {:type [:union :null :type-expression]}}
    :return-type [:union :null :type-expression]}
 
   {:name :_repr-runtime-type
    :description "Canonical runtime literal/record-list shape classification."
-   :args {:value {:type :any}}
+   :input {:value {:type :any}}
    :return-type [:union :null :type-expression]}
 
   {:name :_repr-registry
    :description "Read the representation registry in the caller's execution scope."
-   :args {}
+   :input {}
    :return-type [:list :any]}
 
   {:name :_repr-render-safe
    :description "Pure execution and sanitization of a typed representation; the effect gate and DOM allowlist stay inseparable."
-   :args {:target {:type :nullable-text}
+   :input {:target {:type :nullable-text}
           :value {:type :any}}
    :return-type [:union :null :hiccup-node]}
 
   {:name :_repr-declared-type
    :parent :_repr-canonical-declared-type
-   :args {:declared {:parent :fn-return-type :args {:fn-id {:as :fn-id}}}}}
+   :input {:declared {:type :any, :description nil, :required true}}
+   :bind {:declared [:ref :app.reprs/_anon-71e72474667d67db]}
+   :public-names {[:declared :fn-id] :fn-id}}
 
   {:name :_repr-value-type
    :parent :if
-   :args {:test {:parent :and
-                 :args {:values [{:parent :some? :args {:value :_repr-declared-type}}
-                                 {:parent :not
-                                  :args {:value {:parent :equal?
-                                                 :args {:a :_repr-declared-type :b {:value :any}}}}}]}}
-          :then :_repr-declared-type
-          :else {:parent :_repr-runtime-type :args {:value {:as :value}}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.reprs/_anon-42580827bb7517ef], :then [:ref :app.reprs/_repr-declared-type], :else [:ref :app.reprs/_anon-cd455fd05a72d5cb]}
+   :public-names {[:else :value] :value, [:test :values :item-1 :value :a :declared :fn-id] [:project [:then :declared :fn-id]], [:then :declared :fn-id] :fn-id, [:test :values :item-0 :value :declared :fn-id] [:project [:then :declared :fn-id]]}}
 
   {:name :_repr-render-selected
    :parent :_repr-render-safe
-   :args {:target {:parent :form-registry-target
-                   :args {:registry :_repr-registry :type-expr :_repr-value-type}}
-          :value {:as :value}}}
+   :input {:target {:type [:union :null :text], :description nil, :required true}, :value {:type :any, :description nil, :required true}}
+   :bind {:target [:ref :app.reprs/_anon-0902863a2e010253]}
+   :configure {[:value] {}}}
 
   {:name :_repr-render-typed
    :parent :if
-   :args {:test {:parent :some? :args {:value :_repr-value-type}}
-          :then :_repr-render-selected :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value nil], :then [:ref :app.reprs/_repr-render-selected], :test [:ref :app.reprs/_anon-a5490cbdc6ebe053]}}
 
   {:name :_repr-render-present
    :parent :if
-   :args {:test {:parent :some? :args {:value {:as :value}}}
-          :then :_repr-render-typed :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.reprs/_repr-render-typed], :test [:ref :app.reprs/_anon-2e1c3c6c1225cc22], :else [:value nil]}}
 
   {:name :render-value-repr
    :description "Render a present value through its declared or runtime type and the scoped repr registry. Missing or failed representations fall back to nil; execution denies effects and sanitizes output."
    :parent :try
-   :args {:body :_repr-render-present
-          :on-throw {:parent :const :args {:value nil}}
-          :value {:type :any}
-          :fn-id {:type [:union :null :uuid :text]}}
+   :input {:value {:type :any, :description nil, :required true}, :body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :fn-id {:type :any, :description nil, :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}}
+   :bind {[:body :then :test :value :then :declared :fn-id] [:project [:fn-id]], [:body :test :value] [:project [:value]], [:body :then :test :value :test :values :item-0 :value :declared :fn-id] [:project [:fn-id]], [:body :then :then :value] [:project [:value]], [:body :then :then :target :type-expr :test :values :item-0 :value :declared :fn-id] [:project [:fn-id]], [:body :then :test :value :else :value] [:project [:value]], [:body :then :test :value :test :values :item-1 :value :a :declared :fn-id] [:project [:fn-id]], :on-throw [:ref :app.reprs/_anon-57407a1b717b1d07], [:body :then :then :target :type-expr :then :declared :fn-id] [:project [:fn-id]], :body [:ref :app.reprs/_repr-render-present], [:body :then :then :target :type-expr :else :value] [:project [:value]], [:body :then :then :target :type-expr :test :values :item-1 :value :a :declared :fn-id] [:project [:fn-id]]}
+   :alias-order [:value :fn-id]
+   :alias-sources {:fn-id {:path [:body :then :test :value :then :declared :fn-id], :type :any}, :value {:path [:body :test :value], :type :any}}
    :return-type [:union :null :hiccup-node]}
 
   {:name :_tabulate-cell-value
    :parent :get
-   :args {:coll {:as :record :type :keyword-map}
-          :key {:as :column :type :keyword}
-          :default nil}}
+   :input {:column {:type :keyword, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :record {:type [:map :keyword :any], :description nil, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:project [:column]], :coll [:project [:record]], :default [:value nil]}
+   :configure {[:key] {:type :keyword}, [:coll] {:type :core.refinements/keyword-map}}
+   :alias-order [:column :record]}
 
   {:name :_tabulate-cell-scalar?
    :parent :or
-   :args {:values [{:parent :is-a? :args {:value :_tabulate-cell-value :type {:value :null}}}
-                   {:parent :is-a? :args {:value :_tabulate-cell-value :type {:value :text}}}
-                   {:parent :is-a? :args {:value :_tabulate-cell-value :type {:value :numeric}}}
-                   {:parent :is-a? :args {:value :_tabulate-cell-value :type {:value :bool}}}
-                   {:parent :is-a? :args {:value :_tabulate-cell-value :type {:value :uuid}}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_anon-9d8d950892137fe2] [:ref :app.reprs/_anon-08121d4c9d48c4c9] [:ref :app.reprs/_anon-bbdc92b77025d451] [:ref :app.reprs/_anon-9fba6beb2d69a3a6] [:ref :app.reprs/_anon-6b90b761875f64a7]]}]}
+   :public-names {[:values :item-1 :value :column] [:project [:values :item-0 :value :column]], [:values :item-3 :value :column] [:project [:values :item-0 :value :column]], [:values :item-1 :value :record] [:project [:values :item-0 :value :record]], [:values :item-4 :value :record] [:project [:values :item-0 :value :record]], [:values :item-2 :value :column] [:project [:values :item-0 :value :column]], [:values :item-2 :value :record] [:project [:values :item-0 :value :record]], [:values :item-0 :value :column] :column, [:values :item-3 :value :record] [:project [:values :item-0 :value :record]], [:values :item-4 :value :column] [:project [:values :item-0 :value :column]], [:values :item-0 :value :record] :record}}
 
   {:name :_tabulate-cell
    :description "One column of the captured record: bare keyword name, scalar text, or structured JSON."
    :parent :cond
    :lambda-params [:column]
-   :args {:clauses [{:parent :is-a? :args {:value :_tabulate-cell-value :type {:value :keyword}}}
-                    {:parent :to-str :args {:value {:parent :name :args {:value :_tabulate-cell-value}}}}
-                    :_tabulate-cell-scalar?
-                    {:parent :to-str :args {:value :_tabulate-cell-value}}
-                    true
-                    {:parent :to-json-string :args {:data :_tabulate-cell-value}}]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_anon-43d02be2f575325e] [:ref :app.reprs/_anon-ad35fcd2b13bfa0e] [:ref :app.reprs/_tabulate-cell-scalar?] [:ref :app.reprs/_anon-01e5eac51b8d2a56] [:value true] [:ref :app.reprs/_anon-865e04625d9c25f1]]}]}
+   :public-names {[:clauses :item-2 :values :item-2 :value :record] [:project [:clauses :item-0 :value :record]], [:clauses :item-0 :value :record] :record, [:clauses :item-3 :value :record] [:project [:clauses :item-0 :value :record]], [:clauses :item-1 :value :value :record] [:project [:clauses :item-0 :value :record]], [:clauses :item-2 :values :item-1 :value :record] [:project [:clauses :item-0 :value :record]], [:clauses :item-1 :value :value :column] [:project [:clauses :item-0 :value :column]], [:clauses :item-2 :values :item-4 :value :record] [:project [:clauses :item-0 :value :record]], [:clauses :item-2 :values :item-0 :value :column] [:project [:clauses :item-0 :value :column]], [:clauses :item-2 :values :item-1 :value :column] [:project [:clauses :item-0 :value :column]], [:clauses :item-2 :values :item-4 :value :column] [:project [:clauses :item-0 :value :column]], [:clauses :item-2 :values :item-3 :value :column] [:project [:clauses :item-0 :value :column]], [:clauses :item-2 :values :item-0 :value :record] [:project [:clauses :item-0 :value :record]], [:clauses :item-3 :value :column] [:project [:clauses :item-0 :value :column]], [:clauses :item-2 :values :item-3 :value :record] [:project [:clauses :item-0 :value :record]], [:clauses :item-2 :values :item-2 :value :column] [:project [:clauses :item-0 :value :column]], [:clauses :item-5 :data :column] [:project [:clauses :item-0 :value :column]], [:clauses :item-0 :value :column] :column, [:clauses :item-5 :data :record] [:project [:clauses :item-0 :value :record]]}}
 
   {:name :_tabulate-columns
    :parent :map
-   :args {:func :_tabulate-cell
-          :coll {:as :columns :type [:list :keyword]}}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :columns {:type [:list :keyword], :description nil, :required false}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:ref :app.reprs/_tabulate-cell], :coll [:project [:columns]]}
+   :configure {[:coll] {:type [:list :keyword]}}}
 
   {:name :_tabulate-record
    :parent :const
-   :args {:value {:as :row :type :keyword-map}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}, :row {:type [:map :keyword :any], :description nil, :required false}}
+   :bind {:value [:project [:row]]}
+   :configure {[:value] {:type :core.refinements/keyword-map}}}
 
   {:name :_tabulate-row
    :description "Project the current record into a vector, capturing ordered columns from the table call."
    :parent :vec
    :lambda-params [:row]
-   :args {:record :_tabulate-record
-          :coll :_tabulate-columns}}
+   :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :$lexical-818c3ae0-991e-52d0-b49d-4876e9e2292b {:type [:map :keyword :any], :required false}, :row {:type [:map :keyword :any], :description nil, :required false}}
+   :bind {[:coll :func :clauses :item-3 :value :record] [:project [:$lexical-818c3ae0-991e-52d0-b49d-4876e9e2292b]], [:coll :func :clauses :item-2 :values :item-1 :value :record] [:project [:$lexical-818c3ae0-991e-52d0-b49d-4876e9e2292b]], [:coll :func :clauses :item-2 :values :item-4 :value :record] [:project [:$lexical-818c3ae0-991e-52d0-b49d-4876e9e2292b]], [:coll :func :clauses :item-5 :data :record] [:project [:$lexical-818c3ae0-991e-52d0-b49d-4876e9e2292b]], [:coll :func :clauses :item-2 :values :item-2 :value :record] [:project [:$lexical-818c3ae0-991e-52d0-b49d-4876e9e2292b]], [:coll :func :clauses :item-0 :value :record] [:project [:$lexical-818c3ae0-991e-52d0-b49d-4876e9e2292b]], [:coll :func :clauses :item-1 :value :value :record] [:project [:$lexical-818c3ae0-991e-52d0-b49d-4876e9e2292b]], [:coll :func :clauses :item-2 :values :item-3 :value :record] [:project [:$lexical-818c3ae0-991e-52d0-b49d-4876e9e2292b]], :coll [:ref :app.reprs/_tabulate-columns], :$lexical-818c3ae0-991e-52d0-b49d-4876e9e2292b [:ref :app.reprs/_tabulate-record], [:$lexical-818c3ae0-991e-52d0-b49d-4876e9e2292b :row] [:project [:row]], [:coll :func :clauses :item-2 :values :item-0 :value :record] [:project [:$lexical-818c3ae0-991e-52d0-b49d-4876e9e2292b]]}
+   :public-names {[:coll :columns] :columns}}
 
   {:name :_tabulate-rows
    :parent :map
-   :args {:func :_tabulate-row
-          :coll {:as :records :type [:list :keyword-map]}}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :records {:type [:list [:map :keyword :any]], :description nil, :required false}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:project [:records]], :func [:ref :app.reprs/_tabulate-row]}
+   :configure {[:coll] {:type [:list :core.refinements/keyword-map]}}}
 
   {:name :tabulate-records
    :description "Project a list of keyword-keyed records onto ordered `columns` as display strings — `[[cell ...] ...]`, one row per record, a missing key an empty cell; structured values render as their JSON. The record-table repr's pure data half."
    :parent :vec
-   :args {:records {:type [:list :keyword-map]}
-          :columns {:type [:list :keyword]}
-          :coll :_tabulate-rows}
+   :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :records {:type [:union :null [:list [:map :keyword :any]]], :description nil, :required false, :default nil}, :columns {:type [:union :null [:list :keyword]], :description nil, :required false, :default nil}}
+   :bind {:coll [:ref :app.reprs/_tabulate-rows], [:coll :records] [:ref :core.logic/coalesce], [:coll :func :coll :columns :value] [:project [:columns]], [:coll :records :value] [:project [:records]], [:coll :func :coll :columns] [:ref :core.logic/coalesce], [:coll :records :default] [:value []], [:coll :func :coll :columns :default] [:value []]}
+   :alias-order [:records :columns]
    :return-type [:list [:list :text]]}
 
   {:name :svg-polyline-points
    :description "SVG polyline `points` string for a numeric series scaled into a `width` x `height` viewport — min..max stretched to fit, y growing downward, series longer than 2 x width stride-downsampled (output-size bound). Pure geometry; empty/single-point series -> \"\"."
-   :args {:nums {:type [:list :numeric]
+   :input {:nums {:type [:list :numeric]
                  :description "The numeric series to plot, in order."}
           :width {:type :positive-int
                   :description "Viewport width in SVG user units."}
@@ -157,59 +206,52 @@
 
   {:name :_repr-nl-points
    :parent :svg-polyline-points
-   :args {:nums {:as :value :type [:list :numeric]}
-          :width {:value 240}
-          :height {:value 48}}}
+   :input {:nums {:type :sequence, :description "The numeric series to plot, in order.", :required true}, :value {:type [:list :numeric], :description nil, :required false}, :width {:type [:refine :int [:> 0]], :description "Viewport width in SVG user units.", :required true}, :height {:type [:refine :int [:> 0]], :description "Viewport height in SVG user units.", :required true}}
+   :bind {:nums [:project [:value]], :height [:value 48], :width [:value 240]}
+   :configure {[:nums] {:type [:list :numeric]}}}
 
   {:name :_repr-nl-polyline-attrs
    :description "Static polyline presentation + the computed `points`. `currentColor` keeps the stroke on the editor's CSS token (`.repr-sparkline` sets `color`)."
    :parent :assoc
-   :args {:map {:value {:fill "none"
-                        :stroke "currentColor"
-                        :stroke-width "1.5"
-                        :stroke-linejoin "round"
-                        :stroke-linecap "round"
-                        :vector-effect "non-scaling-stroke"}}
-          :key {:value :points}
-          :value :_repr-nl-points}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:value {:fill "none", :stroke "currentColor", :stroke-width "1.5", :vector-effect "non-scaling-stroke", :stroke-linecap "round", :stroke-linejoin "round"}], :value [:ref :app.reprs/_repr-nl-points], :key [:value :points]}
+   :public-names {[:value :value] :value}}
 
   {:name :_repr-nl-polyline
    :parent :hiccup
-   :args {:tag {:value "polyline"}
-          :attrs :_repr-nl-polyline-attrs
-          :children {:value []}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:children [:value []], :attrs [:ref :app.reprs/_repr-nl-polyline-attrs], :tag [:value "polyline"]}
+   :public-names {[:attrs :value :value] :value}}
 
   {:name :_repr-nl-svg
    :parent :hiccup
-   :args {:tag {:value "svg"}
-          :attrs {:value {:viewBox "0 0 240 48"
-                          :preserveAspectRatio "none"
-                          :class "repr-sparkline"
-                          :role "img"
-                          :aria-label "Sparkline of the numeric series"}}
-          :children [:_repr-nl-polyline]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "svg"], :attrs [:value {:role "img", :class "repr-sparkline", :viewBox "0 0 240 48", :aria-label "Sparkline of the numeric series", :preserveAspectRatio "none"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_repr-nl-polyline]]}]}
+   :public-names {[:children :item-0 :attrs :value :value] :value}}
 
   {:name :_repr-nl-count
    :parent :count
-   :args {:coll {:as :value}}}
+   :input {:value {:type :any, :description nil, :required false}, :coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+   :bind {:coll [:project [:value]]}}
 
   {:name :_repr-nl-caption-text
    :parent :str
-   :args {:parts [{:parent :to-str :args {:value :_repr-nl-count}}
-                  {:value " values"}]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_anon-a03481e9e71bcaff] [:value " values"]]}]}
+   :public-names {[:parts :item-0 :value :value] :value}}
 
   {:name :_repr-nl-caption
    :parent :hiccup
-   :args {:tag {:value "span"}
-          :attrs {:value {:class "repr-sparkline-caption"}}
-          :children [:_repr-nl-caption-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "repr-sparkline-caption"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_repr-nl-caption-text]]}]}
+   :public-names {[:children :item-0 :parts :item-0 :value :value] :value}}
 
   {:name :_repr-numeric-list
    :description "Sparkline repr for a numeric series — the `[\"list\" \"numeric\"]` row of :_value-repr-registry. SVG polyline scaled to the series' min..max plus a value-count caption."
    :parent :hiccup
-   :args {:tag {:value "div"}
-          :attrs {:value {:class "repr-sparkline-wrap"}}
-          :children [:_repr-nl-svg :_repr-nl-caption]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}, :value {:type [:union :null [:list :numeric]], :required false, :default nil}, :items {:type :sequence, :required false}}
+   :bind {:tag [:value "div"], :items [:ref :core.logic/coalesce], :attrs [:value {:class "repr-sparkline-wrap"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_repr-nl-svg] [:ref :app.reprs/_repr-nl-caption]]}], [:items :default] [:value []], [:children :item-1 :children :item-0 :parts :item-0 :value :value] [:project [:items]], [:children :item-0 :children :item-0 :attrs :value :value] [:project [:items]], [:items :value] [:project [:value]]}
+   :shared-order [:value :items]}
 
 
   ;; --- built-in repr: record-list table ---
@@ -226,100 +268,98 @@
    :description "Visible-row budget of the record-list repr. `:take :count` requires `:non-negative-int`, so declare narrower than `:const`'s inferred `:int`."
    :parent :const
    :return-type :non-negative-int
-   :args {:value 50}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value 50]}}
 
   ;; `:first` types nullable; `:keys` demands a map — the `{}` default
   ;; is unreachable at runtime (the dispatch only fires on a non-empty
   ;; record list) but keeps the boot sweep satisfied.
   {:name :_repr-rl-first
    :parent :coalesce
-   :args {:value {:parent :first
-                  :args {:coll {:as :value :type [:list :keyword-map]}}}
-          :default {:value {}}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:value {}], :value [:ref :app.reprs/_anon-c07cb29e5040f3f2]}
+   :public-names {[:value :value] :value}}
 
   {:name :_repr-rl-cols
    :description "Column keys — the first record's keys, sorted for a deterministic column order."
    :parent :sort
-   :args {:coll {:parent :vec
-                 :args {:coll {:parent :keys :args {:map :_repr-rl-first}}}}}}
+   :input {:coll {:type [:union [:list a] [:set a]], :description "List to sort.", :required true}, :$lexical-f0304635-3365-5002-b027-e043295835aa {:type :sequence, :required false}, :value {:type :sequence, :description nil, :required false}}
+   :bind {:coll [:project [:$lexical-f0304635-3365-5002-b027-e043295835aa]], :$lexical-f0304635-3365-5002-b027-e043295835aa [:ref :app.reprs/_anon-9482644f9e6db66a], [:$lexical-f0304635-3365-5002-b027-e043295835aa :coll :map :value :value] [:project [:value]]}}
 
   {:name :_repr-rl-td-cb
    :description "One cell — `{:as :item}` is the pre-tabulated cell STRING (a real slot binding, evaluated per-item at call time; env-style keys capture at wrap time and cannot carry the per-row value — docs/CLOSURE_CAPTURE.md)."
    :parent :hiccup
-   :args {:tag {:value "td"} :attrs {:value nil}
-          :children [{:as :item}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :item {:type :any, :description nil, :required false}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "td"], :attrs [:value nil], :children [:list-builder {:tail :append-only, :items [[:project [:item]]]}]}}
 
   {:name :_repr-rl-th-cb
    :parent :hiccup
-   :args {:tag {:value "th"} :attrs {:value nil}
-          :children [{:parent :name :args {:value {:as :item}}}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value nil], :tag [:value "th"], :children [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_anon-f5f735e05a0c4c50]]}]}
+   :public-names {[:children :item-0 :item] :item}}
 
   {:name :_repr-rl-header
    :parent :hiccup
-   :args {:tag {:value "tr"} :attrs {:value nil}
-          :children {:parent :map
-                     :args {:func :_repr-rl-th-cb :coll :_repr-rl-cols}}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:children [:ref :app.reprs/_anon-7522f1794dc60445], :attrs [:value nil], :tag [:value "tr"]}
+   :public-names {[:children :coll :value] :value}}
 
   {:name :_repr-rl-header-list
    :parent :list
-   :args {:items [:_repr-rl-header]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_repr-rl-header]]}]}
+   :public-names {[:items :item-0 :children :coll :value] :value}}
 
   {:name :_repr-rl-tr-cb
    :description "One row — `{:as :item}` is the tabulated row (a list of cell strings); its cells iterate over it through the inner `:map`'s `:coll` SLOT."
    :parent :hiccup
-   :args {:tag {:value "tr"} :attrs {:value nil}
-          :children {:parent :map
-                     :args {:func :_repr-rl-td-cb
-                            :coll {:as :item}}}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value nil], :tag [:value "tr"], :children [:ref :app.reprs/_anon-ec656e30b0f51f57]}
+   :public-names {[:children :item] :item}}
 
   {:name :_repr-rl-shown
    :parent :take
-   :args {:count :_repr-rl-row-cap :coll {:as :value :type [:list :keyword-map]}}}
+   :input {:count {:type [:refine :int [:>= 0]], :description "Maximum number of items to take.", :required true}, :value {:type [:list [:map :keyword :any]], :description nil, :required false}, :coll {:type :sequence, :description "Source list.", :required true}}
+   :bind {:count [:ref :app.reprs/_repr-rl-row-cap], :coll [:project [:value]]}
+   :configure {[:coll] {:type [:list :core.refinements/keyword-map]}}}
 
   {:name :_repr-rl-cells
    :parent :tabulate-records
-   :args {:records :_repr-rl-shown :columns :_repr-rl-cols}}
+   :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :records {:type [:union :null [:list [:map :keyword :any]]], :description nil, :required false, :default nil}, :value {:type [:list [:map :keyword :any]], :required true}, :columns {:type [:union :null [:list :keyword]], :description nil, :required false, :default nil}}
+   :bind {:columns [:ref :app.reprs/_repr-rl-cols], :records [:ref :app.reprs/_repr-rl-shown], [:records :value] [:project [:value]], [:columns :value] [:project [:value]]}
+   :configure {[:columns] {:type [:list :keyword]}}}
 
   {:name :_repr-rl-total
    :parent :count
-   :args {:coll {:as :value}}}
+   :input {:value {:type :any, :description nil, :required false}, :coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+   :bind {:coll [:project [:value]]}}
 
   {:name :_repr-rl-rows
    :parent :map
-   :args {:func :_repr-rl-tr-cb :coll :_repr-rl-cells}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.reprs/_repr-rl-cells], :func [:ref :app.reprs/_repr-rl-tr-cb]}}
 
   {:name :_repr-rl-table
    :parent :hiccup
-   :args {:tag {:value "table"}
-          :attrs {:value {:class "execute-result-record repr-record-table"}}
-          :children {:parent :concat
-                     :args {:colls [:_repr-rl-header-list :_repr-rl-rows]}}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "table"], :attrs [:value {:class "execute-result-record repr-record-table"}], :children [:ref :app.reprs/_anon-d1dab10e27758202]}}
 
   {:name :_repr-rl-caption-text
    :parent :if
-   :args {:test {:parent :gt :args {:nums [:_repr-rl-total :_repr-rl-row-cap]}}
-          :then {:parent :str
-                 :args {:parts [{:value "showing "}
-                                {:parent :to-str :args {:value :_repr-rl-row-cap}}
-                                {:value " of "}
-                                {:parent :to-str :args {:value :_repr-rl-total}}
-                                {:value " rows"}]}}
-          :else {:parent :str
-                 :args {:parts [{:parent :to-str :args {:value :_repr-rl-total}}
-                                {:value " rows"}]}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.reprs/_anon-fc8780e8a590ea47], :else [:ref :app.reprs/_anon-d003cfcffd4b6fac], :then [:ref :app.reprs/_anon-377de3316149ce00]}}
 
   {:name :_repr-rl-caption
    :parent :hiccup
-   :args {:tag {:value "span"}
-          :attrs {:value {:class "repr-record-caption"}}
-          :children [:_repr-rl-caption-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "repr-record-caption"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_repr-rl-caption-text]]}]}}
 
   {:name :_repr-record-list
    :description "Table repr for a list of keyword-keyed records — the `[\"list\" \"keyword-map\"]` row of :_value-repr-registry."
    :parent :hiccup
-   :args {:tag {:value "div"}
-          :attrs {:value {:class "repr-record-wrap"}}
-          :children [:_repr-rl-table :_repr-rl-caption]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}, :value {:type [:union :null [:list [:map :keyword :any]]], :required false, :default nil}, :items {:type [:list [:map :keyword :any]], :required true}}
+   :bind {[:children :item-0 :children :colls :item-1 :coll :value] [:project [:items]], :children [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_repr-rl-table] [:ref :app.reprs/_repr-rl-caption]]}], [:items :default] [:value []], [:children :item-0 :children :colls :item-0 :items :item-0 :children :coll :value] [:project [:items]], :attrs [:value {:class "repr-record-wrap"}], [:children :item-1 :children :item-0 :else :parts :item-0 :value :value] [:project [:items]], :tag [:value "div"], :items [:ref :core.logic/coalesce], [:children :item-1 :children :item-0 :test :nums :item-0 :value] [:project [:items]], [:children :item-1 :children :item-0 :then :parts :item-3 :value :value] [:project [:items]], [:items :value] [:project [:value]]}
+   :shared-order [:value :items]}
 
   ;; --- built-in repr: source block (shared caption + <pre> shell) ---
   ;;
@@ -329,27 +369,26 @@
 
   {:name :_repr-source-caption
    :parent :hiccup
-   :args {:tag {:value "div"}
-          :attrs {:value {:class "repr-source-caption"}}
-          :children [{:as :caption :type :text}]}}
+   :input {:caption {:type :text, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "repr-source-caption"}], :children [:list-builder {:tail :append-only, :items [[:project [:caption]]]}]}}
 
   {:name :_repr-source-code
    :parent :hiccup
-   :args {:tag {:value "code"} :attrs {:value nil}
-          :children [{:as :source :type :text}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :source {:type :text, :description nil, :required false}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "code"], :attrs [:value nil], :children [:list-builder {:tail :append-only, :items [[:project [:source]]]}]}}
 
   {:name :_repr-source-pre
    :parent :hiccup
-   :args {:tag {:value "pre"}
-          :attrs {:value {:class "repr-source"}}
-          :children [:_repr-source-code]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "repr-source"}], :tag [:value "pre"], :children [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_repr-source-code]]}]}
+   :public-names {[:children :item-0 :source] :source}}
 
   {:name :_repr-source-block
    :description "Caption + `<pre><code>` source block — the shared shell of the source-text and asset-tag reprs. Frees: `:caption`, `:source`."
    :parent :hiccup
-   :args {:tag {:value "div"}
-          :attrs {:value {:class "repr-source-wrap"}}
-          :children [:_repr-source-caption :_repr-source-pre]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "repr-source-wrap"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_repr-source-caption] [:ref :app.reprs/_repr-source-pre]]}]}
+   :public-names {[:children :item-1 :children :item-0 :source] :source, [:children :item-0 :caption] :caption}}
 
   ;; --- built-in repr: source text (:js-source / :css-source) ---
   ;;
@@ -363,8 +402,9 @@
   {:name :_repr-source-text
    :description "Source-code repr for `:js-source` / `:css-source` values — the represented string in a `<pre><code>` block."
    :parent :_repr-source-block
-   :args {:caption {:value "source"}
-          :source {:as :value :type :text}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :value {:type :text, :description nil, :required false}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {[:children :item-0 :caption] [:value "source"], [:children :item-1 :children :item-0 :source] [:project [:value]]}
+   :configure {[:children :item-1 :children :item-0 :source] {:type :text}}}
 
   ;; --- built-in repr: page-asset tag (:script-tag / :style-tag) ---
   ;;
@@ -380,86 +420,79 @@
   {:name :_repr-at-tag-raw
    :description "The value's 0th element — the tag, keyword or string depending on the serialization path."
    :parent :get
-   :args {:coll {:as :value :type [:list :any]} :key {:value 0} :default {:value ""}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :value {:type :sequence, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value 0], :coll [:project [:value]], :default [:value ""]}
+   :configure {[:coll] {:type :sequence}}}
 
   {:name :_repr-at-tag-name
    :parent :if
-   :args {:test {:parent :is-a? :args {:value :_repr-at-tag-raw :type {:value :keyword}}}
-          :then {:parent :name :args {:value :_repr-at-tag-raw}}
-          :else {:parent :to-str :args {:value :_repr-at-tag-raw}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.reprs/_anon-594063119e7c75f7], :then [:ref :app.reprs/_anon-93d3f4e4b1d503e2], :test [:ref :app.reprs/_anon-9a86578c43e96e6a]}
+   :public-names {[:test :value :value] [:project [:else :value :value]], [:else :value :value] :value, [:then :value :value] [:project [:else :value :value]]}}
 
   {:name :_repr-at-caption-text
    :parent :str
-   :args {:parts [{:value "‹"}
-                  :_repr-at-tag-name
-                  {:value "› tag — takes effect when a page carrying it loads"}]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "‹"] [:ref :app.reprs/_repr-at-tag-name] [:value "› tag — takes effect when a page carrying it loads"]]}]}
+   :public-names {[:parts :item-1 :then :value :value] [:project [:parts :item-1 :else :value :value]], [:parts :item-1 :else :value :value] :value, [:parts :item-1 :test :value :value] [:project [:parts :item-1 :else :value :value]]}}
 
   {:name :_repr-at-body
    :description "Inline body of the tag — `[tag attrs body]` element 2; nil for body-less (src-loading) tags."
    :parent :get
-   :args {:coll {:as :value :type [:list :any]} :key {:value 2} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :value {:type :sequence, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:value]], :key [:value 2], :default [:value nil]}
+   :configure {[:coll] {:type :sequence}}}
 
   {:name :_repr-at-src
    :description "`src` read off element 1 (the attrs map) — what a bundle-loading tag has instead of a body."
    :parent :get
-   :args {:coll {:parent :coalesce
-                 :args {:value {:parent :get
-                                :args {:coll {:as :value :type [:list :any]}
-                                       :key {:value 1} :default nil}}
-                        :default {:value {}}}}
-          :key {:value :src} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :src], :coll [:ref :app.reprs/_anon-210161d4644373f6]}
+   :public-names {[:coll :value :value] :value}}
 
   {:name :_repr-at-source-text
    :description "What the `<pre>` shows: the text body when present, else `src: <url>` for a bundle tag, else the value's JSON."
    :parent :cond
-   :args {:clauses [{:parent :is-a? :args {:value :_repr-at-body :type {:value :text}}}
-                    :_repr-at-body
-                    {:parent :some? :args {:value :_repr-at-src}}
-                    {:parent :str :args {:parts [{:value "src: "}
-                                                 {:parent :to-str :args {:value :_repr-at-src}}]}}
-                    {:value true}
-                    {:parent :to-json-string :args {:data {:as :value :type [:list :any]}}}]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_anon-1ee3d8927304a8ec] [:ref :app.reprs/_repr-at-body] [:ref :app.reprs/_anon-1d56aa53e5df8317] [:ref :app.reprs/_anon-6fd7a1af4d4b69bf] [:value true] [:ref :app.reprs/_anon-c2600fdf829bcd3e]]}]}}
 
   {:name :_repr-asset-tag
    :description "Repr for `:script-tag` / `:style-tag` values — `‹tag› tag` caption + the tag's source. The web.html return types dispatch here so running a page-asset fn shows its code instead of a blank component-preview iframe."
    :parent :_repr-source-block
-   :args {:caption :_repr-at-caption-text
-          :source :_repr-at-source-text}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}, :source {:type :text, :description nil, :required false}, :caption {:type :text, :description nil, :required false}}
+   :bind {[:children :item-1 :children :item-0 :source] [:project [:source]], :caption [:ref :app.reprs/_repr-at-caption-text], [:caption :parts :item-1 :then :value :value] [:project [:source :clauses :item-1 :value]], [:caption :parts :item-1 :test :value :value] [:project [:source :clauses :item-1 :value]], [:source :clauses :item-5 :value] [:project [:source :clauses :item-1 :value]], :source [:ref :app.reprs/_repr-at-source-text], [:source :clauses :item-3 :parts :item-1 :value :coll :value :value] [:project [:source :clauses :item-1 :value]], [:source :clauses :item-0 :value :value] [:project [:source :clauses :item-1 :value]], [:source :clauses :item-2 :value :coll :value :value] [:project [:source :clauses :item-1 :value]], [:children :item-0 :caption] [:project [:caption]], [:caption :parts :item-1 :else :value :value] [:project [:source :clauses :item-1 :value]]}
+   :shared-order [:source :caption]
+   :public-names {[:source :clauses :item-1 :value] :value}}
 
   {:name :_repr-color-rect
    :parent :hiccup
-   :args {:tag "rect"
-          :attrs {:parent :assoc
-                  :args {:map {:value {:width "12" :height "12" :rx "2"}}
-                         :key {:value :fill} :value {:as :value :type :core.refinements/color}}}
-          :children []}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "rect"], :attrs [:ref :app.reprs/_anon-d71fabaa9f8ac490], :children [:list-builder {:tail :append-only, :items []}]}
+   :public-names {[:attrs :value] :value}}
   {:name :_repr-color
    :description "Compact HEX color swatch. Pure graph-authored SVG; the shared sanitizer controls its paint and attributes."
    :parent :hiccup
-   :args {:tag "svg" :attrs {:value {:width "12" :height "12" :viewBox "0 0 12 12" :aria-hidden "true"}}
-          :children [:_repr-color-rect]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:width "12", :height "12", :viewBox "0 0 12 12", :aria-hidden "true"}], :tag [:value "svg"], :children [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_repr-color-rect]]}]}
+   :public-names {[:children :item-0 :attrs :value] :value}}
   {:name :_repr-color-value
    :description "Run-result color representation: the compact swatch and the original copyable HEX spelling."
    :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "repr-color-value"}}
-          :children [:_repr-color {:as :value :type :core.refinements/color}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :value {:type [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]], :description nil, :required false}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "repr-color-value"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.reprs/_repr-color] [:project [:value]]]}]}}
   {:name :_value-inline-repr-registry
    :description "Compact canvas value representations, using the same typed pure rendering and sanitization contract as result representations. Canvas allocates a 12px presentation slot; absence retains the text label."
    :parent :const
-   :args {:value [["core.refinements/color" "_repr-color"]]}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value [["core.refinements/color" "_repr-color"]]]}}
 
   ;; --- the dispatch registry ---
 
   {:name :_value-repr-registry
    :description "Type -> repr-fn dispatch table for typed value representations. Each pair is [type-name repr-fn-name]; a VECTOR type-name is a structural key ([\"list\" \"numeric\"] means [:list :numeric]). Matched by `subtype?`, most-specific wins. Repr fns must be PURE (value -> hiccup); the resolver refuses effectful targets and sanitizes output (graphden.web.hiccup-sanitize) before the editor inlines it. Add a repr fn-def + a row here to extend — no executor / resolver change needed."
    :parent :const
-   :args {:value [["core.refinements/color" "_repr-color-value"]
-                  [["list" "numeric"] "_repr-numeric-list"]
-                  [["list" ["map" "keyword" "any"]] "_repr-record-list"]
-                  ["script-tag" "_repr-asset-tag"]
-                  ["style-tag" "_repr-asset-tag"]
-                  ;; :js-source / :css-source are structurally identical
-                  ;; refinements — both rows target the SAME repr so the
-                  ;; subtype tie can never pick a wrong-language rendering.
-                  ["js-source" "_repr-source-text"]
-                  ["css-source" "_repr-source-text"]]}}]}
+   :input ;; :js-source / :css-source are structurally identical
+   ;; refinements — both rows target the SAME repr so the
+   ;; subtype tie can never pick a wrong-language rendering.
+   {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value [["core.refinements/color" "_repr-color-value"] [["list" "numeric"] "_repr-numeric-list"] [["list" ["map" "keyword" "any"]] "_repr-record-list"] ["script-tag" "_repr-asset-tag"] ["style-tag" "_repr-asset-tag"] ["js-source" "_repr-source-text"] ["css-source" "_repr-source-text"]]]}}]}

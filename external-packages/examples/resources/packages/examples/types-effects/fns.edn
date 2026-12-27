@@ -30,7 +30,7 @@
 ;; (say) :db gets surfaced loudly in CI.
 
 
-{:namespace "examples.types-effects"
+{:input-format 2 :namespace "examples.types-effects"
  :description "Effect categories and `:expects-effects` declarations. Pure / effectful / declared fns side-by-side; rich :description text explains how the editor visualises each case and what drift would do."
  :fns
  [;; PURE — :str-upper does no I/O. Computed effects: ∅.
@@ -40,7 +40,8 @@
   {:name :ex-pure-shout
    :description "Pure composition: :str-upper of a constant. Computed effects: ∅. No effects strip rendered — pure fns don't display the row, keeping cards quiet for the common case."
    :parent :str-upper
-   :args {:string "hello"}}
+   :input {:string {:type :text, :description "String to upper-case.", :required true}}
+   :bind {:string [:value "hello"]}}
 
   ;; EFFECTFUL — :env reads the OS environment.
   ;; :env's base-fn declares `:effects #{:env}`, so this fn-def's
@@ -49,7 +50,8 @@
   {:name :ex-env-read-undeclared
    :description "Reads the $HOME variable via :env. Computed effects: #{:env}. The card displays a single ENV chip. No `:expects-effects` declared, so no contract — drift detection is opt-in."
    :parent :env
-   :args {:name "HOME"}}
+   :input {:name {:type :text, :description "Environment variable name.", :required true}}
+   :bind {:name [:value "HOME"]}}
 
   ;; CONTRACT — same impl, but with a declaration matching the
   ;; computed set. Sync passes. The chip renders normally (no
@@ -57,7 +59,8 @@
   {:name :ex-env-read-declared
    :description "Same as `:ex-env-read-undeclared` but with `:expects-effects #{:env}`. Sync verifies declared = computed; chip renders solid (no ring). If a future refactor adds (say) :io to the closure, sync immediately logs DRIFT and the editor outlines the surprise chip in red."
    :parent :env
-   :args {:name "HOME"}
+   :input {:name {:type :text, :description "Environment variable name.", :required true}}
+   :bind {:name [:value "HOME"]}
    :expects-effects #{:env}}
 
   ;; CONTRACT — declaring purity explicitly. Computed = ∅ matches
@@ -67,7 +70,8 @@
   {:name :ex-pure-declared
    :description "Pure shout, but with `:expects-effects #{}` as an explicit contract pinning purity. Sync passes (computed ∅ = declared ∅). Acts as a guard: any later refactor accidentally introducing an effect-bearing call into the closure will fail the contract loudly."
    :parent :str-upper
-   :args {:string "hello"}
+   :input {:string {:type :text, :description "String to upper-case.", :required true}}
+   :bind {:string [:value "hello"]}
    :expects-effects #{}}
 
   ;; OVER-DECLARED — declaring an effect that's NOT in the computed
@@ -78,7 +82,8 @@
   {:name :ex-pure-overdeclared
    :description "Pure body, but the contract claims `:expects-effects #{:io}` — over-declaration. Sync accepts; the editor's strip displays an OUTLINED `IO` chip (\"declared but not computed\") so the discrepancy is visible. Over-declaration is harmless but flags a stale contract: either the implementation lost an effect-bearing call, or the declaration was aspirational."
    :parent :str-upper
-   :args {:string "hello"}
+   :input {:string {:type :text, :description "String to upper-case.", :required true}}
+   :bind {:string [:value "hello"]}
    :expects-effects #{:io}}
 
   ;; MULTI-CATEGORY — a fn that gets multiple effect categories
@@ -89,14 +94,17 @@
   {:name :ex-time-and-env
    :description "Reads the current time AND the env's HOME. Computed effects: #{:env :time} — the union of both subgraphs. The strip shows two chips. Demonstrates that effects compose set-wise across a fn's transitive closure."
    :parent :str
-   :args {:parts [:_ex-time-now :_ex-env-home]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :examples.types-effects/_ex-time-now] [:ref :examples.types-effects/_ex-env-home]]}]}}
 
   ;; Helpers for the multi-category example. Anonymous (_-prefix)
   ;; because they have no independent meaning outside this demo.
   {:name :_ex-time-now
    :parent :str
-   :args {:parts [:current-time-ms]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :core.system/current-time-ms]]}]}}
 
   {:name :_ex-env-home
    :parent :str
-   :args {:parts [{:value " home="} :ex-env-read-undeclared]}}]}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value " home="] [:ref :examples.types-effects/ex-env-read-undeclared]]}]}}]}

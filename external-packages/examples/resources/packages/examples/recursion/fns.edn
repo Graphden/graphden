@@ -8,7 +8,7 @@
 ;; recursion lives entirely in `:fix-fn`'s impl wiring `:self` to
 ;; the step's invocation.
 
-{:namespace "examples.recursion"
+{:input-format 2 :namespace "examples.recursion"
  :description "Graph-level recursion examples. The `:fix` primitive shape: step fn receives `:self` (a 1-arg callable) + `:input` (current value); recurses by `:invoke`-ing `:self` with the next input."
  :fns
  [;; ---------------------------------------------------------------------
@@ -23,8 +23,8 @@
   {:name :ex-factorial
    :description "n! computed via `:fix`. Caller binds `:n` (rename of `:fix`'s `:input` slot); recursion runs through `:_ex-fact-step`. Demonstrates the minimum `:fix` shape: rename input + bind step."
    :parent :fix
-   :args {:step :_ex-fact-step
-          :input {:as :n}}}
+   :input {:n {:type :any, :description nil, :required false}, :step {:type [:fn {:self [:fn {:arg :any} :any :any :unknown], :input :any} :any :any :unknown], :description "Step fn. Receives `:input` (the current iteration's value) and `:self` (a 1-arg callable that re-enters the step with a new input). MUST have a base case that does NOT invoke `:self`.", :required true}, :input {:type :any, :description "Initial value passed to the first invocation of `:step`.", :required true}}
+   :bind {:step [:ref :examples.recursion/_ex-fact-step], :input [:project [:n]]}}
 
   ;; Step fn — receives `:input` (current n) and `:self` (the
   ;; recursive callable) as call-site args. Body: if n == 0 return
@@ -32,21 +32,22 @@
   {:name :_ex-fact-step
    :description "Step fn of `:ex-factorial`. `:if` over base case (`:input` zero) returning 1, else recursive multiply: `n * (self (n-1))`."
    :parent :if
-   :args {:test :_ex-fact-base-case?
-          :then {:value 1}
-          :else :_ex-fact-recurse}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :examples.recursion/_ex-fact-recurse], :test [:ref :examples.recursion/_ex-fact-base-case?], :then [:value 1]}}
 
   ;; Base-case predicate: input == 0.
   {:name :_ex-fact-base-case?
    :description "`(= :input 0)` — terminate recursion."
    :parent :equal?
-   :args {:a {:as :input} :b {:value 0}}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :input {:type :any, :description nil, :required false}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:project [:input]], :b [:value 0]}}
 
   ;; Recursive arm: multiply current input by self(input - 1).
   {:name :_ex-fact-recurse
    :description "`n * (self (n - 1))` — the recursive step's multiply."
    :parent :mul
-   :args {:nums [{:as :input} :_ex-fact-self-call]}}
+   :input {:input {:type :any, :description nil, :required false}, :nums {:type [:list :numeric], :description "Vector of numbers to multiply.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:project [:input]] [:ref :examples.recursion/_ex-fact-self-call]]}]}}
 
   ;; Re-enter the recursion: invoke `:self` (a Clojure runtime
   ;; callable synthesised by `:fix`-fn — `:any`-typed, not a
@@ -54,10 +55,12 @@
   {:name :_ex-fact-self-call
    :description "`(:self (- :input 1))` — re-enter the recursion at one step down."
    :parent :invoke
-   :args {:func {:as :self}
-          :arg :_ex-fact-n-minus-1}}
+   :input {:self {:type [:fn {:arg a} b :any :unknown], :description nil, :required false}, :func {:type [:fn {:arg a} b :any :unknown], :description "Bound fn-graph whose `:return-type` is a fn-type — its evaluation produces a Clojure callable.", :required true}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:arg [:ref :examples.recursion/_ex-fact-n-minus-1], :func [:project [:self]]}
+   :public-names {[:arg :input] :input}}
 
   {:name :_ex-fact-n-minus-1
    :description "`:input - 1` — next iteration's input."
    :parent :sub
-   :args {:nums [{:as :input} {:value 1}]}}]}
+   :input {:input {:type :any, :description nil, :required false}, :nums {:type [:list :numeric], :description "Vector of numbers; first is the minuend.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:project [:input]] [:value 1]]}]}}]}

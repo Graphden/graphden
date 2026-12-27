@@ -1,4 +1,4 @@
-{:namespace "app.ui-canvas-values"
+{:input-format 2 :namespace "app.ui-canvas-values"
  :description "Passive value labels and type presentation. Native owners retain sanitized representations, semantic type resolution, secret refusal, controls and measured geometry."
  :fns
  [{:name :_canvas-values-history-entry :type {:label :text :source-label :text
@@ -11,153 +11,238 @@
   {:name :_canvas-values-output :type {:tree :web.html/hiccup-node :title :text
                                        :styles [:list {:selector :text :declarations [:map :text :text]}]}}
   {:name :_canvas-values-surface :parent :get
-   :args {:coll {:as :inputs :type :_canvas-values-inputs} :key {:value :surface} :default "value-label"}}
+   :input {:inputs {:type {:surface [:refine :text [:in #{"type-history" "value-label" "type-chip"}]], :label :text, :secondary :text, :secondary-title :text, :secondary-kind [:refine :text [:in #{"none" "narrowing" "refinement"}]], :history [:list {:label :text, :source-label :text, :kind [:refine :text [:in #{"none" "binding-override" "slot"}]]}]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :surface], :coll [:project [:inputs]], :default [:value "value-label"]}
+   :configure {[:coll] {:type :app.ui-canvas-values/_canvas-values-inputs}}}
   {:name :_canvas-values-label :parent :get
-   :args {:coll {:as :inputs :type :_canvas-values-inputs} :key {:value :label} :default ""}}
+   :input {:inputs {:type {:surface [:refine :text [:in #{"type-history" "value-label" "type-chip"}]], :label :text, :secondary :text, :secondary-title :text, :secondary-kind [:refine :text [:in #{"none" "narrowing" "refinement"}]], :history [:list {:label :text, :source-label :text, :kind [:refine :text [:in #{"none" "binding-override" "slot"}]]}]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :label], :default [:value ""], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-values/_canvas-values-inputs}}}
   {:name :_canvas-values-secondary :parent :get
-   :args {:coll {:as :inputs :type :_canvas-values-inputs} :key {:value :secondary} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:surface [:refine :text [:in #{"type-history" "value-label" "type-chip"}]], :label :text, :secondary :text, :secondary-title :text, :secondary-kind [:refine :text [:in #{"none" "narrowing" "refinement"}]], :history [:list {:label :text, :source-label :text, :kind [:refine :text [:in #{"none" "binding-override" "slot"}]]}]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :secondary], :default [:value ""], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-values/_canvas-values-inputs}}}
   {:name :_canvas-values-secondary-kind :parent :get
-   :args {:coll {:as :inputs :type :_canvas-values-inputs} :key {:value :secondary-kind} :default "none"}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:surface [:refine :text [:in #{"type-history" "value-label" "type-chip"}]], :label :text, :secondary :text, :secondary-title :text, :secondary-kind [:refine :text [:in #{"none" "narrowing" "refinement"}]], :history [:list {:label :text, :source-label :text, :kind [:refine :text [:in #{"none" "binding-override" "slot"}]]}]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value "none"], :key [:value :secondary-kind], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-values/_canvas-values-inputs}}}
   {:name :_canvas-values-secondary-title :parent :get
-   :args {:coll {:as :inputs :type :_canvas-values-inputs} :key {:value :secondary-title} :default ""}}
+   :input {:inputs {:type {:surface [:refine :text [:in #{"type-history" "value-label" "type-chip"}]], :label :text, :secondary :text, :secondary-title :text, :secondary-kind [:refine :text [:in #{"none" "narrowing" "refinement"}]], :history [:list {:label :text, :source-label :text, :kind [:refine :text [:in #{"none" "binding-override" "slot"}]]}]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :key [:value :secondary-title], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-values/_canvas-values-inputs}}}
   {:name :_canvas-values-history :parent :get
-   :args {:coll {:as :inputs :type :_canvas-values-inputs} :key {:value :history} :default {:value []}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:surface [:refine :text [:in #{"type-history" "value-label" "type-chip"}]], :label :text, :secondary :text, :secondary-title :text, :secondary-kind [:refine :text [:in #{"none" "narrowing" "refinement"}]], :history [:list {:label :text, :source-label :text, :kind [:refine :text [:in #{"none" "binding-override" "slot"}]]}]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :history], :default [:value []], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-values/_canvas-values-inputs}}
    :return-type :_canvas-values-history-list}
   {:name :_canvas-values-label-tree :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-canvas-values-label"}} :children [:_canvas-values-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-canvas-values-label"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-values/_canvas-values-label]]}]}
+   :public-names {[:children :item-0 :inputs] :inputs}}
   {:name :_canvas-values-secondary-empty :parent :equal?
-   :args {:a :_canvas-values-secondary :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-values/_canvas-values-secondary], :b [:value ""]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_canvas-values-secondary-narrowing :parent :equal?
-   :args {:a :_canvas-values-secondary-kind :b "narrowing"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-values/_canvas-values-secondary-kind], :b [:value "narrowing"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_canvas-values-secondary-class :parent :if
-   :args {:test :_canvas-values-secondary-narrowing
-          :then "gd-canvas-values-secondary gd-canvas-values-narrowing"
-          :else "gd-canvas-values-secondary"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-values/_canvas-values-secondary-narrowing], :then [:value "gd-canvas-values-secondary gd-canvas-values-narrowing"], :else [:value "gd-canvas-values-secondary"]}
+   :public-names {[:test :a :inputs] :inputs}}
   {:name :_canvas-values-secondary-attrs :parent :zipmap
-   :args {:keys [{:value :class} {:value :title}] :vals [:_canvas-values-secondary-class :_canvas-values-secondary-title]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-values/_canvas-values-secondary-class] [:ref :app.ui-canvas-values/_canvas-values-secondary-title]]}], :keys [:list-builder {:tail :append-only, :items [[:value :class] [:value :title]]}]}}
   {:name :_canvas-values-secondary-tree :parent :hiccup
-   :args {:tag "span" :attrs :_canvas-values-secondary-attrs :children [:_canvas-values-secondary]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-canvas-values/_canvas-values-secondary-attrs], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-values/_canvas-values-secondary]]}]}}
   {:name :_canvas-values-maybe-secondary :parent :if
-   :args {:test :_canvas-values-secondary-empty :then nil :else :_canvas-values-secondary-tree}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value nil], :else [:ref :app.ui-canvas-values/_canvas-values-secondary-tree], :test [:ref :app.ui-canvas-values/_canvas-values-secondary-empty]}}
   {:name :_canvas-values-type-class :parent :if
-   :args {:test :_canvas-values-secondary-empty :then "gd-canvas-values-type"
-          :else "gd-canvas-values-type gd-canvas-values-stacked"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "gd-canvas-values-type"], :else [:value "gd-canvas-values-type gd-canvas-values-stacked"], :test [:ref :app.ui-canvas-values/_canvas-values-secondary-empty]}
+   :public-names {[:test :a :inputs] :inputs}}
   {:name :_canvas-values-type-attrs :parent :zipmap
-   :args {:keys [{:value :class}] :vals [:_canvas-values-type-class]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :class]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-values/_canvas-values-type-class]]}]}
+   :public-names {[:vals :item-0 :test :a :inputs] :inputs}}
   {:name :_canvas-values-type-primary :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-canvas-values-primary"}} :children [:_canvas-values-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-canvas-values-primary"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-values/_canvas-values-label]]}]}
+   :public-names {[:children :item-0 :inputs] :inputs}}
   {:name :_canvas-values-type-tree :parent :hiccup
-   :args {:tag "span" :attrs :_canvas-values-type-attrs :children [:_canvas-values-type-primary :_canvas-values-maybe-secondary]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:ref :app.ui-canvas-values/_canvas-values-type-attrs], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-values/_canvas-values-type-primary] [:ref :app.ui-canvas-values/_canvas-values-maybe-secondary]]}]}}
   {:name :_canvas-values-entry-label :parent :get
-   :args {:coll {:as :entry :type :_canvas-values-history-entry} :key {:value :label} :default "any"}}
+   :input {:entry {:type {:label :text, :source-label :text, :kind [:refine :text [:in #{"none" "binding-override" "slot"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :label], :coll [:project [:entry]], :default [:value "any"]}
+   :configure {[:coll] {:type :app.ui-canvas-values/_canvas-values-history-entry}}}
   {:name :_canvas-values-entry-source :parent :get
-   :args {:coll {:as :entry :type :_canvas-values-history-entry} :key {:value :source-label} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :entry {:type {:label :text, :source-label :text, :kind [:refine :text [:in #{"none" "binding-override" "slot"}]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :coll [:project [:entry]], :key [:value :source-label]}
+   :configure {[:coll] {:type :app.ui-canvas-values/_canvas-values-history-entry}}}
   {:name :_canvas-values-entry-kind :parent :get
-   :args {:coll {:as :entry :type :_canvas-values-history-entry} :key {:value :kind} :default "none"}}
+   :input {:entry {:type {:label :text, :source-label :text, :kind [:refine :text [:in #{"none" "binding-override" "slot"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :kind], :coll [:project [:entry]], :default [:value "none"]}
+   :configure {[:coll] {:type :app.ui-canvas-values/_canvas-values-history-entry}}}
   {:name :_canvas-values-entry-source-empty :parent :equal?
-   :args {:a :_canvas-values-entry-source :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value ""], :a [:ref :app.ui-canvas-values/_canvas-values-entry-source]}
+   :public-names {[:a :entry] :entry}}
   {:name :_canvas-values-entry-source-title :parent :if
-   :args {:test :_canvas-values-entry-source-empty :then "ancestor" :else :_canvas-values-entry-source}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "ancestor"], :test [:ref :app.ui-canvas-values/_canvas-values-entry-source-empty], :else [:ref :app.ui-canvas-values/_canvas-values-entry-source]}
+   :public-names {[:test :a :entry] [:project [:else :entry]], [:else :entry] :entry}}
   {:name :_canvas-values-entry-title :parent :str
-   :args {:parts ["Inherited type at " :_canvas-values-entry-source-title]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Inherited type at "] [:ref :app.ui-canvas-values/_canvas-values-entry-source-title]]}]}
+   :public-names {[:parts :item-1 :test :a :entry] [:project [:parts :item-1 :else :entry]], [:parts :item-1 :else :entry] :entry}}
   {:name :_canvas-values-history-attrs :parent :zipmap
-   :args {:keys [{:value :class} {:value :title} {:value :aria-label}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :class] [:value :title] [:value :aria-label]]}]}}
   {:name :_canvas-values-entry-attrs :parent :_canvas-values-history-attrs
-   :args {:vals ["gd-canvas-values-history-type" :_canvas-values-entry-title :_canvas-values-entry-title]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "gd-canvas-values-history-type"] [:ref :app.ui-canvas-values/_canvas-values-entry-title] [:ref :app.ui-canvas-values/_canvas-values-entry-title]]}]}
+   :public-names {[:vals :item-2 :parts :item-1 :test :a :entry] [:project [:vals :item-1 :parts :item-1 :else :entry]], [:vals :item-2 :parts :item-1 :else :entry] [:project [:vals :item-1 :parts :item-1 :else :entry]], [:vals :item-1 :parts :item-1 :else :entry] :entry, [:vals :item-1 :parts :item-1 :test :a :entry] [:project [:vals :item-1 :parts :item-1 :else :entry]]}}
   {:name :_canvas-values-entry-chip :parent :hiccup
-   :args {:tag "span" :attrs :_canvas-values-entry-attrs :children [:_canvas-values-entry-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-canvas-values/_canvas-values-entry-attrs], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-values/_canvas-values-entry-label]]}]}}
   {:name :_canvas-values-entry-arrow :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-canvas-values-history-arrow"}} :children ["↑"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-canvas-values-history-arrow"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:value "↑"]]}]}}
   {:name :_canvas-values-entry-source-text :parent :str
-   :args {:parts ["(" :_canvas-values-entry-source ")"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "("] [:ref :app.ui-canvas-values/_canvas-values-entry-source] [:value ")"]]}]}
+   :public-names {[:parts :item-1 :entry] :entry}}
   {:name :_canvas-values-entry-source-tree :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-canvas-values-history-source"}} :children [:_canvas-values-entry-source-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "gd-canvas-values-history-source"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-values/_canvas-values-entry-source-text]]}]}
+   :public-names {[:children :item-0 :parts :item-1 :entry] :entry}}
   {:name :_canvas-values-entry-override :parent :equal?
-   :args {:a :_canvas-values-entry-kind :b "binding-override"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-values/_canvas-values-entry-kind], :b [:value "binding-override"]}
+   :public-names {[:a :entry] :entry}}
   {:name :_canvas-values-entry-kind-text :parent :if
-   :args {:test :_canvas-values-entry-override :then "override" :else "slot"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-values/_canvas-values-entry-override], :then [:value "override"], :else [:value "slot"]}
+   :public-names {[:test :a :entry] :entry}}
   {:name :_canvas-values-entry-kind-title :parent :if
-   :args {:test :_canvas-values-entry-override :then "Narrowed by a binding type-override" :else "The slot’s own declared type"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-values/_canvas-values-entry-override], :else [:value "The slot’s own declared type"], :then [:value "Narrowed by a binding type-override"]}
+   :public-names {[:test :a :entry] :entry}}
   {:name :_canvas-values-entry-kind-attrs :parent :_canvas-values-history-attrs
-   :args {:vals ["gd-canvas-values-history-kind" :_canvas-values-entry-kind-title :_canvas-values-entry-kind-title]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "gd-canvas-values-history-kind"] [:ref :app.ui-canvas-values/_canvas-values-entry-kind-title] [:ref :app.ui-canvas-values/_canvas-values-entry-kind-title]]}]}
+   :public-names {[:vals :item-2 :test :a :entry] [:project [:vals :item-1 :test :a :entry]], [:vals :item-1 :test :a :entry] :entry}}
   {:name :_canvas-values-entry-kind-tree :parent :hiccup
-   :args {:tag "span" :attrs :_canvas-values-entry-kind-attrs :children [:_canvas-values-entry-kind-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:ref :app.ui-canvas-values/_canvas-values-entry-kind-attrs], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-values/_canvas-values-entry-kind-text]]}]}
+   :public-names {[:attrs :vals :item-2 :test :a :entry] [:project [:children :item-0 :test :a :entry]], [:children :item-0 :test :a :entry] :entry, [:attrs :vals :item-1 :test :a :entry] [:project [:children :item-0 :test :a :entry]]}}
   {:name :_canvas-values-entry-kind-none :parent :equal?
-   :args {:a :_canvas-values-entry-kind :b "none"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-values/_canvas-values-entry-kind], :b [:value "none"]}
+   :public-names {[:a :entry] :entry}}
   {:name :_canvas-values-entry-maybe-kind :parent :if
-   :args {:test :_canvas-values-entry-kind-none :then nil :else :_canvas-values-entry-kind-tree}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-values/_canvas-values-entry-kind-none], :else [:ref :app.ui-canvas-values/_canvas-values-entry-kind-tree], :then [:value nil]}
+   :public-names {[:else :attrs :vals :item-2 :test :a :entry] [:project [:test :a :entry]], [:else :children :item-0 :test :a :entry] [:project [:test :a :entry]], [:else :attrs :vals :item-1 :test :a :entry] [:project [:test :a :entry]], [:test :a :entry] :entry}}
   {:name :_canvas-values-entry-row :parent :hiccup :lambda-params [:entry]
-   :args {:tag "span" :attrs {:value {:class "gd-canvas-values-history-row"}}
-          :children [:_canvas-values-entry-arrow :_canvas-values-entry-chip :_canvas-values-entry-source-tree :_canvas-values-entry-maybe-kind]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "gd-canvas-values-history-row"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-values/_canvas-values-entry-arrow] [:ref :app.ui-canvas-values/_canvas-values-entry-chip] [:ref :app.ui-canvas-values/_canvas-values-entry-source-tree] [:ref :app.ui-canvas-values/_canvas-values-entry-maybe-kind]]}]}}
   {:name :_canvas-values-history-rows :parent :map
-   :args {:func :_canvas-values-entry-row :coll :_canvas-values-history}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-canvas-values/_canvas-values-history], :func [:ref :app.ui-canvas-values/_canvas-values-entry-row]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_canvas-values-history-tree :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-canvas-values-history"}} :children [:_canvas-values-history-rows]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-canvas-values-history"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-values/_canvas-values-history-rows]]}]}
+   :public-names {[:children :item-0 :coll :inputs] :inputs}}
   {:name :_canvas-values-surface-label :parent :equal?
-   :args {:a :_canvas-values-surface :b "value-label"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "value-label"], :a [:ref :app.ui-canvas-values/_canvas-values-surface]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_canvas-values-surface-type :parent :equal?
-   :args {:a :_canvas-values-surface :b "type-chip"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "type-chip"], :a [:ref :app.ui-canvas-values/_canvas-values-surface]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_canvas-values-type-or-history :parent :if
-   :args {:test :_canvas-values-surface-type :then :_canvas-values-type-tree :else :_canvas-values-history-tree}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-values/_canvas-values-history-tree], :then [:ref :app.ui-canvas-values/_canvas-values-type-tree], :test [:ref :app.ui-canvas-values/_canvas-values-surface-type]}}
   {:name :_canvas-values-tree :parent :if
-   :args {:test :_canvas-values-surface-label :then :_canvas-values-label-tree :else :_canvas-values-type-or-history}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-values/_canvas-values-type-or-history], :test [:ref :app.ui-canvas-values/_canvas-values-surface-label], :then [:ref :app.ui-canvas-values/_canvas-values-label-tree]}}
   {:name :_canvas-values-style-label :parent :zipmap
-   :args {:keys ["white-space"] :vals ["pre"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "white-space"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "pre"]]}]}}
   {:name :_canvas-values-rule-label :parent :zipmap
-   :args {:keys [{:value :selector} {:value :declarations}]
-          :vals ["& .gd-canvas-values-label" :_canvas-values-style-label]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-values-label"] [:ref :app.ui-canvas-values/_canvas-values-style-label]]}]}}
   {:name :_canvas-values-style-type :parent :zipmap
-   :args {:keys ["display"] :vals ["contents"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "contents"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "display"]]}]}}
   {:name :_canvas-values-rule-type :parent :zipmap
-   :args {:keys [{:value :selector} {:value :declarations}]
-          :vals ["& .gd-canvas-values-type" :_canvas-values-style-type]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-values-type"] [:ref :app.ui-canvas-values/_canvas-values-style-type]]}]}}
   {:name :_canvas-values-style-stacked :parent :zipmap
-   :args {:keys ["display" "flex-direction" "align-items" "padding" "line-height"] :vals ["inline-flex" "column" "center" "1px 0" "1.2222222222"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "inline-flex"] [:value "column"] [:value "center"] [:value "1px 0"] [:value "1.2222222222"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "display"] [:value "flex-direction"] [:value "align-items"] [:value "padding"] [:value "line-height"]]}]}}
   {:name :_canvas-values-rule-stacked :parent :zipmap
-   :args {:keys [{:value :selector} {:value :declarations}]
-          :vals ["& .gd-canvas-values-stacked" :_canvas-values-style-stacked]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-values-stacked"] [:ref :app.ui-canvas-values/_canvas-values-style-stacked]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_canvas-values-style-secondary :parent :zipmap
-   :args {:keys ["font-size" "line-height" "opacity"] :vals ["0.5rem" "1.25" "0.7"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "font-size"] [:value "line-height"] [:value "opacity"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "0.5rem"] [:value "1.25"] [:value "0.7"]]}]}}
   {:name :_canvas-values-rule-secondary :parent :zipmap
-   :args {:keys [{:value :selector} {:value :declarations}]
-          :vals ["& .gd-canvas-values-secondary" :_canvas-values-style-secondary]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-values-secondary"] [:ref :app.ui-canvas-values/_canvas-values-style-secondary]]}]}}
   {:name :_canvas-values-style-narrowing :parent :zipmap
-   :args {:keys ["font-style"] :vals ["italic"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "font-style"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "italic"]]}]}}
   {:name :_canvas-values-rule-narrowing :parent :zipmap
-   :args {:keys [{:value :selector} {:value :declarations}]
-          :vals ["& .gd-canvas-values-narrowing" :_canvas-values-style-narrowing]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-values-narrowing"] [:ref :app.ui-canvas-values/_canvas-values-style-narrowing]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_canvas-values-style-history :parent :zipmap
-   :args {:keys ["display" "flex-direction" "gap"] :vals ["flex" "column" "1px"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "display"] [:value "flex-direction"] [:value "gap"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "flex"] [:value "column"] [:value "1px"]]}]}}
   {:name :_canvas-values-rule-history :parent :zipmap
-   :args {:keys [{:value :selector} {:value :declarations}]
-          :vals ["& .gd-canvas-values-history" :_canvas-values-style-history]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-values-history"] [:ref :app.ui-canvas-values/_canvas-values-style-history]]}]}}
   {:name :_canvas-values-style-history-row :parent :zipmap
-   :args {:keys ["display" "align-items" "white-space"] :vals ["inline-flex" "center" "nowrap"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "inline-flex"] [:value "center"] [:value "nowrap"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "display"] [:value "align-items"] [:value "white-space"]]}]}}
   {:name :_canvas-values-rule-history-row :parent :zipmap
-   :args {:keys [{:value :selector} {:value :declarations}]
-          :vals ["& .gd-canvas-values-history-row" :_canvas-values-style-history-row]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-values-history-row"] [:ref :app.ui-canvas-values/_canvas-values-style-history-row]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_canvas-values-style-history-arrow :parent :zipmap
-   :args {:keys ["font-size" "color" "margin" "line-height"] :vals ["0.5625rem" "var(--muted-fg)" "0 2px 0 0" "1.5555555556"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "font-size"] [:value "color"] [:value "margin"] [:value "line-height"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "0.5625rem"] [:value "var(--muted-fg)"] [:value "0 2px 0 0"] [:value "1.5555555556"]]}]}}
   {:name :_canvas-values-rule-history-arrow :parent :zipmap
-   :args {:keys [{:value :selector} {:value :declarations}]
-          :vals ["& .gd-canvas-values-history-arrow" :_canvas-values-style-history-arrow]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-values-history-arrow"] [:ref :app.ui-canvas-values/_canvas-values-style-history-arrow]]}]}}
   {:name :_canvas-values-style-history-type :parent :zipmap
-   :args {:keys ["display" "align-items" "justify-content" "padding" "margin-left" "font-size" "line-height" "border" "border-radius" "color"] :vals ["inline-flex" "center" "center" "0 4px" "4px" "0.5625rem" "1.5555555556" "1px solid currentcolor" "3px" "var(--fg)"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "inline-flex"] [:value "center"] [:value "center"] [:value "0 4px"] [:value "4px"] [:value "0.5625rem"] [:value "1.5555555556"] [:value "1px solid currentcolor"] [:value "3px"] [:value "var(--fg)"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "display"] [:value "align-items"] [:value "justify-content"] [:value "padding"] [:value "margin-left"] [:value "font-size"] [:value "line-height"] [:value "border"] [:value "border-radius"] [:value "color"]]}]}}
   {:name :_canvas-values-rule-history-type :parent :zipmap
-   :args {:keys [{:value :selector} {:value :declarations}]
-          :vals ["& .gd-canvas-values-history-type" :_canvas-values-style-history-type]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-values-history-type"] [:ref :app.ui-canvas-values/_canvas-values-style-history-type]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_canvas-values-style-history-source :parent :zipmap
-   :args {:keys ["font-size" "color" "margin-left" "line-height"] :vals ["0.5625rem" "var(--muted-fg)" "4px" "1.2"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "0.5625rem"] [:value "var(--muted-fg)"] [:value "4px"] [:value "1.2"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "font-size"] [:value "color"] [:value "margin-left"] [:value "line-height"]]}]}}
   {:name :_canvas-values-rule-history-source :parent :zipmap
-   :args {:keys [{:value :selector} {:value :declarations}]
-          :vals ["& .gd-canvas-values-history-source" :_canvas-values-style-history-source]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-values-history-source"] [:ref :app.ui-canvas-values/_canvas-values-style-history-source]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_canvas-values-style-history-kind :parent :zipmap
-   :args {:keys ["font-size" "text-transform" "letter-spacing" "color" "margin-left" "padding" "border" "border-radius" "line-height"] :vals ["0.5rem" "uppercase" "0.03em" "var(--light-fg)" "4px" "0 3px" "1px solid var(--light-border)" "2px" "1.4"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "font-size"] [:value "text-transform"] [:value "letter-spacing"] [:value "color"] [:value "margin-left"] [:value "padding"] [:value "border"] [:value "border-radius"] [:value "line-height"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "0.5rem"] [:value "uppercase"] [:value "0.03em"] [:value "var(--light-fg)"] [:value "4px"] [:value "0 3px"] [:value "1px solid var(--light-border)"] [:value "2px"] [:value "1.4"]]}]}}
   {:name :_canvas-values-rule-history-kind :parent :zipmap
-   :args {:keys [{:value :selector} {:value :declarations}]
-          :vals ["& .gd-canvas-values-history-kind" :_canvas-values-style-history-kind]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-values-history-kind"] [:ref :app.ui-canvas-values/_canvas-values-style-history-kind]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :canvas-values-styles :parent :list
    :return-type [:list {:selector :text :declarations [:map :text :text]}]
-   :args {:items [:_canvas-values-rule-label :_canvas-values-rule-type :_canvas-values-rule-stacked :_canvas-values-rule-secondary :_canvas-values-rule-narrowing :_canvas-values-rule-history :_canvas-values-rule-history-row :_canvas-values-rule-history-arrow :_canvas-values-rule-history-type :_canvas-values-rule-history-source :_canvas-values-rule-history-kind]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-values/_canvas-values-rule-label] [:ref :app.ui-canvas-values/_canvas-values-rule-type] [:ref :app.ui-canvas-values/_canvas-values-rule-stacked] [:ref :app.ui-canvas-values/_canvas-values-rule-secondary] [:ref :app.ui-canvas-values/_canvas-values-rule-narrowing] [:ref :app.ui-canvas-values/_canvas-values-rule-history] [:ref :app.ui-canvas-values/_canvas-values-rule-history-row] [:ref :app.ui-canvas-values/_canvas-values-rule-history-arrow] [:ref :app.ui-canvas-values/_canvas-values-rule-history-type] [:ref :app.ui-canvas-values/_canvas-values-rule-history-source] [:ref :app.ui-canvas-values/_canvas-values-rule-history-kind]]}]}}
   {:name :canvas-values-view :parent :app.ui-canvas/canvas-view-fields :return-type :_canvas-values-output
-   :args {:vals [:_canvas-values-tree "" :canvas-values-styles]}}]}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :inputs {:type {:surface [:refine :text [:in #{"type-history" "value-label" "type-chip"}]], :label :text, :secondary :text, :secondary-title :text, :secondary-kind [:refine :text [:in #{"none" "narrowing" "refinement"}]], :history [:list {:label :text, :source-label :text, :kind [:refine :text [:in #{"none" "binding-override" "slot"}]]}]}, :required true}}
+   :bind {[:vals :item-0 :else :then :children :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :then :children :item-0 :children :item-0 :inputs] [:project [:inputs]], [:vals :item-0 :else :then :children :item-1 :else :children :item-0 :inputs] [:project [:inputs]], [:vals :item-0 :else :else :children :item-0 :coll :inputs] [:project [:inputs]], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-values/_canvas-values-tree] [:value ""] [:ref :app.ui-canvas-values/canvas-values-styles]]}], [:vals :item-0 :else :then :children :item-1 :else :attrs :vals :item-1 :inputs] [:project [:inputs]], [:vals :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :then :children :item-1 :else :attrs :vals :item-0 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :then :attrs :vals :item-0 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :then :children :item-0 :inputs] [:project [:inputs]]}}]}

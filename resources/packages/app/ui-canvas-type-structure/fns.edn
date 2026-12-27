@@ -1,79 +1,27 @@
-{:namespace "app.ui-canvas-type-structure",
+{:input-format 2 :namespace "app.ui-canvas-type-structure",
  :description
  "Pure display formatting and passive type structure. Native owners retain grammar, identities, controls and paths.",
  :fns
  [{:name :_primitive-human-table,
    :parent :zipmap,
-   :args
-   {:keys
-    ["int"
-     "numeric"
-     "text"
-     "bool"
-     "null"
-     "jsonb"
-     "any"
-     "fn"
-     "sequence"
-     "uuid"
-     "bytes"
-     "timestamptz"
-     "keyword"
-     "float"],
-    :vals
-    ["integer"
-     "number"
-     "text"
-     "true/false"
-     "null"
-     "any JSON value"
-     "any value"
-     "function"
-     "sequence"
-     "UUID"
-     "binary data"
-     "timestamp"
-     "keyword"
-     "decimal number"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "int"] [:value "numeric"] [:value "text"] [:value "bool"] [:value "null"] [:value "jsonb"] [:value "any"] [:value "fn"] [:value "sequence"] [:value "uuid"] [:value "bytes"] [:value "timestamptz"] [:value "keyword"] [:value "float"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "integer"] [:value "number"] [:value "text"] [:value "true/false"] [:value "null"] [:value "any JSON value"] [:value "any value"] [:value "function"] [:value "sequence"] [:value "UUID"] [:value "binary data"] [:value "timestamp"] [:value "keyword"] [:value "decimal number"]]}]}}
   {:name :_plural-human-table,
    :parent :zipmap,
-   :args
-   {:keys
-    ["integer"
-     "number"
-     "text"
-     "true/false"
-     "null"
-     "UUID"
-     "timestamp"
-     "keyword"
-     "function"
-     "sequence"
-     "decimal number"
-     "binary data"],
-    :vals
-    ["integers"
-     "numbers"
-     "text values"
-     "booleans"
-     "nulls"
-     "UUIDs"
-     "timestamps"
-     "keywords"
-     "functions"
-     "sequences"
-     "decimal numbers"
-     "binary blobs"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "integer"] [:value "number"] [:value "text"] [:value "true/false"] [:value "null"] [:value "UUID"] [:value "timestamp"] [:value "keyword"] [:value "function"] [:value "sequence"] [:value "decimal number"] [:value "binary data"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "integers"] [:value "numbers"] [:value "text values"] [:value "booleans"] [:value "nulls"] [:value "UUIDs"] [:value "timestamps"] [:value "keywords"] [:value "functions"] [:value "sequences"] [:value "decimal numbers"] [:value "binary blobs"]]}]}}
   {:name :_zero-adjective-table,
    :parent :zipmap,
-   :args
-   {:keys [">" "<" ">=" "<="],
-    :vals ["positive " "negative " "non-negative " "non-positive "]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value ">"] [:value "<"] [:value ">="] [:value "<="]]}], :vals [:list-builder {:tail :append-only, :items [[:value "positive "] [:value "negative "] [:value "non-negative "] [:value "non-positive "]]}]}}
   {:name :_view-heading-table,
    :parent :zipmap,
-   :args
-   {:keys ["inherited" "resolved" "subtype"],
-    :vals ["Inherited via" "Resolved via" "Subtype chain"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "inherited"] [:value "resolved"] [:value "subtype"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "Inherited via"] [:value "Resolved via"] [:value "Subtype chain"]]}]}}
   {:name :_child,
    :type
    {:label :text,
@@ -123,725 +71,955 @@
     :atom :text}}
   {:name :_kind,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :kind},
-    :default {:value ""}}}
+   :input
+   {:inputs {:type {:zero :bool, :effect-mode [:refine :text [:in #{"limited" "any" "pure"}]], :children [:list {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}], :variable :bool, :name :text, :base-numeric :bool, :ret-name [:union :null :text], :effects [:list {:name :text, :first :bool}], :kind [:refine :text [:in #{"raw-array" "map" "refine" "list" "constraint-in" "record" "union" "fn" "constraint-raw" "constraint-or" "name" "constraint-and" "empty" "tuple" "marker" "raw" "constraint-binary"}]], :flat [:union :null :text], :operator :text, :atom :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :key [:value :kind], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_inputs}}}
   {:name :_name,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :name},
-    :default {:value ""}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:zero :bool, :effect-mode [:refine :text [:in #{"limited" "any" "pure"}]], :children [:list {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}], :variable :bool, :name :text, :base-numeric :bool, :ret-name [:union :null :text], :effects [:list {:name :text, :first :bool}], :kind [:refine :text [:in #{"raw-array" "map" "refine" "list" "constraint-in" "record" "union" "fn" "constraint-raw" "constraint-or" "name" "constraint-and" "empty" "tuple" "marker" "raw" "constraint-binary"}]], :flat [:union :null :text], :operator :text, :atom :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :name], :coll [:project [:inputs]], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_inputs}}}
   {:name :_operator,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :operator},
-    :default {:value ""}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:zero :bool, :effect-mode [:refine :text [:in #{"limited" "any" "pure"}]], :children [:list {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}], :variable :bool, :name :text, :base-numeric :bool, :ret-name [:union :null :text], :effects [:list {:name :text, :first :bool}], :kind [:refine :text [:in #{"raw-array" "map" "refine" "list" "constraint-in" "record" "union" "fn" "constraint-raw" "constraint-or" "name" "constraint-and" "empty" "tuple" "marker" "raw" "constraint-binary"}]], :flat [:union :null :text], :operator :text, :atom :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :key [:value :operator], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_inputs}}}
   {:name :_atom,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :atom},
-    :default {:value ""}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:zero :bool, :effect-mode [:refine :text [:in #{"limited" "any" "pure"}]], :children [:list {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}], :variable :bool, :name :text, :base-numeric :bool, :ret-name [:union :null :text], :effects [:list {:name :text, :first :bool}], :kind [:refine :text [:in #{"raw-array" "map" "refine" "list" "constraint-in" "record" "union" "fn" "constraint-raw" "constraint-or" "name" "constraint-and" "empty" "tuple" "marker" "raw" "constraint-binary"}]], :flat [:union :null :text], :operator :text, :atom :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :atom], :coll [:project [:inputs]], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_inputs}}}
   {:name :_effect-mode,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :effect-mode},
-    :default {:value ""}}}
+   :input
+   {:inputs {:type {:zero :bool, :effect-mode [:refine :text [:in #{"limited" "any" "pure"}]], :children [:list {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}], :variable :bool, :name :text, :base-numeric :bool, :ret-name [:union :null :text], :effects [:list {:name :text, :first :bool}], :kind [:refine :text [:in #{"raw-array" "map" "refine" "list" "constraint-in" "record" "union" "fn" "constraint-raw" "constraint-or" "name" "constraint-and" "empty" "tuple" "marker" "raw" "constraint-binary"}]], :flat [:union :null :text], :operator :text, :atom :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :coll [:project [:inputs]], :key [:value :effect-mode]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_inputs}}}
   {:name :_flat,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :flat},
-    :default {:value nil}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:zero :bool, :effect-mode [:refine :text [:in #{"limited" "any" "pure"}]], :children [:list {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}], :variable :bool, :name :text, :base-numeric :bool, :ret-name [:union :null :text], :effects [:list {:name :text, :first :bool}], :kind [:refine :text [:in #{"raw-array" "map" "refine" "list" "constraint-in" "record" "union" "fn" "constraint-raw" "constraint-or" "name" "constraint-and" "empty" "tuple" "marker" "raw" "constraint-binary"}]], :flat [:union :null :text], :operator :text, :atom :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :default [:value nil], :key [:value :flat]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_inputs}}}
   {:name :_ret-name,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :ret-name},
-    :default {:value nil}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:zero :bool, :effect-mode [:refine :text [:in #{"limited" "any" "pure"}]], :children [:list {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}], :variable :bool, :name :text, :base-numeric :bool, :ret-name [:union :null :text], :effects [:list {:name :text, :first :bool}], :kind [:refine :text [:in #{"raw-array" "map" "refine" "list" "constraint-in" "record" "union" "fn" "constraint-raw" "constraint-or" "name" "constraint-and" "empty" "tuple" "marker" "raw" "constraint-binary"}]], :flat [:union :null :text], :operator :text, :atom :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :ret-name], :default [:value nil], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_inputs}}}
   {:name :_variable,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :variable},
-    :default {:value false}}}
+   :input
+   {:inputs {:type {:zero :bool, :effect-mode [:refine :text [:in #{"limited" "any" "pure"}]], :children [:list {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}], :variable :bool, :name :text, :base-numeric :bool, :ret-name [:union :null :text], :effects [:list {:name :text, :first :bool}], :kind [:refine :text [:in #{"raw-array" "map" "refine" "list" "constraint-in" "record" "union" "fn" "constraint-raw" "constraint-or" "name" "constraint-and" "empty" "tuple" "marker" "raw" "constraint-binary"}]], :flat [:union :null :text], :operator :text, :atom :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :key [:value :variable], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_inputs}}}
   {:name :_base-numeric,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :base-numeric},
-    :default {:value false}}}
+   :input
+   {:inputs {:type {:zero :bool, :effect-mode [:refine :text [:in #{"limited" "any" "pure"}]], :children [:list {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}], :variable :bool, :name :text, :base-numeric :bool, :ret-name [:union :null :text], :effects [:list {:name :text, :first :bool}], :kind [:refine :text [:in #{"raw-array" "map" "refine" "list" "constraint-in" "record" "union" "fn" "constraint-raw" "constraint-or" "name" "constraint-and" "empty" "tuple" "marker" "raw" "constraint-binary"}]], :flat [:union :null :text], :operator :text, :atom :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :base-numeric], :default [:value false], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_inputs}}}
   {:name :_zero,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :zero},
-    :default {:value false}}}
+   :input
+   {:inputs {:type {:zero :bool, :effect-mode [:refine :text [:in #{"limited" "any" "pure"}]], :children [:list {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}], :variable :bool, :name :text, :base-numeric :bool, :ret-name [:union :null :text], :effects [:list {:name :text, :first :bool}], :kind [:refine :text [:in #{"raw-array" "map" "refine" "list" "constraint-in" "record" "union" "fn" "constraint-raw" "constraint-or" "name" "constraint-and" "empty" "tuple" "marker" "raw" "constraint-binary"}]], :flat [:union :null :text], :operator :text, :atom :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :key [:value :zero], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_inputs}}}
   {:name :_children,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :children},
-    :default {:value []}},
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:zero :bool, :effect-mode [:refine :text [:in #{"limited" "any" "pure"}]], :children [:list {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}], :variable :bool, :name :text, :base-numeric :bool, :ret-name [:union :null :text], :effects [:list {:name :text, :first :bool}], :kind [:refine :text [:in #{"raw-array" "map" "refine" "list" "constraint-in" "record" "union" "fn" "constraint-raw" "constraint-or" "name" "constraint-and" "empty" "tuple" "marker" "raw" "constraint-binary"}]], :flat [:union :null :text], :operator :text, :atom :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :default [:value []], :key [:value :children]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_inputs}},
    :return-type :_child-list}
   {:name :_effects,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :effects},
-    :default {:value []}},
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:zero :bool, :effect-mode [:refine :text [:in #{"limited" "any" "pure"}]], :children [:list {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}], :variable :bool, :name :text, :base-numeric :bool, :ret-name [:union :null :text], :effects [:list {:name :text, :first :bool}], :kind [:refine :text [:in #{"raw-array" "map" "refine" "list" "constraint-in" "record" "union" "fn" "constraint-raw" "constraint-or" "name" "constraint-and" "empty" "tuple" "marker" "raw" "constraint-binary"}]], :flat [:union :null :text], :operator :text, :atom :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value []], :coll [:project [:inputs]], :key [:value :effects]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_inputs}},
    :return-type :_effect-list}
   {:name :_child-label,
    :parent :get,
-   :args
-   {:coll {:as :child, :type :_child},
-    :key {:value :label},
-    :default {:value ""}}}
+   :input
+   {:child {:type {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :label], :coll [:project [:child]], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_child}}}
   {:name :_child-first,
    :parent :get,
-   :args
-   {:coll {:as :child, :type :_child},
-    :key {:value :first},
-    :default {:value false}}}
+   :input
+   {:child {:type {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :first], :default [:value false], :coll [:project [:child]]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_child}}}
   {:name :_child-last,
    :parent :get,
-   :args
-   {:coll {:as :child, :type :_child},
-    :key {:value :last},
-    :default {:value false}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :child {:type {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :key [:value :last], :coll [:project [:child]]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_child}}}
   {:name :_child-human,
    :parent :get,
-   :args
-   {:coll {:as :child, :type :_child},
-    :key {:value :human},
-    :default {:value ""}}}
+   :input
+   {:child {:type {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :human], :default [:value ""], :coll [:project [:child]]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_child}}}
   {:name :_child-compact,
    :parent :get,
-   :args
-   {:coll {:as :child, :type :_child},
-    :key {:value :compact},
-    :default {:value nil}}}
+   :input
+   {:child {:type {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :compact], :default [:value nil], :coll [:project [:child]]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_child}}}
   {:name :_child-constraint,
    :parent :get,
-   :args
-   {:coll {:as :child, :type :_child},
-    :key {:value :constraint},
-    :default {:value ""}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :child {:type {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:child]], :key [:value :constraint], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_child}}}
   {:name :_child-short,
    :parent :get,
-   :args
-   {:coll {:as :child, :type :_child},
-    :key {:value :short},
-    :default {:value ""}}}
-  {:name :_size, :parent :count, :args {:coll :_children}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :child {:type {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:child]], :key [:value :short], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_child}}}
+  {:name :_size, :parent :count, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                                 :bind {:coll [:ref :app.ui-canvas-type-structure/_children]}
+                                 :public-names {[:coll :inputs] :inputs}}
   {:name :_first,
    :parent :get,
-   :args {:coll :_children, :key 0, :default {:value nil}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value 0], :default [:value nil], :coll [:ref :app.ui-canvas-type-structure/_children]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_second,
    :parent :get,
-   :args {:coll :_children, :key 1, :default {:value nil}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-canvas-type-structure/_children], :default [:value nil], :key [:value 1]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_first-human,
    :parent :get,
-   :args {:coll :_first, :key {:value :human}, :default {:value ""}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :human], :coll [:ref :app.ui-canvas-type-structure/_first], :default [:value ""]}
+   :public-names {[:coll :coll :inputs] :inputs}}
   {:name :_first-compact,
    :parent :get,
-   :args
-   {:coll :_first, :key {:value :compact}, :default {:value nil}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :compact], :coll [:ref :app.ui-canvas-type-structure/_first]}
+   :public-names {[:coll :coll :inputs] :inputs}}
   {:name :_first-short,
    :parent :get,
-   :args {:coll :_first, :key {:value :short}, :default {:value ""}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :coll [:ref :app.ui-canvas-type-structure/_first], :key [:value :short]}
+   :public-names {[:coll :coll :inputs] :inputs}}
   {:name :_first-label,
    :parent :get,
-   :args {:coll :_first, :key {:value :label}, :default {:value ""}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-canvas-type-structure/_first], :key [:value :label], :default [:value ""]}
+   :public-names {[:coll :coll :inputs] :inputs}}
   {:name :_second-human,
    :parent :get,
-   :args {:coll :_second, :key {:value :human}, :default {:value ""}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-canvas-type-structure/_second], :default [:value ""], :key [:value :human]}
+   :public-names {[:coll :coll :inputs] :inputs}}
   {:name :_second-compact,
    :parent :get,
-   :args
-   {:coll :_second, :key {:value :compact}, :default {:value nil}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :compact], :default [:value nil], :coll [:ref :app.ui-canvas-type-structure/_second]}
+   :public-names {[:coll :coll :inputs] :inputs}}
   {:name :_second-short,
    :parent :get,
-   :args {:coll :_second, :key {:value :short}, :default {:value ""}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :short], :default [:value ""], :coll [:ref :app.ui-canvas-type-structure/_second]}
+   :public-names {[:coll :coll :inputs] :inputs}}
   {:name :_second-constraint,
    :parent :get,
-   :args
-   {:coll :_second, :key {:value :constraint}, :default {:value ""}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-canvas-type-structure/_second], :key [:value :constraint], :default [:value ""]}
+   :public-names {[:coll :coll :inputs] :inputs}}
   {:name :_kind-record?,
    :parent :equal?,
-   :args {:a :_kind, :b "record"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "record"], :a [:ref :app.ui-canvas-type-structure/_kind]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_kind-constraint-and?,
    :parent :equal?,
-   :args {:a :_kind, :b "constraint-and"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-type-structure/_kind], :b [:value "constraint-and"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_kind-constraint-or?,
    :parent :equal?,
-   :args {:a :_kind, :b "constraint-or"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-type-structure/_kind], :b [:value "constraint-or"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_separator-rest-1,
    :parent :if,
-   :args {:test :_kind-constraint-or?, :then " or ", :else ", "}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value ", "], :then [:value " or "], :test [:ref :app.ui-canvas-type-structure/_kind-constraint-or?]}
+   :public-names {[:test :a :inputs] :inputs}}
   {:name :_separator,
    :parent :if,
-   :args
-   {:test :_kind-constraint-and?,
-    :then " and ",
-    :else :_separator-rest-1}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-constraint-and?], :then [:value " and "], :else [:ref :app.ui-canvas-type-structure/_separator-rest-1]}
+   :public-names {[:else :test :a :inputs] [:project [:test :a :inputs]], [:test :a :inputs] :inputs}}
   {:name :_human-tail-separator,
    :parent :if,
-   :args {:test :_child-last, :then " and ", :else :_separator}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_separator], :test [:ref :app.ui-canvas-type-structure/_child-last], :then [:value " and "]}
+   :public-names {[:test :child] :child, [:else :test :a :inputs] :inputs, [:else :else :test :a :inputs] [:project [:else :test :a :inputs]]}}
   {:name :_human-record-separator,
    :parent :if,
-   :args
-   {:test :_kind-record?,
-    :then :_human-tail-separator,
-    :else :_separator}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_separator], :then [:ref :app.ui-canvas-type-structure/_human-tail-separator], :test [:ref :app.ui-canvas-type-structure/_kind-record?]}
+   :public-names {[:then :else :else :test :a :inputs] [:project [:test :a :inputs]], [:then :test :child] :child, [:else :test :a :inputs] [:project [:test :a :inputs]], [:test :a :inputs] :inputs, [:else :else :test :a :inputs] [:project [:test :a :inputs]], [:then :else :test :a :inputs] [:project [:test :a :inputs]]}}
   {:name :_human-separator,
    :parent :if,
-   :args
-   {:test :_child-first, :then "", :else :_human-record-separator}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_child-first], :else [:ref :app.ui-canvas-type-structure/_human-record-separator], :then [:value ""]}}
   {:name :_field-human,
    :parent :str,
-   :args {:parts [:_child-label " (" :_child-human ")"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_child-label] [:value " ("] [:ref :app.ui-canvas-type-structure/_child-human] [:value ")"]]}]}}
   {:name :_kind-constraint-in?,
    :parent :equal?,
-   :args {:a :_kind, :b "constraint-in"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-type-structure/_kind], :b [:value "constraint-in"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_human-item-rest-4,
    :parent :if,
-   :args
-   {:test :_kind-constraint-in?,
-    :then :_child-constraint,
-    :else :_child-human}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-constraint-in?], :then [:ref :app.ui-canvas-type-structure/_child-constraint], :else [:ref :app.ui-canvas-type-structure/_child-human]}}
   {:name :_human-item-rest-3,
    :parent :if,
-   :args
-   {:test :_kind-constraint-or?,
-    :then :_child-constraint,
-    :else :_human-item-rest-4}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-constraint-or?], :else [:ref :app.ui-canvas-type-structure/_human-item-rest-4], :then [:ref :app.ui-canvas-type-structure/_child-constraint]}}
   {:name :_human-item-rest-2,
    :parent :if,
-   :args
-   {:test :_kind-constraint-and?,
-    :then :_child-constraint,
-    :else :_human-item-rest-3}}
-  {:name :_kind-fn?, :parent :equal?, :args {:a :_kind, :b "fn"}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_child-constraint], :test [:ref :app.ui-canvas-type-structure/_kind-constraint-and?], :else [:ref :app.ui-canvas-type-structure/_human-item-rest-3]}}
+  {:name :_kind-fn?, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                      :bind {:b [:value "fn"], :a [:ref :app.ui-canvas-type-structure/_kind]}
+                                      :public-names {[:a :inputs] :inputs}}
   {:name :_human-item-rest-1,
    :parent :if,
-   :args
-   {:test :_kind-fn?, :then :_field-human, :else :_human-item-rest-2}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-fn?], :then [:ref :app.ui-canvas-type-structure/_field-human], :else [:ref :app.ui-canvas-type-structure/_human-item-rest-2]}}
   {:name :_human-item,
    :parent :if,
-   :args
-   {:test :_kind-record?,
-    :then :_field-human,
-    :else :_human-item-rest-1}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_human-item-rest-1], :test [:ref :app.ui-canvas-type-structure/_kind-record?], :then [:ref :app.ui-canvas-type-structure/_field-human]}}
   {:name :_human-part,
    :parent :str,
-   :args {:parts [:_human-separator :_human-item]},
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_human-separator] [:ref :app.ui-canvas-type-structure/_human-item]]}]},
    :lambda-params [:child]}
   {:name :_human-parts,
    :parent :map,
-   :args {:func :_human-part, :coll :_children}}
-  {:name :_human-joined, :parent :str, :args {:parts :_human-parts}}
-  {:name :_kind-union?, :parent :equal?, :args {:a :_kind, :b "union"}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-canvas-type-structure/_children], :func [:ref :app.ui-canvas-type-structure/_human-part]}}
+  {:name :_human-joined, :parent :str, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                       :bind {:parts [:ref :app.ui-canvas-type-structure/_human-parts]}}
+  {:name :_kind-union?, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                         :bind {:b [:value "union"], :a [:ref :app.ui-canvas-type-structure/_kind]}
+                                         :public-names {[:a :inputs] :inputs}}
   {:name :_compact-delimiter,
    :parent :if,
-   :args {:test :_kind-union?, :then "|", :else ","}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value ","], :test [:ref :app.ui-canvas-type-structure/_kind-union?], :then [:value "|"]}
+   :public-names {[:test :a :inputs] :inputs}}
   {:name :_compact-separator,
    :parent :if,
-   :args {:test :_child-first, :then "", :else :_compact-delimiter}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_compact-delimiter], :then [:value ""], :test [:ref :app.ui-canvas-type-structure/_child-first]}
+   :public-names {[:else :test :a :inputs] :inputs, [:test :child] :child}}
   {:name :_argument-compact,
    :parent :str,
-   :args {:parts [:_child-label ":" :_compact-or-any]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_child-label] [:value ":"] [:ref :app.ui-canvas-type-structure/_compact-or-any]]}]}}
   {:name :_compact-item-rest-1,
    :parent :if,
-   :args
-   {:test :_kind-fn?,
-    :then :_argument-compact,
-    :else :_compact-or-any}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_argument-compact], :else [:ref :app.ui-canvas-type-structure/_compact-or-any], :test [:ref :app.ui-canvas-type-structure/_kind-fn?]}}
   {:name :_compact-item,
    :parent :if,
-   :args
-   {:test :_kind-record?,
-    :then :_child-label,
-    :else :_compact-item-rest-1}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-record?], :else [:ref :app.ui-canvas-type-structure/_compact-item-rest-1], :then [:ref :app.ui-canvas-type-structure/_child-label]}}
   {:name :_compact-part,
    :parent :str,
-   :args {:parts [:_compact-separator :_compact-item]},
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_compact-separator] [:ref :app.ui-canvas-type-structure/_compact-item]]}]},
    :lambda-params [:child]}
   {:name :_compact-parts,
    :parent :map,
-   :args {:func :_compact-part, :coll :_children}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:ref :app.ui-canvas-type-structure/_compact-part], :coll [:ref :app.ui-canvas-type-structure/_children]}}
   {:name :_compact-joined,
    :parent :str,
-   :args {:parts :_compact-parts}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:ref :app.ui-canvas-type-structure/_compact-parts]}}
   {:name :_argument-child?,
    :parent :equal?,
-   :args {:a :_child-last, :b false},
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-type-structure/_child-last], :b [:value false]}
+   :public-names {[:a :child] :child},
    :lambda-params [:child]}
   {:name :_arguments,
    :parent :filter,
-   :args {:pred :_argument-child?, :coll :_children}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-canvas-type-structure/_children], :pred [:ref :app.ui-canvas-type-structure/_argument-child?]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_arg-human-parts,
    :parent :map,
-   :args {:func :_human-part, :coll :_arguments}}
-  {:name :_args-human, :parent :str, :args {:parts :_arg-human-parts}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-canvas-type-structure/_arguments], :func [:ref :app.ui-canvas-type-structure/_human-part]}}
+  {:name :_args-human, :parent :str, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                     :bind {:parts [:ref :app.ui-canvas-type-structure/_arg-human-parts]}}
   {:name :_arg-compact-parts,
    :parent :map,
-   :args {:func :_compact-part, :coll :_arguments}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:ref :app.ui-canvas-type-structure/_compact-part], :coll [:ref :app.ui-canvas-type-structure/_arguments]}}
   {:name :_args-compact,
    :parent :str,
-   :args {:parts :_arg-compact-parts}}
-  {:name :_ret-index, :parent :add, :args {:nums [:_size -1]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:ref :app.ui-canvas-type-structure/_arg-compact-parts]}}
+  {:name :_ret-index, :parent :add, :input {:nums {:type [:list :numeric], :description "Vector of numbers to add.", :required true}}
+                                    :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_size] [:value -1]]}]}
+                                    :public-names {[:nums :item-0 :coll :inputs] :inputs}}
   {:name :_return,
    :parent :get,
-   :args {:coll :_children, :key :_ret-index, :default {:value nil}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-canvas-type-structure/_children], :default [:value nil], :key [:ref :app.ui-canvas-type-structure/_ret-index]}
+   :public-names {[:key :nums :item-0 :coll :inputs] [:project [:coll :inputs]], [:coll :inputs] :inputs}}
   {:name :_return-human,
    :parent :get,
-   :args {:coll :_return, :key {:value :human}, :default {:value ""}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-canvas-type-structure/_return], :default [:value ""], :key [:value :human]}
+   :public-names {[:coll :key :nums :item-0 :coll :inputs] [:project [:coll :coll :inputs]], [:coll :coll :inputs] :inputs}}
   {:name :_return-compact,
    :parent :get,
-   :args
-   {:coll :_return, :key {:value :compact}, :default {:value "any"}}}
-  {:name :_arg-size, :parent :count, :args {:coll :_arguments}}
-  {:name :_no-args, :parent :equal?, :args {:a :_arg-size, :b 0}}
-  {:name :_one-arg, :parent :equal?, :args {:a :_arg-size, :b 1}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-canvas-type-structure/_return], :default [:value "any"], :key [:value :compact]}
+   :public-names {[:coll :coll :inputs] :inputs, [:coll :key :nums :item-0 :coll :inputs] [:project [:coll :coll :inputs]]}}
+  {:name :_arg-size, :parent :count, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                                     :bind {:coll [:ref :app.ui-canvas-type-structure/_arguments]}
+                                     :public-names {[:coll :coll :inputs] :inputs}}
+  {:name :_no-args, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                     :bind {:a [:ref :app.ui-canvas-type-structure/_arg-size], :b [:value 0]}
+                                     :public-names {[:a :coll :coll :inputs] :inputs}}
+  {:name :_one-arg, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                     :bind {:b [:value 1], :a [:ref :app.ui-canvas-type-structure/_arg-size]}
+                                     :public-names {[:a :coll :coll :inputs] :inputs}}
   {:name :_primitive-human,
    :parent :get,
-   :args {:coll :_primitive-human-table, :key :_name, :default :_name}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:ref :app.ui-canvas-type-structure/_name], :coll [:ref :app.ui-canvas-type-structure/_primitive-human-table], :default [:ref :app.ui-canvas-type-structure/_name]}
+   :public-names {[:key :inputs] [:project [:default :inputs]], [:default :inputs] :inputs}}
   {:name :_plural-human,
    :parent :get,
-   :args
-   {:coll :_plural-human-table,
-    :key :_first-human,
-    :default :_first-human}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:ref :app.ui-canvas-type-structure/_first-human], :coll [:ref :app.ui-canvas-type-structure/_plural-human-table], :default [:ref :app.ui-canvas-type-structure/_first-human]}
+   :public-names {[:key :coll :coll :inputs] [:project [:default :coll :coll :inputs]], [:default :coll :coll :inputs] :inputs}}
   {:name :_list-human,
    :parent :str,
-   :args {:parts ["list of " :_plural-human]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "list of "] [:ref :app.ui-canvas-type-structure/_plural-human]]}]}
+   :public-names {[:parts :item-1 :default :coll :coll :inputs] :inputs, [:parts :item-1 :key :coll :coll :inputs] [:project [:parts :item-1 :default :coll :coll :inputs]]}}
   {:name :_map-human,
    :parent :str,
-   :args {:parts ["map of " :_first-human " to " :_second-human]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "map of "] [:ref :app.ui-canvas-type-structure/_first-human] [:value " to "] [:ref :app.ui-canvas-type-structure/_second-human]]}]}
+   :public-names {[:parts :item-3 :coll :coll :inputs] [:project [:parts :item-1 :coll :coll :inputs]], [:parts :item-1 :coll :coll :inputs] :inputs}}
   {:name :_tuple-human,
    :parent :str,
-   :args {:parts ["tuple of (" :_human-joined ")"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "tuple of ("] [:ref :app.ui-canvas-type-structure/_human-joined] [:value ")"]]}]}}
   {:name :_either-human,
    :parent :str,
-   :args {:parts ["either " :_first-human " or " :_second-human]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "either "] [:ref :app.ui-canvas-type-structure/_first-human] [:value " or "] [:ref :app.ui-canvas-type-structure/_second-human]]}]}
+   :public-names {[:parts :item-1 :coll :coll :inputs] :inputs, [:parts :item-3 :coll :coll :inputs] [:project [:parts :item-1 :coll :coll :inputs]]}}
   {:name :_union-many-human,
    :parent :str,
-   :args {:parts ["one of: " :_human-joined]}}
-  {:name :_two, :parent :equal?, :args {:a :_size, :b 2}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "one of: "] [:ref :app.ui-canvas-type-structure/_human-joined]]}]}}
+  {:name :_two, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                 :bind {:a [:ref :app.ui-canvas-type-structure/_size], :b [:value 2]}
+                                 :public-names {[:a :coll :inputs] :inputs}}
   {:name :_union-human,
    :parent :if,
-   :args {:test :_two, :then :_either-human, :else :_union-many-human}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_two], :then [:ref :app.ui-canvas-type-structure/_either-human], :else [:ref :app.ui-canvas-type-structure/_union-many-human]}}
   {:name :_record-human-fields,
    :parent :str,
-   :args {:parts ["record with " :_human-joined]}}
-  {:name :_empty, :parent :equal?, :args {:a :_size, :b 0}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "record with "] [:ref :app.ui-canvas-type-structure/_human-joined]]}]}}
+  {:name :_empty, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                   :bind {:b [:value 0], :a [:ref :app.ui-canvas-type-structure/_size]}
+                                   :public-names {[:a :coll :inputs] :inputs}}
   {:name :_record-human,
    :parent :if,
-   :args
-   {:test :_empty, :then "empty record", :else :_record-human-fields}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_empty], :else [:ref :app.ui-canvas-type-structure/_record-human-fields], :then [:value "empty record"]}}
   {:name :_refine-human-generic,
    :parent :str,
-   :args {:parts [:_first-human " where " :_second-constraint]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_first-human] [:value " where "] [:ref :app.ui-canvas-type-structure/_second-constraint]]}]}
+   :public-names {[:parts :item-0 :coll :coll :inputs] :inputs, [:parts :item-2 :coll :coll :inputs] [:project [:parts :item-0 :coll :coll :inputs]]}}
   {:name :_zero-adjective,
    :parent :get,
-   :args {:coll :_zero-adjective-table, :key :_operator, :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:ref :app.ui-canvas-type-structure/_operator], :default [:value ""], :coll [:ref :app.ui-canvas-type-structure/_zero-adjective-table]}
+   :public-names {[:key :inputs] :inputs}}
   {:name :_no-adjective,
    :parent :equal?,
-   :args {:a :_zero-adjective, :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value ""], :a [:ref :app.ui-canvas-type-structure/_zero-adjective]}
+   :public-names {[:a :key :inputs] :inputs}}
   {:name :_friendly-prefix,
    :parent :if,
-   :args {:test :_no-adjective, :then false, :else :_zero}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_zero], :test [:ref :app.ui-canvas-type-structure/_no-adjective], :then [:value false]}}
   {:name :_friendly,
    :parent :if,
-   :args {:test :_base-numeric, :then :_friendly-prefix, :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_friendly-prefix], :test [:ref :app.ui-canvas-type-structure/_base-numeric], :else [:value false]}}
   {:name :_friendly-human,
    :parent :str,
-   :args {:parts [:_zero-adjective :_first-human]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_zero-adjective] [:ref :app.ui-canvas-type-structure/_first-human]]}]}}
   {:name :_refine-human,
    :parent :if,
-   :args
-   {:test :_friendly,
-    :then :_friendly-human,
-    :else :_refine-human-generic}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_friendly], :then [:ref :app.ui-canvas-type-structure/_friendly-human], :else [:ref :app.ui-canvas-type-structure/_refine-human-generic]}}
   {:name :_marker-human,
    :parent :str,
-   :args {:parts [:_name " " :_first-human]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_name] [:value " "] [:ref :app.ui-canvas-type-structure/_first-human]]}]}}
   {:name :_takes-args,
    :parent :str,
-   :args {:parts ["takes " :_args-human ", "]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "takes "] [:ref :app.ui-canvas-type-structure/_args-human] [:value ", "]]}]}}
   {:name :_takes,
    :parent :if,
-   :args
-   {:test :_no-args, :then "takes no args, ", :else :_takes-args}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "takes no args, "], :else [:ref :app.ui-canvas-type-structure/_takes-args], :test [:ref :app.ui-canvas-type-structure/_no-args]}}
   {:name :_variance,
    :parent :if,
-   :args
-   {:test :_no-args,
-    :then "",
-    :else ". Args contravariant; return covariant."}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value ". Args contravariant; return covariant."], :then [:value ""], :test [:ref :app.ui-canvas-type-structure/_no-args]}
+   :public-names {[:test :a :coll :coll :inputs] :inputs}}
   {:name :_compact-or-any,
    :parent :coalesce,
-   :args {:value :_child-compact, :default "any"}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:value [:ref :app.ui-canvas-type-structure/_child-compact], :default [:value "any"]}
+   :public-names {[:value :child] :child}}
   {:name :_effect, :type {:name :text, :first :bool}}
   {:name :_effect-name,
    :parent :get,
-   :args
-   {:coll {:as :effect, :type :_effect},
-    :key {:value :name},
-    :default {:value ""}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :effect {:type {:name :text, :first :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:effect]], :key [:value :name], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_effect}}}
   {:name :_effect-first,
    :parent :get,
-   :args
-   {:coll {:as :effect, :type :_effect},
-    :key {:value :first},
-    :default {:value false}}}
+   :input
+   {:effect {:type {:name :text, :first :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :first], :default [:value false], :coll [:project [:effect]]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_effect}}}
   {:name :_effect-separator,
    :parent :if,
-   :args {:test :_effect-first, :then "", :else ", "}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_effect-first], :else [:value ", "], :then [:value ""]}
+   :public-names {[:test :effect] :effect}}
   {:name :_effect-text,
    :parent :str,
-   :args {:parts [:_effect-separator :_effect-name]},
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_effect-separator] [:ref :app.ui-canvas-type-structure/_effect-name]]}]},
    :lambda-params [:effect]}
   {:name :_effect-parts,
    :parent :map,
-   :args {:func :_effect-text, :coll :_effects}}
-  {:name :_effects-text, :parent :str, :args {:parts :_effect-parts}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-canvas-type-structure/_effects], :func [:ref :app.ui-canvas-type-structure/_effect-text]}
+   :public-names {[:coll :inputs] :inputs}}
+  {:name :_effects-text, :parent :str, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                       :bind {:parts [:ref :app.ui-canvas-type-structure/_effect-parts]}
+                                       :public-names {[:parts :coll :inputs] :inputs}}
   {:name :_allowed-effects,
    :parent :str,
-   :args {:parts ["; allowed effects: " :_effects-text]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "; allowed effects: "] [:ref :app.ui-canvas-type-structure/_effects-text]]}]}
+   :public-names {[:parts :item-1 :parts :coll :inputs] :inputs}}
   {:name :_effect-suffix-is-1,
    :parent :equal?,
-   :args {:a :_effect-mode, :b "limited"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "limited"], :a [:ref :app.ui-canvas-type-structure/_effect-mode]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_effect-suffix-rest-1,
    :parent :if,
-   :args
-   {:test :_effect-suffix-is-1, :then :_allowed-effects, :else ""}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value ""], :test [:ref :app.ui-canvas-type-structure/_effect-suffix-is-1], :then [:ref :app.ui-canvas-type-structure/_allowed-effects]}}
   {:name :_effect-suffix-is-0,
    :parent :equal?,
-   :args {:a :_effect-mode, :b "pure"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "pure"], :a [:ref :app.ui-canvas-type-structure/_effect-mode]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_effect-suffix,
    :parent :if,
-   :args
-   {:test :_effect-suffix-is-0,
-    :then "; must be pure (no effects allowed)",
-    :else :_effect-suffix-rest-1}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "; must be pure (no effects allowed)"], :test [:ref :app.ui-canvas-type-structure/_effect-suffix-is-0], :else [:ref :app.ui-canvas-type-structure/_effect-suffix-rest-1]}}
   {:name :_fn-human,
    :parent :str,
-   :args
-   {:parts
-    ["function: "
-     :_takes
-     "returns "
-     :_return-human
-     :_effect-suffix
-     :_variance]}}
+   :input
+   {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "function: "] [:ref :app.ui-canvas-type-structure/_takes] [:value "returns "] [:ref :app.ui-canvas-type-structure/_return-human] [:ref :app.ui-canvas-type-structure/_effect-suffix] [:ref :app.ui-canvas-type-structure/_variance]]}]}}
   {:name :_kind-marker?,
    :parent :equal?,
-   :args {:a :_kind, :b "marker"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "marker"], :a [:ref :app.ui-canvas-type-structure/_kind]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_human-rest-9,
    :parent :if,
-   :args {:test :_kind-marker?, :then :_marker-human, :else :_atom}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_atom], :then [:ref :app.ui-canvas-type-structure/_marker-human], :test [:ref :app.ui-canvas-type-structure/_kind-marker?]}}
   {:name :_human-rest-8,
    :parent :if,
-   :args {:test :_kind-fn?, :then :_fn-human, :else :_human-rest-9}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_fn-human], :else [:ref :app.ui-canvas-type-structure/_human-rest-9], :test [:ref :app.ui-canvas-type-structure/_kind-fn?]}}
   {:name :_kind-refine?,
    :parent :equal?,
-   :args {:a :_kind, :b "refine"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-type-structure/_kind], :b [:value "refine"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_human-rest-7,
    :parent :if,
-   :args
-   {:test :_kind-refine?, :then :_refine-human, :else :_human-rest-8}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_refine-human], :else [:ref :app.ui-canvas-type-structure/_human-rest-8], :test [:ref :app.ui-canvas-type-structure/_kind-refine?]}}
   {:name :_human-rest-6,
    :parent :if,
-   :args
-   {:test :_kind-record?, :then :_record-human, :else :_human-rest-7}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_human-rest-7], :then [:ref :app.ui-canvas-type-structure/_record-human], :test [:ref :app.ui-canvas-type-structure/_kind-record?]}}
   {:name :_human-rest-5,
    :parent :if,
-   :args
-   {:test :_kind-union?, :then :_union-human, :else :_human-rest-6}}
-  {:name :_kind-tuple?, :parent :equal?, :args {:a :_kind, :b "tuple"}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-union?], :else [:ref :app.ui-canvas-type-structure/_human-rest-6], :then [:ref :app.ui-canvas-type-structure/_union-human]}}
+  {:name :_kind-tuple?, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                         :bind {:a [:ref :app.ui-canvas-type-structure/_kind], :b [:value "tuple"]}
+                                         :public-names {[:a :inputs] :inputs}}
   {:name :_human-rest-4,
    :parent :if,
-   :args
-   {:test :_kind-tuple?, :then :_tuple-human, :else :_human-rest-5}}
-  {:name :_kind-map?, :parent :equal?, :args {:a :_kind, :b "map"}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_human-rest-5], :then [:ref :app.ui-canvas-type-structure/_tuple-human], :test [:ref :app.ui-canvas-type-structure/_kind-tuple?]}}
+  {:name :_kind-map?, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                       :bind {:b [:value "map"], :a [:ref :app.ui-canvas-type-structure/_kind]}
+                                       :public-names {[:a :inputs] :inputs}}
   {:name :_human-rest-3,
    :parent :if,
-   :args {:test :_kind-map?, :then :_map-human, :else :_human-rest-4}}
-  {:name :_kind-list?, :parent :equal?, :args {:a :_kind, :b "list"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_human-rest-4], :test [:ref :app.ui-canvas-type-structure/_kind-map?], :then [:ref :app.ui-canvas-type-structure/_map-human]}}
+  {:name :_kind-list?, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                        :bind {:b [:value "list"], :a [:ref :app.ui-canvas-type-structure/_kind]}
+                                        :public-names {[:a :inputs] :inputs}}
   {:name :_human-rest-2,
    :parent :if,
-   :args
-   {:test :_kind-list?, :then :_list-human, :else :_human-rest-3}}
-  {:name :_kind-name?, :parent :equal?, :args {:a :_kind, :b "name"}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-list?], :then [:ref :app.ui-canvas-type-structure/_list-human], :else [:ref :app.ui-canvas-type-structure/_human-rest-3]}}
+  {:name :_kind-name?, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                        :bind {:a [:ref :app.ui-canvas-type-structure/_kind], :b [:value "name"]}
+                                        :public-names {[:a :inputs] :inputs}}
   {:name :_human-rest-1,
    :parent :if,
-   :args
-   {:test :_kind-name?, :then :_primitive-human, :else :_human-rest-2}}
-  {:name :_kind-empty?, :parent :equal?, :args {:a :_kind, :b "empty"}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_primitive-human], :else [:ref :app.ui-canvas-type-structure/_human-rest-2], :test [:ref :app.ui-canvas-type-structure/_kind-name?]}}
+  {:name :_kind-empty?, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                         :bind {:b [:value "empty"], :a [:ref :app.ui-canvas-type-structure/_kind]}
+                                         :public-names {[:a :inputs] :inputs}}
   {:name :_human,
    :parent :if,
-   :args {:test :_kind-empty?, :then "", :else :_human-rest-1}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value ""], :test [:ref :app.ui-canvas-type-structure/_kind-empty?], :else [:ref :app.ui-canvas-type-structure/_human-rest-1]}}
   {:name :_constraint-binary,
    :parent :str,
-   :args {:parts [:_operator " " :_atom]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_operator] [:value " "] [:ref :app.ui-canvas-type-structure/_atom]]}]}}
   {:name :_constraint-in,
    :parent :str,
-   :args {:parts ["one of " :_human-joined]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "one of "] [:ref :app.ui-canvas-type-structure/_human-joined]]}]}}
   {:name :_kind-constraint-raw?,
    :parent :equal?,
-   :args {:a :_kind, :b "constraint-raw"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "constraint-raw"], :a [:ref :app.ui-canvas-type-structure/_kind]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_constraint-rest-4,
    :parent :if,
-   :args {:test :_kind-constraint-raw?, :then :_atom, :else ""}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_atom], :else [:value ""], :test [:ref :app.ui-canvas-type-structure/_kind-constraint-raw?]}}
   {:name :_kind-constraint-binary?,
    :parent :equal?,
-   :args {:a :_kind, :b "constraint-binary"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "constraint-binary"], :a [:ref :app.ui-canvas-type-structure/_kind]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_constraint-rest-3,
    :parent :if,
-   :args
-   {:test :_kind-constraint-binary?,
-    :then :_constraint-binary,
-    :else :_constraint-rest-4}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-constraint-binary?], :then [:ref :app.ui-canvas-type-structure/_constraint-binary], :else [:ref :app.ui-canvas-type-structure/_constraint-rest-4]}}
   {:name :_constraint-rest-2,
    :parent :if,
-   :args
-   {:test :_kind-constraint-in?,
-    :then :_constraint-in,
-    :else :_constraint-rest-3}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_constraint-in], :test [:ref :app.ui-canvas-type-structure/_kind-constraint-in?], :else [:ref :app.ui-canvas-type-structure/_constraint-rest-3]}}
   {:name :_constraint-rest-1,
    :parent :if,
-   :args
-   {:test :_kind-constraint-or?,
-    :then :_human-joined,
-    :else :_constraint-rest-2}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_human-joined], :test [:ref :app.ui-canvas-type-structure/_kind-constraint-or?], :else [:ref :app.ui-canvas-type-structure/_constraint-rest-2]}}
   {:name :_constraint,
    :parent :if,
-   :args
-   {:test :_kind-constraint-and?,
-    :then :_human-joined,
-    :else :_constraint-rest-1}}
-  {:name :_flat-missing, :parent :nil?, :args {:value :_flat}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_human-joined], :test [:ref :app.ui-canvas-type-structure/_kind-constraint-and?], :else [:ref :app.ui-canvas-type-structure/_constraint-rest-1]}}
+  {:name :_flat-missing, :parent :nil?, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+                                        :bind {:value [:ref :app.ui-canvas-type-structure/_flat]}
+                                        :public-names {[:value :inputs] :inputs}}
   {:name :_fallback-name-empty,
    :parent :equal?,
-   :args {:a :_name, :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value ""], :a [:ref :app.ui-canvas-type-structure/_name]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_fallback-name,
    :parent :if,
-   :args {:test :_fallback-name-empty, :then nil, :else :_name}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value nil], :else [:ref :app.ui-canvas-type-structure/_name], :test [:ref :app.ui-canvas-type-structure/_fallback-name-empty]}
+   :public-names {[:else :inputs] :inputs, [:test :a :inputs] [:project [:else :inputs]]}}
   {:name :_fallback,
    :parent :if,
-   :args {:test :_flat-missing, :then :_fallback-name, :else :_flat}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_flat], :test [:ref :app.ui-canvas-type-structure/_flat-missing], :then [:ref :app.ui-canvas-type-structure/_fallback-name]}}
   {:name :_name-first,
    :parent :str-clip,
-   :args {:string :_name, :limit 1}}
+   :input {:string {:type :text, :description "String to clip.", :required true}, :limit {:type [:refine :int [:>= 0]], :description "Maximum UTF-16 code units.", :required true}}
+   :bind {:string [:ref :app.ui-canvas-type-structure/_name], :limit [:value 1]}
+   :public-names {[:string :inputs] :inputs}}
   {:name :_variable-name,
    :parent :str,
-   :args {:parts ["'" :_name-first]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "'"] [:ref :app.ui-canvas-type-structure/_name-first]]}]}
+   :public-names {[:parts :item-1 :string :inputs] :inputs}}
   {:name :_name-compact,
    :parent :if,
-   :args {:test :_variable, :then :_variable-name, :else :_name}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_variable], :else [:ref :app.ui-canvas-type-structure/_name], :then [:ref :app.ui-canvas-type-structure/_variable-name]}}
   {:name :_list-compact,
    :parent :str,
-   :args {:parts ["[" :_first-compact "]"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "["] [:ref :app.ui-canvas-type-structure/_first-compact] [:value "]"]]}]}
+   :public-names {[:parts :item-1 :coll :coll :inputs] :inputs}}
   {:name :_map-compact,
    :parent :str,
-   :args {:parts ["{" :_first-compact "→" :_second-compact "}"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "{"] [:ref :app.ui-canvas-type-structure/_first-compact] [:value "→"] [:ref :app.ui-canvas-type-structure/_second-compact] [:value "}"]]}]}
+   :public-names {[:parts :item-1 :coll :coll :inputs] :inputs, [:parts :item-3 :coll :coll :inputs] [:project [:parts :item-1 :coll :coll :inputs]]}}
   {:name :_tuple-compact,
    :parent :str,
-   :args {:parts ["(" :_compact-joined ")"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "("] [:ref :app.ui-canvas-type-structure/_compact-joined] [:value ")"]]}]}}
   {:name :_record-compact,
    :parent :str,
-   :args {:parts ["{" :_compact-joined "}"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "{"] [:ref :app.ui-canvas-type-structure/_compact-joined] [:value "}"]]}]}}
   {:name :_record-terse,
    :parent :str,
-   :args {:parts ["{…" :_size "}"]}}
-  {:name :_map-length, :parent :count, :args {:coll :_map-compact}}
-  {:name :_map-fits, :parent :lte, :args {:nums [:_map-length 14]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "{…"] [:ref :app.ui-canvas-type-structure/_size] [:value "}"]]}]}
+   :public-names {[:parts :item-1 :coll :inputs] :inputs}}
+  {:name :_map-length, :parent :count, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                                       :bind {:coll [:ref :app.ui-canvas-type-structure/_map-compact]}
+                                       :public-names {[:coll :parts :item-3 :coll :coll :inputs] [:project [:coll :parts :item-1 :coll :coll :inputs]], [:coll :parts :item-1 :coll :coll :inputs] :inputs}}
+  {:name :_map-fits, :parent :lte, :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+                                   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_map-length] [:value 14]]}]}
+                                   :public-names {[:nums :item-0 :coll :parts :item-3 :coll :coll :inputs] [:project [:nums :item-0 :coll :parts :item-1 :coll :coll :inputs]], [:nums :item-0 :coll :parts :item-1 :coll :coll :inputs] :inputs}}
   {:name :_map-shown,
    :parent :if,
-   :args {:test :_map-fits, :then :_map-compact, :else :_fallback}}
-  {:name :_tuple-length, :parent :count, :args {:coll :_tuple-compact}}
-  {:name :_tuple-fits, :parent :lte, :args {:nums [:_tuple-length 16]}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_fallback], :then [:ref :app.ui-canvas-type-structure/_map-compact], :test [:ref :app.ui-canvas-type-structure/_map-fits]}}
+  {:name :_tuple-length, :parent :count, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                                         :bind {:coll [:ref :app.ui-canvas-type-structure/_tuple-compact]}}
+  {:name :_tuple-fits, :parent :lte, :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+                                     :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_tuple-length] [:value 16]]}]}}
   {:name :_tuple-shown,
    :parent :if,
-   :args {:test :_tuple-fits, :then :_tuple-compact, :else :_fallback}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_tuple-compact], :else [:ref :app.ui-canvas-type-structure/_fallback], :test [:ref :app.ui-canvas-type-structure/_tuple-fits]}}
   {:name :_union-length,
    :parent :count,
-   :args {:coll :_compact-joined}}
-  {:name :_union-fits, :parent :lte, :args {:nums [:_union-length 12]}}
+   :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+   :bind {:coll [:ref :app.ui-canvas-type-structure/_compact-joined]}}
+  {:name :_union-fits, :parent :lte, :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+                                     :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_union-length] [:value 12]]}]}}
   {:name :_union-shown,
    :parent :if,
-   :args
-   {:test :_union-fits, :then :_compact-joined, :else :_fallback}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_compact-joined], :test [:ref :app.ui-canvas-type-structure/_union-fits], :else [:ref :app.ui-canvas-type-structure/_fallback]}}
   {:name :_record-length,
    :parent :count,
-   :args {:coll :_record-compact}}
+   :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+   :bind {:coll [:ref :app.ui-canvas-type-structure/_record-compact]}}
   {:name :_record-fits,
    :parent :lte,
-   :args {:nums [:_record-length 16]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_record-length] [:value 16]]}]}}
   {:name :_record-shown,
    :parent :if,
-   :args
-   {:test :_record-fits, :then :_record-compact, :else :_record-terse}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_record-terse], :test [:ref :app.ui-canvas-type-structure/_record-fits], :then [:ref :app.ui-canvas-type-structure/_record-compact]}}
   {:name :_fn-full,
    :parent :str,
-   :args {:parts ["(" :_args-compact ")→" :_return-compact]}}
-  {:name :_fn-full-length, :parent :count, :args {:coll :_fn-full}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "("] [:ref :app.ui-canvas-type-structure/_args-compact] [:value ")→"] [:ref :app.ui-canvas-type-structure/_return-compact]]}]}}
+  {:name :_fn-full-length, :parent :count, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                                           :bind {:coll [:ref :app.ui-canvas-type-structure/_fn-full]}}
   {:name :_fn-full-fits,
    :parent :lte,
-   :args {:nums [:_fn-full-length 32]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_fn-full-length] [:value 32]]}]}}
   {:name :_arg-prefix,
    :parent :str-clip,
-   :args {:string :_first-label, :limit 8}}
+   :input {:string {:type :text, :description "String to clip.", :required true}, :limit {:type [:refine :int [:>= 0]], :description "Maximum UTF-16 code units.", :required true}}
+   :bind {:limit [:value 8], :string [:ref :app.ui-canvas-type-structure/_first-label]}
+   :public-names {[:string :coll :coll :inputs] :inputs}}
   {:name :_single-arg-terse,
    :parent :str,
-   :args {:parts ["(" :_arg-prefix ")"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "("] [:ref :app.ui-canvas-type-structure/_arg-prefix] [:value ")"]]}]}
+   :public-names {[:parts :item-1 :string :coll :coll :inputs] :inputs}}
   {:name :_many-arg-terse,
    :parent :str,
-   :args {:parts ["(" :_arg-size ")"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "("] [:ref :app.ui-canvas-type-structure/_arg-size] [:value ")"]]}]}
+   :public-names {[:parts :item-1 :coll :coll :inputs] :inputs}}
   {:name :_nonempty-arg-terse,
    :parent :if,
-   :args
-   {:test :_one-arg, :then :_single-arg-terse, :else :_many-arg-terse}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_many-arg-terse], :test [:ref :app.ui-canvas-type-structure/_one-arg], :then [:ref :app.ui-canvas-type-structure/_single-arg-terse]}
+   :public-names {[:else :parts :item-1 :coll :coll :inputs] [:project [:test :a :coll :coll :inputs]], [:then :parts :item-1 :string :coll :coll :inputs] [:project [:test :a :coll :coll :inputs]], [:test :a :coll :coll :inputs] :inputs}}
   {:name :_args-terse,
    :parent :if,
-   :args {:test :_no-args, :then "()", :else :_nonempty-arg-terse}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_no-args], :then [:value "()"], :else [:ref :app.ui-canvas-type-structure/_nonempty-arg-terse]}
+   :public-names {[:test :a :coll :coll :inputs] :inputs, [:else :then :parts :item-1 :string :coll :coll :inputs] [:project [:test :a :coll :coll :inputs]], [:else :else :parts :item-1 :coll :coll :inputs] [:project [:test :a :coll :coll :inputs]], [:else :test :a :coll :coll :inputs] [:project [:test :a :coll :coll :inputs]]}}
   {:name :_ret-string,
    :parent :coalesce,
-   :args {:value :_ret-name, :default ""}}
-  {:name :_ret-length, :parent :count, :args {:coll :_ret-string}}
-  {:name :_ret-fits, :parent :lte, :args {:nums [:_ret-length 9]}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:value [:ref :app.ui-canvas-type-structure/_ret-name], :default [:value ""]}
+   :public-names {[:value :inputs] :inputs}}
+  {:name :_ret-length, :parent :count, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                                       :bind {:coll [:ref :app.ui-canvas-type-structure/_ret-string]}
+                                       :public-names {[:coll :value :inputs] :inputs}}
+  {:name :_ret-fits, :parent :lte, :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+                                   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_ret-length] [:value 9]]}]}
+                                   :public-names {[:nums :item-0 :coll :value :inputs] :inputs}}
   {:name :_ret-prefix,
    :parent :str-clip,
-   :args {:string :_ret-string, :limit 8}}
+   :input {:string {:type :text, :description "String to clip.", :required true}, :limit {:type [:refine :int [:>= 0]], :description "Maximum UTF-16 code units.", :required true}}
+   :bind {:string [:ref :app.ui-canvas-type-structure/_ret-string], :limit [:value 8]}
+   :public-names {[:string :value :inputs] :inputs}}
   {:name :_ret-clipped,
    :parent :str,
-   :args {:parts [:_ret-prefix "…"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_ret-prefix] [:value "…"]]}]}
+   :public-names {[:parts :item-0 :string :value :inputs] :inputs}}
   {:name :_ret-shown,
    :parent :if,
-   :args {:test :_ret-fits, :then :_ret-name, :else :_ret-clipped}}
-  {:name :_ret-not-name, :parent :nil?, :args {:value :_ret-name}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_ret-fits], :else [:ref :app.ui-canvas-type-structure/_ret-clipped], :then [:ref :app.ui-canvas-type-structure/_ret-name]}
+   :public-names {[:then :inputs] :inputs, [:else :parts :item-0 :string :value :inputs] [:project [:then :inputs]], [:test :nums :item-0 :coll :value :inputs] [:project [:then :inputs]]}}
+  {:name :_ret-not-name, :parent :nil?, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+                                        :bind {:value [:ref :app.ui-canvas-type-structure/_ret-name]}
+                                        :public-names {[:value :inputs] :inputs}}
   {:name :_ret-terse,
    :parent :if,
-   :args {:test :_ret-not-name, :then "*", :else :_ret-shown}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_ret-not-name], :else [:ref :app.ui-canvas-type-structure/_ret-shown], :then [:value "*"]}
+   :public-names {[:else :else :parts :item-0 :string :value :inputs] [:project [:else :then :inputs]], [:else :then :inputs] :inputs, [:test :value :inputs] [:project [:else :then :inputs]], [:else :test :nums :item-0 :coll :value :inputs] [:project [:else :then :inputs]]}}
   {:name :_fn-terse,
    :parent :str,
-   :args {:parts [:_args-terse "→" :_ret-terse]}}
-  {:name :_fn-terse-length, :parent :count, :args {:coll :_fn-terse}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_args-terse] [:value "→"] [:ref :app.ui-canvas-type-structure/_ret-terse]]}]}}
+  {:name :_fn-terse-length, :parent :count, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                                            :bind {:coll [:ref :app.ui-canvas-type-structure/_fn-terse]}}
   {:name :_fn-terse-fits,
    :parent :lte,
-   :args {:nums [:_fn-terse-length 32]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_fn-terse-length] [:value 32]]}]}}
   {:name :_fn-terse-or-fallback,
    :parent :if,
-   :args {:test :_fn-terse-fits, :then :_fn-terse, :else :_fallback}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_fn-terse-fits], :then [:ref :app.ui-canvas-type-structure/_fn-terse], :else [:ref :app.ui-canvas-type-structure/_fallback]}}
   {:name :_fn-compact,
    :parent :if,
-   :args
-   {:test :_fn-full-fits,
-    :then :_fn-full,
-    :else :_fn-terse-or-fallback}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_fn-full-fits], :else [:ref :app.ui-canvas-type-structure/_fn-terse-or-fallback], :then [:ref :app.ui-canvas-type-structure/_fn-full]}}
   {:name :_compact-rest-8,
    :parent :if,
-   :args {:test :_kind-fn?, :then :_fn-compact, :else :_fallback}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_fallback], :then [:ref :app.ui-canvas-type-structure/_fn-compact], :test [:ref :app.ui-canvas-type-structure/_kind-fn?]}}
   {:name :_compact-rest-7,
    :parent :if,
-   :args
-   {:test :_kind-refine?,
-    :then :_first-compact,
-    :else :_compact-rest-8}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_first-compact], :else [:ref :app.ui-canvas-type-structure/_compact-rest-8], :test [:ref :app.ui-canvas-type-structure/_kind-refine?]}}
   {:name :_compact-rest-6,
    :parent :if,
-   :args
-   {:test :_kind-record?,
-    :then :_record-shown,
-    :else :_compact-rest-7}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_record-shown], :else [:ref :app.ui-canvas-type-structure/_compact-rest-7], :test [:ref :app.ui-canvas-type-structure/_kind-record?]}}
   {:name :_compact-rest-5,
    :parent :if,
-   :args
-   {:test :_kind-union?, :then :_union-shown, :else :_compact-rest-6}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_compact-rest-6], :then [:ref :app.ui-canvas-type-structure/_union-shown], :test [:ref :app.ui-canvas-type-structure/_kind-union?]}}
   {:name :_compact-rest-4,
    :parent :if,
-   :args
-   {:test :_kind-tuple?, :then :_tuple-shown, :else :_compact-rest-5}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-tuple?], :then [:ref :app.ui-canvas-type-structure/_tuple-shown], :else [:ref :app.ui-canvas-type-structure/_compact-rest-5]}}
   {:name :_compact-rest-3,
    :parent :if,
-   :args
-   {:test :_kind-map?, :then :_map-shown, :else :_compact-rest-4}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_compact-rest-4], :test [:ref :app.ui-canvas-type-structure/_kind-map?], :then [:ref :app.ui-canvas-type-structure/_map-shown]}}
   {:name :_compact-rest-2,
    :parent :if,
-   :args
-   {:test :_kind-list?, :then :_list-compact, :else :_compact-rest-3}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-list?], :else [:ref :app.ui-canvas-type-structure/_compact-rest-3], :then [:ref :app.ui-canvas-type-structure/_list-compact]}}
   {:name :_compact-rest-1,
    :parent :if,
-   :args
-   {:test :_kind-name?, :then :_name-compact, :else :_compact-rest-2}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-name?], :then [:ref :app.ui-canvas-type-structure/_name-compact], :else [:ref :app.ui-canvas-type-structure/_compact-rest-2]}}
   {:name :_compact,
    :parent :if,
-   :args {:test :_kind-empty?, :then :_flat, :else :_compact-rest-1}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_flat], :test [:ref :app.ui-canvas-type-structure/_kind-empty?], :else [:ref :app.ui-canvas-type-structure/_compact-rest-1]}}
   {:name :_short-separator,
    :parent :if,
-   :args {:test :_child-first, :then "", :else ","}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_child-first], :then [:value ""], :else [:value ","]}
+   :public-names {[:test :child] :child}}
   {:name :_short-part,
    :parent :str,
-   :args {:parts [:_short-separator :_child-short]},
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_short-separator] [:ref :app.ui-canvas-type-structure/_child-short]]}]},
    :lambda-params [:child]}
   {:name :_short-parts,
    :parent :map,
-   :args {:func :_short-part, :coll :_children}}
-  {:name :_short-joined, :parent :str, :args {:parts :_short-parts}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-canvas-type-structure/_children], :func [:ref :app.ui-canvas-type-structure/_short-part]}
+   :public-names {[:coll :inputs] :inputs}}
+  {:name :_short-joined, :parent :str, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                       :bind {:parts [:ref :app.ui-canvas-type-structure/_short-parts]}
+                                       :public-names {[:parts :coll :inputs] :inputs}}
   {:name :_short-list,
    :parent :str,
-   :args {:parts ["[" :_first-short "]"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "["] [:ref :app.ui-canvas-type-structure/_first-short] [:value "]"]]}]}
+   :public-names {[:parts :item-1 :coll :coll :inputs] :inputs}}
   {:name :_short-map,
    :parent :str,
-   :args {:parts ["{" :_first-short "→" :_second-short "}"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "{"] [:ref :app.ui-canvas-type-structure/_first-short] [:value "→"] [:ref :app.ui-canvas-type-structure/_second-short] [:value "}"]]}]}
+   :public-names {[:parts :item-3 :coll :coll :inputs] [:project [:parts :item-1 :coll :coll :inputs]], [:parts :item-1 :coll :coll :inputs] :inputs}}
   {:name :_short-tuple,
    :parent :str,
-   :args {:parts ["(" :_short-joined ")"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "("] [:ref :app.ui-canvas-type-structure/_short-joined] [:value ")"]]}]}
+   :public-names {[:parts :item-1 :parts :coll :inputs] :inputs}}
   {:name :_kind-raw-array?,
    :parent :equal?,
-   :args {:a :_kind, :b "raw-array"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-type-structure/_kind], :b [:value "raw-array"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_short-rest-10,
    :parent :if,
-   :args {:test :_kind-raw-array?, :then "type", :else :_atom}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-raw-array?], :else [:ref :app.ui-canvas-type-structure/_atom], :then [:value "type"]}}
   {:name :_short-rest-9,
    :parent :if,
-   :args {:test :_kind-marker?, :then "type", :else :_short-rest-10}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_short-rest-10], :then [:value "type"], :test [:ref :app.ui-canvas-type-structure/_kind-marker?]}}
   {:name :_short-rest-8,
    :parent :if,
-   :args {:test :_kind-record?, :then "record", :else :_short-rest-9}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_short-rest-9], :test [:ref :app.ui-canvas-type-structure/_kind-record?], :then [:value "record"]}}
   {:name :_short-rest-7,
    :parent :if,
-   :args {:test :_kind-fn?, :then "fn", :else :_short-rest-8}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_short-rest-8], :then [:value "fn"], :test [:ref :app.ui-canvas-type-structure/_kind-fn?]}}
   {:name :_short-rest-6,
    :parent :if,
-   :args {:test :_kind-union?, :then "union", :else :_short-rest-7}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_short-rest-7], :then [:value "union"], :test [:ref :app.ui-canvas-type-structure/_kind-union?]}}
   {:name :_short-rest-5,
    :parent :if,
-   :args
-   {:test :_kind-tuple?, :then :_short-tuple, :else :_short-rest-6}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-tuple?], :then [:ref :app.ui-canvas-type-structure/_short-tuple], :else [:ref :app.ui-canvas-type-structure/_short-rest-6]}}
   {:name :_short-rest-4,
    :parent :if,
-   :args {:test :_kind-map?, :then :_short-map, :else :_short-rest-5}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-map?], :then [:ref :app.ui-canvas-type-structure/_short-map], :else [:ref :app.ui-canvas-type-structure/_short-rest-5]}}
   {:name :_short-rest-3,
    :parent :if,
-   :args
-   {:test :_kind-list?, :then :_short-list, :else :_short-rest-4}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_short-rest-4], :then [:ref :app.ui-canvas-type-structure/_short-list], :test [:ref :app.ui-canvas-type-structure/_kind-list?]}}
   {:name :_short-rest-2,
    :parent :if,
-   :args
-   {:test :_kind-refine?, :then :_first-short, :else :_short-rest-3}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_short-rest-3], :then [:ref :app.ui-canvas-type-structure/_first-short], :test [:ref :app.ui-canvas-type-structure/_kind-refine?]}}
   {:name :_short-rest-1,
    :parent :if,
-   :args {:test :_kind-name?, :then :_name, :else :_short-rest-2}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-name?], :then [:ref :app.ui-canvas-type-structure/_name], :else [:ref :app.ui-canvas-type-structure/_short-rest-2]}}
   {:name :_short,
    :parent :if,
-   :args {:test :_kind-empty?, :then "any", :else :_short-rest-1}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_kind-empty?], :then [:value "any"], :else [:ref :app.ui-canvas-type-structure/_short-rest-1]}}
   {:name :_format-output,
    :type
    {:human :text,
@@ -850,13 +1028,9 @@
     :short :text}}
   {:name :type-structure-initial,
    :parent :zipmap,
-   :args
-   {:keys
-    [{:value :human}
-     {:value :compact}
-     {:value :constraint}
-     {:value :short}],
-    :vals [:_human :_compact :_constraint :_short]},
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :inputs {:type {:zero :bool, :effect-mode [:refine :text [:in #{"limited" "any" "pure"}]], :children [:list {:label :text, :first :bool, :last :bool, :human :text, :compact [:union :null :text], :constraint :text, :short :text}], :variable :bool, :name :text, :base-numeric :bool, :ret-name [:union :null :text], :effects [:list {:name :text, :first :bool}], :kind [:refine :text [:in #{"raw-array" "map" "refine" "list" "constraint-in" "record" "union" "fn" "constraint-raw" "constraint-or" "name" "constraint-and" "empty" "tuple" "marker" "raw" "constraint-binary"}]], :flat [:union :null :text], :operator :text, :atom :text}, :required true}}
+   :bind {[:vals :item-1 :else :else :else :else :then :then :parts :item-1 :parts :func :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-1 :else :parts :item-1 :parts :func :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-1 :else :parts :item-1 :parts :func :parts :item-1 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-0 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-3 :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :test :nums :item-0 :coll :parts :item-3 :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-1 :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :then :parts :item-0 :else :then :parts :item-1 :string :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :then :else :parts :item-1 :parts :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-1 :else :parts :item-1 :parts :func :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :test :nums :item-0 :coll :parts :item-0 :test :a :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :then :parts :item-1 :parts :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :then :test :nums :item-0 :coll :parts :item-1 :parts :func :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :else :then :parts :item-1 :parts :func :parts :item-0 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-1 :else :parts :item-1 :parts :func :parts :item-1 :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :then :else :then :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-0 :else :then :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :test :nums :item-0 :coll :parts :item-1 :parts :func :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-0 :else :then :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :then :parts :func :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :then :else :then :else :inputs] [:project [:inputs]], [:vals :item-2 :then :parts :func :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-1 :else :parts :item-1 :parts :func :parts :item-0 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :else :then :parts :item-1 :parts :func :parts :item-0 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :then :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :then :then :parts :item-1 :coll :coll :inputs] [:project [:inputs]], [:vals :item-2 :then :parts :func :parts :item-1 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :test :nums :item-0 :coll :parts :item-2 :test :value :inputs] [:project [:inputs]], [:vals :item-2 :else :then :parts :func :parts :item-0 :else :then :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :then :parts :func :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :then :parts :item-1 :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :then :parts :item-0 :test :a :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-0 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-1 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :then :parts :coll :inputs] [:project [:inputs]], [:vals :item-2 :then :parts :func :parts :item-0 :else :then :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :else :test :value :inputs] [:project [:inputs]], [:vals :item-3 :test :a :inputs] [:project [:inputs]], [:vals :item-2 :then :parts :func :parts :item-0 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-3 :else :test :a :inputs] [:project [:inputs]], [:vals :item-3 :else :else :else :else :then :parts :item-1 :coll :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :test :nums :item-0 :coll :parts :item-1 :parts :func :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :else :else :then :parts :item-0 :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :then :then :parts :item-1 :parts :func :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :else :then :else :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :then :parts :item-1 :parts :func :parts :item-1 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :else :then :parts :item-1 :parts :func :parts :item-1 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :else :then :parts :item-2 :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-1 :else :parts :item-1 :parts :func :parts :item-0 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :then :parts :item-1 :parts :func :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-3 :else :else :else :else :then :parts :item-3 :coll :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :then :then :parts :item-1 :parts :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :then :parts :item-2 :else :then :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :then :parts :item-3 :coll :coll :inputs] [:project [:inputs]], [:vals :item-2 :else :else :else :else :then :inputs] [:project [:inputs]], [:vals :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :then :parts :func :parts :item-1 :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :else :then :parts :item-1 :parts :func :parts :item-0 :else :then :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :else :then :else :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :then :test :nums :item-0 :coll :parts :item-1 :parts :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :then :test :then :test :a :key :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :then :parts :item-1 :parts :func :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :then :test :a :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :else :else :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :then :else :then :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-0 :else :then :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :then :then :parts :item-3 :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :then :then :parts :item-1 :coll :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :test :nums :item-0 :coll :parts :item-2 :else :then :inputs] [:project [:inputs]], [:vals :item-2 :else :then :parts :func :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-0 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :then :parts :func :parts :item-0 :else :then :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :then :parts :func :parts :item-0 :else :then :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :then :else :parts :item-0 :coll :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :test :nums :item-0 :coll :parts :item-3 :coll :key :nums :item-0 :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :then :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :then :parts :item-1 :parts :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :then :then :parts :item-1 :parts :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :then :then :parts :func :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-1 :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :then :parts :func :parts :item-1 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :then :parts :item-1 :parts :func :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :then :then :parts :item-1 :parts :func :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-3 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :test :nums :item-0 :coll :parts :item-0 :else :else :parts :item-1 :coll :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :then :parts :item-1 :parts :func :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :then :test :test :inputs] [:project [:inputs]], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_human] [:ref :app.ui-canvas-type-structure/_compact] [:ref :app.ui-canvas-type-structure/_constraint] [:ref :app.ui-canvas-type-structure/_short]]}], [:vals :item-0 :else :else :else :else :then :parts :item-1 :parts :func :parts :item-0 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :else :then :parts :item-1 :parts :func :parts :item-1 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :then :else :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :then :test :nums :item-0 :coll :parts :item-1 :parts :func :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :then :else :parts :item-2 :coll :coll :inputs] [:project [:inputs]], [:vals :item-2 :else :else :then :parts :item-1 :parts :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :then :then :parts :item-1 :coll :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :else :test :value :inputs] [:project [:inputs]], [:vals :item-2 :else :else :then :parts :item-1 :parts :func :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-4 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :then :parts :item-1 :parts :func :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-3 :else :else :else :else :else :else :else :else :else :else :else :inputs] [:project [:inputs]], [:vals :item-3 :else :else :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :then :test :nums :item-0 :coll :parts :func :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :then :else :then :else :inputs] [:project [:inputs]], [:vals :item-3 :else :else :else :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :then :test :nums :item-0 :coll :parts :item-3 :coll :coll :inputs] [:project [:inputs]], [:vals :item-2 :then :parts :func :parts :item-0 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :then :parts :item-1 :parts :func :parts :item-1 :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-3 :coll :key :nums :item-0 :coll :inputs] [:project [:inputs]], [:vals :item-2 :else :then :parts :func :parts :item-0 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :then :parts :func :parts :item-1 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :then :then :parts :item-1 :parts :func :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :else :else :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :then :test :nums :item-0 :coll :parts :item-1 :parts :func :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :then :else :parts :item-1 :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :then :else :then :else :inputs] [:project [:inputs]], [:vals :item-3 :else :then :inputs] [:project [:inputs]], [:vals :item-2 :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :else :then :parts :item-1 :parts :func :parts :item-1 :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :then :else :else :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :then :parts :item-2 :test :value :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-1 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-0 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :then :parts :coll :inputs] [:project [:inputs]], :keys [:list-builder {:tail :append-only, :items [[:value :human] [:value :compact] [:value :constraint] [:value :short]]}], [:vals :item-0 :else :then :key :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-4 :else :then :parts :item-1 :parts :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :then :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :then :parts :item-1 :parts :func :parts :item-1 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-1 :test :a :coll :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :then :then :parts :item-1 :parts :func :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :test :nums :item-0 :coll :parts :item-2 :else :else :parts :item-0 :string :value :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :then :parts :item-1 :parts :func :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :then :test :nums :item-0 :coll :parts :item-1 :coll :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :then :test :nums :item-0 :coll :parts :func :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-3 :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :then :else :parts :item-1 :parts :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :then :then :parts :item-3 :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :then :test :then :else :inputs] [:project [:inputs]], [:vals :item-1 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :test :nums :item-0 :coll :parts :item-2 :else :test :nums :item-0 :coll :value :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :then :parts :item-0 :else :else :parts :item-1 :coll :coll :inputs] [:project [:inputs]], [:vals :item-3 :else :else :else :else :else :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :else :else :then :parts :item-2 :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :then :parts :item-3 :coll :coll :inputs] [:project [:inputs]], [:vals :item-2 :else :then :parts :func :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :then :else :test :value :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :then :parts :item-1 :parts :func :parts :item-0 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-1 :else :parts :item-1 :parts :func :parts :item-0 :else :then :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :else :then :parts :item-0 :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :then :else :then :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-5 :test :a :coll :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :then :parts :item-0 :else :test :a :coll :coll :inputs] [:project [:inputs]], [:vals :item-3 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :else :then :parts :item-1 :parts :func :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :then :parts :item-1 :key :coll :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :then :then :parts :coll :inputs] [:project [:inputs]], [:vals :item-2 :then :parts :func :parts :item-1 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :then :else :else :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :test :nums :item-0 :coll :parts :item-1 :parts :coll :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :else :then :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :then :then :parts :func :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-3 :else :else :else :else :else :then :parts :item-1 :parts :coll :inputs] [:project [:inputs]], [:vals :item-2 :else :else :then :parts :item-1 :parts :func :parts :item-0 :else :then :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :then :test :nums :item-0 :coll :parts :item-1 :parts :func :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-1 :else :parts :item-1 :parts :func :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :else :then :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-1 :else :parts :item-1 :parts :coll :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :then :parts :item-2 :else :test :nums :item-0 :coll :value :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :then :test :nums :item-0 :coll :parts :item-1 :parts :func :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-1 :else :parts :item-1 :parts :func :parts :item-1 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-1 :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-3 :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :then :parts :item-1 :parts :func :parts :item-0 :else :then :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :then :test :nums :item-0 :coll :parts :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :then :else :test :value :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :then :parts :item-3 :coll :key :nums :item-0 :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :test :nums :item-0 :coll :parts :item-0 :else :then :parts :item-1 :string :coll :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :then :else :test :value :inputs] [:project [:inputs]], [:vals :item-1 :else :then :then :parts :item-1 :string :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-0 :else :then :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :then :test :nums :item-0 :coll :parts :func :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-3 :else :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :then :test :nums :item-0 :coll :parts :item-1 :parts :coll :inputs] [:project [:inputs]], [:vals :item-2 :else :else :then :parts :item-1 :parts :func :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :else :else :inputs] [:project [:inputs]], [:vals :item-2 :then :parts :func :parts :item-1 :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-1 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :then :default :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :then :parts :item-1 :parts :func :parts :item-0 :else :then :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :test :nums :item-0 :coll :parts :item-1 :parts :func :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :then :then :parts :item-0 :key :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-4 :else :test :a :inputs] [:project [:inputs]], [:vals :item-3 :else :else :then :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-1 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :then :test :nums :item-0 :coll :parts :item-1 :parts :func :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :test :nums :item-0 :coll :parts :item-0 :else :test :a :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :then :else :parts :item-1 :parts :func :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :then :parts :func :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :then :then :parts :func :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :then :then :parts :item-1 :parts :func :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :then :test :inputs] [:project [:inputs]], [:vals :item-0 :else :else :then :parts :item-1 :default :coll :coll :inputs] [:project [:inputs]], [:vals :item-3 :else :else :else :else :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :then :else :else :inputs] [:project [:inputs]], [:vals :item-0 :else :else :else :else :else :else :else :else :then :parts :item-1 :else :parts :item-1 :parts :func :parts :item-0 :else :then :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :else :else :else :else :else :then :else :then :parts :item-2 :else :else :parts :item-0 :string :value :inputs] [:project [:inputs]], [:vals :item-1 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-2 :else :then :parts :func :parts :item-0 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-3 :else :else :else :then :parts :item-1 :coll :coll :inputs] [:project [:inputs]]},
    :return-type :_format-output}
   {:name :_view-inputs,
    :type
@@ -891,268 +1065,253 @@
       [:in #{"" "subtype" "inherited" "tier" "chain" "resolved"}]}]}}
   {:name :_view-winner,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_view-inputs},
-    :key {:value :winner},
-    :default {:value false}}}
+   :input
+   {:inputs {:type {:surface [:refine :text [:in #{"chip" "resolution-mark" "label" "effects" "field" "resolution-label" "kind" "resolution-tag" "resolution-head" "chain" "header" "description" "constraint" "chain-separator"}]], :label :text, :secondary :text, :title :text, :winner :bool, :multiple :bool, :mode [:refine :text [:in #{"" "subtype" "inherited" "tier" "chain" "resolved"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :winner], :coll [:project [:inputs]], :default [:value false]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_view-inputs}}}
   {:name :_view-multiple,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_view-inputs},
-    :key {:value :multiple},
-    :default {:value false}}}
+   :input
+   {:inputs {:type {:surface [:refine :text [:in #{"chip" "resolution-mark" "label" "effects" "field" "resolution-label" "kind" "resolution-tag" "resolution-head" "chain" "header" "description" "constraint" "chain-separator"}]], :label :text, :secondary :text, :title :text, :winner :bool, :multiple :bool, :mode [:refine :text [:in #{"" "subtype" "inherited" "tier" "chain" "resolved"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :default [:value false], :key [:value :multiple]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_view-inputs}}}
   {:name :_view-mode,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_view-inputs},
-    :key {:value :mode},
-    :default {:value ""}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:surface [:refine :text [:in #{"chip" "resolution-mark" "label" "effects" "field" "resolution-label" "kind" "resolution-tag" "resolution-head" "chain" "header" "description" "constraint" "chain-separator"}]], :label :text, :secondary :text, :title :text, :winner :bool, :multiple :bool, :mode [:refine :text [:in #{"" "subtype" "inherited" "tier" "chain" "resolved"}]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :coll [:project [:inputs]], :key [:value :mode]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_view-inputs}}}
   {:name :_view-chain,
    :parent :equal?,
-   :args {:a :_view-mode, :b "chain"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "chain"], :a [:ref :app.ui-canvas-type-structure/_view-mode]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_view-chain-winner,
    :parent :if,
-   :args {:test :_view-multiple, :then :_view-winner, :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_view-multiple], :then [:ref :app.ui-canvas-type-structure/_view-winner], :else [:value false]}}
   {:name :_view-active,
    :parent :if,
-   :args
-   {:test :_view-chain,
-    :then :_view-chain-winner,
-    :else :_view-winner}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_view-winner], :then [:ref :app.ui-canvas-type-structure/_view-chain-winner], :test [:ref :app.ui-canvas-type-structure/_view-chain]}}
   {:name :_view-surface,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_view-inputs},
-    :key {:value :surface},
-    :default {:value ""}}}
+   :input
+   {:inputs {:type {:surface [:refine :text [:in #{"chip" "resolution-mark" "label" "effects" "field" "resolution-label" "kind" "resolution-tag" "resolution-head" "chain" "header" "description" "constraint" "chain-separator"}]], :label :text, :secondary :text, :title :text, :winner :bool, :multiple :bool, :mode [:refine :text [:in #{"" "subtype" "inherited" "tier" "chain" "resolved"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :surface], :coll [:project [:inputs]], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_view-inputs}}}
   {:name :_view-label,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_view-inputs},
-    :key {:value :label},
-    :default {:value ""}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:surface [:refine :text [:in #{"chip" "resolution-mark" "label" "effects" "field" "resolution-label" "kind" "resolution-tag" "resolution-head" "chain" "header" "description" "constraint" "chain-separator"}]], :label :text, :secondary :text, :title :text, :winner :bool, :multiple :bool, :mode [:refine :text [:in #{"" "subtype" "inherited" "tier" "chain" "resolved"}]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :label], :coll [:project [:inputs]], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_view-inputs}}}
   {:name :_view-secondary,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_view-inputs},
-    :key {:value :secondary},
-    :default {:value ""}}}
+   :input
+   {:inputs {:type {:surface [:refine :text [:in #{"chip" "resolution-mark" "label" "effects" "field" "resolution-label" "kind" "resolution-tag" "resolution-head" "chain" "header" "description" "constraint" "chain-separator"}]], :label :text, :secondary :text, :title :text, :winner :bool, :multiple :bool, :mode [:refine :text [:in #{"" "subtype" "inherited" "tier" "chain" "resolved"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :key [:value :secondary], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_view-inputs}}}
   {:name :_view-title,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_view-inputs},
-    :key {:value :title},
-    :default {:value ""}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:surface [:refine :text [:in #{"chip" "resolution-mark" "label" "effects" "field" "resolution-label" "kind" "resolution-tag" "resolution-head" "chain" "header" "description" "constraint" "chain-separator"}]], :label :text, :secondary :text, :title :text, :winner :bool, :multiple :bool, :mode [:refine :text [:in #{"" "subtype" "inherited" "tier" "chain" "resolved"}]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :title], :coll [:project [:inputs]], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-type-structure/_view-inputs}}}
   {:name :_view-active-class,
    :parent :if,
-   :args
-   {:test :_view-active,
-    :then " gd-canvas-type-structure-active",
-    :else ""}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value " gd-canvas-type-structure-active"], :else [:value ""], :test [:ref :app.ui-canvas-type-structure/_view-active]}}
   {:name :_view-class,
    :parent :str,
-   :args
-   {:parts
-    ["gd-canvas-type-structure-" :_view-surface :_view-active-class]}}
+   :input
+   {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "gd-canvas-type-structure-"] [:ref :app.ui-canvas-type-structure/_view-surface] [:ref :app.ui-canvas-type-structure/_view-active-class]]}]}}
   {:name :_view-attrs,
    :parent :zipmap,
-   :args {:keys [{:value :class}], :vals [:_view-class]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_view-class]]}], :keys [:list-builder {:tail :append-only, :items [[:value :class]]}]}}
   {:name :_view-body,
    :parent :hiccup,
-   :args {:tag "span", :attrs :_view-attrs, :children [:_view-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-canvas-type-structure/_view-attrs], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_view-text]]}]}}
   {:name :_view-chain-mark,
    :parent :if,
-   :args {:test :_view-chain-winner, :then "✓", :else "↳"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_view-chain-winner], :else [:value "↳"], :then [:value "✓"]}}
   {:name :_view-tier-mark,
    :parent :if,
-   :args {:test :_view-winner, :then "✓", :else "·"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value "·"], :test [:ref :app.ui-canvas-type-structure/_view-winner], :then [:value "✓"]}
+   :public-names {[:test :inputs] :inputs}}
   {:name :_view-mark,
    :parent :if,
-   :args
-   {:test :_view-chain,
-    :then :_view-chain-mark,
-    :else :_view-tier-mark}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-type-structure/_view-tier-mark], :then [:ref :app.ui-canvas-type-structure/_view-chain-mark], :test [:ref :app.ui-canvas-type-structure/_view-chain]}}
   {:name :_view-tag,
    :parent :if,
-   :args {:test :_view-winner, :then "(chosen)", :else "(also by)"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_view-winner], :else [:value "(also by)"], :then [:value "(chosen)"]}
+   :public-names {[:test :inputs] :inputs}}
   {:name :_view-heading,
    :parent :get,
-   :args
-   {:coll :_view-heading-table,
-    :key :_view-mode,
-    :default :_view-label}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:ref :app.ui-canvas-type-structure/_view-mode], :default [:ref :app.ui-canvas-type-structure/_view-label], :coll [:ref :app.ui-canvas-type-structure/_view-heading-table]}}
   {:name :_view-display-is-3,
    :parent :equal?,
-   :args {:a :_view-surface, :b "chain-separator"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "chain-separator"], :a [:ref :app.ui-canvas-type-structure/_view-surface]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_view-display-rest-3,
    :parent :if,
-   :args {:test :_view-display-is-3, :then "⊂", :else :_view-label}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "⊂"], :else [:ref :app.ui-canvas-type-structure/_view-label], :test [:ref :app.ui-canvas-type-structure/_view-display-is-3]}}
   {:name :_view-display-is-2,
    :parent :equal?,
-   :args {:a :_view-surface, :b "resolution-head"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "resolution-head"], :a [:ref :app.ui-canvas-type-structure/_view-surface]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_view-display-rest-2,
    :parent :if,
-   :args
-   {:test :_view-display-is-2,
-    :then :_view-heading,
-    :else :_view-display-rest-3}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-type-structure/_view-display-is-2], :then [:ref :app.ui-canvas-type-structure/_view-heading], :else [:ref :app.ui-canvas-type-structure/_view-display-rest-3]}}
   {:name :_view-display-is-1,
    :parent :equal?,
-   :args {:a :_view-surface, :b "resolution-tag"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "resolution-tag"], :a [:ref :app.ui-canvas-type-structure/_view-surface]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_view-display-rest-1,
    :parent :if,
-   :args
-   {:test :_view-display-is-1,
-    :then :_view-tag,
-    :else :_view-display-rest-2}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_view-tag], :test [:ref :app.ui-canvas-type-structure/_view-display-is-1], :else [:ref :app.ui-canvas-type-structure/_view-display-rest-2]}}
   {:name :_view-display-is-0,
    :parent :equal?,
-   :args {:a :_view-surface, :b "resolution-mark"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-type-structure/_view-surface], :b [:value "resolution-mark"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_view-display,
    :parent :if,
-   :args
-   {:test :_view-display-is-0,
-    :then :_view-mark,
-    :else :_view-display-rest-1}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-type-structure/_view-mark], :else [:ref :app.ui-canvas-type-structure/_view-display-rest-1], :test [:ref :app.ui-canvas-type-structure/_view-display-is-0]}}
   {:name :_view-text,
    :parent :str,
-   :args {:parts [:_view-display :_view-secondary]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_view-display] [:ref :app.ui-canvas-type-structure/_view-secondary]]}]}}
   {:name :_style-header,
    :parent :zipmap,
-   :args
-   {:keys ["font-weight" "font-size" "color"],
-    :vals ["600" "0.625rem" "var(--card-fg)"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "font-weight"] [:value "font-size"] [:value "color"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "600"] [:value "0.625rem"] [:value "var(--card-fg)"]]}]}}
   {:name :_rule-header,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-type-structure-header" :_style-header]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-type-structure-header"] [:ref :app.ui-canvas-type-structure/_style-header]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_style-kind,
    :parent :zipmap,
-   :args
-   {:keys
-    ["font-size"
-     "text-transform"
-     "letter-spacing"
-     "color"
-     "padding"
-     "border"
-     "border-radius"],
-    :vals
-    ["0.5625rem"
-     "uppercase"
-     "0.04em"
-     "var(--muted-fg)"
-     "0 4px"
-     "1px solid var(--light-border)"
-     "2px"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "font-size"] [:value "text-transform"] [:value "letter-spacing"] [:value "color"] [:value "padding"] [:value "border"] [:value "border-radius"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "0.5625rem"] [:value "uppercase"] [:value "0.04em"] [:value "var(--muted-fg)"] [:value "0 4px"] [:value "1px solid var(--light-border)"] [:value "2px"]]}]}}
   {:name :_rule-kind,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-type-structure-kind" :_style-kind]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-type-structure-kind"] [:ref :app.ui-canvas-type-structure/_style-kind]]}]}}
   {:name :_style-description,
    :parent :zipmap,
-   :args
-   {:keys ["font-size" "color" "font-style"],
-    :vals ["0.625rem" "var(--muted-fg)" "italic"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "font-size"] [:value "color"] [:value "font-style"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "0.625rem"] [:value "var(--muted-fg)"] [:value "italic"]]}]}}
   {:name :_rule-description,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals
-    ["& .gd-canvas-type-structure-description" :_style-description]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-type-structure-description"] [:ref :app.ui-canvas-type-structure/_style-description]]}]}}
   {:name :_style-field,
    :parent :zipmap,
-   :args
-   {:keys ["font-size" "color"],
-    :vals ["0.5625rem" "var(--muted-fg)"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "font-size"] [:value "color"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "0.5625rem"] [:value "var(--muted-fg)"]]}]}}
   {:name :_rule-field,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-type-structure-field" :_style-field]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-type-structure-field"] [:ref :app.ui-canvas-type-structure/_style-field]]}]}}
   {:name :_style-chip,
    :parent :zipmap,
-   :args
-   {:keys ["font-size" "line-height"],
-    :vals ["0.5625rem" "1.3333333333"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "font-size"] [:value "line-height"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "0.5625rem"] [:value "1.3333333333"]]}]}}
   {:name :_rule-chip,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-type-structure-chip" :_style-chip]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-type-structure-chip"] [:ref :app.ui-canvas-type-structure/_style-chip]]}]}}
   {:name :_style-constraint,
    :parent :zipmap,
-   :args
-   {:keys ["font-size" "color" "font-family"],
-    :vals ["0.5625rem" "var(--muted-fg)" "inherit"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "font-size"] [:value "color"] [:value "font-family"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "0.5625rem"] [:value "var(--muted-fg)"] [:value "inherit"]]}]}}
   {:name :_rule-constraint,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals
-    ["& .gd-canvas-type-structure-constraint" :_style-constraint]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-type-structure-constraint"] [:ref :app.ui-canvas-type-structure/_style-constraint]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_style-resolution-head,
    :parent :zipmap,
-   :args
-   {:keys ["font-size" "text-transform" "letter-spacing" "color"],
-    :vals ["0.5625rem" "uppercase" "0.04em" "var(--muted-fg)"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "0.5625rem"] [:value "uppercase"] [:value "0.04em"] [:value "var(--muted-fg)"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "font-size"] [:value "text-transform"] [:value "letter-spacing"] [:value "color"]]}]}}
   {:name :_rule-resolution-head,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals
-    ["& .gd-canvas-type-structure-resolution-head"
-     :_style-resolution-head]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-type-structure-resolution-head"] [:ref :app.ui-canvas-type-structure/_style-resolution-head]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_style-chain-separator,
    :parent :zipmap,
-   :args
-   {:keys ["color" "font-size"], :vals ["var(--light-fg)" "0.625rem"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "color"] [:value "font-size"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "var(--light-fg)"] [:value "0.625rem"]]}]}}
   {:name :_rule-chain-separator,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals
-    ["& .gd-canvas-type-structure-chain-separator"
-     :_style-chain-separator]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-type-structure-chain-separator"] [:ref :app.ui-canvas-type-structure/_style-chain-separator]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_style-resolution-tag,
    :parent :zipmap,
-   :args
-   {:keys ["font-size" "font-style" "color"],
-    :vals ["0.5625rem" "italic" "var(--light-fg)"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "0.5625rem"] [:value "italic"] [:value "var(--light-fg)"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "font-size"] [:value "font-style"] [:value "color"]]}]}}
   {:name :_rule-resolution-tag,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals
-    ["& .gd-canvas-type-structure-resolution-tag"
-     :_style-resolution-tag]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-type-structure-resolution-tag"] [:ref :app.ui-canvas-type-structure/_style-resolution-tag]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_style-active,
    :parent :zipmap,
-   :args
-   {:keys ["color" "font-weight"], :vals ["var(--accent)" "600"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "var(--accent)"] [:value "600"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "color"] [:value "font-weight"]]}]}}
   {:name :_rule-active,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-type-structure-active" :_style-active]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-type-structure-active"] [:ref :app.ui-canvas-type-structure/_style-active]]}]}}
   {:name :type-structure-styles,
    :parent :list,
-   :args
-   {:items
-    [:_rule-header
-     :_rule-kind
-     :_rule-description
-     :_rule-field
-     :_rule-chip
-     :_rule-constraint
-     :_rule-resolution-head
-     :_rule-chain-separator
-     :_rule-resolution-tag
-     :_rule-active]},
+   :input
+   {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_rule-header] [:ref :app.ui-canvas-type-structure/_rule-kind] [:ref :app.ui-canvas-type-structure/_rule-description] [:ref :app.ui-canvas-type-structure/_rule-field] [:ref :app.ui-canvas-type-structure/_rule-chip] [:ref :app.ui-canvas-type-structure/_rule-constraint] [:ref :app.ui-canvas-type-structure/_rule-resolution-head] [:ref :app.ui-canvas-type-structure/_rule-chain-separator] [:ref :app.ui-canvas-type-structure/_rule-resolution-tag] [:ref :app.ui-canvas-type-structure/_rule-active]]}]},
    :return-type
    [:list {:selector :text, :declarations [:map :text :text]}]}
   {:name :type-structure-view,
    :parent :app.ui-canvas/canvas-view-fields,
-   :args {:vals [:_view-body :_view-title :type-structure-styles]}}]}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :inputs {:type {:surface [:refine :text [:in #{"chip" "resolution-mark" "label" "effects" "field" "resolution-label" "kind" "resolution-tag" "resolution-head" "chain" "header" "description" "constraint" "chain-separator"}]], :label :text, :secondary :text, :title :text, :winner :bool, :multiple :bool, :mode [:refine :text [:in #{"" "subtype" "inherited" "tier" "chain" "resolved"}]]}, :required true}}
+   :bind {[:vals :item-0 :children :item-0 :parts :item-0 :else :then :test :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :then :default :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :then :else :test :inputs] [:project [:inputs]], [:vals :item-1 :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :test :a :inputs] [:project [:inputs]], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-type-structure/_view-body] [:ref :app.ui-canvas-type-structure/_view-title] [:ref :app.ui-canvas-type-structure/type-structure-styles]]}], [:vals :item-0 :attrs :vals :item-0 :parts :item-2 :test :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :else :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :then :then :test :test :inputs] [:project [:inputs]], [:vals :item-0 :attrs :vals :item-0 :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :then :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :then :key :inputs] [:project [:inputs]], [:vals :item-0 :attrs :vals :item-0 :parts :item-2 :test :then :then :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :then :then :test :then :inputs] [:project [:inputs]], [:vals :item-0 :attrs :vals :item-0 :parts :item-2 :test :else :inputs] [:project [:inputs]], [:vals :item-0 :attrs :vals :item-0 :parts :item-2 :test :then :test :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :test :a :inputs] [:project [:inputs]]}}]}

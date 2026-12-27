@@ -26,7 +26,7 @@
 ;; such graph. Deleted 2026-08-22; the assertion moved to the Clojure test.
 
 
-{:namespace "examples.regression.migrate-on-fn-ref"
+{:input-format 2 :namespace "examples.regression.migrate-on-fn-ref"
  :description "Pins a layout-pipeline regression: a level-0 value-binding migrating to a fn-ref-reached consumer must NOT also render on the binding's owning card."
  :fns
  [;; Helper: a 1-element list builder. Free arg :item1 (renamed
@@ -35,8 +35,8 @@
   {:name :_ex-list-of-one
    :description "Single-element list builder. Free arg `:item1` (renamed). Inlines what `:pair-1` used to do."
    :parent :conj
-   :args {:coll []
-          :item {:as :item1}}}
+   :input {:item1 {:type :any, :description nil, :required false}, :coll {:type :any, :description "Collection to add to. Nil treated as empty (becomes a vector).", :required true}, :item {:type :any, :description "Item to add.", :required true}}
+   :bind {:item [:project [:item1]], :coll [:value []]}}
 
   ;; Parent: 2-element pair via :conj. Binds :coll to the 1-element
   ;; helper above (so :coll is a fn-ref to a list, not a literal).
@@ -45,15 +45,17 @@
   {:name :_ex-pair-like
    :description "2-element pair: `(conj (list-of-one item1) item2)`. Binds :coll to the helper, renames :item to :item2. Free args propagate up: :item1 (from helper) and :item2."
    :parent :conj
-   :args {:coll :_ex-list-of-one
-          :item {:as :item2}}}
+   :input {:coll {:type :any, :description "Collection to add to. Nil treated as empty (becomes a vector).", :required true}, :item2 {:type :any, :description nil, :required false}, :item {:type :any, :description "Item to add.", :required true}}
+   :bind {:coll [:ref :examples.regression.migrate-on-fn-ref/_ex-list-of-one], :item [:project [:item2]]}
+   :public-names {[:coll :item1] :item1}}
 
   ;; Bound concrete: fixes :item1 = "first", leaves :item2 free.
   ;; Mirrors `:_router-not-found-entry` shape.
   {:name :_ex-pair-with-first
    :description "Anonymous local that fixes :item1 = \"first\". Mirrors the production `:_router-not-found-entry`."
    :parent :_ex-pair-like
-   :args {:item1 "first"}}
+   :input {:item2 {:type :any, :description nil, :required false}, :coll {:type :any, :description "Collection to add to. Nil treated as empty (becomes a vector).", :required true}, :item {:type :any, :description "Item to add.", :required true}}
+   :bind {[:coll :item1] [:value "first"]}}
 
   ;; Outer wrapper that consumes the entry via a sequence-arg, like
   ;; pairs->map consumes its 3 entries in production. The user views
@@ -64,7 +66,9 @@
   {:name :_ex-wrap-pair
    :description "Anonymous wrapper of the entry via `:list/:items`."
    :parent :list
-   :args {:items [:_ex-pair-with-first]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :examples.regression.migrate-on-fn-ref/_ex-pair-with-first]]}]}
+   :public-names {[:items :item-0 :item2] :item2}}
 
   ;; Outer named root. Navigating here gives the user a card whose
   ;; chain `(ex-outer → list)` shows :items binding to the wrap-pair
@@ -74,6 +78,9 @@
   ;; depth where the dup manifests: "first" should now live ONLY on
   ;; :_ex-list-of-one's card. Currently it lives both there AND on
   ;; :_ex-pair-with-first.
-  {:name :ex-outer
+  {:input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {}
+   :public-names {[:items :item-0 :item2] :item2}
+   :name :ex-outer
    :description "Outer root for the regression. Expand `list` (depth 1) to see the dup."
    :parent :_ex-wrap-pair}]}

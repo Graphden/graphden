@@ -12,7 +12,7 @@
 ;; into `app.routes.groups.all` for the `:_router` binding.
 
 
-{:namespace "app.routes"
+{:input-format 2 :namespace "app.routes"
  :description "Application routes — sub-paths inside the `:api-routes` group plus a handful of standalone root-level entries. Each entry is one reitit-shaped route, with multi-method paths combined at the graph level so reitit's natural conflict detection sees clean data."
  :fns
  [;; =============================================================================
@@ -22,7 +22,8 @@
   {:name :health
    :description "GET /health — current health status as JSON."
    :parent :get-route
-   :args {:path "/health" :handler :_health-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-7e21f910-adde-59c1-9b77-304eaf44b4e6 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/health"], :$lexical-7e21f910-adde-59c1-9b77-304eaf44b4e6 [:ref :app.server/_health-handler], [:items :item-1 :value :handler] [:project [:$lexical-7e21f910-adde-59c1-9b77-304eaf44b4e6]]}
    :expects-effects #{:time}}                 ; only wall-clock; no DB / env / IO
 
   ;; /metrics is AUTH-REQUIRED (unlike /health, which is const-only and
@@ -39,31 +40,36 @@
   {:name :metrics
    :description "GET /metrics — JVM info (heap, threads, uptime) plus the structural counters under `counters` (registry full-clears, delta-recompiles, compiles) as JSON. AUTH-REQUIRED when auth is active (recon-hardening); a Prometheus scrape authenticates with a bearer."
    :parent :get-auth-required
-   :args {:path "/metrics" :handler :_metrics-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-b305b99b-8733-5a37-8b98-32490a53ced7 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-b305b99b-8733-5a37-8b98-32490a53ced7 [:ref :app.server/_metrics-handler], :path [:value "/metrics"], [:items :item-1 :map :value :handler] [:project [:$lexical-b305b99b-8733-5a37-8b98-32490a53ced7]]}
    :expects-effects #{:io :env}}              ; reads JVM state (heap / threads / os) + env (hostname / user)
 
   {:name :metrics-prometheus
    :description "GET /metrics/prometheus — the same JVM info + structural counters in OpenMetrics / Prometheus text exposition format, for a Prometheus scrape target. AUTH-REQUIRED when auth is active — the scrape config supplies the bearer."
    :parent :get-auth-required
-   :args {:path "/metrics/prometheus" :handler :_metrics-prometheus-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/metrics/prometheus"], [:items :item-1 :map :value :handler] [:ref :app.server/_metrics-prometheus-handler]}
    :expects-effects #{:io :env}}              ; same JVM/env reads as :metrics
 
   {:name :version
    :description "GET /version — `{\"frontend\": \"<hex>\", \"packages\": \"<hex>\", \"backend\": \"<hex>\"}`. Each is a SHA-256 over that section's source files at build time; compare with `bb verify` to confirm which section a deploy actually shipped."
    :parent :get-route
-   :args {:path "/version" :handler :_version-handler}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}, :$lexical-8aa48d79-3cc7-55c8-b301-3e27a381c024 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/version"], :$lexical-8aa48d79-3cc7-55c8-b301-3e27a381c024 [:ref :app.server/_version-handler], [:items :item-1 :value :handler] [:project [:$lexical-8aa48d79-3cc7-55c8-b301-3e27a381c024]]}
    :expects-effects #{}}                      ; the baked hashes are a cached, effect-free read (:build-hashes-raw)
 
   {:name :favicon
    :description "GET /favicon.ico — inlined SVG icon, cached for 24 hours."
    :parent :get-route
-   :args {:path "/favicon.ico" :handler :_favicon-handler}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}, :$lexical-859c5974-065a-55a5-9017-0a28b6a2f830 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/favicon.ico"], :$lexical-859c5974-065a-55a5-9017-0a28b6a2f830 [:ref :app.editor/_favicon-handler], [:items :item-1 :value :handler] [:project [:$lexical-859c5974-065a-55a5-9017-0a28b6a2f830]]}
    :expects-effects #{}}                      ; SVG body is a const; no IO
 
   {:name :editor
    :description "GET / — the graph-editor HTML page."
    :parent :get-route
-   :args {:path "/" :handler :_editor-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/"], [:items :item-1 :value :handler] [:ref :app.editor/_editor-handler]}
    :expects-effects #{:db}}                    ; override tier: :db lookup; the shipped baseline is a cached :shipped-asset read
 
   ;; The /demo/contact route entry (`:demo-contact`) lives in
@@ -78,48 +84,56 @@
   {:name :editor-js-asset
    :description "GET /assets/editor.js — bundled editor JS with 1-year `immutable` `Cache-Control`. Hash-busted via `?v=` query string on the inbound `<script src>`."
    :parent :get-route
-   :args {:path "/assets/editor.js" :handler :_editor-js-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/assets/editor.js"], [:items :item-1 :value :handler] [:ref :app.editor/_editor-js-handler]}
    :expects-effects #{:db}}                    ; override tier: :db lookup; the shipped baseline is a cached :shipped-asset read
 
   {:name :api-routes-js-asset
    :description "GET /assets/api-routes.js — boot-cached `window.API = {…}` module derived from the live reitit router. 1-year `immutable` cache, hash-busted via `?v=` on the inbound `<script src>`. Loaded before editor.js so every editor module can resolve `/api/*` URLs via `window.API.<key>` at file-eval time."
    :parent :get-route
-   :args {:path "/assets/api-routes.js" :handler :_api-routes-js-handler}}                   ; reads classpath JS bundle
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}, :$lexical-f8fd0a4d-26d7-5a50-9e96-ac3f41c8e170 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/assets/api-routes.js"], :$lexical-f8fd0a4d-26d7-5a50-9e96-ac3f41c8e170 [:ref :app.editor/_api-routes-js-handler], [:items :item-1 :value :handler] [:project [:$lexical-f8fd0a4d-26d7-5a50-9e96-ac3f41c8e170]]}}                   ; reads classpath JS bundle
 
   {:name :htmx-js-asset
    :description "GET /assets/htmx.min.js — the vendored htmx 2.x bundle (web/vendor/, no CDN) for the editor page and tenant pages using `:with-htmx`. Same 1-year `immutable` cache as the other assets."
    :parent :get-route
-   :args {:path "/assets/htmx.min.js" :handler :_htmx-js-handler}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}, :$lexical-3e7e6218-912d-54cf-83fb-96108c16a828 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-3e7e6218-912d-54cf-83fb-96108c16a828 [:ref :app.editor/_htmx-js-handler], :path [:value "/assets/htmx.min.js"], [:items :item-1 :value :handler] [:project [:$lexical-3e7e6218-912d-54cf-83fb-96108c16a828]]}
    :expects-effects #{:db}}                   ; body builds through the override tier (:db lookup; baseline via :shipped-asset)
 
   {:name :codemirror-js-asset
    :description "GET /assets/codemirror.min.js — the vendored CodeMirror 6 bundle (`window.CM`) for the editor's code-editing textareas. Same 1-year `immutable` cache + `?v=` hash-bust as the other assets."
    :parent :get-route
-   :args {:path "/assets/codemirror.min.js" :handler :_cm-js-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-390a85c2-3f2e-5800-acf2-63eb68d8d485 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-390a85c2-3f2e-5800-acf2-63eb68d8d485 [:ref :app.editor/_cm-js-handler], :path [:value "/assets/codemirror.min.js"], [:items :item-1 :value :handler] [:project [:$lexical-390a85c2-3f2e-5800-acf2-63eb68d8d485]]}
    :expects-effects #{:db}}                   ; body builds through the override tier (:db lookup; baseline via :shipped-asset)
 
   {:name :htmx-sse-js-asset
    :description "GET /assets/htmx-ext-sse.min.js — the vendored htmx SSE extension (web/vendor/, 0BSD) for pages using `:sse-connect-attrs` via `:with-htmx-sse`."
    :parent :get-route
-   :args {:path "/assets/htmx-ext-sse.min.js" :handler :_htmx-sse-js-handler}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}, :$lexical-116d2668-8b8e-5561-aeec-125d6dc7dd7d {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-116d2668-8b8e-5561-aeec-125d6dc7dd7d [:ref :app.editor/_htmx-sse-js-handler], :path [:value "/assets/htmx-ext-sse.min.js"], [:items :item-1 :value :handler] [:project [:$lexical-116d2668-8b8e-5561-aeec-125d6dc7dd7d]]}
    :expects-effects #{:db}}                   ; body builds through the override tier (:db lookup; baseline via :shipped-asset)
 
   {:name :graphden-runtime-js-asset
    :description "GET /assets/graphden-runtime.js — runtime bundle (graphden-popover.js + graphden-forms.js + graphden-runtime.js + graphden-actions-builtin.js) for user-built pages that don't host the editor canvas: popover positioning/dismiss + hiccup form render/collect/fill/widgets + action dispatch + built-in handlers. Same 1-year `immutable` cache as editor.js."
    :parent :get-route
-   :args {:path "/assets/graphden-runtime.js" :handler :_graphden-runtime-js-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-7a82ea21-d7c6-5cab-bd27-3ea5a83ae233 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/assets/graphden-runtime.js"], :$lexical-7a82ea21-d7c6-5cab-bd27-3ea5a83ae233 [:ref :app.editor/_graphden-runtime-js-handler], [:items :item-1 :value :handler] [:project [:$lexical-7a82ea21-d7c6-5cab-bd27-3ea5a83ae233]]}
    :expects-effects #{:db}}                    ; override tier: :db lookup; the shipped baseline is a cached :shipped-asset read
 
   {:name :editor-css-asset
    :description "GET /assets/editor.css — bundled editor stylesheet with 1-year `immutable` `Cache-Control`. Hash-busted via `?v=` query string on the inbound `<link href>`."
    :parent :get-route
-   :args {:path "/assets/editor.css" :handler :_editor-css-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-a38d4f2f-b381-5111-9252-f5e55825f4f3 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-a38d4f2f-b381-5111-9252-f5e55825f4f3 [:ref :app.editor/_editor-css-handler], :path [:value "/assets/editor.css"], [:items :item-1 :value :handler] [:project [:$lexical-a38d4f2f-b381-5111-9252-f5e55825f4f3]]}
    :expects-effects #{:db}}                   ; CSS through the override tier (:db; baseline via :shipped-asset)
 
   {:name :graphden-components-css-asset
    :description "GET /assets/graphden-components.css — default stylesheet for web.components primitives. Same 1-year `immutable` cache + `?v=` hash-bust."
    :parent :get-route
-   :args {:path "/assets/graphden-components.css" :handler :_graphden-components-css-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-03de0872-a318-5551-8338-7f3852c2a8e4 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/assets/graphden-components.css"], :$lexical-03de0872-a318-5551-8338-7f3852c2a8e4 [:ref :app.editor/_graphden-components-css-handler], [:items :item-1 :value :handler] [:project [:$lexical-03de0872-a318-5551-8338-7f3852c2a8e4]]}
    :expects-effects #{:db}}                   ; CSS through the override tier (:db; baseline via :shipped-asset)
 
   ;; HTMX partials — server-rendered HTML fragments that the editor's
@@ -129,228 +143,272 @@
   {:name :partial-effect
    :description "GET /partials/effect?effect=<tag> — popover hiccup for one tracked side-effect, served as `text/html`. Editor JS fetches this and swaps the response body into the explainer mount-point."
    :parent :get-route
-   :args {:path "/partials/effect" :handler :_partial-effect-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-7d115956-cd51-5fc4-ac28-a5226d9c2711 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-7d115956-cd51-5fc4-ac28-a5226d9c2711 [:ref :app.editor/_partial-effect-handler], :path [:value "/partials/effect"], [:items :item-1 :value :handler] [:project [:$lexical-7d115956-cd51-5fc4-ac28-a5226d9c2711]]}
    :expects-effects #{}}                      ; pure lookup over a literal map
 
   {:name :partial-branch-verification
    :description "GET /partials/branch-verification — the review dialog's \"Verified on this branch\" digest (test statuses + newest runs of the branch the request rides via `?branch=`), `text/html`. Auth-required like the other review surfaces."
    :parent :get-auth-required
-   :args {:path "/partials/branch-verification" :handler :_partial-branch-verification-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/branch-verification"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-branch-verification-handler]}}
 
   {:name :partial-auth-form
    :description "GET /partials/auth-form — the login/signup popover fields as text/html. UNAUTHENTICATED (it IS the login form). editor-auth.js mounts it into #auth-popover on first open + owns the interactive lifecycle."
    :parent :get-route
-   :args {:path "/partials/auth-form" :handler :_partial-auth-form-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-e4d384f8-e0ee-5a69-a5f0-5669d3d1b34e {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-e4d384f8-e0ee-5a69-a5f0-5669d3d1b34e [:ref :app.editor/_partial-auth-form-handler], :path [:value "/partials/auth-form"], [:items :item-1 :value :handler] [:project [:$lexical-e4d384f8-e0ee-5a69-a5f0-5669d3d1b34e]]}
    :expects-effects #{}}                      ; pure static form markup
 
   {:name :partial-fn-versions
    :description "GET /partials/fn-versions?fn-id=X&current-branch=Y&title=Z — popover hiccup for one fn's version history, served as `text/html`. Reads from the same `:list-fn-versions` data chain `/api/fns/:id/versions` uses; the partial is the HTML projection of that JSON."
    :parent :get-auth-required
-   :args {:path "/partials/fn-versions" :handler :_partial-fn-versions-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/fn-versions"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-fn-versions-handler]}}
 
   {:name :partial-fn-version-executions
    :description "GET /partials/fn-version-executions?fn-version-id=X — executions sub-list for one version row, served as `text/html`. HTMX-fetched from each `:partial-fn-versions` row on click."
    :parent :get-auth-required
-   :args {:path "/partials/fn-version-executions" :handler :_partial-fn-version-executions-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/fn-version-executions"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-fn-version-executions-handler]}}
 
   {:name :partial-execute-history
    :description "GET /partials/execute-history?fn-id=X — history panel hiccup for one fn (rows across all of its versions on the current branch). JS in `editor-execute.js` swaps the response into the panel host and binds Repeat / row-expand handlers post-swap."
    :parent :get-auth-required
-   :args {:path "/partials/execute-history" :handler :_partial-execute-history-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/execute-history"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-execute-history-handler]}}
 
   {:name :partial-stats
    :description "GET /partials/stats — the current org's 7-day run statistics (headline totals, per-day trend, top-fns) as text/html. Auth-required; org-scoped by construction. The editor's Stats sidebar section lazy-loads it."
    :parent :get-auth-required
-   :args {:path "/partials/stats" :handler :_partial-stats-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/stats"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-stats-handler]}}
 
   {:name :partial-execute-trace
    :description "GET /partials/execute-trace?id=X — a persisted run's :path-trace as a depth-first call tree (rows carry data-seq/data-fn-id hooks). `editor-trace-view.js` owns the panel lifecycle: row-click canvas highlight + ◀/▶ stepping. Auth-required."
    :parent :get-auth-required
-   :args {:path "/partials/execute-trace" :handler :_partial-execute-trace-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-4de7c262-f798-5acc-9db9-5dbb80146c59 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/partials/execute-trace"], :$lexical-4de7c262-f798-5acc-9db9-5dbb80146c59 [:ref :app.execution/_partial-execute-trace-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-4de7c262-f798-5acc-9db9-5dbb80146c59]]}}
 
   {:name :partial-debug-catch
    :description "GET /partials/debug-catch — the «catch next request» trap block a service fn's Runs tab composes in: trap status, arm form shell, «open last captured trace». `editor-debug.js` owns arm/cancel POSTs + refresh. Auth-required."
    :parent :get-auth-required
-   :args {:path "/partials/debug-catch" :handler :_partial-debug-catch-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-a96ce554-ec90-51c1-8ea3-e262f0089b10 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/partials/debug-catch"], :$lexical-a96ce554-ec90-51c1-8ea3-e262f0089b10 [:ref :app.execution/_partial-debug-catch-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-a96ce554-ec90-51c1-8ea3-e262f0089b10]]}}
 
   {:name :partial-tests-stream
    :description "GET /partials/tests-stream — SSE ping stream for the ✓ tests lens (write-wakes + 30 s keepalive). Auth-required; the editor keeps it open while the lens is active and re-primes `/api/tests/status` on each ping."
    :parent :get-auth-required
-   :args {:path "/partials/tests-stream" :handler :_tests-stream-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/tests-stream"], [:items :item-1 :map :value :handler] [:ref :app.test-api/_tests-stream-handler], [:items :item-1 :map :value :handler :max-lifetime-ms :value :max-lifetime-ms] [:value nil]}}
 
   {:name :partial-assets-panel
    :description "GET /partials/assets-panel — the frontend-asset override panel (bundle files + override status + editor slot). Auth-required."
    :parent :get-auth-required
-   :args {:path "/partials/assets-panel" :handler :_partial-assets-panel-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-4f8e4837-d87e-55b8-a636-5bb325472321 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/partials/assets-panel"], :$lexical-4f8e4837-d87e-55b8-a636-5bb325472321 [:ref :app.editor/_partial-assets-panel-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-4f8e4837-d87e-55b8-a636-5bb325472321]]}
    :expects-effects #{:db}}
 
   {:name :partial-queues-panel
    :description "GET /partials/queues-panel — Operate → Queues: per-queue pending / dead counts and the dead letters with Requeue / Delete. Auth-required; reads are org-scoped on the cloud."
    :parent :get-auth-required
-   :args {:path "/partials/queues-panel" :handler :_partial-queues-panel-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-c1544a29-8fa9-5f20-91e4-75d9ff8bac62 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-c1544a29-8fa9-5f20-91e4-75d9ff8bac62 [:ref :app.queues/_partial-queues-panel-handler], :path [:value "/partials/queues-panel"], [:items :item-1 :map :value :handler] [:project [:$lexical-c1544a29-8fa9-5f20-91e4-75d9ff8bac62]]}
    :expects-effects #{:db}}
 
   {:name :partial-queue-message
    :description "Read the state of one exact visible queue-message UUID. No payload, mutation or unscoped queue scan."
    :parent :get-auth-required
-   :args {:path "/partials/queues/message" :handler :_partial-queue-message-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-c0330747-a40c-5611-b752-69f1162e2f45 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-c0330747-a40c-5611-b752-69f1162e2f45 [:ref :app.queues/_partial-queue-message-handler], :path [:value "/partials/queues/message"], [:items :item-1 :map :value :handler] [:project [:$lexical-c0330747-a40c-5611-b752-69f1162e2f45]]}}
 
   {:name :partial-queues-requeue
    :description "POST /partials/queues/requeue?message-id=X — requeue a dead letter (`:queue-requeue`), answer with the refreshed panel. Auth-required."
    :parent :post
-   :args {:path "/partials/queues/requeue" :handler :_partial-queues-requeue-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-7c38a2e9-4cfb-57c8-8bf8-942ee3da347c {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/partials/queues/requeue"], :$lexical-7c38a2e9-4cfb-57c8-8bf8-942ee3da347c [:ref :app.queues/_partial-queues-requeue-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-7c38a2e9-4cfb-57c8-8bf8-942ee3da347c]]}}
 
   {:name :partial-queues-delete
    :description "POST /partials/queues/delete?message-id=X — delete a dead letter, answer with the refreshed panel. Auth-required."
    :parent :post
-   :args {:path "/partials/queues/delete" :handler :_partial-queues-delete-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-4d232087-467a-5a99-a43a-b1cb15633362 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/partials/queues/delete"], :$lexical-4d232087-467a-5a99-a43a-b1cb15633362 [:ref :app.queues/_partial-queues-delete-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-4d232087-467a-5a99-a43a-b1cb15633362]]}}
 
   {:name :partial-asset-edit
    :description "GET /partials/asset-edit?path=… — the override editor form for one asset. Auth-required."
    :parent :get-auth-required
-   :args {:path "/partials/asset-edit" :handler :_partial-asset-edit-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/asset-edit"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-asset-edit-handler]}
    :expects-effects #{:db :io}}
 
   {:name :partial-inspector-lint-suppress
    :description "POST /partials/inspector-lint/suppress?fn-id=F&rule=R&fn-ids=a,b — the Inspector's Not-an-issue: same `lint-suppressions` store as the drawer, responds with the fn's refreshed Lint section. Auth-required."
    :parent :post
-   :args {:path "/partials/inspector-lint/suppress" :handler :_partial-inspector-lint-suppress-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/inspector-lint/suppress"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-inspector-lint-suppress-handler]}}
 
   {:name :partial-inspector-test-run
    :description "POST /partials/inspector-test/run?fn-id=F — the Inspector's Run-this-test: one `run-selected-tests!` over the fn through the standard execute pipeline, responds with the fn's refreshed Test section rendered from the run's own result. Auth-required."
    :parent :post
-   :args {:path "/partials/inspector-test/run" :handler :_partial-inspector-test-run-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/inspector-test/run"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-inspector-test-run-handler]}}
 
   {:name :partial-inspector-lint-restore
    :description "POST /partials/inspector-lint/restore?fn-id=F&rule=R&fn-ids=a,b — un-hide from the Inspector, responds with the refreshed Lint section. Auth-required."
    :parent :post
-   :args {:path "/partials/inspector-lint/restore" :handler :_partial-inspector-lint-restore-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/inspector-lint/restore"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-inspector-lint-restore-handler]}}
 
   {:name :partial-execute-history-ack
    :description "POST /partials/execute-history/ack?fn-id=F&id=X — dismiss one unresolved failure from the Runs tab (sets :acknowledged-at; org-guarded), responds with the fn's refreshed failures block. Auth-required."
    :parent :post
-   :args {:path "/partials/execute-history/ack" :handler :_partial-execute-history-ack-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/execute-history/ack"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-execute-history-ack-handler]}}
 
   {:name :partial-merge-conflicts
    :description "POST /partials/merge-conflicts — body is the `{conflicts, source, target}` JSON the failed merge returned; renders the resolution card hiccup (header + help + batch toolbar + per-conflict source/target radios + version previews + Cancel/Apply). Renders the POSTed conflicts (no re-detection — mirrors `:partial-execute-result-inline`). JS in `editor-branches.js` owns the overlay chrome + radio/apply lifecycle."
    :parent :post
-   :args {:path "/partials/merge-conflicts" :handler :_partial-merge-conflicts-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/merge-conflicts"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-merge-conflicts-handler]}}
 
   {:name :partial-execute-result-effects
    :description "GET /partials/execute-result-effects?runtime=db,io&declared=db — runtime-effects chip strip below an execute-popover result. Both params are comma-separated effect names; empty lists render an empty (hidden) span. JS in `editor-execute.js` swaps the response into the result host."
    :parent :get-route
-   :args {:path "/partials/execute-result-effects" :handler :_partial-execute-result-effects-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/execute-result-effects"], [:items :item-1 :value :handler] [:ref :app.editor/_partial-execute-result-effects-handler]}
    :expects-effects #{}}
 
   {:name :partial-mismatch-explainer
    :description "GET /partials/mismatch-explainer?binding-id=X[&item-id=Y] — mismatch-explainer hiccup (header + Expected / Got / Reason rows) computed server-side off the binding row. STEP 1 of the JS→graph migration: replaces JS-local validation; provenance / diff-leaves / Edit-button stay JS-side for now (steps 2-4)."
    :parent :get-auth-required
-   :args {:path "/partials/mismatch-explainer" :handler :_partial-mismatch-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/mismatch-explainer"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-mismatch-handler]}}
 
   {:name :partial-provenance
    :description "Authenticated GET /partials/provenance renders a checked input type for fn-id, input-binding-id and version-id, or type narrowing for binding-id and optional item-id."
    :parent :get-auth-required
-   :args {:path "/partials/provenance" :handler :_partial-provenance-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/provenance"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-provenance-handler]}}
 
   {:name :partial-return-type-rule
    :description "GET /partials/return-type-rule?fn-id=<uuid> — the \"Type rule\" popover (the `↳` badge on a fn-card's return-type strip): rule-owner attribution + per-rule narrative + Inputs table, all computed server-side off the rich-types registry. Auth-required (`:get-auth-required`) for the same reason as `/partials/provenance` — it projects tenant-private type structure and so gates identically to `/api/graph/entities` and `/api/types` (closed to anonymous when auth is active, open when auth is off)."
    :parent :get-auth-required
-   :args {:path "/partials/return-type-rule" :handler :_partial-rtr-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-386bd544-b304-597c-abf3-2735716a2f3f {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/partials/return-type-rule"], :$lexical-386bd544-b304-597c-abf3-2735716a2f3f [:ref :app.editor/_partial-rtr-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-386bd544-b304-597c-abf3-2735716a2f3f]]}}
 
   {:name :partial-inspector-detail
    :description "GET /partials/inspector-detail?fn-id={uuid} — the redesign inspector's Bindings (3-way literal/ref/free) + Provenance sections, computed server-side off the fn row + rich-types registry. Auth-required (`:get-auth-required`) for the same reason as `/partials/provenance`: it projects tenant-private binding/type structure (incl. literal binding values) and so gates identically to `/api/graph/entities` — closed to anonymous when auth is active, open when auth is off. editor-shell.js swaps it into #gd-insp-detail on node select."
    :parent :get-auth-required
-   :args {:path "/partials/inspector-detail" :handler :_partial-inspector-detail-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/inspector-detail"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-inspector-detail-handler]}}
 
   {:name :partial-inspector-overview
    :description "GET /partials/inspector-overview?fn-id={uuid} — the inspector's Overview tab (parent chips with named-ancestor resolution, return type, effects chips), computed server-side off the fn row + rich-types registry. Auth-required (`:get-auth-required`) for the same reason as `/partials/inspector-detail`: it projects tenant-private graph structure and so gates identically to `/api/graph/entities` — closed to anonymous when auth is active, open when auth is off. editor-shell.js swaps it into #gd-insp-overview and post-formats `.gd-prov-mono` type texts."
    :parent :get-auth-required
-   :args {:path "/partials/inspector-overview" :handler :_partial-inspector-overview-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/inspector-overview"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-inspector-overview-handler]}}
 
   {:name :partial-settings-build
    :description "GET /partials/settings-build — the Settings 'About this build' backend/packages hash rows as text/html, off the same baked `:build-hashes` resource `/version` serves. PUBLIC like `/version` itself. editor-shell.js swaps it into #gd-set-version."
    :parent :get-route
-   :args {:path "/partials/settings-build" :handler :_partial-settings-build-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/settings-build"], [:items :item-1 :value :handler] [:ref :app.editor/_partial-settings-build-handler]}}
 
   {:name :partial-settings-access
    :description "GET /partials/settings-access — the Settings access card body as text/html: the requester's OWN write/execute capability chips under a tenancy addon (the fact every response already carries in `X-Graphden-Capabilities`), or the single-tenant copy. PUBLIC — per-request, per-principal, nothing cross-principal readable. editor-shell.js swaps it into #gd-set-caps."
    :parent :get-route
-   :args {:path "/partials/settings-access" :handler :_partial-settings-access-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/settings-access"], [:items :item-1 :value :handler] [:ref :app.editor/_partial-settings-access-handler]}}
 
   {:name :partial-fn-picker-incompat
    :description "GET /partials/fn-picker-incompat?expected={json}&candidate-fn-id={uuid} — server-rendered incompat-explainer popover fragment for the fn-picker's `explainAndOfferAnyway` flow."
    :parent :get-auth-required
-   :args {:path "/partials/fn-picker-incompat" :handler :_partial-fn-picker-incompat-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/fn-picker-incompat"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-fn-picker-incompat-handler]}}
 
   {:name :partial-execute-popover
    :description "GET /partials/execute-popover?fn-id={uuid} — the Run-popover shell (header / effects banner / free-arg mount hosts / options / action bar). AUTH-REQUIRED like the ▶ affordance itself; editor-execute.js mounts value-forms into the hosts and owns run/poll/cancel/history."
    :parent :get-auth-required
-   :args {:path "/partials/execute-popover" :handler :_partial-xp-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/execute-popover"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-xp-handler]}}
 
   {:name :preview-page
    :description "GET /preview?fn-id={uuid}[&effects=confirm][&branch=...] — the interactive component preview page (devcards L2): the component rendered as a REAL page with runtime scripts + htmx live, opened in a new tab from the static component-preview pane. AUTH-REQUIRED; SELF-HOST ONLY at the handler level (active tenancy addon => 403 — org-authored scripts must not run on the editor origin)."
    :parent :get-auth-required
-   :args {:path "/preview" :handler :_pv-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/preview"], [:items :item-1 :map :value :handler] [:ref :app.editor/_pv-handler]}}
 
   {:name :partial-type-name-datalist
    :description "GET /partials/type-name-datalist — the create-type popover's name-autocomplete <datalist> (named type-rows with kind labels + primitives). AUTH-REQUIRED — only the authed create/edit-type flow mounts it."
    :parent :get-auth-required
-   :args {:path "/partials/type-name-datalist" :handler :_partial-tnd-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-8ad2e322-6f21-507a-8e75-5d668305a027 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/partials/type-name-datalist"], :$lexical-8ad2e322-6f21-507a-8e75-5d668305a027 [:ref :app.editor/_partial-tnd-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-8ad2e322-6f21-507a-8e75-5d668305a027]]}}
 
   {:name :partial-compatible-type-options
    :description "GET /partials/compatible-type-options?expected={json}[&current=X][&primitives=true] — <option> list of type names that can legally narrow `expected` (one server-side subtype? sweep; replaces the per-name /api/types/compatible fan-out). AUTH-REQUIRED — consumed by the authed type-edit affordances."
    :parent :get-auth-required
-   :args {:path "/partials/compatible-type-options" :handler :_partial-cto-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/compatible-type-options"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-cto-handler]}}
 
   {:name :partial-expects-effects-form
    :description "GET /partials/expects-effects-form?fn-id={uuid} — the declared-effects edit form (mode radios + the canonical category checkbox grid, pre-filled from the fn row). AUTH-REQUIRED — edit affordance."
    :parent :get-auth-required
-   :args {:path "/partials/expects-effects-form" :handler :_partial-eef-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/expects-effects-form"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-eef-handler]}}
 
   {:name :partial-execute-result
    :description "GET /partials/execute-result?id={uuid} — execution body hiccup (scalar / list / record / tainted / large-JSON / 5MB-truncated / error). Consumed by `editor-execute-history.js` row-expand + `editor-execute.js` orchestrator after Run."
    :parent :get-auth-required
-   :args {:path "/partials/execute-result" :handler :_partial-execute-result-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/execute-result"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-execute-result-handler]}}
 
   {:name :partial-execute-result-inline
    :description "POST /partials/execute-result-inline — same hiccup as the GET-by-id sibling, but reads the execution shape from the POST JSON body instead of storage. Used by the orchestrator's non-persisted inline-Run path (no execution-id to read by)."
    :parent :post
-   :args {:path "/partials/execute-result-inline" :handler :_partial-execute-result-inline-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/execute-result-inline"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-execute-result-inline-handler]}}
 
   {:name :partial-branch-popover
    :description "GET /partials/branch-popover — top-bar branch chip popover body (sorted list + create input + error slot). Auth-gated: branch enumeration mirrors `/api/branches`. Click handlers in `editor-branches.js` bind via `data-branch-name` / `data-merge-source` / `data-diff-source` attrs the partial emits; 401 is surfaced by the same inline-error path as the legacy fetch."
    :parent :get-auth-required
-   :args {:path "/partials/branch-popover" :handler :_partial-branch-popover-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/branch-popover"], [:items :item-1 :map :value :handler] [:ref :app.branches/_partial-branch-popover-handler]}}
 
   {:name :partial-service-popover
    :description "GET /partials/service-popover?fn-id=X — service settings popover body (header + status + sibling-warning + enabled/branch/policy form + save/delete actions). Auth-gated. Save / delete / close handlers in `editor-service-popover.js` are bound post-swap against `.service-popover-{save,delete,close}-btn` + the `data-existing-service-id` attr the partial emits."
    :parent :get-auth-required
-   :args {:path "/partials/service-popover" :handler :_partial-service-popover-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/service-popover"], [:items :item-1 :map :value :handler] [:ref :app.execution/_partial-service-popover-handler]}}
 
   {:name :partial-service-instances
    :description "GET /partials/service-instances?service-id=X — registered copies of one exact service, read through org-scoped storage."
    :parent :get-auth-required
-   :args {:path "/partials/service-instances" :handler :_partial-service-instances-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/service-instances"], [:items :item-1 :map :value :handler] [:ref :app.execution/_partial-service-instances-handler]}}
 
   {:name :partial-http-host-popover
    :description "GET /partials/http-host-popover — finite public handler publication controls."
    :parent :get-auth-required
-   :args {:path "/partials/http-host-popover" :handler :_http-host-popover-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-8762134e-379f-5529-890b-5b461f74949f {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/partials/http-host-popover"], :$lexical-8762134e-379f-5529-890b-5b461f74949f [:ref :app.http-host/_http-host-popover-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-8762134e-379f-5529-890b-5b461f74949f]]}}
 
   {:name :partial-secret-create-form
    :description "GET /partials/secret-create-form — the New-secret form markup (graph-first §6-#2). editor-secrets.js mounts it into the popover and owns the lifecycle. Auth-required."
    :parent :get-auth-required
-   :args {:path "/partials/secret-create-form" :handler :_partial-secret-create-form-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/secret-create-form"], [:items :item-1 :map :value :handler] [:ref :app.secrets/_partial-secret-create-form-handler]}}
 
   {:name :partial-secret-rotate-form
    :description "GET /partials/secret-rotate-form?name=&path= — the Rotate-secret form markup (title from query params; VALUE entered client-side). Auth-required."
    :parent :get-auth-required
-   :args {:path "/partials/secret-rotate-form" :handler :_partial-secret-rotate-form-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/secret-rotate-form"], [:items :item-1 :map :value :handler] [:ref :app.secrets/_partial-secret-rotate-form-handler]}}
 
   {:name :partial-row-actions
    :description "GET /partials/row-actions?fn-id=X&context=col-header[&show-open=false] — server-rendered per-row action buttons (ns / i / ↗ for col-header; cell / use-site-arg / root-row contexts added in subsequent migration phases). Public read-only route — write actions re-check `isAuthenticated()` client-side in the row-actions dispatcher (`editor-row-actions.js` bindRowActionsDispatch). Phase A1 of the HTMX migration plan."
    :parent :get-route
-   :args {:path "/partials/row-actions" :handler :_partial-row-actions-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/row-actions"], [:items :item-1 :value :handler] [:ref :app.editor/_partial-row-actions-handler]}}
 
   ;; =============================================================================
   ;; /api/* — application API surface. Adding `/v1` is a single wrap of
@@ -362,7 +420,8 @@
   {:name :entity-create
    :description "POST /api/entities/:type — create entity from form-encoded body. Auth-required."
    :parent :post
-   :args {:path "/:type" :handler :create-entity-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/:type"], [:items :item-1 :map :value :handler] [:ref :web.crud/create-entity-handler]}}
 
   ;; GET, PUT and DELETE target /:type/:id — combine their method-maps
   ;; into one reitit entry so the path is declared exactly once.
@@ -370,67 +429,72 @@
   {:name :entity-identity
    :description "Auth-required GET on /api/entities/:type/:id. Only fn identity metadata is exposed."
    :parent :_method-map-with-middleware
-   :args {:method "get"
-          :handler :entity-identity-handler
-          :middleware :_middleware-list}}
+   :input {:middleware {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :method] [:value "get"], [:map :value :handler] [:ref :web.crud/entity-identity-handler]}}
 
   {:name :entity-update
    :description "Method-data for PUT on `/api/entities/:type/:id` — updates an entity from a form-encoded body. Combined with `:entity-delete` into `:entity-by-id`. Auth-required."
    :parent :_method-map-with-middleware
-   :args {:method "put"
-          :handler :update-entity-handler
-          :middleware :_middleware-list}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :middleware {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :value :handler] [:ref :web.crud/update-entity-handler], [:map :method] [:value "put"]}}
 
   {:name :entity-delete
    :description "Method-data for DELETE on `/api/entities/:type/:id` — soft-deletes the entity. Combined with `:entity-update` into `:entity-by-id`. Auth-required."
    :parent :_method-map-with-middleware
-   :args {:method "delete"
-          :handler :delete-entity-handler
-          :middleware :_middleware-list}}
+   :input {:middleware {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :value :handler] [:ref :web.crud/delete-entity-handler], [:map :method] [:value "delete"]}}
 
   {:name :_entity-by-id-methods
    :description "Merged method-data — `{:get {…} :put {…} :delete {…}}` — for `/api/entities/:type/:id`."
    :parent :merge
-   :args {:maps [:entity-identity :entity-update :entity-delete]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :app.routes/entity-identity] [:ref :app.routes/entity-update] [:ref :app.routes/entity-delete]]}]}}
 
   {:name :entity-by-id
    :description "Multi-method route entry `[\"/:type/:id\" {:get … :put … :delete …}]`. Sits inside `:entity-routes`."
    :parent :list
-   :args {:items ["/:type/:id" :_entity-by-id-methods]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "/:type/:id"] [:ref :app.routes/_entity-by-id-methods]]}]}}
 
   {:name :entity-revive
    :description "POST /api/entities/:type/:id/revive — the undo of a delete: re-creates the tombstoned version on this branch. Auth-required."
    :parent :post
-   :args {:path "/:type/:id/revive" :handler :revive-entity-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/:type/:id/revive"], [:items :item-1 :map :value :handler] [:ref :web.crud/revive-entity-handler]}}
 
   {:name :api-functions-delete-batch
    :description "POST /api/functions/delete-batch — authenticated atomic deletion of exact function receipts on the request branch. Separate from /entities to avoid overlap with /entities/:type/:id."
    :parent :post
-   :args {:path "/functions/delete-batch" :handler :delete-fn-batch-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-f1103032-ac14-546d-8fd4-028f97ab7597 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-f1103032-ac14-546d-8fd4-028f97ab7597 [:ref :web.crud/delete-fn-batch-handler], :path [:value "/functions/delete-batch"], [:items :item-1 :map :value :handler] [:project [:$lexical-f1103032-ac14-546d-8fd4-028f97ab7597]]}}
 
   {:name :entity-routes
    :description "/api/entities/* sub-group — POST `/:type` (create) and GET/PUT/DELETE `/:type/:id` (identity/update/delete). New methods on /:type/:id go into `:_entity-by-id-methods`; new sub-paths get listed here directly."
    :parent :list
-   :args {:items ["/entities" :entity-create :entity-by-id :entity-revive]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "/entities"] [:ref :app.routes/entity-create] [:ref :app.routes/entity-by-id] [:ref :app.routes/entity-revive]]}]}}
 
   ;; --- /api/assets — frontend-asset overrides (UI Step 1) ---
 
   {:name :api-assets-save
    :description "POST /api/assets/save — upsert a `:resource-override` from the panel form's {path, content}; returns the refreshed Assets panel HTML. Auth-required; tenant writes rejected at the storage layer."
    :parent :post
-   :args {:path "/assets/save" :handler :_asave-handler}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/assets/save"], [:items :item-1 :map :value :handler] [:ref :app.editor/_asave-handler]}
    :expects-effects #{:db}}
 
   {:name :api-assets-baseline
    :description "GET /api/assets/baseline?path=… — the shipped classpath body of one asset, for the Assets panel's diff view. Auth-required."
    :parent :get-auth-required
-   :args {:path "/assets/baseline" :handler :_abase-handler}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-d30e3103-8931-5f03-8eb0-74841ee7e908 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-d30e3103-8931-5f03-8eb0-74841ee7e908 [:ref :app.editor/_abase-handler], :path [:value "/assets/baseline"], [:items :item-1 :map :value :handler] [:project [:$lexical-d30e3103-8931-5f03-8eb0-74841ee7e908]]}
    :expects-effects #{:io}}
 
   {:name :api-assets-revert
    :description "DELETE /api/assets/revert?path=… — soft-delete the path's `:resource-override`; returns the refreshed Assets panel HTML. Auth-required."
    :parent :delete
-   :args {:path "/assets/revert" :handler :_arev-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-8b0bb720-ea65-51fb-8d2c-c3e7bf534647 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/assets/revert"], :$lexical-8b0bb720-ea65-51fb-8d2c-c3e7bf534647 [:ref :app.editor/_arev-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-8b0bb720-ea65-51fb-8d2c-c3e7bf534647]]}
    :expects-effects #{:db}}
 
   ;; --- /api/sequence — sequence-arg editing ---
@@ -438,7 +502,8 @@
   {:name :sequence-append
    :description "POST /api/sequence/append/:fn-id — appends an item to a `:sequence`-typed arg. Auth-required."
    :parent :post
-   :args {:path "/append/:fn-id" :handler :sequence-append-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/append/:fn-id"], [:items :item-1 :map :value :handler] [:ref :web.crud/sequence-append-handler]}}
 
   ;; PUT and DELETE both target /item/:item-id — combine their
   ;; method-maps into one reitit entry so the path is declared once.
@@ -446,49 +511,52 @@
   {:name :sequence-item-update
    :description "Method-data for PUT on `/api/sequence/item/:item-id` — replaces an item's value/ref. Combined with `:sequence-item-remove` into `:sequence-item`. Auth-required."
    :parent :_method-map-with-middleware
-   :args {:method "put"
-          :handler :sequence-update-handler
-          :middleware :_middleware-list}}
+   :input {:middleware {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :method] [:value "put"], [:map :value :handler] [:ref :web.crud/sequence-update-handler]}}
 
   {:name :sequence-item-remove
    :description "Method-data for DELETE on `/api/sequence/item/:item-id` — removes an item from its sequence-arg. Combined with `:sequence-item-update` into `:sequence-item`. Auth-required."
    :parent :_method-map-with-middleware
-   :args {:method "delete"
-          :handler :sequence-remove-handler
-          :middleware :_middleware-list}}
+   :input {:middleware {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :value :handler] [:ref :web.crud/sequence-remove-handler], [:map :method] [:value "delete"]}}
 
   {:name :_sequence-item-methods
    :description "Merged method-data — `{:put {…} :delete {…}}` — for `/api/sequence/item/:item-id`."
    :parent :merge
-   :args {:maps [:sequence-item-update :sequence-item-remove]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :app.routes/sequence-item-update] [:ref :app.routes/sequence-item-remove]]}]}}
 
   {:name :sequence-item
    :description "Multi-method route entry `[\"/item/:item-id\" {:put … :delete …}]`. Sits inside `:sequence-routes`."
    :parent :list
-   :args {:items ["/item/:item-id" :_sequence-item-methods]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "/item/:item-id"] [:ref :app.routes/_sequence-item-methods]]}]}}
 
   {:name :sequence-move
    :description "POST /api/sequence/move/:item-id — swaps an item with its up/down neighbour (body `{\"direction\": \"up\"|\"down\"}`). Auth-required."
    :parent :post
-   :args {:path "/move/:item-id" :handler :sequence-move-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/move/:item-id"], [:items :item-1 :map :value :handler] [:ref :web.crud/sequence-move-handler]}}
 
   {:name :sequence-routes
    :description "/api/sequence/* sub-group — POST `/append/:fn-id`, POST `/move/:item-id`, plus PUT/DELETE `/item/:item-id`. New methods on /item/:item-id go into `:_sequence-item-methods`."
    :parent :list
-   :args {:items ["/sequence" :sequence-append :sequence-move :sequence-item]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "/sequence"] [:ref :app.routes/sequence-append] [:ref :app.routes/sequence-move] [:ref :app.routes/sequence-item]]}]}}
 
   ;; --- /api/bindings — binding-specific narrowing operations ---
 
   {:name :tighten-binding-effects
    :description "POST /api/bindings/:binding-id/tighten-fn-effects — narrow an fn-typed binding's effective type to a 4-arity `[:fn args ret #{eff-set}]`. Body: `{effects: [\"db\", \"io\", …]}`. Auth-required."
    :parent :post
-   :args {:path "/:binding-id/tighten-fn-effects"
-          :handler :tighten-binding-effects-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/:binding-id/tighten-fn-effects"], [:items :item-1 :map :value :handler] [:ref :web.crud/tighten-binding-effects-handler], [:items :item-1 :map :value :handler :result :parsed :vals :item-4 :request] [:value nil], [:items :item-1 :map :value :handler :result :parsed :vals :item-1 :request] [:value nil], [:items :item-1 :map :value :handler :result :parsed :vals :item-2 :request] [:value nil], [:items :item-1 :map :value :handler :result :parsed :vals :item-3 :request] [:value nil]}}
 
   {:name :bindings-routes
    :description "/api/bindings/* sub-group — currently just the tighten-fn-effects endpoint."
    :parent :list
-   :args {:items ["/bindings" :tighten-binding-effects]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "/bindings"] [:ref :app.routes/tighten-binding-effects]]}]}}
 
   ;; --- /api/graph — graph data API ---
 
@@ -501,84 +569,91 @@
   {:name :api-entities
    :description "GET /api/graph/entities — full graph dump (every fn, arg, namespace) as JSON. Auth-required when auth is active (removes the anonymous graph view); open when auth is off."
    :parent :get-auth-required
-   :args {:path "/entities" :handler :all-entities-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/entities"], [:items :item-1 :map :value :handler] [:ref :web.crud/all-entities-handler]}}
 
   {:name :layout-api
    :description "POST /api/graph/layout — accepts `{root-id, expansions}`, returns the laid-out graph (nodes + edges + grid positions). Auth-required when auth is active; open when auth is off."
    :parent :post
-   :args {:path "/layout" :handler :_layout-api-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/layout"], [:items :item-1 :map :value :handler] [:ref :app.layout/_layout-api-handler]}
+   :reader-policy {:method [:items :item-1 :map :value :handler], :handler :app.layout/_layout-api-handler, :decoder :app.layout/_layout-read-json-body, :factory-hash "57cea8ed97de77701e360c0ef335501dc922277e75b2de1bc47b2dc36549a381", :read-paths [[:body :data :parsed :body :clauses :item-0 :value :coll] [:body :data :parsed :body :clauses :item-2 :value :value :coll] [:body :data :parsed :body :clauses :item-3 :data :value :value :coll] [:body :data :parsed :body :clauses :item-5 :data :value :value :coll] [:body :data :parsed :body :clauses :item-7 :vals :item-0 :value :coll] [:body :data :parsed :body :clauses :item-4 :value :values :item-0 :value :coll] [:body :data :parsed :body :clauses :item-4 :value :values :item-1 :value :coll] [:body :data :parsed :body :clauses :item-7 :vals :item-1 :expansions :value :coll]]}}
 
   {:name :graph-routes
    :description "/api/graph/* sub-group — graph-data endpoints (entities dump + layout pipeline)."
    :parent :list
-   :args {:items ["/graph" :api-entities :layout-api]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "/graph"] [:ref :app.routes/api-entities] [:ref :app.routes/layout-api]]}]}}
 
   ;; --- /api/types — type-system surface ---
 
   {:name :api-types
    :description "GET /api/types — snapshot of the in-memory rich-type registry (every fn / fn-def's `:return` + `:args`). Powers editor type hints and external introspection. Auth-required when auth is active; open when auth is off."
    :parent :get-auth-required
-   :args {:path "" :handler :all-rich-types-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-c7b84bdb-669f-5819-909b-4f8c6311e403 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value ""], :$lexical-c7b84bdb-669f-5819-909b-4f8c6311e403 [:ref :web.crud/all-rich-types-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-c7b84bdb-669f-5819-909b-4f8c6311e403]]}}
 
   {:name :api-types-compatible
    :description "POST /api/types/compatible — single-pair subtype check. Body: `{expected, candidate}` in the JSON shape produced by `/api/types`. Returns `{ok, expected, candidate, reason?}`. UI uses this for type-mismatch explainers without re-implementing `subtype?` in JS. Auth-required when auth is active; open when auth is off."
    :parent :post
-   :args {:path "/compatible" :handler :types-compatible-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/compatible"], [:items :item-1 :map :value :handler] [:ref :web.crud/types-compatible-handler]}}
 
   {:name :api-types-compatible-many
    :description "POST /api/types/compatible-many — one candidate against N expected types. Body: `{candidate, expected: [t …]}` in the `/api/types` wire shape. Returns `{ok, results: [bool …]}` in `expected` order. The wrap flow's slot check. Auth-required when auth is active; open when auth is off."
    :parent :post
-   :args {:path "/compatible-many" :handler :types-compatible-many-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-1139e813-2f2f-5f1c-a401-3e394e0dfe22 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/compatible-many"], :$lexical-1139e813-2f2f-5f1c-a401-3e394e0dfe22 [:ref :web.crud/types-compatible-many-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-1139e813-2f2f-5f1c-a401-3e394e0dfe22]]}}
 
   {:name :api-types-candidates
    :description "POST /api/types/candidates — enumerate fns whose return type is a subtype of `expected`. Body: `{expected, effects?, name-prefix?}`. Returns `{count, candidates: [{name, return, args, effects}, ...]}` sorted alphabetically. Powers type-aware fn-pickers. Auth-required when auth is active; open when auth is off."
    :parent :post
-   :args {:path "/candidates" :handler :types-candidates-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/candidates"], [:items :item-1 :map :value :handler] [:ref :web.crud/types-candidates-handler]}}
 
   {:name :api-types-usages
    :description "POST /api/types/usages — list every fn that references a given type-row. Body: `{type-fn-id}`. Returns `{count, usages: [{fn-id, fn-name, role, kind, slot-name?}, ...]}`. Powers the inline-expand panel's 'Used by N' navigation. Auth-required when auth is active; open when auth is off."
    :parent :post
-   :args {:path "/usages" :handler :types-usages-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/usages"], [:items :item-1 :map :value :handler] [:ref :web.crud/types-usages-handler]}}
 
   {:name :api-types-record
    :description "POST /api/types/record — atomically create a record type-row. JSON body `{namespace-id?, name, description?, fields: [{name, type, description?, required?}, …]}`. Returns `{ok, id?, name?, error?}`. Auth-required (creates entities)."
    :parent :post
-   :args {:path "/record" :handler :types-create-record-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/record"], [:items :item-1 :map :value :handler :request] [:value nil], [:items :item-1 :map :value :handler] [:ref :web.crud/types-create-record-handler]}}
 
   {:name :api-types-record-update
    :description "PUT /api/types/record-update — diff-update an existing record (path-distinct from POST /record because the reitit router rejects duplicate path entries even across methods in our compile pipeline). JSON body `{id, name?, description?, fields: [{name, type, …}, …]}`. Auth-required."
    :parent :put
-   :args {:path "/record-update" :handler :types-update-record-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/record-update"], [:items :item-1 :map :value :handler] [:ref :web.crud/types-update-record-handler]}}
 
   {:name :api-types-list
    :description "POST /api/types/list — atomically create a list type-row (fn + auto-`items` slot). JSON body `{namespace-id?, name, description?, element-type}`. Auth-required."
    :parent :post
-   :args {:path "/list" :handler :types-create-list-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/list"], [:items :item-1 :map :value :handler :request] [:value nil], [:items :item-1 :map :value :handler] [:ref :web.crud/types-create-list-handler]}}
 
   {:name :types-routes
    :description "/api/types/* sub-group — registry snapshot + Phase 1 type-aware helpers (compatible / candidates / usages) + Tier-2 compound creators (record / list) for the editor."
    :parent :list
-   :args {:items ["/types"
-                  :api-types
-                  :api-types-compatible
-                  :api-types-compatible-many
-                  :api-types-candidates
-                  :api-types-usages
-                  :api-types-record
-                  :api-types-record-update
-                  :api-types-list]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "/types"] [:ref :app.routes/api-types] [:ref :app.routes/api-types-compatible] [:ref :app.routes/api-types-compatible-many] [:ref :app.routes/api-types-candidates] [:ref :app.routes/api-types-usages] [:ref :app.routes/api-types-record] [:ref :app.routes/api-types-record-update] [:ref :app.routes/api-types-list]]}]}}
 
   ;; --- /api/auth/check — admin-token validation ping ---
 
   {:name :auth-check
    :description "GET /api/auth/check — auth-required ping endpoint. Returns 200 `\"ok\"` when the bearer token matches; the auth middleware short-circuits to 401 otherwise. Used by the editor's lock-icon popover to validate the password before showing edit affordances."
    :parent :get-auth-required
-   :args {:path "/auth/check" :handler :_auth-check-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-3673173c-2d4a-537a-91b5-dec68878c191 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/auth/check"], :$lexical-3673173c-2d4a-537a-91b5-dec68878c191 [:ref :app.routes/_auth-check-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-3673173c-2d4a-537a-91b5-dec68878c191]]}}
 
   {:name :_auth-check-handler
    :description "Ring handler returning `200 \"ok\"` as plain text."
    :parent :text-ok-response
-   :args {:body "ok"}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:value "ok"]}}
 
   ;; --- /auth/me — accounts-addon-absent fallback (root-level, open) ---
   ;; The accounts addon owns `/auth/me` via its route-collection seam, which
@@ -592,45 +667,52 @@
   {:name :auth-me-fallback
    :description "GET /auth/me — root-level fallback returning `200 {\"account\": null}` when the accounts addon is not mounted (its seam handles this path when present). Kills the boot-probe 404 on single-tenant deployments."
    :parent :get-route
-   :args {:path "/auth/me" :handler :_auth-me-fallback-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}, :$lexical-204681f3-3140-5a07-ad97-14337f65521a {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/auth/me"], :$lexical-204681f3-3140-5a07-ad97-14337f65521a [:ref :app.routes/_auth-me-fallback-handler], [:items :item-1 :value :handler] [:project [:$lexical-204681f3-3140-5a07-ad97-14337f65521a]]}}
 
   {:name :_auth-me-fallback-handler
    :description "Ring handler returning `200 {\"account\": null}` as JSON — the addon-absent answer for the editor's accounts probe."
    :parent :json-ok-response
-   :args {:body "{\"account\":null}"}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:value "{\"account\":null}"]}}
 
   ;; --- /api/value-kinds — value_kind schema enum ---
 
   {:name :api-value-kinds
    :description "GET /api/value-kinds — the `value_kind` schema enum as a JSON array of primitive type-tag strings. The editor's type-pickers fetch this instead of hard-coding the enum. Auth-required when auth is active; open when auth is off."
    :parent :get-auth-required
-   :args {:path "/value-kinds" :handler :value-kinds-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-7cb8c59c-2d1e-5090-85b1-4926ee808df9 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/value-kinds"], :$lexical-7cb8c59c-2d1e-5090-85b1-4926ee808df9 [:ref :web.crud/value-kinds-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-7cb8c59c-2d1e-5090-85b1-4926ee808df9]]}}
 
   ;; --- /api/tour — interactive-tutorial lesson scripts ---
 
   {:name :api-tour
    :description "GET /api/tour — the interactive in-editor tutorial's lesson scripts as JSON, filtered to the viewer's eligibility. The open route also serves the anonymous landing demo."
    :parent :get-route
-   :args {:path "/tour" :handler :tour-lessons-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-aeb9ccc5-cb20-5dbc-8d44-00616b17b191 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-aeb9ccc5-cb20-5dbc-8d44-00616b17b191 [:ref :app.tour/tour-lessons-handler], :path [:value "/tour"], [:items :item-1 :value :handler] [:project [:$lexical-aeb9ccc5-cb20-5dbc-8d44-00616b17b191]]}
    :expects-effects #{:db}}
 
   {:name :api-tour-progress
    :description "POST /api/tour/progress — one tutorial-funnel event `{lesson, event, step}` → process counters read off `/metrics`. Open route for the same reason as `/api/tour`: the anonymous demo session is the population whose drop-off matters. Records nothing identifying."
    :parent :post-route
-   :args {:path "/tour/progress" :handler :tour-progress-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-29ef17f4-3e7f-5a18-8e49-e9243de51ce3 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-29ef17f4-3e7f-5a18-8e49-e9243de51ce3 [:ref :app.tour/tour-progress-handler], :path [:value "/tour/progress"], [:items :item-1 :value :handler] [:project [:$lexical-29ef17f4-3e7f-5a18-8e49-e9243de51ce3]]}}
 
   ;; --- /api/feedback — the feedback intake + its config probe ---
 
   {:name :api-feedback
    :description "POST /api/feedback — one user feedback report from ANY graphden instance's editor (cross-origin; the response carries Access-Control-Allow-Origin). Open route: reporting must not require an account HERE. Unarmed unless GRAPHDEN_FEEDBACK_INTAKE is set — see app.feedback."
    :parent :post-route
-   :args {:path "/feedback" :handler :feedback-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/feedback"], [:items :item-1 :value :handler] [:ref :app.feedback/feedback-handler]}
    :expects-effects #{:db :raw-sql}}                ; insert into the instance's own table; no env / network (settings via :deploy-config, ping via the alerter)
 
   {:name :api-feedback-config
    :description "GET /api/feedback/config — `{url}` the local editor's report form POSTs to (env override / official default / empty = hidden). Open route: the form must work for anonymous and demo sessions."
    :parent :get-route
-   :args {:path "/feedback/config" :handler :feedback-config-handler}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-bd204ec2-57fd-517f-8a86-e4e2b629b621 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/feedback/config"], :$lexical-bd204ec2-57fd-517f-8a86-e4e2b629b621 [:ref :app.feedback/feedback-config-handler], [:items :item-1 :value :handler] [:project [:$lexical-bd204ec2-57fd-517f-8a86-e4e2b629b621]]}
    :expects-effects #{}}                            ; pure: the URL comes from the boot snapshot (:deploy-config)
 
   ;; --- /api/value-form — type-aware editor form for a binding/slot ---
@@ -638,90 +720,106 @@
   {:name :api-value-form
    :description "POST /api/value-form — JSON body `{binding-id | fn-id+slot-id, item-id?}`. Resolves the slot's effective type, picks the matching form-fn, and returns `{ok, form: <hiccup>, value: <current>}`. The editor renders the hiccup as the value-edit popover. Auth-required when auth is active; open when auth is off."
    :parent :post
-   :args {:path "/value-form" :handler :value-form-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/value-form"], [:items :item-1 :map :value :handler] [:ref :app.forms/value-form-handler]}}
 
   ;; --- /api/execute — submit, poll, cancel fn runs ---
 
   {:name :api-execute
    :description "POST /api/execute — submit a fn-graph run. Body `{fn-id|fn-name, args, timeout-ms?, persist??}`. Returns inline `{status: succeeded, result}` for fast pure fns or `{status: pending, execution-id}` when timeout fires / effects ≠ #{} / persist? true. Auth-required."
    :parent :post
-   :args {:path "/execute" :handler :execute-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/execute"], [:items :item-1 :map :value :handler] [:ref :app.execution/execute-handler]}}
 
   {:name :api-execution-by-id
    :description "GET /api/execute/:id — read a persisted execution row (status, result/error, declared-effects, started/finished-at, nested args). Auth-required."
    :parent :get-auth-required
-   :args {:path "/execute/:id" :handler :get-execution-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/execute/:id"], [:items :item-1 :map :value :handler] [:ref :app.execution/get-execution-handler]}}
 
   {:name :api-execution-cancel
    :description "POST /api/execute/:id/cancel — soft-cancel an in-flight execution. Sets the row's :cancel-requested? flag + future-cancel. Best-effort (blocking IO won't respect interrupt without explicit Statement.cancel())."
    :parent :post
-   :args {:path "/execute/:id/cancel" :handler :cancel-execution-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/execute/:id/cancel"], [:items :item-1 :map :value :handler] [:ref :app.execution/cancel-execution-handler]}}
 
   {:name :api-executions-list
    :description "GET /api/executions?fn-id=X — list last 20 executions for one fn (across all of its versions). Each row summarises status / timestamps / declared-effects; nested args are NOT included (call GET /api/execute/:id to expand a row). Auth-required."
    :parent :get-auth-required
-   :args {:path "/executions" :handler :list-executions-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/executions"], [:items :item-1 :map :value :handler] [:ref :app.execution/list-executions-handler]}}
 
   ;; --- /api/debug/catch — one-shot «catch next request» trap ---
 
   {:name :api-debug-catch-arm
    :description "POST /api/debug/catch — arm (replace) the current org+branch's one-shot request trap. Body `{path-prefix?, capture-values?, ttl-ms?}`. The next matching HTTP request through the branch router runs path-traced and persists a :fn-execution row. Auth-required."
    :parent :post
-   :args {:path "/debug/catch" :handler :debug-catch-arm-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-6e8517d5-465a-5f47-ad4e-c1e61947aabb {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/debug/catch"], :$lexical-6e8517d5-465a-5f47-ad4e-c1e61947aabb [:ref :app.execution/debug-catch-arm-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-6e8517d5-465a-5f47-ad4e-c1e61947aabb]]}}
 
   {:name :api-debug-catch-cancel
    :description "POST /api/debug/catch/cancel — disarm the current org+branch's trap. `{disarmed: bool}`. Auth-required."
    :parent :post
-   :args {:path "/debug/catch/cancel" :handler :debug-catch-disarm-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-55ccf795-a987-5138-b55d-857f10c424c3 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/debug/catch/cancel"], :$lexical-55ccf795-a987-5138-b55d-857f10c424c3 [:ref :app.execution/debug-catch-disarm-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-55ccf795-a987-5138-b55d-857f10c424c3]]}}
 
   {:name :api-debug-catch-status
    :description "GET /api/debug/catch/status — the current org+branch's live trap (`{armed, trap}`; expired ≡ unarmed). Separate path from the POST arm route — reitit rejects the same path split across two route rows. Auth-required."
    :parent :get-auth-required
-   :args {:path "/debug/catch/status" :handler :debug-catch-status-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-85074508-85db-5624-8a91-5801c6ab44ec {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-85074508-85db-5624-8a91-5801c6ab44ec [:ref :app.execution/debug-catch-status-handler], :path [:value "/debug/catch/status"], [:items :item-1 :map :value :handler] [:project [:$lexical-85074508-85db-5624-8a91-5801c6ab44ec]]}}
 
   ;; --- /api/tests — run + status of `tests`-namespace fns ---
 
   {:name :api-tests-run
    :description "POST /api/tests/run — run every test on the current branch (or the body's `{fn-ids: […]}` subset) sequentially through the standard execute pipeline; returns `{total, passed, failed, other, results}`. Auth-required."
    :parent :post
-   :args {:path "/tests/run" :handler :tests-run-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/tests/run"], [:items :item-1 :map :value :handler] [:ref :app.test-api/tests-run-handler]}}
 
   {:name :api-failures
    :description "GET /api/failures — per-fn counts of the current branch view's unresolved failures (7-day window), for the editor's failed-runs lens. Auth-required."
    :parent :get-auth-required
-   :args {:path "/failures" :handler :api-failures-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/failures"], [:items :item-1 :map :value :handler] [:ref :app.execution/api-failures-handler]}}
 
   {:name :api-usage-csv
    :description "GET /api/orgs/usage.csv?days=30 — every org's runs / failures / summed duration over the trailing window as CSV, the operator's usage report (a tenant context gets the header only). Auth-required."
    :parent :get-auth-required
-   :args {:path "/orgs/usage.csv" :handler :api-usage-csv-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/orgs/usage.csv"], [:items :item-1 :map :value :handler] [:ref :app.execution/api-usage-csv-handler]}}
 
   {:name :api-failures-ack-all
    :description "POST /api/failures/ack-all — dismiss every unresolved failure the current branch view lists (the failed lens's Dismiss all); `{acknowledged: n}`. Auth-required."
    :parent :post
-   :args {:path "/failures/ack-all" :handler :api-failures-ack-all-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-bf73a9d8-f448-502a-ac03-cbc03e93846e {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/failures/ack-all"], :$lexical-bf73a9d8-f448-502a-ac03-cbc03e93846e [:ref :app.execution/api-failures-ack-all-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-bf73a9d8-f448-502a-ac03-cbc03e93846e]]}}
 
   {:name :api-lint
    :description "GET /api/lint — the current branch's graph-lint warnings as JSON, for the editor's lint lens counts. Auth-required."
    :parent :get-auth-required
-   :args {:path "/lint" :handler :api-lint-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/lint"], [:items :item-1 :map :value :handler] [:ref :app.editor/api-lint-handler]}}
 
   {:name :api-tests-status
    :description "GET /api/tests/status — every test fn on the current branch with the newest execution status of its CURRENT version (`status` null = never ran since the last edit). Auth-required."
    :parent :get-auth-required
-   :args {:path "/tests/status" :handler :tests-status-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/tests/status"], [:items :item-1 :map :value :handler] [:ref :app.test-api/tests-status-handler]}}
 
   ;; --- /api/services/reconcile — Phase 1 hot-reload trigger ---
 
   {:name :api-services-reconcile
    :description "POST /api/services/reconcile — trigger the service reconciler. Reads enabled :service rows, starts missing + stops removed. Admin calls this after CREATE/UPDATE/DELETE on a :service row so the in-process state catches up without a pod restart. Phase 1 only — periodic poll arrives with Phase 3 (multi-pod). Auth-required."
    :parent :post
-   :args {:path "/services/reconcile" :handler :reconcile-services-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-082f16e0-503d-5cac-acd2-fc83099880e3 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/services/reconcile"], :$lexical-082f16e0-503d-5cac-acd2-fc83099880e3 [:ref :app.execution/reconcile-services-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-082f16e0-503d-5cac-acd2-fc83099880e3]]}}
 
   {:name :api-services-list
    :description "GET /api/services — list every :service row joined with its in-process running state (started-at, attempts, give-up marker) and the legacy fallback if active. Editor reads this to drive the sidebar 'Only services' filter, the row-actions 'Make service' popover, and the per-fn status badge. Auth-required."
    :parent :get-auth-required
-   :args {:path "/services" :handler :list-services-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/services"], [:items :item-1 :map :value :handler] [:ref :app.execution/list-services-handler]}}
 
   ;; --- /api/branches — branch lifecycle + diff/merge. All entries
   ;; are auth-required (matches /api/services pattern). Same path on
@@ -732,172 +830,194 @@
   {:name :branches-list-data
    :description "Method-data for GET on `/api/branches`. Combined into `:api-branches-root`. Auth-required."
    :parent :_method-map-with-middleware
-   :args {:method "get"
-          :handler :list-branches-handler
-          :middleware :_middleware-list}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :middleware {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :method] [:value "get"], [:map :value :handler] [:ref :app.branches/list-branches-handler]}}
 
   {:name :branches-create-data
    :description "Method-data for POST on `/api/branches` — body `{name, base-branch-id?}`. Combined into `:api-branches-root`. Auth-required."
    :parent :_method-map-with-middleware
-   :args {:method "post"
-          :handler :create-branch-handler
-          :middleware :_middleware-list}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :middleware {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :value :handler] [:ref :app.branches/create-branch-handler], [:map :value :handler :request] [:value nil], [:map :method] [:value "post"]}}
 
   {:name :_branches-root-methods
    :description "Merged method-data — `{:get … :post …}` — for `/api/branches`."
    :parent :merge
-   :args {:maps [:branches-list-data :branches-create-data]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :app.routes/branches-list-data] [:ref :app.routes/branches-create-data]]}]}}
 
   {:name :api-branches-root
    :description "Multi-method route entry `[\"/branches\" {:get … :post …}]`."
    :parent :list
-   :args {:items ["/branches" :_branches-root-methods]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "/branches"] [:ref :app.routes/_branches-root-methods]]}]}}
 
   ;; GET /api/branches/:ref (one branch) + DELETE /api/branches/:ref — same path.
   {:name :branches-by-ref-get-data
    :description "Method-data for GET on `/api/branches/:ref`. Combined into `:api-branch-by-ref-methods`. Auth-required."
    :parent :_method-map-with-middleware
-   :args {:method "get"
-          :handler :get-branch-handler
-          :middleware :_middleware-list}}
+   :input {:middleware {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :method] [:value "get"], [:map :value :handler] [:ref :app.branches/get-branch-handler]}}
 
   {:name :branches-by-ref-delete-data
    :description "Method-data for DELETE on `/api/branches/:ref` — rejects `main` and branches with children. Combined into `:api-branch-by-ref-methods`. Auth-required."
    :parent :_method-map-with-middleware
-   :args {:method "delete"
-          :handler :delete-branch-handler
-          :middleware :_middleware-list}}
+   :input {:middleware {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :value :handler] [:ref :app.branches/delete-branch-handler], [:map :method] [:value "delete"]}}
 
   {:name :_branches-by-ref-methods
    :description "Merged method-data — `{:get … :delete …}` — for `/api/branches/:ref`."
    :parent :merge
-   :args {:maps [:branches-by-ref-get-data :branches-by-ref-delete-data]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :app.routes/branches-by-ref-get-data] [:ref :app.routes/branches-by-ref-delete-data]]}]}}
 
   {:name :api-branch-by-ref
    :description "Multi-method route entry `[\"/branches/:ref\" {:get … :delete …}]`."
    :parent :list
-   :args {:items ["/branches/:ref" :_branches-by-ref-methods]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "/branches/:ref"] [:ref :app.routes/_branches-by-ref-methods]]}]}}
 
   ;; Single-method branch sub-paths.
 
   {:name :api-branch-diff
    :description "GET /api/branches/:ref/diff?against=<source-ref> — resolved-view diff between two branches. Auth-required."
    :parent :get-auth-required
-   :args {:path "/branches/:ref/diff" :handler :diff-branches-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/branches/:ref/diff"], [:items :item-1 :map :value :handler :data :clauses :tail :item-1 :vals :item-1 :target-branch] [:project [:items :item-1 :map :value :handler :data :target-branch]], [:items :item-1 :map :value :handler] [:ref :app.branches/diff-branches-handler], [:items :item-1 :map :value :handler :data :clauses :tail :item-1 :vals :item-2 :source-branch] [:project [:items :item-1 :map :value :handler :data :source-branch]]}}
 
   {:name :api-branch-diff-view
    :description "GET /api/branches/:ref/diff-view?against=<source-ref> — grouped diff v2 payload for the editor compare mode. Auth-required."
    :parent :get-auth-required
-   :args {:path "/branches/:ref/diff-view" :handler :diff-view-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/branches/:ref/diff-view"], [:items :item-1 :map :value :handler] [:ref :app.branches/diff-view-handler]}}
 
   {:name :api-branch-conflicts
    :description "GET /api/branches/:ref/conflicts?source=<ref> — preview merge conflicts without applying. Auth-required."
    :parent :get-auth-required
-   :args {:path "/branches/:ref/conflicts" :handler :preview-conflicts-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/branches/:ref/conflicts"], [:items :item-1 :map :value :handler :data :clauses :item-7 :vals :item-2 :source] [:project [:items :item-1 :map :value :handler :data :source]], [:items :item-1 :map :value :handler] [:ref :app.branches/preview-conflicts-handler], [:items :item-1 :map :value :handler :data :clauses :item-7 :vals :item-1 :target] [:project [:items :item-1 :map :value :handler :data :target]]}}
 
   {:name :api-branch-merge
    :description "POST /api/branches/:ref/merge — merge source branch into the URI branch. Body `{source, conflict-resolutions?}`. Auth-required."
    :parent :post
-   :args {:path "/branches/:ref/merge" :handler :merge-branch-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/branches/:ref/merge"], [:items :item-1 :map :value :handler :envelope :parsed :vals :item-1 :request] [:value nil], [:items :item-1 :map :value :handler :envelope :parsed :vals :item-2 :request] [:value nil], [:items :item-1 :map :value :handler] [:ref :app.branches/merge-branch-handler]}}
 
   {:name :api-branch-policy
    :description "POST /api/branches/:ref/policy — set / clear the branch's protected-branch write policy. Body `{write-policy}` ∈ open/owner/admins. Auth-required; WHO may flip is the tenancy authorize-writer's call."
    :parent :post
-   :args {:path "/branches/:ref/policy" :handler :set-branch-policy-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/branches/:ref/policy"], [:items :item-1 :map :value :handler] [:ref :app.branches/set-branch-policy-handler], [:items :item-1 :map :value :handler :data :parsed :vals :item-1 :request] [:value nil]}}
 
   {:name :api-branch-protect
    :description "POST /api/branches/:ref/protect — set / clear the branch's 'push only via merge' flag. Body `{require-merge}` (bool). Auth-required; enforced in open core."
    :parent :post
-   :args {:path "/branches/:ref/protect" :handler :set-branch-protect-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/branches/:ref/protect"], [:items :item-1 :map :value :handler :data :parsed :vals :item-1 :request] [:value nil], [:items :item-1 :map :value :handler] [:ref :app.branches/set-branch-protect-handler]}}
 
   {:name :api-branch-propose
    :description "POST /api/branches/:ref/propose — mark / unmark a branch as a change proposal for review into its base. Body `{proposed}` (bool; absent ≡ true). Auth-required."
    :parent :post
-   :args {:path "/branches/:ref/propose" :handler :set-branch-propose-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/branches/:ref/propose"], [:items :item-1 :map :value :handler :data :parsed :vals :item-1 :request] [:value nil], [:items :item-1 :map :value :handler] [:ref :app.branches/set-branch-propose-handler]}}
 
   {:name :api-branch-archive
    :description "POST /api/branches/:ref/archive — fold a finished branch into the popover's Merged group / bring it back. Body `{archived}` (bool; absent ≡ true). A merge into the branch's own base archives it automatically. Auth-required."
    :parent :post
-   :args {:path "/branches/:ref/archive" :handler :set-branch-archive-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/branches/:ref/archive"], [:items :item-1 :map :value :handler :data :parsed :vals :item-1 :request] [:value nil], [:items :item-1 :map :value :handler] [:ref :app.branches/set-branch-archive-handler]}}
 
   {:name :api-branch-review-policy
    :description "POST /api/branches/:ref/review-policy — set the branch's review requirements (required-approvals / allow-self-approval / approver-ids). Auth-required; enforced in open core by the merge gate."
    :parent :post
-   :args {:path "/branches/:ref/review-policy" :handler :set-branch-review-policy-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/branches/:ref/review-policy"], [:items :item-1 :map :value :handler] [:ref :app.branches/set-branch-review-policy-handler]}}
 
   ;; POST /api/branches/:ref/approve (record) + DELETE (withdraw) — same path.
   {:name :branches-approve-post-data
    :parent :_method-map-with-middleware
-   :args {:method "post" :handler :approve-proposal-handler :middleware :_middleware-list}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :middleware {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :value :handler] [:ref :app.branches/approve-proposal-handler], [:map :method] [:value "post"]}}
 
   {:name :branches-approve-delete-data
    :parent :_method-map-with-middleware
-   :args {:method "delete" :handler :dismiss-approval-handler :middleware :_middleware-list}}
+   :input {:middleware {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :value :handler] [:ref :app.branches/dismiss-approval-handler], [:map :method] [:value "delete"]}}
 
   {:name :_branches-approve-methods
    :parent :merge
-   :args {:maps [:branches-approve-post-data :branches-approve-delete-data]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :app.routes/branches-approve-post-data] [:ref :app.routes/branches-approve-delete-data]]}]}}
 
   {:name :api-branch-approve
    :description "Multi-method route entry `[\"/branches/:ref/approve\" {:post … :delete …}]` — approve / withdraw approval of a proposal."
    :parent :list
-   :args {:items ["/branches/:ref/approve" :_branches-approve-methods]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "/branches/:ref/approve"] [:ref :app.routes/_branches-approve-methods]]}]}}
 
   {:name :api-branch-approvals
    :description "GET /api/branches/:ref/approvals — the proposal's approval status (required / have / satisfied / approvers). Auth-required."
    :parent :get-auth-required
-   :args {:path "/branches/:ref/approvals" :handler :list-approvals-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/branches/:ref/approvals"], [:items :item-1 :map :value :handler] [:ref :app.branches/list-approvals-handler]}}
 
   ;; POST (add) + GET (list) + DELETE (remove own) — same path.
   {:name :branches-comments-post-data
    :parent :_method-map-with-middleware
-   :args {:method "post" :handler :add-branch-comment-handler :middleware :_middleware-list}}
+   :input {:middleware {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :method] [:value "post"], [:map :value :handler] [:ref :app.branches/add-branch-comment-handler]}}
 
   {:name :branches-comments-get-data
    :parent :_method-map-with-middleware
-   :args {:method "get" :handler :list-branch-comments-handler :middleware :_middleware-list}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :middleware {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :value :handler] [:ref :app.branches/list-branch-comments-handler], [:map :method] [:value "get"]}}
 
   {:name :branches-comments-delete-data
    :parent :_method-map-with-middleware
-   :args {:method "delete" :handler :delete-branch-comment-handler :middleware :_middleware-list}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :middleware {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :value :handler :data :clauses :item-5 :request] [:value nil], [:map :method] [:value "delete"], [:map :value :handler :data :clauses :item-2 :request] [:value nil], [:map :value :handler] [:ref :app.branches/delete-branch-comment-handler]}}
 
   {:name :_branches-comments-methods
    :parent :merge
-   :args {:maps [:branches-comments-post-data :branches-comments-get-data :branches-comments-delete-data]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :app.routes/branches-comments-post-data] [:ref :app.routes/branches-comments-get-data] [:ref :app.routes/branches-comments-delete-data]]}]}}
 
   {:name :api-branch-comments
    :description "Multi-method route entry `[\"/branches/:ref/comments\" {:post … :get … :delete …}]` — the proposal's review-comment thread."
    :parent :list
-   :args {:items ["/branches/:ref/comments" :_branches-comments-methods]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "/branches/:ref/comments"] [:ref :app.routes/_branches-comments-methods]]}]}}
 
   ;; --- /api/fns/:fn-id/versions — history of one fn across branches ---
 
   {:name :api-fn-versions
    :description "GET /api/fns/:fn-id/versions — every :fn-version row for one fn, joined with branch name. Used by the fn-card History panel. Auth-required."
    :parent :get-auth-required
-   :args {:path "/fns/:fn-id/versions" :handler :list-fn-versions-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/fns/:fn-id/versions"], [:items :item-1 :map :value :handler] [:ref :app.branches/list-fn-versions-handler]}}
 
   {:name :api-fn-history-diff
    :description "GET /api/fns/:fn-id/history/diff?branch-id=X&from=N&to=M — redacted owned-graph diff with revision-pinned dependency references."
    :parent :get-auth-required
-   :args {:path "/fns/:fn-id/history/diff" :handler :fn-history-diff-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/fns/:fn-id/history/diff"], [:items :item-1 :map :value :handler :envelope :test :a :coll :fn-id :string :then :coll :coll :coll :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :else :then :map :value :fn-id :string :test :value :default] [:value nil], [:items :item-1 :map :value :handler :envelope :else :then :map :value :fn-id :string :then :key :nums :item-0 :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :else :test :value :fn-id :string :test :value :default] [:value nil], [:items :item-1 :map :value :handler :envelope :else :test :value :fn-id :string :test :value :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :test :a :coll :fn-id :string :then :key :nums :item-0 :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :else :test :value :fn-id :string :then :coll :coll :coll :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :else :then :map :value :fn-id :string :test :value :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :else :test :value :fn-id :string :then :key :nums :item-0 :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :else :then :map :value :fn-id :string :then :coll :coll :coll :limit] [:value nil], [:items :item-1 :map :value :handler] [:ref :app.editor/fn-history-diff-handler], [:items :item-1 :map :value :handler :envelope :test :a :coll :fn-id :string :test :value :limit] [:value nil]}}
 
   {:name :api-fn-history-restore-preview
    :description "GET a redacted restore preview with a current-state CAS token."
    :parent :get-auth-required
-   :args {:path "/fns/:fn-id/history/restore/preview"
-          :handler :fn-history-restore-preview-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/fns/:fn-id/history/restore/preview"], [:items :item-1 :map :value :handler :envelope :then :map :value :limit] [:value nil], [:items :item-1 :map :value :handler] [:ref :app.editor/fn-history-restore-preview-handler], [:items :item-1 :map :value :handler :envelope :test :value :default] [:value nil], [:items :item-1 :map :value :handler :envelope :test :value :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :default] [:value nil]}}
 
   {:name :api-fn-history-restore-commit
    :description "POST a reviewed restore plan; atomically append new versions after rechecking its token."
    :parent :post
-   :args {:path "/fns/:fn-id/history/restore"
-          :handler :fn-history-restore-commit-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/fns/:fn-id/history/restore"], [:items :item-1 :map :value :handler :envelope :then :map :value :else :else :default] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :then :map :value :default] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :else :then :steps :item-2 :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :else :then :steps :item-1 :entity-data :value :string :then :key :nums :item-0 :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :else :then :steps :item-1 :entity-data :value :string :then :coll :coll :coll :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :else :then :steps :item-2 :default] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :else :then :steps :item-1 :entity-data :value :string :test :value :default] [:value nil], [:items :item-1 :map :value :handler :envelope :test :value :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :else :then :steps :item-0 :entity-data :value :string :then :key :nums :item-0 :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :test :value :default] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :then :map :value :limit] [:value nil], [:items :item-1 :map :value :handler] [:ref :app.editor/fn-history-restore-commit-handler], [:items :item-1 :map :value :handler :envelope :then :value :value :a :coll :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :else :then :steps :item-0 :entity-data :value :string :test :value :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :test :a :coll :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :else :then :steps :item-1 :entity-data :value :string :test :value :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :else :then :steps :item-0 :entity-data :value :string :test :value :default] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :else :then :steps :item-0 :entity-data :value :string :then :coll :coll :coll :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :else :else :limit] [:value nil], [:items :item-1 :map :value :handler :envelope :then :map :value :else :test :a :coll :limit] [:value nil]}}
 
   {:name :api-fn-usages
    :description "POST /api/fns/usages — every fn that USES the given fn: children (`parent-of`), ref-bindings and list items (`ref-of`), resolvers (`resolver-of`), plus the type-plane kinds when the target doubles as a type. Body: `{fn-id}`. Same handler as /api/types/usages — one graph walk serves both planes; this alias exists so the inspector's Used-by section doesn't call a 'types' URL for a composition question. Auth-required when auth is active; open when auth is off."
    :parent :post
-   :args {:path "/fns/usages" :handler :types-usages-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/fns/usages"], [:items :item-1 :map :value :handler] [:ref :web.crud/types-usages-handler]}}
 
   ;; --- /api/secrets — admin Secrets CRUD. All auth-required (matches
   ;; /api/branches pattern). GET+POST share /secrets, so they merge
@@ -907,174 +1027,104 @@
   {:name :secrets-list-data
    :description "Method-data for GET on `/api/secrets`. Combined into `:api-secrets-root`."
    :parent :_method-map-with-middleware
-   :args {:method "get"
-          :handler :list-secrets-handler
-          :middleware :_middleware-list}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :middleware {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :method] [:value "get"], [:map :value :handler] [:ref :app.secrets/list-secrets-handler]}}
 
   {:name :secrets-create-data
    :description "Method-data for POST on `/api/secrets` — body `{name, path, value, namespace-id?, description?}`. Combined into `:api-secrets-root`."
    :parent :_method-map-with-middleware
-   :args {:method "post"
-          :handler :create-secret-handler
-          :middleware :_middleware-list}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :middleware {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :method] [:value "post"], [:map :value :handler] [:ref :app.secrets/create-secret-handler]}}
 
   {:name :_secrets-root-methods
    :description "Merged method-data — `{:get … :post …}` — for `/api/secrets`."
    :parent :merge
-   :args {:maps [:secrets-list-data :secrets-create-data]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :app.routes/secrets-list-data] [:ref :app.routes/secrets-create-data]]}]}}
 
   {:name :api-secrets-root
    :description "Multi-method route entry `[\"/secrets\" {:get … :post …}]`."
    :parent :list
-   :args {:items ["/secrets" :_secrets-root-methods]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "/secrets"] [:ref :app.routes/_secrets-root-methods]]}]}}
 
   {:name :api-secret-delete
    :description "DELETE /api/secrets/:fn-id — hard delete + OpenBao cleanup. Rejected with 409-shape `{ok:false, reason:secret-in-use, usages:[…]}` when referenced. Auth-required."
    :parent :delete
-   :args {:path "/secrets/:fn-id" :handler :delete-secret-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/secrets/:fn-id"], [:items :item-1 :map :value :handler] [:ref :app.secrets/delete-secret-handler]}}
 
   {:name :api-secret-inline-binding
    :description "POST /api/secret-bindings — inline `:secret-path` binding for editor value-form. Body `{fn-id, slot-id, path, value}`. Auth-required. Distinct path from /api/secrets/:fn-id to avoid reitit literal-vs-param conflict."
    :parent :post
-   :args {:path "/secret-bindings" :handler :create-inline-binding-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/secret-bindings"], [:items :item-1 :map :value :handler] [:ref :app.secrets/create-inline-binding-handler]}}
 
   {:name :api-secret-rotate-value
    :description "PUT /api/secrets/:fn-id/value — body `{value:\"…\"}`. Writes a new KV v2 version at the secret's existing path. Auth-required."
    :parent :put
-   :args {:path "/secrets/:fn-id/value" :handler :rotate-secret-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/secrets/:fn-id/value"], [:items :item-1 :map :value :handler] [:ref :app.secrets/rotate-secret-handler]}}
 
   {:name :api-secret-binding-rotate
    :description "PUT /api/secret-bindings/:binding-id — body `{value:\"…\"}`. Rotates the secret an INLINE binding (the card's Bind secret form) points at: a new KV v2 version at the binding's path, graphden unchanged. Auth-required."
    :parent :put
-   :args {:path "/secret-bindings/:binding-id" :handler :rotate-inline-binding-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/secret-bindings/:binding-id"], [:items :item-1 :map :value :handler :data :parsed :vals :item-2 :request] [:value nil], [:items :item-1 :map :value :handler] [:ref :app.secrets/rotate-inline-binding-handler]}}
 
   {:name :_api-secret-rotation-history-method
    :description "POST /secret-rotations — read recent value-free history for one secret or inline binding. Auth-required."
    :parent :_method-map-with-middleware
-   :args {:method "post" :handler :secret-rotation-history-handler
-          :middleware :_middleware-list}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :middleware {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list], [:map :method] [:value "post"], [:map :value :handler] [:ref :app.secrets/secret-rotation-history-handler]}}
 
   {:name :api-secret-rotation-history
    :parent :list
-   :args {:items ["/secret-rotations" :_api-secret-rotation-history-method]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "/secret-rotations"] [:ref :app.routes/_api-secret-rotation-history-method]]}]}}
 
   ;; --- /api top group (combines all /api/* sub-groups + the standalone leaves) ---
 
   {:name :api-inheritance-preview
    :description "POST /api/inheritance/preview — authorized transient inheritance plan."
    :parent :post
-   :args {:path "/inheritance/preview" :handler :_inheritance-preview-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/inheritance/preview"], [:items :item-1 :map :value :handler] [:ref :app.inheritance/_inheritance-preview-handler]}}
 
   {:name :api-inheritance-apply
    :description "POST /api/inheritance/apply — atomic expected-state guarded inheritance change."
    :parent :post
-   :args {:path "/inheritance/apply" :handler :_inheritance-apply-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/inheritance/apply"], [:items :item-1 :map :value :handler] [:ref :app.inheritance/_inheritance-apply-handler]}}
 
   {:name :api-structured-input-preview
    :description "POST /api/structured-input/preview — preview an authenticated input command."
    :parent :post
-   :args {:path "/structured-input/preview" :handler :_structured-input-preview-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-c54ff1b9-93b6-52c2-98a7-392e95f677b1 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-c54ff1b9-93b6-52c2-98a7-392e95f677b1 [:ref :app.structured-input/_structured-input-preview-handler], :path [:value "/structured-input/preview"], [:items :item-1 :map :value :handler] [:project [:$lexical-c54ff1b9-93b6-52c2-98a7-392e95f677b1]]}}
 
   {:name :api-structured-input-apply
    :description "POST /api/structured-input/apply — apply an authenticated, previewed input command."
    :parent :post
-   :args {:path "/structured-input/apply" :handler :_structured-input-apply-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-7c438a9b-597e-57d1-b928-39910ef60d12 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-7c438a9b-597e-57d1-b928-39910ef60d12 [:ref :app.structured-input/_structured-input-apply-handler], :path [:value "/structured-input/apply"], [:items :item-1 :map :value :handler] [:project [:$lexical-7c438a9b-597e-57d1-b928-39910ef60d12]]}}
 
   {:name :partial-inheritance-intent
    :description "GET /partials/inheritance-intent — graph-native decisions for a JSON command query parameter."
    :parent :get-auth-required
-   :args {:path "/partials/inheritance-intent" :handler :_partial-inheritance-intent-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/partials/inheritance-intent"], [:items :item-1 :map :value :handler] [:ref :app.editor/_partial-inheritance-intent-handler]}}
 
   {:name :api-routes
    :description "/api/* — full API surface. To add API versioning (e.g. `/v1`), wrap this in a list with the version prefix as first item — one change instead of one-per-endpoint."
    :parent :list
-   :args {:items ["/api"
-                  :api-inheritance-preview
-                  :api-inheritance-apply
-                  :api-structured-input-preview
-                  :api-structured-input-apply
-                  :api-assets-save
-                  :api-assets-revert
-                  :api-assets-baseline
-                  :entity-routes
-                  :api-functions-delete-batch
-                  :sequence-routes
-                  :bindings-routes
-                  :types-routes
-                  :graph-routes
-                  :api-value-kinds
-                  :api-value-form
-                  :api-tour
-                  :api-tour-progress
-                  :api-feedback
-                  :api-feedback-config
-                  :api-execute
-                  :api-ui-theme-evaluate
-                  :api-ui-theme-create-template
-                  :api-editor-configuration-plan
-                  :api-editor-root-plan
-                  :api-editor-root-migration-preview
-                  :api-editor-root-migration-apply
-                  :api-editor-server-call
-                  :api-editor-configuration-prepare
-                  :api-editor-configuration-preview
-                  :api-editor-configuration-apply
-                  :api-editor-configuration-reconcile
-                  :api-editor-configuration-reconcile-undo
-                  :api-editor-configuration-cleanup-preview
-                  :api-editor-configuration-undo
-                  :api-ui-components-create-preview
-                  :api-ui-components-create-apply
-                  :api-execution-by-id
-                  :api-execution-cancel
-                  :api-executions-list
-                  :api-debug-catch-arm
-                  :api-debug-catch-cancel
-                  :api-debug-catch-status
-                  :api-tests-run
-                  :api-tests-status
-                  :api-failures
-                  :api-usage-csv
-                  :api-lint
-                  :api-failures-ack-all
-                  :api-services-reconcile
-                  :api-services-list
-                  :api-branches-root
-                  :api-branch-by-ref
-                  :api-branch-diff
-                  :api-branch-diff-view
-                  :api-branch-conflicts
-                  :api-branch-merge
-                  :api-branch-policy
-                  :api-branch-protect
-                  :api-branch-propose
-                  :api-branch-archive
-                  :api-branch-review-policy
-                  :api-branch-approve
-                  :api-branch-approvals
-                  :api-branch-comments
-                  :api-fn-versions
-                  :api-fn-history-diff
-                  :api-fn-history-restore-preview
-                  :api-fn-history-restore-commit
-                  :api-fn-usages
-                  ;; The registry's `/api/packages/*` + `/api/export/*` routes
-                  ;; live in the OPTIONAL `registry` package now and are served
-                  ;; per-branch through the branch-router's optional-handler
-                  ;; slot (`_registry-ring-response`), so they are intentionally
-                  ;; NOT listed here — this keeps `app` bootable without the
-                  ;; registry package.
-                  :api-secrets-root
-                  :api-secret-inline-binding
-                  :api-secret-binding-rotate
-                  :api-secret-delete
-                  :api-secret-rotate-value
-                  :api-secret-rotation-history
-                  ;; per-user editor preferences (app-base/prefs — themes, keymaps)
-                  :api-prefs-get
-                  :api-prefs-put
-                  ;; Explorer views (app/views — filters saved in the graph)
-                  :api-views
-                  :api-view-members
-                  :api-view-save
-                  :auth-check]}}]}
+   :input ;; The registry's `/api/packages/*` + `/api/export/*` routes
+   ;; live in the OPTIONAL `registry` package now and are served
+   ;; per-branch through the branch-router's optional-handler
+   ;; slot (`_registry-ring-response`), so they are intentionally
+   ;; NOT listed here — this keeps `app` bootable without the
+   ;; registry package.
+   ;; per-user editor preferences (app-base/prefs — themes, keymaps)
+   ;; Explorer views (app/views — filters saved in the graph)
+   {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "/api"] [:ref :app.routes/api-inheritance-preview] [:ref :app.routes/api-inheritance-apply] [:ref :app.routes/api-structured-input-preview] [:ref :app.routes/api-structured-input-apply] [:ref :app.routes/api-assets-save] [:ref :app.routes/api-assets-revert] [:ref :app.routes/api-assets-baseline] [:ref :app.routes/entity-routes] [:ref :app.routes/api-functions-delete-batch] [:ref :app.routes/sequence-routes] [:ref :app.routes/bindings-routes] [:ref :app.routes/types-routes] [:ref :app.routes/graph-routes] [:ref :app.routes/api-value-kinds] [:ref :app.routes/api-value-form] [:ref :app.routes/api-tour] [:ref :app.routes/api-tour-progress] [:ref :app.routes/api-feedback] [:ref :app.routes/api-feedback-config] [:ref :app.routes/api-execute] [:ref :app.ui-theme/api-ui-theme-evaluate] [:ref :app.ui-theme/api-ui-theme-create-template] [:ref :app.ui-components/api-editor-configuration-plan] [:ref :app.ui-components/api-editor-root-plan] [:ref :app.ui-components/api-editor-root-migration-preview] [:ref :app.ui-components/api-editor-root-migration-apply] [:ref :app.ui-components/api-editor-server-call] [:ref :app.ui-components/api-editor-configuration-prepare] [:ref :app.ui-components/api-editor-configuration-preview] [:ref :app.ui-components/api-editor-configuration-apply] [:ref :app.ui-components/api-editor-configuration-reconcile] [:ref :app.ui-components/api-editor-configuration-reconcile-undo] [:ref :app.ui-components/api-editor-configuration-cleanup-preview] [:ref :app.ui-components/api-editor-configuration-undo] [:ref :app.ui-components/api-ui-components-create-preview] [:ref :app.ui-components/api-ui-components-create-apply] [:ref :app.routes/api-execution-by-id] [:ref :app.routes/api-execution-cancel] [:ref :app.routes/api-executions-list] [:ref :app.routes/api-debug-catch-arm] [:ref :app.routes/api-debug-catch-cancel] [:ref :app.routes/api-debug-catch-status] [:ref :app.routes/api-tests-run] [:ref :app.routes/api-tests-status] [:ref :app.routes/api-failures] [:ref :app.routes/api-usage-csv] [:ref :app.routes/api-lint] [:ref :app.routes/api-failures-ack-all] [:ref :app.routes/api-services-reconcile] [:ref :app.routes/api-services-list] [:ref :app.routes/api-branches-root] [:ref :app.routes/api-branch-by-ref] [:ref :app.routes/api-branch-diff] [:ref :app.routes/api-branch-diff-view] [:ref :app.routes/api-branch-conflicts] [:ref :app.routes/api-branch-merge] [:ref :app.routes/api-branch-policy] [:ref :app.routes/api-branch-protect] [:ref :app.routes/api-branch-propose] [:ref :app.routes/api-branch-archive] [:ref :app.routes/api-branch-review-policy] [:ref :app.routes/api-branch-approve] [:ref :app.routes/api-branch-approvals] [:ref :app.routes/api-branch-comments] [:ref :app.routes/api-fn-versions] [:ref :app.routes/api-fn-history-diff] [:ref :app.routes/api-fn-history-restore-preview] [:ref :app.routes/api-fn-history-restore-commit] [:ref :app.routes/api-fn-usages] [:ref :app.routes/api-secrets-root] [:ref :app.routes/api-secret-inline-binding] [:ref :app.routes/api-secret-binding-rotate] [:ref :app.routes/api-secret-delete] [:ref :app.routes/api-secret-rotate-value] [:ref :app.routes/api-secret-rotation-history] [:ref :app.prefs/api-prefs-get] [:ref :app.prefs/api-prefs-put] [:ref :app.views/api-views] [:ref :app.views/api-view-members] [:ref :app.views/api-view-save] [:ref :app.routes/auth-check]]}]}}]}

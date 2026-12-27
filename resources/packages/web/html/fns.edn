@@ -3,7 +3,21 @@
 ;; wrap-element / wrap-style / wrap-script, hiccup.
 
 
-{:namespace "web.html"
+{:private-fns [{:name :_anon-3a8ad8d2366a8f39, :input {:item {:type :any, :description nil, :required false}, :value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :text], :value [:project [:item]]}}
+   {:name :_anon-9b5c90545a420966, :input {:value {:type :any, :description nil, :required false}, :coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:value]]}}
+   {:name :_anon-cf98e465ef77dc7d, :input {:string {:type :text, :description "Raw HTML content (script body, style body, …).", :required true}, :item {:type :text, :description nil, :required false}}, :parent :web.html/h-raw, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:item]]}}
+   {:name :_anon-50c37859275dfe35, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :text], :value [:ref :web.html/_element-tag]}, :public-names {[:value :value] :value}}
+   {:name :_private-cdn-tag, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Hiccup `[:script {:src url}]` for a CDN-loaded script.", :bind {:tag [:value "script"], :children [:value []], :attrs [:ref :web.html/_private-cdn-attrs]}}
+   {:name :_anon-182f8595c9bba4b5, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value :script], :a [:ref :web.html/_normalized-tag]}}
+   {:name :_anon-e9388923e850a310, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :text]}, :configure {[:value] {}}}
+   {:name :_anon-60ae76844d3a2522, :input {:string {:type [:union :null :text], :description "String to convert (nil-safe).", :required true}}, :parent :core.strings/str-to-keyword, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.html/_element-tag]}, :public-names {[:string :value] :value}}
+   {:name :_private-cdn-attrs, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "`{:src url}` attrs map for the CDN script tag.", :bind {:map [:value {}], :key [:value :src]}}
+   {:name :_anon-1dd986bae49e4927, :input {:value {:type [:union :null :text], :description nil, :required false}, :string {:type [:union :null :text], :description "String to convert (nil-safe).", :required true}}, :parent :core.strings/str-to-keyword, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:value]]}}
+   {:name :_anon-34072e7a9f708238, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value :style], :a [:ref :web.html/_normalized-tag]}}
+   {:name :_html-literal-element-head, :input {:to {:type :any, :description "Destination collection. Nil treated as empty.", :required true}, :from {:type :any, :description "Source items. Nil treated as empty.", :required true}}, :parent :core.collections/into, :description "`<head>...</head>` element wrapping the assembled head children.", :bind {:to [:value [:head {}]], :from [:ref :web.html/_html-head-children]}}
+   {:name :_html-literal-element-body, :input {:to {:type :any, :description "Destination collection. Nil treated as empty.", :required true}, :from {:type :any, :description "Source items. Nil treated as empty.", :required true}}, :parent :core.collections/into, :description "`<body>...</body>` element wrapping the body + scripts.", :bind {:to [:value [:body {}]], :from [:ref :web.html/_html-body-children]}}
+   {:name :_html-literal-element-title, :input {:to {:type :any, :description "Destination collection. Nil treated as empty.", :required true}, :from {:type :any, :description "Source items. Nil treated as empty.", :required true}}, :parent :core.collections/into, :description "`<title>TITLE</title>` — `<title>` element with the user's title text.", :bind {:to [:value [:title {}]], :from [:ref :web.html/_html-title-children]}}]
+ :input-format 2 :namespace "web.html"
  :description "HTML/Hiccup primitives — render a hiccup tree, page scaffolding, the generic `hiccup` element constructor, and `<style>` / `<script>` wrappers."
  :fns
  [;; -----------------------------------------------------------------
@@ -41,12 +55,12 @@
 
   {:name :as-ui-view
    :description "Label checked Hiccup as UiView. Runtime representation stays unchanged."
-   :args {:hiccup {:type :hiccup-node :description "Checked Hiccup representation to label as a view."}}
+   :input {:hiccup {:type :hiccup-node :description "Checked Hiccup representation to label as a view."}}
    :return-type :UiView}
 
   {:name :encode-view
    :description "Explicitly encode view representation as data. Removes only the view marker, preserving secret and other labels. No DOM lookup or implicit extraction of a form value."
-   :args {:view {:type :any :description "View or nested view-bearing data to encode explicitly."}}
+   :input {:view {:type :any :description "View or nested view-bearing data to encode explicitly."}}
    :return-type :any}
 
   ;; --- Page-asset tag types — nominal narrowings of :hiccup-node.
@@ -80,7 +94,7 @@
 
   {:name :render-hiccup
    :description "Render a hiccup tree to an HTML string (`hiccup2.core/html`)."
-   :args {:hiccup {:type :hiccup-node :description "Hiccup expression — vector of `[tag attrs? & children]`."}}
+   :input {:hiccup {:type :hiccup-node :description "Hiccup expression — vector of `[tag attrs? & children]`."}}
    :return-type :text}
 
   ;; --- :h-raw — wrap a string in a hiccup `RawString` so the HTML
@@ -89,7 +103,7 @@
   ;; `:hiccup-normalize` chain below.
   {:name :h-raw
    :description "Wrap `:string` in a hiccup `RawString` so `:render-hiccup` emits it verbatim without HTML entity escaping. Single library call (`hiccup.util/raw`)."
-   :args {:string {:type :text :description "Raw HTML content (script body, style body, …)."}}
+   :input {:string {:type :text :description "Raw HTML content (script body, style body, …)."}}
    :return-type :any}
 
   ;; --- :hiccup-normalize — graph-level recursive hiccup tree walker.
@@ -120,148 +134,160 @@
   {:name :hidden-span
    :description "An empty `<span hidden=\"1\">` — the `:else` of a conditional section that renders nothing, keeping the surrounding children vector's shape stable."
    :parent :hiccup
-   :args {:tag {:value "span"} :attrs {:value {:hidden "1"}} :children {:value []}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :children [:value []], :attrs [:value {:hidden "1"}]}}
 
   {:name :hiccup-normalize
    :description "Walk a hiccup tree bottom-up; keywordize string tags + string attr-keys; wrap string children of `<script>`/`<style>` in `:h-raw` so render emits them verbatim. Pure graph composition over `:postwalk` + element-aware per-node transform."
    :parent :postwalk
-   :args {:f :_hiccup-normalize-node
-          :coll {:as :tree}}}
+   :input {:f {:type [:fn {:value v} v :any :unknown], :description "Callable receiving each form under the convention name `:value`, returning the replacement. Same input/output type because postwalk preserves shape; specialise via `:if` on `:map?` / `:vector?` / etc. inside.", :required true}, :tree {:type :any, :description nil, :required false}, :coll {:type :any, :description "Root form to walk — map, vector, sequence, scalar.", :required true}}
+   :bind {[:f :test :values :item-2 :values :item-0 :value :value] [:project [:f :value]], [:f :then :from :else :value] [:project [:f :value]], [:f :then :to :then :coll :item-0 :then :string :value] [:project [:f :value]], [:f :then :to :then :coll :item-0 :test :value :value] [:project [:f :value]], [:f :then :from :test :values :item-1 :a :then :string :value] [:project [:f :value]], [:f :then :to :test :value :value] [:project [:f :value]], [:f :test :values :item-1 :value :value] [:project [:f :value]], [:f :then :from :then :coll :value] [:project [:f :value]], [:f :then :to :then :coll :item-1 :m :value] [:project [:f :value]], :coll [:project [:tree]], [:f :then :to :else :coll :item-0 :else :value] [:project [:f :value]], [:f :then :from :test :values :item-1 :a :test :value :value] [:project [:f :value]], [:f :test :values :item-0 :value] [:project [:f :value]], [:f :then :to :else :coll :item-0 :then :string :value] [:project [:f :value]], [:f :then :from :test :values :item-0 :a :then :string :value] [:project [:f :value]], [:f :then :from :test :values :item-1 :a :else :value] [:project [:f :value]], [:f :test :values :item-2 :values :item-1 :value :value] [:project [:f :value]], :f [:ref :web.html/_hiccup-normalize-node], [:f :then :from :then :coll :count :test :value :value] [:project [:f :value]], [:f :then :to :then :coll :item-0 :else :value] [:project [:f :value]], [:f :then :from :test :values :item-0 :a :test :value :value] [:project [:f :value]], [:f :then :from :test :values :item-0 :a :else :value] [:project [:f :value]], [:f :then :from :else :count :test :value :value] [:project [:f :value]], [:f :then :to :else :coll :item-0 :test :value :value] [:project [:f :value]]}
+   :configure {[:f :value] {:type :any}}}
 
   ;; Per-node postwalk callback. The HOF binds `:value` to each node.
   {:name :_hiccup-normalize-node
    :description "If the node is a hiccup element, normalize it; otherwise pass through."
    :parent :if
-   :args {:test :_is-hiccup-element?
-          :then :_normalize-hiccup-element
-          :else {:as :value}}}
+   :input {:value {:type :any, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.html/_normalize-hiccup-element], :test [:ref :web.html/_is-hiccup-element?], :else [:project [:value]]}}
 
   {:name :_first-of-value
    :parent :first
-   :args {:coll {:as :value}}}
+   :input {:value {:type :sequence, :description nil, :required false}, :coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+   :bind {:coll [:project [:value]]}}
 
   {:name :_first-is-keyword?
    :parent :is-a?
-   :args {:value :_first-of-value :type {:value :keyword}}}
+   :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}
+   :bind {:type [:value :keyword], :value [:ref :web.html/_first-of-value]}
+   :public-names {[:value :value] :value}}
 
   {:name :_first-is-text?
    :parent :is-a?
-   :args {:value :_first-of-value :type {:value :text}}}
+   :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}
+   :bind {:value [:ref :web.html/_first-of-value], :type [:value :text]}
+   :public-names {[:value :value] :value}}
 
   {:name :_first-is-element-name?
    :description "True iff the first element of the node is a tag-name candidate (keyword or non-empty string)."
    :parent :or
-   :args {:values [:_first-is-keyword? :_first-is-text?]}}
+   :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.html/_first-is-keyword?] [:ref :web.html/_first-is-text?]]}]}}
 
   {:name :_value-is-sequence?
    :parent :is-a?
-   :args {:value {:as :value} :type {:value :sequence}}}
+   :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}
+   :bind {:type [:value :sequence]}
+   :configure {[:value] {}}}
 
   {:name :_value-is-non-empty?
    :parent :not
-   :args {:value {:parent :empty? :args {:coll {:as :value}}}}}
+   :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}
+   :bind {:value [:ref :web.html/_anon-9b5c90545a420966]}
+   :public-names {[:value :value] :value}}
 
   {:name :_is-hiccup-element?
    :description "True iff `:value` is a non-empty vector/list whose first element is a keyword or string tag-name."
    :parent :and
-   :args {:values [:_value-is-sequence?
-                   :_value-is-non-empty?
-                   :_first-is-element-name?]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.html/_value-is-sequence?] [:ref :web.html/_value-is-non-empty?] [:ref :web.html/_first-is-element-name?]]}]}}
 
   ;; Element transform: extract tag, attrs (if present), children;
   ;; normalize each; assemble.
   {:name :_element-tag
    :parent :first
-   :args {:coll {:as :value}}}
+   :input {:value {:type :sequence, :description nil, :required false}, :coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+   :bind {:coll [:project [:value]]}}
 
   {:name :_normalized-tag
    :description "String tag → keyword; keyword tag stays."
    :parent :if
-   :args {:test {:parent :is-a? :args {:value :_element-tag :type {:value :text}}}
-          :then {:parent :str-to-keyword :args {:string :_element-tag}}
-          :else :_element-tag}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.html/_anon-50c37859275dfe35], :else [:ref :web.html/_element-tag], :then [:ref :web.html/_anon-60ae76844d3a2522]}}
 
   {:name :_second-of-value
    :parent :get
-   :args {:coll {:as :value} :key {:value 1} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :value {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value 1], :coll [:project [:value]]}}
 
   {:name :_has-attrs?
    :description "True iff position-1 of the element is an attr map."
    :parent :is-a?
-   :args {:value :_second-of-value :type {:value :map}}}
+   :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}
+   :bind {:value [:ref :web.html/_second-of-value], :type [:value :map]}
+   :public-names {[:value :value] :value}}
 
   ;; Normalize attr-keys: keywordize string keys via :update-keys.
   {:name :_hiccup-normalize-attr-key
    :description "Per-key callback for `:update-keys` on the attr-map. String keys → keywords; everything else unchanged."
    :parent :if
-   :args {:test {:parent :is-a? :args {:value {:as :value} :type {:value :text}}}
-          :then {:parent :str-to-keyword :args {:string {:as :value}}}
-          :else {:as :value}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :value {:type :any, :description nil, :required false}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:project [:value]], :then [:ref :web.html/_anon-1dd986bae49e4927], :test [:ref :web.html/_anon-e9388923e850a310]}}
 
   {:name :_normalized-attrs
    :parent :update-keys
-   :args {:m :_second-of-value
-          :f :_hiccup-normalize-attr-key}}
+   :input {:m {:type :any, :description "Map whose keys to transform. Nil treated as empty.", :required true}, :f {:type [:fn {:value v} w :any :unknown], :description "Callable receiving each key under the convention name `:value`, returning the new key. If two old keys map to the same new key, the latter overrides.", :required true}}
+   :bind {:m [:ref :web.html/_second-of-value], :f [:ref :web.html/_hiccup-normalize-attr-key], [:f :test :value] [:project [:f :value]], [:f :then :value] [:project [:f :value]]}
+   :public-names {[:m :value] :value}}
 
   ;; Children: drop tag (+ attrs if present), then maybe wrap strings.
   {:name :_drop-count
    :description "How many leading elements to skip before children start — 1 (tag only) or 2 (tag + attrs)."
    :parent :if
-   :args {:test :_has-attrs?
-          :then {:value 2}
-          :else {:value 1}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value 1], :test [:ref :web.html/_has-attrs?], :then [:value 2]}
+   :public-names {[:test :value :value] :value}}
 
   {:name :_raw-children
    :description "All elements after the tag/attrs prefix."
    :parent :drop
-   :args {:count :_drop-count
-          :coll {:as :value}}}
+   :input {:count {:type [:refine :int [:>= 0]], :description "Number of items to skip.", :required true}, :value {:type :sequence, :description nil, :required false}, :coll {:type :sequence, :description "Source list.", :required true}}
+   :bind {:count [:ref :web.html/_drop-count], :coll [:project [:value]]}}
 
   {:name :_hiccup-element-raw-tag?
    :description "True iff the (normalized) tag is one of `<script>` / `<style>` — i.e. an element whose string children should NOT be HTML-escaped. Admins can extend by parent-ing this fn-def and adding more `:equal?` clauses."
    :parent :or
-   :args {:values [{:parent :equal? :args {:a :_normalized-tag :b {:value :script}}}
-                   {:parent :equal? :args {:a :_normalized-tag :b {:value :style}}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.html/_anon-182f8595c9bba4b5] [:ref :web.html/_anon-34072e7a9f708238]]}]}}
 
   {:name :_raw-wrap-child
    :description "Per-child callback for `:script`/`:style` children — wrap strings in `:h-raw` to bypass HTML escaping; pass through non-strings (already postwalk-normalized)."
    :parent :if
-   :args {:test {:parent :is-a? :args {:value {:as :item} :type {:value :text}}}
-          :then {:parent :h-raw :args {:string {:as :item}}}
-          :else {:as :item}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :item {:type :any, :description nil, :required false}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.html/_anon-3a8ad8d2366a8f39], :else [:project [:item]], :then [:ref :web.html/_anon-cf98e465ef77dc7d]}}
 
   {:name :_raw-tag-children
    :parent :map
-   :args {:func :_raw-wrap-child
-          :coll :_raw-children}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :web.html/_raw-children], :func [:ref :web.html/_raw-wrap-child], [:func :test :item] [:project [:func :item]], [:func :then :item] [:project [:func :item]]}}
 
   {:name :_normalized-children
    :description "Children of the element. For `<script>`/`<style>` parents, string children are wrapped in `:h-raw`; otherwise children are passed through (postwalk has already visited and normalized them)."
    :parent :if
-   :args {:test :_hiccup-element-raw-tag?
-          :then :_raw-tag-children
-          :else :_raw-children}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :web.html/_raw-children], :test [:ref :web.html/_hiccup-element-raw-tag?], :then [:ref :web.html/_raw-tag-children]}}
 
   ;; Assemble the normalized element: [tag attrs? & children].
   {:name :_element-prefix-with-attrs
    :parent :vec
-   :args {:coll [:_normalized-tag :_normalized-attrs]}}
+   :input {:coll {:type [:list a], :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:list-builder {:tail :append-only, :items [[:ref :web.html/_normalized-tag] [:ref :web.html/_normalized-attrs]]}]}}
 
   {:name :_element-prefix-without-attrs
    :parent :vec
-   :args {:coll [:_normalized-tag]}}
+   :input {:coll {:type [:list a], :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:list-builder {:tail :append-only, :items [[:ref :web.html/_normalized-tag]]}]}}
 
   {:name :_element-prefix
    :parent :if
-   :args {:test :_has-attrs?
-          :then :_element-prefix-with-attrs
-          :else :_element-prefix-without-attrs}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.html/_has-attrs?], :then [:ref :web.html/_element-prefix-with-attrs], :else [:ref :web.html/_element-prefix-without-attrs]}}
 
   {:name :_normalize-hiccup-element
    :description "Build the normalized element by pouring children into the (tag, [attrs]) prefix."
    :parent :into
-   :args {:to :_element-prefix
-          :from :_normalized-children}}
+   :input {:to {:type :any, :description "Destination collection. Nil treated as empty.", :required true}, :from {:type :any, :description "Source items. Nil treated as empty.", :required true}}
+   :bind {:from [:ref :web.html/_normalized-children], :to [:ref :web.html/_element-prefix]}}
 
   ;; --- html-page is now pure graph composition over :hiccup +
   ;; :assoc + :concat + :list + :hiccup-normalize. Every piece is a
@@ -273,101 +299,87 @@
   {:name :_html-meta-charset
    :description "`<meta charset=\"utf-8\">` — the UTF-8 declaration in `<head>`."
    :parent :hiccup
-   :args {:tag {:value "meta"}
-          :attrs {:value {:charset "utf-8"}}
-          :children {:value []}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:children [:value []], :tag [:value "meta"], :attrs [:value {:charset "utf-8"}]}}
 
   {:name :_html-meta-viewport
    :description "`<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">` — the mobile-friendly viewport hint."
    :parent :hiccup
-   :args {:tag {:value "meta"}
-          :attrs {:value {:name "viewport"
-                          :content "width=device-width, initial-scale=1"}}
-          :children {:value []}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:children [:value []], :tag [:value "meta"], :attrs [:value {:name "viewport", :content "width=device-width, initial-scale=1"}]}}
 
   {:name :_html-title-children
    :description "Single-element children list for the `<title>` tag — wraps the user's `:title` text so the free arg propagates."
    :parent :list
-   :args {:items [{:as :title :type :text
-                   :description "Document title (rendered in `<title>`)."}]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :title {:type :any, :description nil, :required false, :default nil}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:project [:title] {:description "Document title (rendered in `<title>`)."}]]}]}}
 
   {:name :_html-title-element
    :description "`<title>TITLE</title>` — `<title>` element with the user's title text."
    :parent :hiccup
-   :args {:tag {:value "title"}
-          :attrs {:value {}}
-          :children :_html-title-children}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "title"], :children [:ref :web.html/_html-title-children], :attrs [:value {}]}}
 
   {:name :_html-head-base
    :description "Initial head-elements list: [charset, viewport, title]. User's `:head` is concatenated after this."
    :parent :list
-   :args {:items [:_html-meta-charset
-                  :_html-meta-viewport
-                  :_html-title-element]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :web.html/_html-meta-charset] [:ref :web.html/_html-meta-viewport] [:ref :web.html/_html-literal-element-title]]}]}}
 
   {:name :_html-head-children
    :description "Full head children — base elements (charset/viewport/title) followed by the user-supplied head-elements list."
    :parent :concat
-   :args {:colls [:_html-head-base
-                  {:as :head :type [:list :hiccup-node] :required false
-                   :description "Additional `<head>` hiccup elements."}]}}
+   :input {:colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}, :head {:type :any, :description nil, :required false, :default nil}}
+   :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.html/_html-head-base] [:project [:head] {:description "Additional `<head>` hiccup elements.", :required false}]]}]}}
 
   {:name :_html-head
    :description "`<head>...</head>` element wrapping the assembled head children."
    :parent :hiccup
-   :args {:tag {:value "head"}
-          :attrs {:value {}}
-          :children :_html-head-children}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "head"], :attrs [:value {}], :children [:ref :web.html/_html-head-children]}}
 
   {:name :_html-body-children-head
    :description "Single-element list wrapping the user's `:body` — head of the `<body>` children sequence so scripts concat after it. The whole assembled page is normalised at the top via `:html-page` so we don't need a per-body normalize step here."
    :parent :list
-   :args {:items [{:as :body :type :hiccup-node
-                   :description "Hiccup tree placed inside `<body>`."}]}}
+   :input {:body {:type :any, :description nil, :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:project [:body] {:description "Hiccup tree placed inside `<body>`."}]]}]}}
 
   {:name :_html-body-children
    :description "Full `<body>` children — the normalized body element followed by the user-supplied scripts list."
    :parent :concat
-   :args {:colls [:_html-body-children-head
-                  {:as :scripts :type [:list :hiccup-node] :required false
-                   :description "`<script>` hiccup elements appended at end of body."}]}}
+   :input {:scripts {:type :any, :description nil, :required false, :default nil}, :colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}}
+   :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.html/_html-body-children-head] [:project [:scripts] {:description "`<script>` hiccup elements appended at end of body.", :required false}]]}]}}
 
   {:name :_html-body
    :description "`<body>...</body>` element wrapping the body + scripts."
    :parent :hiccup
-   :args {:tag {:value "body"}
-          :attrs {:value {}}
-          :children :_html-body-children}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {}], :children [:ref :web.html/_html-body-children], :tag [:value "body"]}}
 
   {:name :_html-doc-attrs
    :description "{:lang \"en\"} attrs map for the `<html>` root."
    :parent :assoc
-   :args {:map {:value {}}
-          :key {:value :lang}
-          :value {:value "en"}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:value "en"], :map [:value {}], :key [:value :lang]}}
 
   {:name :_html-doc-children
    :description "Top-level `<html>` children — head + body."
    :parent :list
-   :args {:items [:_html-head :_html-body]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :web.html/_html-literal-element-head] [:ref :web.html/_html-literal-element-body]]}]}}
 
   {:name :_html-page-raw
    :description "Raw `<html lang=\"en\"><head>…</head><body>…</body></html>` tree before string-tag keywordization. `:html-page` wraps this in `:hiccup-normalize` so JSONB-stored hiccup (`:const` bindings) gets its string tags keywordized AND `<style>` / `<script>` text content survives via `h/raw` (without it, the editor's CSS and JS get HTML-escaped — `'` → `&apos;` etc. — and the page is broken)."
    :parent :hiccup
-   :args {:tag {:value "html"}
-          :attrs :_html-doc-attrs
-          :children :_html-doc-children}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "html"], :attrs [:ref :web.html/_html-doc-attrs], :children [:ref :web.html/_html-doc-children]}}
 
   {:name :html-page
    :description "Build a full HTML page hiccup tree — `<!DOCTYPE html>` + `<head>` (title + head elements) + `<body>` (body + script tags). Pure graph composition over `:hiccup` / `:assoc` / `:concat` / `:list` / `:hiccup-normalize`. Users can override `:_html-doc-attrs` (different lang), `:_html-head-base` (different meta tags), `:_html-title-element` (different title wrapper), `:_html-page-raw` (skip top-level normalize for trees built entirely via `:hiccup`), etc. Owns `:title`, `:head` and `:scripts` as explicit free pins — the page's user-facing knobs."
    :parent :hiccup-normalize
-   :args {:tree :_html-page-raw
-          :title {:type :text
-                  :description "Document `<title>` text."}
-          :head {:type [:list :hiccup-node]
-                 :description "Extra `<head>` hiccup elements appended after the base meta tags."}
-          :scripts {:type [:list :hiccup-node]
-                    :description "Sequence of `<script>` hiccup elements appended at the end of `<body>`."}}
+   :input {:tree {:type :any, :description nil, :required false}, :f {:type [:fn {:value v} v :any :unknown], :description "Callable receiving each form under the convention name `:value`, returning the replacement. Same input/output type because postwalk preserves shape; specialise via `:if` on `:map?` / `:vector?` / etc. inside.", :required true}, :title {:type :any, :description "Document `<title>` text.", :required false, :default nil}, :coll {:type :any, :description "Root form to walk — map, vector, sequence, scalar.", :required true}, :head {:type :any, :description "Extra `<head>` hiccup elements appended after the base meta tags.", :required false, :default nil}, :scripts {:type :any, :description "Sequence of `<script>` hiccup elements appended at the end of `<body>`.", :required false, :default nil}, :body {:type :any, :description nil, :required false, :default nil}}
+   :bind {:tree [:ref :web.html/_html-page-raw], [:tree :children :items :item-0 :from :colls :item-0 :items :item-2 :from :title] [:project [:title]], [:tree :children :items :item-0 :from :head] [:project [:head]], [:tree :children :items :item-1 :from :colls :item-0 :body] [:project [:body]], [:tree :children :items :item-1 :from :scripts] [:project [:scripts]]}
+   :alias-order [:title :head :scripts]
    :return-type :hiccup-node}
 
   ;; Append a CDN script tag to head elements — pure graph composition
@@ -377,26 +389,24 @@
   {:name :_cdn-script-attrs
    :description "`{:src url}` attrs map for the CDN script tag."
    :parent :assoc
-   :args {:map {:value {}}
-          :key {:value :src}
-          :value {:as :url :type :url
-                  :description "CDN URL of the script to load."}}}
+   :input {:url {:type [:refine :text [:matches "^https?://"]], :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:value {}], :value [:project [:url]], :key [:value :src]}
+   :configure {[:value] {:type :core.refinements/url, :description "CDN URL of the script to load."}}}
 
   {:name :_cdn-script-element
    :description "Hiccup `[:script {:src url}]` for a CDN-loaded script."
    :parent :hiccup
-   :args {:tag {:value "script"}
-          :attrs :_cdn-script-attrs
-          :children {:value []}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "script"], :children [:value []], :attrs [:ref :web.html/_cdn-script-attrs]}
+   :public-names {[:attrs :url] :url}}
 
   {:name :with-cdn-script
    :description "Append a `<script src=\"url\">` element to a head-elements vector. Own pins: `:head` (existing head list) and `:url` (CDN script src)."
    :parent :conj
-   :args {:coll {:as :head :type [:list :hiccup-node]
-                 :description "Existing head-elements list."}
-          :item :_cdn-script-element
-          :url {:type :text
-                :description "Script `src` URL — used by `:_cdn-script-attrs` to build the `<script src=…>` attrs map."}}
+   :input {:coll {:type :any, :description "Collection to add to. Nil treated as empty (becomes a vector).", :required true}, :item {:type :any, :description "Item to add.", :required true}, :head {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description nil, :required false}, :url {:type :text, :description "Script `src` URL — used by `:_cdn-script-attrs` to build the `<script src=…>` attrs map.", :required true}}
+   :bind {:coll [:project [:head]], :item [:ref :web.html/_private-cdn-tag], [:item :attrs :value] [:project [:url]]}
+   :configure {[:coll] {:type [:list :web.html/hiccup-node], :description "Existing head-elements list."}}
+   :alias-order [:url :head]
    :return-type [:list :hiccup-node]}
 
   ;; Wrap text content in an HTML element. Pure composition over
@@ -404,25 +414,27 @@
   {:name :wrap-element
    :description "Build a single-child hiccup element `[tag content]` — pure composition over `:hiccup`. Used as the parent of `:wrap-style` / `:wrap-script`. `:attrs` is pinned to `{}` — content-wrappers don't add attributes, and leaving the slot free would surface it as a phantom pin on every descendant."
    :parent :hiccup
-   :args {:children [{:as :content}]
-          :attrs {:value {}}}}
+   :input {:content {:type :any, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {}], :children [:list-builder {:tail :append-only, :items [[:project [:content]]]}]}}
 
   {:name :wrap-style
    :description "Wrap a CSS string into `<style>content</style>` hiccup."
    :parent :wrap-element
    :return-type :style-tag
-   :args {:tag "style"}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :content {:type :any, :description nil, :required false}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "style"]}}
 
   {:name :wrap-script
    :description "Wrap a JS string into `<script>content</script>` hiccup."
    :parent :wrap-element
    :return-type :script-tag
-   :args {:tag "script"}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :content {:type :any, :description nil, :required false}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "script"]}}
 
   ;; Generic hiccup element constructor
   {:name :hiccup
    :description "Build a hiccup vector `[tag attrs & children]`. `attrs` and `children` are optional."
-   :args {:tag {:type :text :description "HTML tag name."}
+   :input {:tag {:type :text :description "HTML tag name."}
           :attrs {:type [:union :null [:map :keyword-or-text :any]] :required false :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes."}
           :children {:type [:list :hiccup-node] :required false :description "Child hiccup nodes — each item may be a literal node or a fn-ref."}}
    :return-type :hiccup-node}]}

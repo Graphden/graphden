@@ -1,27 +1,29 @@
-{:namespace "web.errors"
+{:input-format 2 :namespace "web.errors"
  :description "The error-honesty seam: one :type → HTTP status mapping (graphden.web.errors) surfaced to the graph — the top-level error boundary wrap and the status lookup response builders bind through."
  :fns
  [{:name :_safe-request-error
    :description "Centrally mapped, redacted error envelope. Mandatory logging and server-error counters happen before returning; raw exception details never enter response composition."
-   :args {:exception {:type :any}}
+   :input {:exception {:type :any}}
    :return-type :keyword-map}
 
   {:name :_error-boundary-catch
    :description "Exception capture primitive. Successful responses and Java Errors pass through; caught Exceptions invoke the supplied response callback."
-   :args {:handler {:type [:fn {:request :ring-request-shape} :ring-response-shape]}
+   :input {:handler {:type [:fn {:request :ring-request-shape} :ring-response-shape]}
           :on-error {:type [:fn {:exception :any} :ring-response-shape]}}
    :return-type [:fn {:request :ring-request-shape} :ring-response-shape]
    :expects-effects #{}}
 
   {:name :_request-error-response
    :parent :json-envelope-response
-   :args {:envelope :_safe-request-error}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:envelope [:ref :web.errors/_safe-request-error]}
+   :public-names {[:envelope :exception] :exception}}
 
   {:name :error-boundary-wrap
    :description "Top-level Ring exception boundary. Central redaction/logging supplies a safe envelope; graph JSON response composition supplies status, body and retry-header policy."
    :parent :_error-boundary-catch
-   :args {:on-error :_request-error-response
-          :handler {:type [:fn {:request :ring-request-shape} :ring-response-shape]}}}
+   :input {:handler {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description nil, :required true}, :on-error {:type [:fn {:exception :any} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description nil, :required true}}
+   :bind {:on-error [:ref :web.errors/_request-error-response]}}
 
   ;; ---------------------------------------------------------------------
   ;; :json-envelope-response — GRAPH composition over :ring-response.
@@ -38,57 +40,66 @@
   {:name :_jer-env
    :description "nil envelope renders as an empty 200 body."
    :parent :coalesce
-   :args {:value {:as :envelope :type :nullable-keyword-map}
-          :default {:value {}}}}
+   :input {:envelope {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:value {}], :value [:project [:envelope]]}
+   :configure {[:value] {:type :core.refinements/nullable-keyword-map}}}
 
   {:name :_jer-status-read
    :parent :get
-   :args {:coll {:ref :_jer-env :type :keyword-map}
-          :key {:value :http-status} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :http-status], :default [:value nil], :coll [:ref :web.errors/_jer-env]}
+   :configure {[:coll] {:type :core.refinements/keyword-map}}
+   :public-names {[:coll :envelope] :envelope}}
 
   {:name :_jer-status
    :parent :coalesce
-   :args {:value :_jer-status-read :default {:value 200}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:value 200], :value [:ref :web.errors/_jer-status-read]}
+   :public-names {[:value :coll :envelope] :envelope}}
 
   {:name :_jer-body-map
    :description "The envelope minus its transport field — what serialises."
    :parent :dissoc
-   :args {:map {:ref :_jer-env :type :keyword-map}
-          :key {:value :http-status}}}
+   :input {:map {:type :jsonb, :description "Map to remove from.", :required true}, :key {:type :any, :description "Key to remove.", :required true}}
+   :bind {:map [:ref :web.errors/_jer-env], :key [:value :http-status]}
+   :configure {[:map] {:type :core.refinements/keyword-map}}
+   :public-names {[:map :envelope] :envelope}}
 
   {:name :_jer-json
    :parent :to-json-string
-   :args {:data :_jer-body-map}}
+   :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}
+   :bind {:data [:ref :web.errors/_jer-body-map]}
+   :public-names {[:data :map :envelope] :envelope}}
 
   {:name :_jer-429?
    :parent :equal?
-   :args {:a :_jer-status :b {:value 429}}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :web.errors/_jer-status], :b [:value 429]}
+   :public-names {[:a :value :coll :envelope] :envelope}}
 
   {:name :_jer-headers-json
    :parent :zipmap
-   :args {:keys ["Content-Type"] :vals ["application/json"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "Content-Type"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "application/json"]]}]}}
 
   {:name :_jer-headers-retry
    :description "429 additionally advertises an immediate retry window."
    :parent :assoc
-   :args {:map :_jer-headers-json
-          :key {:value "Retry-After"}
-          :value {:value "1"}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :web.errors/_jer-headers-json], :value [:value "1"], :key [:value "Retry-After"]}}
 
   {:name :_jer-headers
    :parent :if
-   :args {:test :_jer-429?
-          :then :_jer-headers-retry
-          :else :_jer-headers-json}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :web.errors/_jer-headers-json], :test [:ref :web.errors/_jer-429?], :then [:ref :web.errors/_jer-headers-retry]}
+   :public-names {[:test :a :value :coll :envelope] :envelope}}
 
   {:name :json-envelope-response
    :description "Ring JSON response whose status comes from the envelope's :http-status (default 200, stripped from the body); 429 carries Retry-After. Rejection builders declare their status where they build the envelope — the JSON twin of :html-action-response. Pure graph composition over :ring-response."
    :parent :ring-response
-   :args {:status {:ref :_jer-status :type :http-status}
-          :headers {:ref :_jer-headers :type :text-map}
-          :body :_jer-json
-          :envelope {:type [:union :null :keyword-map]
-                     :required false
-                     :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type)."}}
+   :input {:envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :$lexical-c81d607c-5ffa-5d53-ab75-8ad0e721a2c9 {:type [:refine :int [:and [:>= 100] [:<= 599]]], :required false}, :$lexical-072cf1c8-bf04-5efb-a153-9e31d81a17a1 {:type [:map :text :text], :required false}}
+   :bind {:$lexical-072cf1c8-bf04-5efb-a153-9e31d81a17a1 [:ref :web.errors/_jer-headers], :$lexical-c81d607c-5ffa-5d53-ab75-8ad0e721a2c9 [:ref :web.errors/_jer-status], :body [:ref :web.errors/_jer-json], [:body :data :map :envelope] [:project [:envelope]], [:$lexical-072cf1c8-bf04-5efb-a153-9e31d81a17a1 :test :a :value :coll :envelope] [:project [:envelope]], [:map :headers] [:project [:$lexical-072cf1c8-bf04-5efb-a153-9e31d81a17a1]], [:$lexical-c81d607c-5ffa-5d53-ab75-8ad0e721a2c9 :value :coll :envelope] [:project [:envelope]], [:map :map :status] [:project [:$lexical-c81d607c-5ffa-5d53-ab75-8ad0e721a2c9]]}
+   :configure {[:$lexical-072cf1c8-bf04-5efb-a153-9e31d81a17a1] {:type :core.refinements/text-map}, [:$lexical-c81d607c-5ffa-5d53-ab75-8ad0e721a2c9] {:type :core.refinements/http-status}}
+   :alias-sources {:envelope {:path [:$lexical-c81d607c-5ffa-5d53-ab75-8ad0e721a2c9 :value :coll :envelope], :type :core.refinements/nullable-keyword-map, :via :membership}}
    :return-type :ring-response-shape
    :return-type-wide? true}]}

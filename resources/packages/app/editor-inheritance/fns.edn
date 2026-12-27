@@ -1,202 +1,186 @@
-{:namespace "app.editor"
+{:private-fns [{:name :_anon-a243f1c18efaa450, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value "this function"], :value [:ref :app.editor/_anon-97e183fdc6648f1e]}}
+   {:name :_anon-97e183fdc6648f1e, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.editor/_inheritance-target], :default [:value nil], :key [:value :name]}}
+   {:name :_anon-bcd874b452fb2388, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.editor/_anon-82c5509e16ebe71a]}}
+   {:name :_anon-659e822b5ce666d8, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.editor/_inheritance-source-id]}}
+   {:name :_anon-860e0cdf6cdd97a9, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.editor/_anon-fbd8574717c3d701]}}
+   {:name :_anon-82c5509e16ebe71a, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :removed-slot-ids], :coll [:ref :app.editor/_inheritance-slot-impact], :default [:value []]}}
+   {:name :_anon-5f81119130677f42, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.editor/_inheritance-intent-command], :default [:value nil], :key [:value :occurrence-path]}}
+   {:name :_anon-8d27104660023f3c, :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}, :parent :core.arithmetic/gt, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.editor/_anon-e82d9653fd145186] [:value 1]]}]}, :public-names {[:nums :item-0 :coll :slot] :slot}}
+   {:name :_anon-35c022ae1137110d, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.editor/_inheritance-long-path?]}}
+   {:name :_anon-45fc25a91662fe1e, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:attrs [:value {:class "inheritance-intent-slot-details"}], :tag [:value "details"], :children [:list-builder {:tail :append-only, :items [[:ref :app.editor/_anon-33e6ba0c3e7fb005] [:ref :app.editor/_inheritance-slot-list]]}]}}
+   {:name :_anon-9c9b436786e7dea9, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:else [:value ""], :then [:value " — different bindings from the parents"], :test [:ref :app.editor/_anon-3089d10c80785574]}, :public-names {[:test :slot] :slot}}
+   {:name :_anon-60f62c9260262c43, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:test [:ref :app.editor/_anon-8d27104660023f3c], :else [:value ""], :then [:value " (shared through multiple parents)"]}, :public-names {[:test :nums :item-0 :coll :slot] :slot}}
+   {:name :_anon-8ed29fdd59e62ee2, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.editor/_anon-e86afa5ed3d68714]}, :public-names {[:value :slot] :slot}}
+   {:name :_anon-480b6eadce465b9f, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :slot {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value []], :coll [:project [:slot]], :key [:value :declared-by-names]}}
+   {:name :_anon-e82d9653fd145186, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.editor/_anon-dbb79ac63baccadb]}, :public-names {[:coll :slot] :slot}}
+   {:name :_anon-a89b55af99d5e405, :input {:request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}, :value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :param-name {:type :text, :description nil, :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :web.crud/query-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:param-name [:value "command"]}, :configure {[:request] {}}}
+   {:name :_anon-dbb79ac63baccadb, :input {:slot {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:slot]], :key [:value :via-parent-ids], :default [:value []]}}
+   {:name :_anon-e86afa5ed3d68714, :input {:slot {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:slot]], :key [:value :name], :default [:value ""]}}
+   {:name :_anon-20cf005a34e5f70f, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.editor/_inheritance-target], :key [:value :qualified-name], :default [:value nil]}}
+   {:name :_anon-0dee6d0d6377fd61, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.editor/_inheritance-intent-command], :key [:value :kind], :default [:value nil]}}
+   {:name :_anon-049c9d0ebb7d73bf, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.editor/_anon-0a4c864f549871e9]}}
+   {:name :_anon-b2e0c1e72a7ec42f, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :core.strings/str-join, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.editor/_anon-480b6eadce465b9f], :separator [:value ", "]}, :public-names {[:coll :slot] :slot}}
+   {:name :_anon-9900115a397f14a4, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.editor/_inheritance-effective-slots]}}
+   {:name :_anon-efe6a3a6eb5efba2, :input {:string {:type :text, :description "JSON text to parse.", :required true}, :keywordize {:type :bool, :description "When true, convert string keys to keywords.", :required false}}, :parent :core.system/parse-json, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keywordize [:value true], :string [:ref :app.editor/_inheritance-query-command]}}
+   {:name :_anon-fbd8574717c3d701, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value []], :coll [:ref :app.editor/_inheritance-slot-impact], :key [:value :renamed-slot-ids]}}
+   {:name :_anon-0a4c864f549871e9, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value []], :key [:value :added-slot-ids], :coll [:ref :app.editor/_inheritance-slot-impact]}}
+   {:name :_anon-84fa7709430772ad, :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}, :parent :web.html/render-hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:hiccup [:ref :app.editor/_inheritance-intent-view]}}
+   {:name :_anon-33e6ba0c3e7fb005, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:attrs [:value {}], :tag [:value "summary"], :children [:list-builder {:tail :append-only, :items [[:ref :app.editor/_inheritance-slot-summary]]}]}}
+   {:name :_anon-c9edadb90e2a6693, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value "button"] [:value "inheritance-variation"] [:ref :app.editor/_anon-46b148db8ff8cec7] [:value "inheritance-intent-reason inheritance-intent-scope"]]}], :keys [:list-builder {:tail :append-only, :items [[:value :type] [:value :data-action] [:value :disabled] [:value :aria-describedby]]}]}}
+   {:name :_anon-9b620c44f0937190, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :proposed], :coll [:ref :app.editor/_inheritance-intent-preview], :default [:value {}]}}
+   {:name :_anon-4b32e34ecd7ed345, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.editor/_inheritance-preview-json], :map [:value {:class "inheritance-intent"}], :key [:value :data-preview]}}
+   {:name :_anon-46b148db8ff8cec7, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.editor/_inheritance-allowed?]}}
+   {:name :_anon-83fa4db443b390a0, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :data-fn-id], :value [:ref :app.editor/_anon-659e822b5ce666d8], :map [:value {:type "button", :data-action "inheritance-source"}]}}
+   {:name :_anon-9ec5a4cf20975708, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:tag [:value "button"], :attrs [:value {:type "button", :data-action "inheritance-ancestors"}], :children [:list-builder {:tail :append-only, :items [[:value "Choose ancestor…"]]}]}}
+   {:name :_anon-a773e966e1a4786b, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.editor/_inheritance-proposed-name], :map [:value {:type "text", :aria-label "Variation name", :placeholder "Variation name", :data-variation-name "true"}], :key [:value :value]}}
+   {:name :_anon-3089d10c80785574, :input {:slot {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :competing-overlay?], :coll [:project [:slot]], :default [:value false]}}]
+ :input-format 2 :namespace "app.editor"
  :description "Inheritance intent partial: authoritative preview, UUID navigation and explicit mutation scope."
  :fns
  [{:name :_inheritance-query-command
    :parent :assert-some
-   :args {:value {:parent :query-param
-                  :args {:request {:as :request} :param-name "command"}}}}
+   :input {:value {:type :any, :description "Maybe-nil value the caller has audited as unreachable-nil.", :required true}}
+   :bind {:value [:ref :app.editor/_anon-a89b55af99d5e405]}}
   {:name :_inheritance-intent-command
    :parent :parse-inheritance-command
-   :args {:body {:parent :parse-json
-                 :args {:string :_inheritance-query-command :keywordize true}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :body {:type :jsonb, :description nil, :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}}
+   :bind {:body [:ref :app.editor/_anon-efe6a3a6eb5efba2], [:body :string :value :request] [:project [:request]]}}
   {:name :_inheritance-intent-preview
    :parent :preview-inheritance
-   :args {:command :_inheritance-intent-command :request {:as :request}}}
+   :input {:command {:type [:map :keyword :any], :description nil, :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:command [:ref :app.editor/_inheritance-intent-command]}
+   :configure {[:request] {}}}
   {:name :_inheritance-parent-edge?
    :parent :equal?
-   :args {:a {:parent :get :args {:coll :_inheritance-intent-command :key {:value :kind} :default nil}}
-          :b "parent-edge"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "parent-edge"], :a [:ref :app.editor/_anon-0dee6d0d6377fd61]}}
   {:name :_inheritance-long-path?
    :parent :some?
-   :args {:value {:parent :get
-                  :args {:coll :_inheritance-intent-command
-                         :key {:value :occurrence-path} :default nil}}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :app.editor/_anon-5f81119130677f42]}}
   {:name :_inheritance-ancestor-choice?
    :parent :and
-   :args {:values [:_inheritance-parent-edge?
-                   {:parent :not :args {:value :_inheritance-long-path?}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.editor/_inheritance-parent-edge?] [:ref :app.editor/_anon-35c022ae1137110d]]}]}}
   {:name :_inheritance-source-id
    :parent :get
-   :args {:coll :_inheritance-intent-command :key {:value :source-fn-id} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.editor/_inheritance-intent-command], :default [:value nil], :key [:value :source-fn-id]}}
   {:name :_inheritance-allowed?
    :parent :get
-   :args {:coll :_inheritance-intent-preview :key {:value :allowed} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.editor/_inheritance-intent-preview], :default [:value false], :key [:value :allowed]}}
   {:name :_inheritance-reason
    :parent :get
-   :args {:coll :_inheritance-intent-preview :key {:value :reason} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :key [:value :reason], :coll [:ref :app.editor/_inheritance-intent-preview]}}
   {:name :_inheritance-target
    :parent :get
-   :args {:coll :_inheritance-intent-preview :key {:value :target} :default {:value {}}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value {}], :key [:value :target], :coll [:ref :app.editor/_inheritance-intent-preview]}}
   {:name :_inheritance-target-name
    :parent :coalesce
-   :args {:value {:parent :get
-                  :args {:coll :_inheritance-target :key {:value :qualified-name} :default nil}}
-          :default {:parent :coalesce
-                    :args {:value {:parent :get
-                                   :args {:coll :_inheritance-target :key {:value :name} :default nil}}
-                           :default "this function"}}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:ref :app.editor/_anon-a243f1c18efaa450], :value [:ref :app.editor/_anon-20cf005a34e5f70f]}}
   {:name :_inheritance-variation-label
    :parent :str
-   :args {:parts ["Create variation for " :_inheritance-target-name]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Create variation for "] [:ref :app.editor/_inheritance-target-name]]}]}}
   {:name :_inheritance-preview-json
    :parent :to-json-string
-   :args {:data :_inheritance-intent-preview}}
+   :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}
+   :bind {:data [:ref :app.editor/_inheritance-intent-preview]}}
   {:name :_inheritance-proposed-name
    :parent :get
-   :args {:coll {:parent :get
-                 :args {:coll :_inheritance-intent-preview :key {:value :proposed} :default {:value {}}}}
-          :key {:value :name} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :name], :default [:value ""], :coll [:ref :app.editor/_anon-9b620c44f0937190]}}
   {:name :_inheritance-name-input
    :parent :hiccup
-   :args {:tag "input"
-          :attrs {:parent :assoc
-                  :args {:map {:value {:type "text" :data-variation-name "true"
-                                       :aria-label "Variation name" :placeholder "Variation name"}}
-                         :key {:value :value} :value :_inheritance-proposed-name}}
-          :children {:value []}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:children [:value []], :tag [:value "input"], :attrs [:ref :app.editor/_anon-a773e966e1a4786b]}}
   {:name :_inheritance-name-or-nil
    :parent :if
-   :args {:test :_inheritance-allowed? :then :_inheritance-name-input :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.editor/_inheritance-allowed?], :then [:ref :app.editor/_inheritance-name-input], :else [:value nil]}}
   {:name :_inheritance-source-button
    :parent :hiccup
-   :args {:tag "button"
-          :attrs {:parent :assoc
-                  :args {:map {:value {:type "button" :data-action "inheritance-source"}}
-                         :key {:value :data-fn-id} :value {:parent :to-str :args {:value :_inheritance-source-id}}}}
-          :children ["Go to source"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "button"], :attrs [:ref :app.editor/_anon-83fa4db443b390a0], :children [:list-builder {:tail :append-only, :items [[:value "Go to source"]]}]}}
   {:name :_inheritance-variation-button
    :parent :hiccup
-   :args {:tag "button"
-          :attrs {:parent :zipmap
-                  :args {:keys [{:value :type} {:value :data-action} {:value :disabled}
-                                {:value :aria-describedby}]
-                         :vals ["button" "inheritance-variation"
-                                {:parent :not :args {:value :_inheritance-allowed?}}
-                                "inheritance-intent-reason inheritance-intent-scope"]}}
-          :children [:_inheritance-variation-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.editor/_anon-c9edadb90e2a6693], :tag [:value "button"], :children [:list-builder {:tail :append-only, :items [[:ref :app.editor/_inheritance-variation-label]]}]}}
   {:name :_inheritance-ancestor-button
    :parent :if
-   :args {:test :_inheritance-ancestor-choice?
-          :then {:parent :hiccup
-                 :args {:tag "button"
-                        :attrs {:value {:type "button" :data-action "inheritance-ancestors"}}
-                        :children ["Choose ancestor…"]}}
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.editor/_anon-9ec5a4cf20975708], :else [:value nil], :test [:ref :app.editor/_inheritance-ancestor-choice?]}}
   {:name :_inheritance-scope
    :parent :if
-   :args {:test :_inheritance-parent-edge?
-          :then "Changes this function for all its consumers in this branch. Other children of the source keep the original."
-          :else "Replaces this own reference. All consumers of its owner see the change. Other references to the source stay unchanged."}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value "Replaces this own reference. All consumers of its owner see the change. Other references to the source stay unchanged."], :then [:value "Changes this function for all its consumers in this branch. Other children of the source keep the original."], :test [:ref :app.editor/_inheritance-parent-edge?]}}
   {:name :_inheritance-scope-node
    :parent :hiccup
-   :args {:tag "p" :attrs {:value {:id "inheritance-intent-scope" :class "inheritance-intent-scope"}}
-          :children [:_inheritance-scope]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "p"], :attrs [:value {:id "inheritance-intent-scope", :class "inheritance-intent-scope"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.editor/_inheritance-scope]]}]}}
   {:name :_inheritance-effective-slots
    :parent :get
-   :args {:coll :_inheritance-intent-preview :key {:value :effective-slots} :default {:value []}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :effective-slots], :coll [:ref :app.editor/_inheritance-intent-preview], :default [:value []]}}
   {:name :_inheritance-slot-line
    :lambda-params [:slot]
    :parent :hiccup
-   :args {:tag "li"
-          :attrs {:value {:class "inheritance-intent-slot"}}
-          :children [{:parent :to-str
-                      :args {:value {:parent :get
-                                     :args {:coll {:as :slot} :key {:value :name} :default ""}}}}
-                     " — declared by "
-                     {:parent :str-join
-                      :args {:coll {:parent :get
-                                    :args {:coll {:as :slot} :key {:value :declared-by-names}
-                                           :default {:value []}}}
-                             :separator ", "}}
-                     {:parent :if
-                      :args {:test {:parent :gt
-                                    :args {:nums [{:parent :count
-                                                   :args {:coll {:parent :get
-                                                                 :args {:coll {:as :slot}
-                                                                        :key {:value :via-parent-ids}
-                                                                        :default {:value []}}}}}
-                                                  {:value 1}]}}
-                             :then " (shared through multiple parents)"
-                             :else ""}}
-                     {:parent :if
-                      :args {:test {:parent :get
-                                    :args {:coll {:as :slot} :key {:value :competing-overlay?}
-                                           :default false}}
-                             :then " — different bindings from the parents"
-                             :else ""}}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "inheritance-intent-slot"}], :tag [:value "li"], :children [:list-builder {:tail :append-only, :items [[:ref :app.editor/_anon-8ed29fdd59e62ee2] [:value " — declared by "] [:ref :app.editor/_anon-b2e0c1e72a7ec42f] [:ref :app.editor/_anon-60f62c9260262c43] [:ref :app.editor/_anon-9c9b436786e7dea9]]}]}}
   {:name :_inheritance-slot-lines
    :parent :map
-   :args {:func :_inheritance-slot-line :coll :_inheritance-effective-slots}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:ref :app.editor/_inheritance-slot-line], :coll [:ref :app.editor/_inheritance-effective-slots]}}
   {:name :_inheritance-slot-list
    :parent :hiccup
-   :args {:tag "ul" :attrs {:value {:class "inheritance-intent-slots"}}
-          :children [:_inheritance-slot-lines]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "ul"], :attrs [:value {:class "inheritance-intent-slots"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.editor/_inheritance-slot-lines]]}]}}
   {:name :_inheritance-slot-count
    :parent :to-str
-   :args {:value {:parent :count :args {:coll :_inheritance-effective-slots}}}}
+   :input {:value {:type :any, :description "Value to stringify.", :required true}}
+   :bind {:value [:ref :app.editor/_anon-9900115a397f14a4]}}
   {:name :_inheritance-slot-impact
    :parent :get
-   :args {:coll :_inheritance-intent-preview :key {:value :slot-impact} :default {:value {}}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value {}], :coll [:ref :app.editor/_inheritance-intent-preview], :key [:value :slot-impact]}}
   {:name :_inheritance-added-count
    :parent :to-str
-   :args {:value {:parent :count
-                  :args {:coll {:parent :get
-                                :args {:coll :_inheritance-slot-impact
-                                       :key {:value :added-slot-ids} :default {:value []}}}}}}}
+   :input {:value {:type :any, :description "Value to stringify.", :required true}}
+   :bind {:value [:ref :app.editor/_anon-049c9d0ebb7d73bf]}}
   {:name :_inheritance-removed-count
    :parent :to-str
-   :args {:value {:parent :count
-                  :args {:coll {:parent :get
-                                :args {:coll :_inheritance-slot-impact
-                                       :key {:value :removed-slot-ids} :default {:value []}}}}}}}
+   :input {:value {:type :any, :description "Value to stringify.", :required true}}
+   :bind {:value [:ref :app.editor/_anon-bcd874b452fb2388]}}
   {:name :_inheritance-renamed-count
    :parent :to-str
-   :args {:value {:parent :count
-                  :args {:coll {:parent :get
-                                :args {:coll :_inheritance-slot-impact
-                                       :key {:value :renamed-slot-ids} :default {:value []}}}}}}}
+   :input {:value {:type :any, :description "Value to stringify.", :required true}}
+   :bind {:value [:ref :app.editor/_anon-860e0cdf6cdd97a9]}}
   {:name :_inheritance-slot-summary
    :parent :str
-   :args {:parts ["Effective slots (" :_inheritance-slot-count "; +" :_inheritance-added-count
-                  ", -" :_inheritance-removed-count ", renamed " :_inheritance-renamed-count ")"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Effective slots ("] [:ref :app.editor/_inheritance-slot-count] [:value "; +"] [:ref :app.editor/_inheritance-added-count] [:value ", -"] [:ref :app.editor/_inheritance-removed-count] [:value ", renamed "] [:ref :app.editor/_inheritance-renamed-count] [:value ")"]]}]}}
   {:name :_inheritance-slot-details
    :parent :if
-   :args {:test :_inheritance-allowed?
-          :then {:parent :hiccup
-                 :args {:tag "details" :attrs {:value {:class "inheritance-intent-slot-details"}}
-                        :children [{:parent :hiccup
-                                    :args {:tag "summary" :attrs {:value {}}
-                                           :children [:_inheritance-slot-summary]}}
-                                   :_inheritance-slot-list]}}
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value nil], :test [:ref :app.editor/_inheritance-allowed?], :then [:ref :app.editor/_anon-45fc25a91662fe1e]}}
   {:name :_inheritance-reason-node
    :parent :hiccup
-   :args {:tag "p" :attrs {:value {:id "inheritance-intent-reason" :class "inheritance-intent-reason"}}
-          :children [:_inheritance-reason]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "p"], :attrs [:value {:id "inheritance-intent-reason", :class "inheritance-intent-reason"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.editor/_inheritance-reason]]}]}}
   {:name :_inheritance-actions
    :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "inheritance-intent-actions"}}
-          :children [:_inheritance-source-button :_inheritance-name-or-nil
-                     :_inheritance-variation-button :_inheritance-ancestor-button]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "inheritance-intent-actions"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.editor/_inheritance-source-button] [:ref :app.editor/_inheritance-name-or-nil] [:ref :app.editor/_inheritance-variation-button] [:ref :app.editor/_inheritance-ancestor-button]]}]}}
   {:name :_inheritance-intent-view
    :parent :hiccup
-   :args {:tag "div"
-          :attrs {:parent :assoc
-                  :args {:map {:value {:class "inheritance-intent"}}
-                         :key {:value :data-preview} :value :_inheritance-preview-json}}
-          :children [:_inheritance-actions :_inheritance-reason-node :_inheritance-scope-node
-                     :_inheritance-slot-details]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:ref :app.editor/_anon-4b32e34ecd7ed345], :children [:list-builder {:tail :append-only, :items [[:ref :app.editor/_inheritance-actions] [:ref :app.editor/_inheritance-reason-node] [:ref :app.editor/_inheritance-scope-node] [:ref :app.editor/_inheritance-slot-details]]}]}}
   {:name :_partial-inheritance-intent-handler
    :lambda-params [:request]
    :parent :html-ok-response
-   :args {:body {:parent :render-hiccup :args {:hiccup :_inheritance-intent-view}}}}]}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.editor/_anon-84fa7709430772ad]}}]}

@@ -1,115 +1,156 @@
-{:namespace "app.ui-theme"
+{:private-fns [{:name :_anon-3fb4a97dc8605efd, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.ui-theme/_anon-1f0c60c6115d1446], :b [:value 2]}, :public-names {[:a :input] :input}}
+   {:name :_anon-a5c5e3835ad8a860, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.ui-theme/_anon-2fef21af88b96ba2]}}
+   {:name :_anon-0fa680c1bb0472fb, :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}, :parent :core.logic/and, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.ui-theme/_ui-theme-create-parent-id] [:ref :app.ui-theme/_ui-theme-create-parent-row]]}]}, :public-names {[:values :item-0 :string :input] :input, [:values :item-1 :id :string :input] [:project [:values :item-0 :string :input]]}}
+   {:name :_anon-251564108561f37f, :input {:path {:type :text, :description "Classpath path of the asset, e.g. `packages/app/editor/editor-styles.css`.", :required true}}, :parent :core.system/shipped-asset, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:path [:value "packages/app/ui-theme-template/fns.edn"]}}
+   {:name :_anon-4fd4914715cd2031, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.ui-theme/_ui-theme-create-parent-raw]}, :public-names {[:value :input] :input}}
+   {:name :_anon-1f0c60c6115d1446, :input {:input {:type :jsonb, :description nil, :required false}, :coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:input]]}, :configure {[:coll] {:type :jsonb}}}
+   {:name :_anon-57f4aa8d2f834217, :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :id {:type :uuid, :description "Entity UUID to delete.", :required true}}, :parent :web.crud/delete-entity, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:entity-type [:value "fn"], :id [:ref :app.ui-theme/_ui-theme-create-cleanup-id]}, :public-names {[:id :fn-def :item] :item, [:id :fn-def :destination] :destination}, :configure {[:id] {:type :uuid}}}
+   {:name :_anon-5d60e01f89eb026c, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-theme/_ui-theme-create-name] [:ref :app.ui-theme/_ui-theme-create-parent-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :name] [:value :parent-id]]}]}, :public-names {[:vals :item-1 :string :input] :input}}
+   {:name :_anon-2fef21af88b96ba2, :input {:string {:type :text, :description "String to split.", :required true}, :separator {:type :text, :description "Regex pattern that delimits parts.", :required true}, :limit {:type [:union :int :null], :description "Maximum number of parts. Non-positive / nil → no limit (default).", :required false}}, :parent :core.strings/str-split, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:separator [:value "\\."], :string [:ref :app.ui-theme/_ui-theme-create-parent-path]}}
+   {:name :_anon-5183b3f31a99b9db, :input {:coll {:type :sequence, :description "List to reverse.", :required true}}, :parent :core.collections/reverse, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.ui-theme/_ui-theme-create-source]}}
+   {:name :_anon-46ddcefef1bbcb41, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:ref :app.prefs/current-user-id], :a [:ref :app.ui-theme/_ui-theme-create-owner]}, :public-names {[:a :input] :input}}
+   {:name :_anon-cd54a68a4e3a34d8, :input {:input {:type :jsonb, :description nil, :required true}, :request {:type :any, :required false}}, :parent :app.ui-theme/_ui-theme-evaluate, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:input [:ref :web.crud/parse-json-body], [:input :request] [:project [:request]]}}
+   {:name :_anon-8b459d63dbb03c7e, :input {:$form-presence {:type {:value :any, :alias :any, :tag :bool}, :required false}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :coll {:type :jsonb, :required false}, :$form-value {:type :any, :required false}, :$form-alias {:type :any, :required false}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :input {:type :jsonb, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :$prefer-form-value {:type :any, :required false}, :$prefer-form-alias {:type :any, :required false}}, :parent :web.crud/json-object-has-key?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:$prefer-form-alias :test :coll :key] [:value :missing], [:$prefer-form-alias :then] [:project [:$form-alias]], :$form-presence {:value [:project [:coll]], :alias [:project [:input]], :tag [:value true]}, [:$form-alias :coll] [:value {}], [:$prefer-form-value :else] [:project [:$form-alias]], [:$form-value :coll] [:value {}], [:then :coll :coll] [:project [:$prefer-form-value]], [:$form-alias :default] [:project [:input]], :$form-value [:ref :core.collections/get], [:$form-alias :key] [:value :missing], [:$prefer-form-alias :test] [:ref :core.collections/contains?], [:$prefer-form-value :test :key] [:value :value], [:then :key] [:value :namespace-id], [:$prefer-form-value :then] [:project [:$form-value]], [:$prefer-form-alias :test :key] [:value :alias], [:$prefer-form-alias :test :coll] [:ref :core.collections/get], [:$form-value :default] [:project [:coll]], :$form-alias [:ref :core.collections/get], [:$prefer-form-value :test :coll :default] [:project [:$form-presence]], [:test :coll] [:project [:input]], [:$form-value :key] [:value :missing], [:$prefer-form-value :test :coll] [:ref :core.collections/get], [:$prefer-form-value :test :coll :coll] [:value {}], :$prefer-form-value [:ref :core.logic/if], [:$prefer-form-value :test :coll :key] [:value :missing], [:$prefer-form-value :test] [:ref :core.collections/contains?], [:$prefer-form-alias :test :coll :default] [:project [:$form-presence]], [:$prefer-form-alias :test :coll :coll] [:value {}], :$prefer-form-alias [:ref :core.logic/if], [:$prefer-form-alias :else] [:project [:$form-value]]}, :shared-order [:$form-value :$form-alias :$form-presence :$prefer-form-value :$prefer-form-alias :coll], :configure {[:test :coll] {:type :jsonb}}}
+   {:name :_anon-e3fb148c733ccce6, :input {:string {:type [:union :null :text], :description "EDN source text.", :required true}}, :parent :core.system/parse-edn, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.ui-theme/_anon-251564108561f37f]}}]
+ :input-format 2 :namespace "app.ui-theme"
  :description "Evaluate a selected personal theme graph in the caller's organization and branch."
  :fns
  [{:name :_ui-theme-evaluate
    :description "Run a plain, effect-free theme with bounded execution. Preserve the request's storage and execute guard; return only validated colors/fonts/scale or a fixed refusal."
-   :args {:input {:type :jsonb}}
+   :input {:input {:type :jsonb}}
    :return-type :keyword-map
    :effects #{:db :time}}
   {:name :_ui-theme-evaluate-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope {:parent :_ui-theme-evaluate :args {:input :parse-json-body}}}}
+   :input {:envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :request {:type :any, :required false}}
+   :bind {:envelope [:ref :app.ui-theme/_anon-cd54a68a4e3a34d8], [:envelope :request] [:project [:request]]}}
   {:name :api-ui-theme-evaluate :parent :app.routes.auth/post
    :description "POST /api/ui/theme/evaluate — authenticated, current-org/current-branch execution of a personal theme; never exports its implementation."
-   :args {:path "/ui/theme/evaluate" :handler :_ui-theme-evaluate-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-83edff01-b171-5551-bcd7-a8185c986021 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/ui/theme/evaluate"], :$lexical-83edff01-b171-5551-bcd7-a8185c986021 [:ref :app.ui-theme/_ui-theme-evaluate-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-83edff01-b171-5551-bcd7-a8185c986021]]}}
   ;; The caller selects only an existing parent identity. Source definitions
   ;; and the fresh child name are fixed/server-generated, never caller data.
   {:name :_ui-theme-create-owner :parent :get
-   :args {:coll {:as :input :type :jsonb} :key {:value :owner} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :input {:type :jsonb, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:input]], :key [:value :owner], :default [:value nil]}
+   :configure {[:coll] {:type :jsonb}}}
   {:name :_ui-theme-create-parent-raw :parent :get
-   :args {:coll {:as :input :type :jsonb} :key {:value :namespace-id} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :input {:type :jsonb, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:input]], :key [:value :namespace-id], :default [:value nil]}
+   :configure {[:coll] {:type :jsonb}}}
   {:name :_ui-theme-create-parent-id :parent :parse-uuid
-   :args {:string :_ui-theme-create-parent-raw}}
+   :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}
+   :bind {:string [:ref :app.ui-theme/_ui-theme-create-parent-raw]}
+   :public-names {[:string :input] :input}}
   {:name :_ui-theme-create-parent-row :parent :get-entity
-   :args {:entity-type "ns" :id {:ref :_ui-theme-create-parent-id :type :uuid}}}
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :id {:type :uuid, :description "Entity UUID.", :required true}}
+   :bind {:id [:ref :app.ui-theme/_ui-theme-create-parent-id], :entity-type [:value "ns"]}
+   :configure {[:id] {:type :uuid}}
+   :public-names {[:id :string :input] :input}}
   {:name :_ui-theme-create-parent-valid? :parent :or
-   :args {:values [{:parent :nil? :args {:value :_ui-theme-create-parent-raw}}
-                   {:parent :and
-                    :args {:values [:_ui-theme-create-parent-id :_ui-theme-create-parent-row]}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.ui-theme/_anon-4fd4914715cd2031] [:ref :app.ui-theme/_anon-0fa680c1bb0472fb]]}]}
+   :public-names {[:values :item-1 :values :item-0 :string :input] [:project [:values :item-0 :value :input]], [:values :item-0 :value :input] :input, [:values :item-1 :values :item-1 :id :string :input] [:project [:values :item-0 :value :input]]}}
   {:name :_ui-theme-create-parent-path :parent :fn-ns-path
-   :args {:ns-id :_ui-theme-create-parent-id}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {[:value :input :ns-id] [:project [:value :ns-id]], [:value :ns-id] [:ref :app.ui-theme/_ui-theme-create-parent-id]}}
   {:name :_ui-theme-create-depth-valid? :parent :lt
    :description "Keep the child inside fn-ns-path's 20-level bound; never import under a truncated path."
-   :args {:nums [{:parent :count
-                  :args {:coll {:parent :str-split
-                                :args {:string :_ui-theme-create-parent-path :separator "\\."}}}} 19]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-theme/_anon-a5c5e3835ad8a860] [:value 19]]}]}}
   {:name :_ui-theme-create-input-valid? :parent :and
    :description "Owner assertion precedes namespace reads. Null parent uses the normal root namespace write guard. Extra fields are refused."
-   :args {:values [{:parent :equal? :args {:a :_ui-theme-create-owner :b :current-user-id}}
-                   {:parent :equal? :args {:a {:parent :count :args {:coll {:as :input :type :jsonb}}} :b 2}}
-                   {:parent :json-object-has-key? :args {:coll {:as :input :type :jsonb} :key {:value :namespace-id}}}
-                   :_ui-theme-create-parent-valid? :_ui-theme-create-depth-valid?]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.ui-theme/_anon-46ddcefef1bbcb41] [:ref :app.ui-theme/_anon-3fb4a97dc8605efd] [:ref :app.ui-theme/_anon-8b459d63dbb03c7e] [:ref :app.ui-theme/_ui-theme-create-parent-valid?] [:ref :app.ui-theme/_ui-theme-create-depth-valid?]]}]}}
   {:name :_ui-theme-create-refusal :parent :const
-   :args {:value {:value {:ok false :reason "create-unavailable" :http-status 403}}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:ok false, :reason "create-unavailable", :http-status 403}]}}
   {:name :_ui-theme-create-error :parent :const
-   :args {:value {:value {:ok false :reason "create-failed" :http-status 422}}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:ok false, :reason "create-failed", :http-status 422}]}}
   {:name :_ui-theme-create-name :parent :str
-   :args {:parts ["theme_" :random-uuid]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "theme_"] [:ref :core.system/random-uuid]]}]}}
   {:name :_ui-theme-create-child :parent :create-entity
-   :args {:entity-type "ns"
-          :data {:parent :zipmap
-                 :args {:keys [{:value :name} {:value :parent-id}]
-                        :vals [:_ui-theme-create-name :_ui-theme-create-parent-id]}}}}
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :data {:type [:map :keyword :any], :description "Entity row data (keyword keys).", :required true}}
+   :bind {:entity-type [:value "ns"], :data [:ref :app.ui-theme/_anon-5d60e01f89eb026c]}
+   :public-names {[:data :vals :item-1 :string :input] :input}}
   {:name :_ui-theme-create-child-id :parent :get
-   :args {:coll {:as :created :type :keyword-map} :key {:value :id} :default nil}}
+   :input {:created {:type [:map :keyword :any], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:created]], :key [:value :id], :default [:value nil]}
+   :configure {[:coll] {:type :core.refinements/keyword-map}}}
   {:name :_ui-theme-create-destination :parent :fn-ns-path
-   :args {:ns-id {:ref :_ui-theme-create-child-id :type :uuid}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}, :ns-id {:type [:union :null :uuid], :description nil, :required true}}
+   :bind {:ns-id [:ref :app.ui-theme/_ui-theme-create-child-id], [:value :input :ns-id] [:project [:ns-id]]}
+   :configure {[:ns-id] {:type :uuid}}}
   {:name :_ui-theme-create-source :parent :get
-   :args {:coll {:parent :parse-edn
-                 :args {:string {:parent :shipped-asset
-                                 :args {:path "packages/app/ui-theme-template/fns.edn"}}}}
-          :key {:value :fns} :default []}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value []], :coll [:ref :app.ui-theme/_anon-e3fb148c733ccce6], :key [:value :fns]}}
   {:name :_ui-theme-create-definition :parent :assoc
    :lambda-params [:item]
-   :args {:map {:as :item :type :keyword-map}
-          :key {:value :namespace} :value {:as :destination :type :text}}}
+   :input {:item {:type [:map :keyword :any], :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :destination {:type :text, :description nil, :required false}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:project [:destination]], :map [:project [:item]], :key [:value :namespace]}
+   :configure {[:value] {:type :text}, [:map] {:type :core.refinements/keyword-map}}
+   :alias-order [:item :destination]}
   {:name :_ui-theme-create-definitions :parent :map
-   :args {:coll :_ui-theme-create-source :func :_ui-theme-create-definition}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-theme/_ui-theme-create-source], :func [:ref :app.ui-theme/_ui-theme-create-definition]}}
   {:name :_ui-theme-create-sync :parent :sync-fn-defs-branch!
-   :args {:branch-id :current-branch-id
-          :fn-defs {:ref :_ui-theme-create-definitions :type [:list :keyword-map]}}}
+   :input {:branch-id {:type :uuid, :description "Target branch — never the request's own.", :required true}, :fn-defs {:type :sequence, :description "Parsed fn-def maps, exactly the fns.edn shape.", :required true}}
+   :bind {:branch-id [:ref :storage.branches/current-branch-id], :fn-defs [:ref :app.ui-theme/_ui-theme-create-definitions]}
+   :configure {[:fn-defs] {:type [:list [:map :keyword :any]]}}}
   {:name :_ui-theme-create-success :parent :zipmap
-   :args {:keys [{:value :ok} {:value :namespace}]
-          :vals [true {:as :destination :type :text}]}}
+   :input {:destination {:type :text, :description nil, :required false}, :keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :ok] [:value :namespace]]}], :vals [:list-builder {:tail :append-only, :items [[:value true] [:project [:destination]]]}]}}
   {:name :_ui-theme-create-sync-body :parent :do
-   :args {:steps [:_ui-theme-create-sync :_ui-theme-create-success]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :app.ui-theme/_ui-theme-create-sync] [:ref :app.ui-theme/_ui-theme-create-success]]}]}}
 
   ;; Rollback is limited to the exact deterministic template identities in the NEW child.
   ;; Keep the namespace itself: no graph-level empty check can make its
   ;; later deletion atomic with another writer creating content beneath it.
   {:name :_ui-theme-create-cleanup-id :parent :fn-def-id
-   :args {:fn-def {:ref :_ui-theme-create-definition :type :keyword-map}}}
+   :input {:fn-def {:type [:map :keyword :any], :description "Fn-def with :name and optional :namespace; other fields do not affect identity.", :required true}}
+   :bind {:fn-def [:ref :app.ui-theme/_ui-theme-create-definition]}
+   :configure {[:fn-def] {:type :core.refinements/keyword-map}}
+   :public-names {[:fn-def :item] :item, [:fn-def :destination] :destination}}
   {:name :_ui-theme-create-cleanup-row :parent :get-entity
-   :args {:entity-type "fn" :id :_ui-theme-create-cleanup-id}}
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :id {:type :uuid, :description "Entity UUID.", :required true}}
+   :bind {:entity-type [:value "fn"], :id [:ref :app.ui-theme/_ui-theme-create-cleanup-id]}
+   :public-names {[:id :fn-def :destination] :destination, [:id :fn-def :item] :item}}
   {:name :_ui-theme-create-cleanup-one :parent :if
    :lambda-params [:item]
-   :args {:test :_ui-theme-create-cleanup-row
-          :then {:parent :delete-entity
-                 :args {:entity-type "fn"
-                        :id {:ref :_ui-theme-create-cleanup-id :type :uuid}}}
-          :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-theme/_ui-theme-create-cleanup-row], :else [:value false], :then [:ref :app.ui-theme/_anon-57f4aa8d2f834217]}
+   :public-names {[:test :id :fn-def :item] :item, [:then :id :fn-def :item] [:project [:test :id :fn-def :item]], [:then :id :fn-def :destination] [:project [:test :id :fn-def :destination]], [:test :id :fn-def :destination] :destination}}
   {:name :_ui-theme-create-cleanup-fns :parent :map
-   :args {:coll {:parent :reverse :args {:coll :_ui-theme-create-source}}
-          :func :_ui-theme-create-cleanup-one}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}, :$lexical-56c2a8de-f994-5443-b034-905f40c17b5e {:type :sequence, :required false}}
+   :bind {:coll [:project [:$lexical-56c2a8de-f994-5443-b034-905f40c17b5e]], :func [:ref :app.ui-theme/_ui-theme-create-cleanup-one], :$lexical-56c2a8de-f994-5443-b034-905f40c17b5e [:ref :app.ui-theme/_anon-5183b3f31a99b9db]}}
   {:name :_ui-theme-create-recovery :parent :zipmap
    :description "A failed import keeps its freshly reserved namespace. An empty-check followed by deletion cannot protect a concurrent writer; ordinary namespace deletion remains available to the user."
-   :args {:keys [{:value :ok} {:value :reason} {:value :http-status} {:value :namespace}]
-          :vals [false "create-failed" 422 {:as :destination :type :text}]}}
+   :input {:destination {:type :text, :description nil, :required false}, :keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value false] [:value "create-failed"] [:value 422] [:project [:destination]]]}], :keys [:list-builder {:tail :append-only, :items [[:value :ok] [:value :reason] [:value :http-status] [:value :namespace]]}]}}
   {:name :_ui-theme-create-rollback :parent :do
-   :args {:steps [:_ui-theme-create-cleanup-fns :_ui-theme-create-recovery]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :app.ui-theme/_ui-theme-create-cleanup-fns] [:ref :app.ui-theme/_ui-theme-create-recovery]]}]}}
   {:name :_ui-theme-create-reserved :parent :try
    :description "The created namespace row and its path are lexical bindings shared with rollback; no random/create expression is recomputed on failure."
-   :args {:body :_ui-theme-create-sync-body :on-throw :_ui-theme-create-rollback
-          :created :_ui-theme-create-child :destination :_ui-theme-create-destination}}
+   :input {:body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}, :created {:type [:map :keyword :any], :description nil, :required false}, :destination {:type :text, :description nil, :required false}}
+   :bind {[:body :steps :item-0 :fn-defs :func :destination] [:project [:destination]], [:on-throw :steps :item-0 :func :then :id :fn-def :destination] [:project [:destination]], [:destination :ns-id :created] [:project [:created]], :on-throw [:ref :app.ui-theme/_ui-theme-create-rollback], :created [:ref :app.ui-theme/_ui-theme-create-child], [:on-throw :steps :item-0 :func :test :id :fn-def :destination] [:project [:destination]], [:body :steps :item-1 :destination] [:project [:destination]], [:on-throw :steps :item-1 :destination] [:project [:destination]], :body [:ref :app.ui-theme/_ui-theme-create-sync-body], :destination [:ref :app.ui-theme/_ui-theme-create-destination]}
+   :alias-sources {:destination {:path [:body :steps :item-0 :fn-defs :func :destination], :shared true}}
+   :shared-order [:created :destination]}
   {:name :_ui-theme-create-dispatch :parent :if
-   :args {:test :_ui-theme-create-input-valid?
-          :then :_ui-theme-create-reserved :else :_ui-theme-create-refusal}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-theme/_ui-theme-create-reserved], :test [:ref :app.ui-theme/_ui-theme-create-input-valid?], :else [:ref :app.ui-theme/_ui-theme-create-refusal]}}
   {:name :_ui-theme-create-envelope :parent :try
-   :args {:body :_ui-theme-create-dispatch :on-throw :_ui-theme-create-error
-          :input :parse-json-body}}
+   :input {:body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}, :input {:type :jsonb, :description nil, :required false}}
+   :bind {[:body :test :values :item-3 :values :item-0 :value :input] [:project [:input]], [:body :test :values :item-0 :a :input] [:project [:input]], [:body :test :values :item-3 :values :item-1 :values :item-1 :id :string :input] [:project [:input]], :on-throw [:ref :app.ui-theme/_ui-theme-create-error], [:body :then :created :data :vals :item-1 :string :input] [:project [:input]], [:body :test :values :item-2 :coll] [:project [:input]], [:body :test :values :item-1 :a :input] [:project [:input]], [:body :test :values :item-4 :nums :item-0 :coll :string :value :ns-id :string :input] [:project [:input]], :input [:ref :web.crud/parse-json-body], [:body :test :values :item-2 :input] [:project [:input]], :body [:ref :app.ui-theme/_ui-theme-create-dispatch], [:body :test :values :item-3 :values :item-1 :values :item-0 :string :input] [:project [:input]]}
+   :alias-sources {:input {:path [:body :test :values :item-0 :a :input], :shared true}}}
   {:name :_ui-theme-create-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope :_ui-theme-create-envelope}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:envelope [:ref :app.ui-theme/_ui-theme-create-envelope]}}
   {:name :api-ui-theme-create-template :parent :app.routes.auth/post
    :description "POST /api/ui/theme/create — copy the ordinary theme template into a fresh child of the selected writable namespace. Uses the current branch and owner, without requiring the optional registry package."
-   :args {:path "/ui/theme/create" :handler :_ui-theme-create-handler}}]}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/ui/theme/create"], [:items :item-1 :map :value :handler] [:ref :app.ui-theme/_ui-theme-create-handler]}}]}

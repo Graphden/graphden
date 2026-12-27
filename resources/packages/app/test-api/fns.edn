@@ -9,7 +9,27 @@
 ;; and the Inspector's Run-this-test action) share these graph endpoints —
 ;; `app/editor-provenance/fns.edn` `_insp-test-*`.
 
-{:namespace "app.test-api"
+{:private-fns [{:name :_anon-e76c88695d7cfcd9, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.test-api/_tests-status-namespace-id]}, :public-names {[:value :test-row] :test-row}}
+   {:name :_anon-2cbe29f012f1b241, :input {}, :parent :core.system/current-time-ms, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}}
+   {:name :_anon-4b9fe76c789a2fc6, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :fn-ids {:type [:union :null [:list :text]], :description nil, :required false}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:fn-ids]], :default [:value []]}, :configure {[:value] {:type [:union :null [:list :text]]}}}
+   {:name :_anon-a3fab77dc4c84711, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :test-row {:type {:id :uuid, :name :text, :namespace-id [:union :null :uuid], :platform? :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :name], :default [:value nil], :coll [:project [:test-row]]}, :configure {[:coll] {:type :app.test-api/_test-fact}}}
+   {:name :_anon-a0a36498b5a87f15, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.test-api/_anon-c208c7f342d1a6ca], :map [:ref :app.test-api/_anon-2f6ef49645d856da], :key [:value :fn-id]}, :public-names {[:map :key :test-row] :test-row, [:map :statuses] :statuses, [:value :value :test-row] [:project [:map :key :test-row]]}}
+   {:name :_anon-712ffc5c594720b3, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :platform? {:type [:union :bool :null], :description nil, :required false}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:platform?]], :default [:value false]}, :configure {[:value] {:type :core.refinements/nullable-bool}}}
+   {:name :_anon-23069f4d129a6481, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:test [:ref :app.test-api/_anon-712ffc5c594720b3], :else [:ref :app.test-api/_anon-1368654ad0b5060e], :then [:ref :app.test-api/_tests-discover]}, :public-names {[:else :coll :request] [:project [:then :request]], [:test :platform?] :platform?, [:then :request] :request}}
+   {:name :_anon-ffbcc0c4248af68f, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.test-api/_anon-a0a36498b5a87f15], :key [:value :fn-name], :value [:ref :app.test-api/_anon-a3fab77dc4c84711]}}
+   {:name :_anon-41d10b80d4edf015, :input {:fn-ids {:type [:union :null [:list :text]], :description nil, :required false}, :coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:fn-ids]]}, :configure {[:coll] {:type [:union :null [:list :text]]}}}
+   {:name :_anon-8b331f030b2bdf7f, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:then [:ref :app.test-api/_anon-b28c5bd1ac2f2d04], :test [:ref :app.test-api/_anon-e76c88695d7cfcd9], :else [:value nil]}, :public-names {[:then :value :test-row] [:project [:test :value :test-row]], [:test :value :test-row] :test-row}}
+   {:name :_anon-ddc3d76cd1ca5481, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :app.test-api/_tests-result-status], :coll [:ref :app.test-api/_tests-results]}}
+   {:name :_anon-1368654ad0b5060e, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.test-api/_tests-discover], :pred [:ref :app.test-api/_tests-user-test?]}, :public-names {[:coll :request] :request}}
+   {:name :_anon-b28c5bd1ac2f2d04, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.test-api/_tests-status-namespace-id]}, :public-names {[:value :test-row] :test-row}}
+   {:name :_anon-7a798241fffd4245, :input {:test-row {:type {:id :uuid, :name :text, :namespace-id [:union :null :uuid], :platform? :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value false], :coll [:project [:test-row]], :key [:value :platform?]}, :configure {[:coll] {:type :app.test-api/_test-fact}}}
+   {:name :_anon-2f6ef49645d856da, :input {:statuses {:type [:map :uuid [:map :keyword :any]], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:ref :app.test-api/_tests-row-id], :coll [:project [:statuses]]}, :public-names {[:key :test-row] :test-row}, :configure {[:coll] {:type [:map :uuid :core.refinements/keyword-map]}}}
+   {:name :_anon-c208c7f342d1a6ca, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.test-api/_tests-row-id]}, :public-names {[:value :test-row] :test-row}}
+   {:name :_anon-8f999a9fb299b7f7, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.test-api/_anon-2cbe29f012f1b241]}}
+   {:name :_anon-380d1d548d7a4116, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :requested-index {:type :jsonb, :description nil, :required false}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:requested-index [:ref :app.test-api/_tests-requested-id-index], :coll [:ref :app.test-api/_tests-discover], :pred [:ref :app.test-api/_tests-requested?]}, :public-names {[:requested-index :coll :coll :fn-ids] :fn-ids, [:coll :request] :request}, :configure {[:requested-index] {:type [:map [:union :null :uuid] :int]}}}
+   {:name :_anon-bd8caf1604cb1d45, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :test-row {:type {:id :uuid, :name :text, :namespace-id [:union :null :uuid], :platform? :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:test-row]], :key [:value :platform?], :default [:value false]}, :configure {[:coll] {:type :app.test-api/_test-fact}}}
+   {:name :_anon-f7aec6d00386d1ad, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :namespace-id], :map [:ref :app.test-api/_anon-ffbcc0c4248af68f], :value [:ref :app.test-api/_anon-8b331f030b2bdf7f]}}]
+ :input-format 2 :namespace "app.test-api"
  :description "Tests API: POST /api/tests/run (run the branch's tests through the execute pipeline), GET /api/tests/status (per-test latest status of the current version) and the SSE ping stream the editor's ✓ tests lens re-primes on."
  :fns
  [{:name :_test-fact
@@ -18,159 +38,162 @@
    :type {:tests [:list :_test-fact] :statuses [:map :uuid :keyword-map]}}
   {:name :_tests-discover
    :description "Fresh scoped named test identities and package ownership; no function bodies cross this boundary."
-   :args {:request {:type :ring-request-shape}}
+   :input {:request {:type :ring-request-shape}}
    :return-type [:list :_test-fact] :effects #{:db}}
   {:name :_tests-execute-selected
    :description "Re-read the scoped test cohort and execute explicit selected IDs sequentially under one shared graph-load memo, preserving authority, persistence and notifications. Empty selection runs nothing."
-   :args {:request {:type :ring-request-shape}
+   :input {:request {:type :ring-request-shape}
           :selected-ids {:type [:list :uuid]}
           :timeout-ms {:type :nullable-int}}
    :return-type [:list :keyword-map] :effects #{:db}}
   {:name :_tests-status-facts
    :description "Safe test identities with one batched lookup of their current-version execution statuses."
-   :args {:request {:type :ring-request-shape}}
+   :input {:request {:type :ring-request-shape}}
    :return-type :_tests-status-batch :effects #{:db}}
 
   {:name :_tests-row-id
    :parent :get
    :lambda-params [:test-row]
-   :args {:coll {:as :test-row :type :_test-fact} :key {:value :id} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :test-row {:type {:id :uuid, :name :text, :namespace-id [:union :null :uuid], :platform? :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :id], :default [:value nil], :coll [:project [:test-row]]}
+   :configure {[:coll] {:type :app.test-api/_test-fact}}}
   {:name :_tests-explicit-selection?
    :parent :not
-   :args {:value {:parent :empty?
-                  :args {:coll {:as :fn-ids :type [:union :null [:list :text]]}}}}}
+   :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}
+   :bind {:value [:ref :app.test-api/_anon-41d10b80d4edf015]}
+   :public-names {[:value :fn-ids] :fn-ids}}
   {:name :_tests-requested-ids
    :parent :map
-   :args {:func :parse-uuid
-          :coll {:parent :coalesce
-                 :args {:value {:as :fn-ids :type [:union :null [:list :text]]}
-                        :default {:value []}}}}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:ref :core.system/parse-uuid], :coll [:ref :app.test-api/_anon-4b9fe76c789a2fc6]}
+   :public-names {[:coll :fn-ids] :fn-ids}}
   {:name :_tests-requested-id-index
    :parent :frequencies
-   :args {:coll :_tests-requested-ids}}
+   :input {:coll {:type :sequence, :description "List to count.", :required true}}
+   :bind {:coll [:ref :app.test-api/_tests-requested-ids]}
+   :public-names {[:coll :coll :fn-ids] :fn-ids}}
   {:name :_tests-requested?
    :parent :contains? :lambda-params [:test-row]
-   :args {:coll {:as :requested-index :type [:map :nullable-uuid :int]}
-          :key :_tests-row-id}}
+   :input {:requested-index {:type [:map [:union :null :uuid] :int], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}
+   :bind {:coll [:project [:requested-index]], :key [:ref :app.test-api/_tests-row-id]}
+   :configure {[:coll] {:type [:map :core.refinements/nullable-uuid :int]}}
+   :public-names {[:key :test-row] :test-row}}
   {:name :_tests-user-test?
    :parent :not :lambda-params [:test-row]
-   :args {:value {:parent :get
-                  :args {:coll {:as :test-row :type :_test-fact}
-                         :key {:value :platform?} :default false}}}}
+   :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}
+   :bind {:value [:ref :app.test-api/_anon-7a798241fffd4245]}
+   :public-names {[:value :test-row] :test-row}}
   {:name :_tests-selected
    :parent :if
-   :args {:test :_tests-explicit-selection?
-          :then {:parent :filter
-                 :args {:pred :_tests-requested? :coll :_tests-discover
-                        :requested-index :_tests-requested-id-index}}
-          :else {:parent :if
-                 :args {:test {:parent :coalesce
-                               :args {:value {:as :platform? :type :nullable-bool} :default false}}
-                        :then :_tests-discover
-                        :else {:parent :filter
-                               :args {:pred :_tests-user-test? :coll :_tests-discover}}}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.test-api/_tests-explicit-selection?], :then [:ref :app.test-api/_anon-380d1d548d7a4116], :else [:ref :app.test-api/_anon-23069f4d129a6481]}}
   {:name :_tests-selected-ids
    :parent :map
-   :args {:func :_tests-row-id :coll :_tests-selected}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:ref :app.test-api/_tests-row-id], :coll [:ref :app.test-api/_tests-selected]}}
   {:name :_tests-results
    :parent :_tests-execute-selected
-   :args {:selected-ids :_tests-selected-ids}}
+   :input {:request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required true}, :selected-ids {:type :sequence, :description nil, :required true}, :timeout-ms {:type [:union :int :null], :description nil, :required true}}
+   :bind {:selected-ids [:ref :app.test-api/_tests-selected-ids]}}
   {:name :_tests-result-status
    :parent :get
    :lambda-params [:result]
-   :args {:coll {:as :result :type :keyword-map} :key {:value :status} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :result {:type [:map :keyword :any], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :status], :coll [:project [:result]]}
+   :configure {[:coll] {:type :core.refinements/keyword-map}}}
   {:name :_tests-result-counts
    :parent :frequencies
-   :args {:coll {:parent :map :args {:func :_tests-result-status :coll :_tests-results}}}}
+   :input {:coll {:type :sequence, :description "List to count.", :required true}}
+   :bind {:coll [:ref :app.test-api/_anon-ddc3d76cd1ca5481]}}
   {:name :_tests-total
-   :parent :count :args {:coll :_tests-results}}
+   :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                  :bind {:coll [:ref :app.test-api/_tests-results]}}
   {:name :_tests-passed
    :parent :get
-   :args {:coll :_tests-result-counts :key {:value :succeeded} :default 0}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.test-api/_tests-result-counts], :default [:value 0], :key [:value :succeeded]}}
   {:name :_tests-failed
    :parent :get
-   :args {:coll :_tests-result-counts :key {:value :failed} :default 0}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value 0], :coll [:ref :app.test-api/_tests-result-counts], :key [:value :failed]}}
   {:name :_tests-other
    :parent :sub
-   :args {:nums [:_tests-total :_tests-passed :_tests-failed]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers; first is the minuend.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.test-api/_tests-total] [:ref :app.test-api/_tests-passed] [:ref :app.test-api/_tests-failed]]}]}}
   {:name :_tests-run-apply
    :description "Graph selection of explicit IDs or non-platform tests, followed by one native sequential memoized run and graph result summary. Nonempty invalid ID lists select nothing; nil/empty means all eligible tests."
    :parent :zipmap
-   :args {:keys {:value [:total :passed :failed :other :results]}
-          :vals [:_tests-total :_tests-passed :_tests-failed :_tests-other :_tests-results]}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:value [:total :passed :failed :other :results]], :vals [:list-builder {:tail :append-only, :items [[:ref :app.test-api/_tests-total] [:ref :app.test-api/_tests-passed] [:ref :app.test-api/_tests-failed] [:ref :app.test-api/_tests-other] [:ref :app.test-api/_tests-results]]}]}
    :return-type {:total :int :passed :int :failed :int :other :int
                  :results [:list :keyword-map]}}
 
   {:name :_tests-status-rows
    :parent :get
-   :args {:coll :_tests-status-facts :key {:value :tests} :default {:value []}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value []], :key [:value :tests], :coll [:ref :app.test-api/_tests-status-facts]}
+   :public-names {[:coll :request] :request}}
   {:name :_tests-status-index
    :parent :get
-   :args {:coll :_tests-status-facts :key {:value :statuses} :default {:value {}}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.test-api/_tests-status-facts], :key [:value :statuses], :default [:value {}]}
+   :public-names {[:coll :request] :request}}
   {:name :_tests-status-namespace-id
    :parent :get
-   :args {:coll {:as :test-row :type :_test-fact} :key {:value :namespace-id} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :test-row {:type {:id :uuid, :name :text, :namespace-id [:union :null :uuid], :platform? :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:test-row]], :default [:value nil], :key [:value :namespace-id]}
+   :configure {[:coll] {:type :app.test-api/_test-fact}}}
   {:name :_tests-status-row
    :parent :assoc
    :lambda-params [:test-row]
-   :args {:map {:parent :assoc
-                :args {:map {:parent :assoc
-                             :args {:map {:parent :assoc
-                                          :args {:map {:parent :get
-                                                       :args {:coll {:as :statuses :type [:map :uuid :keyword-map]}
-                                                              :key :_tests-row-id :default nil}}
-                                                 :key {:value :fn-id}
-                                                 :value {:parent :to-str :args {:value :_tests-row-id}}}}
-                                    :key {:value :fn-name}
-                                    :value {:parent :get
-                                            :args {:coll {:as :test-row :type :_test-fact}
-                                                   :key {:value :name} :default nil}}}}
-                       :key {:value :namespace-id}
-                       :value {:parent :if
-                               :args {:test {:parent :some? :args {:value :_tests-status-namespace-id}}
-                                      :then {:parent :to-str :args {:value :_tests-status-namespace-id}}
-                                      :else nil}}}}
-          :key {:value :platform?}
-          :value {:parent :get :args {:coll {:as :test-row :type :_test-fact}
-                                      :key {:value :platform?} :default false}}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :platform?], :value [:ref :app.test-api/_anon-bd8caf1604cb1d45], :map [:ref :app.test-api/_anon-f7aec6d00386d1ad]}}
   {:name :_tests-status-apply
    :description "Graph display join over one scoped test/status batch; absent status means the current version has never run."
    :parent :map
-   :args {:func :_tests-status-row :coll :_tests-status-rows
-          :statuses :_tests-status-index}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}, :statuses {:type :jsonb, :description nil, :required false}}
+   :bind {:coll [:ref :app.test-api/_tests-status-rows], :statuses [:ref :app.test-api/_tests-status-index], :func [:ref :app.test-api/_tests-status-row], [:func :map :map :map :map :statuses] [:project [:statuses]]}
+   :public-names {[:statuses :coll :request] [:project [:coll :coll :request]], [:coll :coll :request] :request}
    :return-type [:list :keyword-map]}
 
   ;; ---------------------------------------------------------------------
   ;; POST /api/tests/run — body `{fn-ids?: [uuid-str …], timeout-ms?: int}`
   ;; ---------------------------------------------------------------------
 
-  {:name :_tests-run-body
+  {:input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}}
+   :bind {}
+   :name :_tests-run-body
    :description "POST /api/tests/run request body parsed as JSON; nil for an empty body (= run all tests)."
    :parent :parse-json-body}
 
   {:name :_tests-run-fn-ids
-   :parent :get :args {:coll :_tests-run-body :key {:value :fn-ids} :default nil}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :request {:type :any, :required false}}
+                :bind {:coll [:ref :app.test-api/_tests-run-body], :default [:value nil], :key [:value :fn-ids], [:coll :request] [:project [:request]]}}
 
   {:name :_tests-run-timeout-ms
-   :parent :get :args {:coll :_tests-run-body :key {:value :timeout-ms} :default nil}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :request {:type :any, :required false}}
+                :bind {:default [:value nil], :coll [:ref :app.test-api/_tests-run-body], :key [:value :timeout-ms], [:coll :request] [:project [:request]]}}
 
   {:name :_tests-run-platform?
-   :parent :get :args {:coll :_tests-run-body :key {:value :platform?} :default nil}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :request {:type :any, :required false}}
+                :bind {:coll [:ref :app.test-api/_tests-run-body], :default [:value nil], :key [:value :platform?], [:coll :request] [:project [:request]]}}
 
 
 
   {:name :_tests-run
    :description "The apply stage with the body fields bound — `:request` stays free and unifies with the parse chain's request."
    :parent :_tests-run-apply
-   :args {:fn-ids :_tests-run-fn-ids
-          :timeout-ms :_tests-run-timeout-ms
-          :platform? :_tests-run-platform?}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :platform? {:type [:union :bool :null], :description nil, :required false}, :timeout-ms {:type [:union :int :null], :description nil, :required true}, :fn-ids {:type :any, :description nil, :required false}}
+   :bind {[:vals :item-1 :coll :coll :coll :selected-ids :coll :else :test :platform?] [:project [:platform?]], [:vals :item-3 :nums :item-1 :coll :coll :coll :selected-ids :coll :else :test :platform?] [:project [:platform?]], [:vals :item-3 :nums :item-0 :coll :selected-ids :coll :else :test :platform?] [:project [:platform?]], [:vals :item-3 :nums :item-0 :coll :timeout-ms] [:project [:timeout-ms]], [:vals :item-3 :nums :item-0 :coll :selected-ids :coll :test :value :fn-ids] [:project [:fn-ids]], [:vals :item-4 :selected-ids :coll :then :requested-index :coll :coll :fn-ids] [:project [:fn-ids]], :platform? [:ref :app.test-api/_tests-run-platform?], [:vals :item-1 :coll :coll :coll :selected-ids :coll :then :requested-index :coll :coll :fn-ids] [:project [:fn-ids]], [:vals :item-1 :coll :coll :coll :timeout-ms] [:project [:timeout-ms]], [:vals :item-4 :selected-ids :coll :else :test :platform?] [:project [:platform?]], [:vals :item-3 :nums :item-2 :coll :coll :coll :selected-ids :coll :else :test :platform?] [:project [:platform?]], [:vals :item-3 :nums :item-1 :coll :coll :coll :timeout-ms] [:project [:timeout-ms]], [:vals :item-0 :coll :timeout-ms] [:project [:timeout-ms]], [:vals :item-3 :nums :item-0 :coll :selected-ids :coll :then :requested-index :coll :coll :fn-ids] [:project [:fn-ids]], [:vals :item-0 :coll :selected-ids :coll :then :requested-index :coll :coll :fn-ids] [:project [:fn-ids]], [:vals :item-4 :selected-ids :coll :test :value :fn-ids] [:project [:fn-ids]], [:vals :item-2 :coll :coll :coll :selected-ids :coll :else :test :platform?] [:project [:platform?]], [:vals :item-0 :coll :selected-ids :coll :else :test :platform?] [:project [:platform?]], [:vals :item-2 :coll :coll :coll :timeout-ms] [:project [:timeout-ms]], [:vals :item-2 :coll :coll :coll :selected-ids :coll :test :value :fn-ids] [:project [:fn-ids]], [:vals :item-1 :coll :coll :coll :selected-ids :coll :test :value :fn-ids] [:project [:fn-ids]], [:vals :item-2 :coll :coll :coll :selected-ids :coll :then :requested-index :coll :coll :fn-ids] [:project [:fn-ids]], [:vals :item-4 :timeout-ms] [:project [:timeout-ms]], [:vals :item-3 :nums :item-2 :coll :coll :coll :timeout-ms] [:project [:timeout-ms]], [:vals :item-3 :nums :item-2 :coll :coll :coll :selected-ids :coll :then :requested-index :coll :coll :fn-ids] [:project [:fn-ids]], [:vals :item-3 :nums :item-1 :coll :coll :coll :selected-ids :coll :test :value :fn-ids] [:project [:fn-ids]], [:vals :item-3 :nums :item-2 :coll :coll :coll :selected-ids :coll :test :value :fn-ids] [:project [:fn-ids]], :timeout-ms [:ref :app.test-api/_tests-run-timeout-ms], [:vals :item-0 :coll :selected-ids :coll :test :value :fn-ids] [:project [:fn-ids]], [:vals :item-3 :nums :item-1 :coll :coll :coll :selected-ids :coll :then :requested-index :coll :coll :fn-ids] [:project [:fn-ids]], :fn-ids [:ref :app.test-api/_tests-run-fn-ids]}
+   :alias-sources {:fn-ids {:path [:vals :item-4 :selected-ids :coll :test :value :fn-ids], :shared true}}
+   :shared-order [:platform? :timeout-ms :fn-ids]}
 
   {:name :tests-run-handler
    :lambda-params [:request]
    :description "Ring handler for POST /api/tests/run."
    :parent :json-handler
-   :args {:data :_tests-run}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :data {:type :jsonb, :description "Any JSON-encodable value — flows through `:body → :to-json-string :data`.", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:data [:ref :app.test-api/_tests-run]}}
 
   ;; ---------------------------------------------------------------------
   ;; GET /api/tests/status
@@ -182,7 +205,9 @@
    :lambda-params [:request]
    :description "Ring handler for GET /api/tests/status."
    :parent :json-handler
-   :args {:data :_tests-status-apply}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :data {:type :jsonb, :description "Any JSON-encodable value — flows through `:body → :to-json-string :data`.", :required false, :default nil}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:data [:ref :app.test-api/_tests-status-apply]}
+   :public-names {[:data :statuses :coll :request] [:project [:data :coll :coll :request]], [:data :coll :coll :request] :request}}
 
   ;; ---------------------------------------------------------------------
   ;; LIVE signal — GET /partials/tests-stream. A PING (server time) over
@@ -200,14 +225,13 @@
   ;; ---------------------------------------------------------------------
   {:name :_tests-ping
    :parent :hiccup
-   :args {:tag {:value "span"}
-          :attrs {:value {:class "tests-ping"}}
-          :children [{:parent :to-str :args {:value {:parent :current-time-ms :args {}}}}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "tests-ping"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.test-api/_anon-8f999a9fb299b7f7]]}]}}
 
   {:name :_tests-stream-handler
    :lambda-params [:request]
    :description "SSE ping stream for the ✓ tests lens — write-wakes + 30 s keepalive; each pushed ping tells the editor to re-prime `/api/tests/status`."
    :parent :sse-fragment-handler
-   :args {:fragment :_tests-ping
-          :interval-ms 30000
-          :wake-on-writes true}}]}
+   :input {:request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description "The incoming ring request — carries the httpkit async channel the stream opens on.", :required true}, :render {:type [:fn {} :text :any :unknown], :description "0-arg fragment renderer — typically an `:html-fragment-rendered`-shaped fn-def; re-executed per tick as a fresh logical execution.", :required true}, :interval-ms {:type :int, :description "Re-render period in ms; the impl clamps to >= 1000 (an :int rather than :positive-int slot — the graph-side default flows through :coalesce, which the checker can only prove to :int).", :required true}, :max-lifetime-ms {:type :int, :description "Stream lifetime in ms; the impl clamps to <= 30 min, then the stream closes and the client reconnects.", :required true}, :wake-on-writes {:type :bool, :description "When true (and the deployment wires a NOTIFY listener), any graph/data write schedules one debounced extra tick — a change reaches the client in well under a second and `:interval-ms` degrades to the keepalive ceiling. Spurious wakes cost one render (only CHANGED fragments push).", :required true}}
+   :bind {[:interval-ms :value :interval-ms] [:value 30000], [:render :hiccup :fragment] [:ref :app.test-api/_tests-ping], [:wake-on-writes :value :wake-on-writes] [:value true]}
+   :public-names {[:max-lifetime-ms :value :max-lifetime-ms] :max-lifetime-ms}}]}

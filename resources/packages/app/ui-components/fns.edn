@@ -1,4 +1,60 @@
-{:namespace "app.ui-components"
+{:private-fns [{:name :_anon-43f34c603ef6ed9e, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value []], :key [:value :items], :coll [:ref :app.ui-components/_editor-configuration-plan-facts]}, :public-names {[:coll :input] :input}}
+   {:name :_anon-746eaf3e3b51bd3d, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.ui-components/_anon-a1da62359b1e1255], :key [:ref :app.ui-components/_ui-failure-type], :default [:value 500]}, :public-names {[:key :result] :result}}
+   {:name :_anon-f6b5edeb37a3025d, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type [:map :keyword :any], :description nil, :required false}}, :parent :app.ui-components/component-export-result, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:result [:ref :app.ui-components/_editor-configuration-plan-facts]}, :public-names {[:result :input] :input}}
+   {:name :_anon-08b10102776cd954, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :$lexical-9d07933e-5355-5dd6-9bf3-de4374b3e7d0 {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :required false}, :result {:type [:union :null [:map :keyword :any]], :description nil, :required false, :default nil}}, :parent :app.ui-components/_configuration-quota, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-9d07933e-5355-5dd6-9bf3-de4374b3e7d0 [:ref :app.ui-components/_ui-failure-outcome], [:$lexical-9d07933e-5355-5dd6-9bf3-de4374b3e7d0 :vals :item-3 :result] [:project [:result]], [:$lexical-9d07933e-5355-5dd6-9bf3-de4374b3e7d0 :vals :item-2 :result] [:project [:result]], [:test :a :outcome] [:project [:$lexical-9d07933e-5355-5dd6-9bf3-de4374b3e7d0]]}}
+   {:name :_anon-4d8675ceb440c0e2, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:then [:value 403], :else [:value 422], :test [:ref :app.ui-components/_anon-56dd7d20a5e5af46]}, :public-names {[:test :a :result] :result}}
+   {:name :_anon-20197c7d19bd4964, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:value [:ok :items]], :vals [:list-builder {:tail :append-only, :items [[:value true] [:ref :app.ui-components/_anon-d5caa328028eda38]]}]}, :public-names {[:vals :item-1 :coll :coll :input] :input}}
+   {:name :_anon-f0378ad6eec8bc70, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.ui-components/_configuration-failure-type], :b [:value "quota"]}, :public-names {[:a :outcome] :outcome}}
+   {:name :_anon-bc74c9966954a27f, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :$lexical-67ab4e67-7771-50dd-8a2b-c0b41c5e693d {:type :jsonb, :required false}, :request {:type :any, :required false}}, :parent :app.ui-components/_editor-configuration-cleanup-preview, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-67ab4e67-7771-50dd-8a2b-c0b41c5e693d [:ref :web.crud/parse-json-body], [:outcome :input] [:project [:$lexical-67ab4e67-7771-50dd-8a2b-c0b41c5e693d]], [:$lexical-67ab4e67-7771-50dd-8a2b-c0b41c5e693d :request] [:project [:request]]}}
+   {:name :_anon-f452dfe6e0d83588, :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :core.collections/merge, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :app.ui-components/_anon-5c7ed7d69b6f871b] [:ref :app.ui-components/_anon-99693c9aa4c7cf43]]}]}}
+   {:name :_anon-6f02d570f069905b, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :$lexical-8c615fa6-911c-5328-9e43-6d54ae239c25 {:type :jsonb, :required false}, :request {:type :any, :required false}}, :parent :app.ui-components/_editor-configuration-reconcile-undo, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-8c615fa6-911c-5328-9e43-6d54ae239c25 [:ref :web.crud/parse-json-body], [:outcome :input] [:project [:$lexical-8c615fa6-911c-5328-9e43-6d54ae239c25]], [:$lexical-8c615fa6-911c-5328-9e43-6d54ae239c25 :request] [:project [:request]]}}
+   {:name :_anon-5ea6e5ab9c77622b, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:value ["The UI graph creation request is invalid. Refresh and try Create again." "Choose an available writable namespace for your UI graphs." "The UI graph preview has changed. Refresh and try Create again." "This UI graph template is unavailable. Choose another template or try again later." "Your plan's graph limit has been reached. Free capacity or upgrade your plan before creating UI graphs."]], :keys [:value [400 403 409 422 429]]}}
+   {:name :_anon-d5caa328028eda38, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.ui-components/_anon-43f34c603ef6ed9e], :func [:ref :app.ui-components/_anon-3d8acb9a14043689], [:func :value :envelope :result :item] [:project [:func :item]]}, :public-names {[:coll :coll :input] :input}}
+   {:name :_anon-18c0945ad9124fc3, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :$lexical-12408551-79da-5039-8a82-33f5b813513c {:type :jsonb, :required false}, :request {:type :any, :required false}}, :parent :app.ui-components/_editor-root-migration-preview, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-12408551-79da-5039-8a82-33f5b813513c [:ref :web.crud/parse-json-body], [:outcome :input] [:project [:$lexical-12408551-79da-5039-8a82-33f5b813513c]], [:$lexical-12408551-79da-5039-8a82-33f5b813513c :request] [:project [:request]]}}
+   {:name :_anon-3dd2613b2540d037, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:value true], :map [:ref :app.ui-components/_configuration-value], :key [:value :ok]}, :public-names {[:map :outcome] :outcome}}
+   {:name :_anon-f4e25a33d6f3d465, :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}, :parent :core.logic/or, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.ui-components/_configuration-unsupported?] [:ref :app.ui-components/_anon-7d819417f04603bf]]}]}, :public-names {[:values :item-0 :a :outcome] :outcome, [:values :item-1 :a :outcome] [:project [:values :item-0 :a :outcome]]}}
+   {:name :_anon-5d59387967f35f51, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "component-missing"], :a [:ref :app.ui-components/_configuration-failure-reason]}, :public-names {[:a :outcome] :outcome}}
+   {:name :_anon-a1da62359b1e1255, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:value [403 429 422 422]], :keys [:value ["forbidden" "quota" "unsupported" "bounded-storage"]]}}
+   {:name :_anon-69300108c0f64034, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :result {:type [:map :keyword :any], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:result]], :key [:value :publication-incomplete?], :default [:value false]}, :configure {[:coll] {:type :core.refinements/keyword-map}}}
+   {:name :_anon-acabf7965e306513, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :$lexical-bae6d646-b3e2-54d6-927f-9e2ff6f4a96f {:type :jsonb, :required false}, :result {:type [:map :keyword :any], :description nil, :required false}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-bae6d646-b3e2-54d6-927f-9e2ff6f4a96f [:ref :app.ui-components/_anon-5277dcc1b4ef56ba], :map [:project [:$lexical-bae6d646-b3e2-54d6-927f-9e2ff6f4a96f]], :value [:value [{:reason "Your UI graphs were created. Refresh the editor to reload their derived state."}]], :key [:value :publication-warnings], [:$lexical-bae6d646-b3e2-54d6-927f-9e2ff6f4a96f :result] [:project [:result]]}}
+   {:name :_anon-f73d925b5458ec5e, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}, :input {:type :jsonb, :description nil, :required true}}, :parent :app.ui-components/_ui-components-create-apply, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:input [:ref :web.crud/parse-json-body], [:input :request] [:project [:request]], [:result :input] [:project [:input]]}}
+   {:name :_anon-56dd7d20a5e5af46, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.ui-components/_ui-failure-type], :b [:value "forbidden"]}, :public-names {[:a :result] :result}}
+   {:name :_anon-1e4708e1978cf72e, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}, :input {:type :jsonb, :description nil, :required true}}, :parent :app.ui-components/_ui-components-create-preview, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:input [:ref :web.crud/parse-json-body], [:result :input] [:project [:input]], [:input :request] [:project [:request]]}}
+   {:name :_anon-3d8acb9a14043689, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :item {:type {:component :text, :result [:map :keyword :any]}, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :app.ui-components/_component-plan-batch-item, :description "Synthetic — extracted from an inline anon fn-def.", :lambda-params [:item], :bind {}}
+   {:name :_anon-0bedb86fbab91d43, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "invalid-request"], :a [:ref :app.ui-components/_configuration-failure-reason]}, :public-names {[:a :outcome] :outcome}}
+   {:name :_anon-8635ebf755426417, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.ui-components/_configuration-failure-reason], :b [:value "policy-refresh-required"]}, :public-names {[:a :outcome] :outcome}}
+   {:name :_anon-4608113ad2c8e25a, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.ui-components/_configuration-failure-reason], :b [:value "personal-home-unavailable"]}, :public-names {[:a :outcome] :outcome}}
+   {:name :_anon-7d819417f04603bf, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.ui-components/_configuration-failure-type], :b [:value "personal-home"]}, :public-names {[:a :outcome] :outcome}}
+   {:name :_anon-9c381655ef0f2fc8, :input {:outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :$lexical-935012fc-4a58-5df5-ab95-df138f039350 {:type :jsonb, :required false}, :request {:type :any, :required false}}, :parent :app.ui-components/_editor-configuration-undo, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-935012fc-4a58-5df5-ab95-df138f039350 [:ref :web.crud/parse-json-body], [:outcome :input] [:project [:$lexical-935012fc-4a58-5df5-ab95-df138f039350]], [:$lexical-935012fc-4a58-5df5-ab95-df138f039350 :request] [:project [:request]]}}
+   {:name :_anon-838299daadba8bb7, :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}, :parent :core.logic/and, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.ui-components/_configuration-unsupported?] [:ref :app.ui-components/_anon-8635ebf755426417]]}]}}
+   {:name :_anon-adb861cf206e046b, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "delete-receipts"], :a [:ref :app.ui-components/_configuration-failure-type]}, :public-names {[:a :outcome] :outcome}}
+   {:name :_anon-2440033335f9b672, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.ui-components/_configuration-failure-type], :b [:value "forbidden"]}, :public-names {[:a :outcome] :outcome}}
+   {:name :_anon-5bc4a634831790ff, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :$lexical-fa5711e1-747a-5393-92fa-f95207481d7d {:type :jsonb, :required false}, :request {:type :any, :required false}}, :parent :app.ui-components/_editor-configuration-preview, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-fa5711e1-747a-5393-92fa-f95207481d7d [:ref :web.crud/parse-json-body], [:$lexical-fa5711e1-747a-5393-92fa-f95207481d7d :request] [:project [:request]], [:outcome :input] [:project [:$lexical-fa5711e1-747a-5393-92fa-f95207481d7d]]}}
+   {:name :_anon-ce46fad9f166864d, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type [:map :keyword :any], :description nil, :required false}}, :parent :app.ui-components/component-export-result, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:result [:ref :app.ui-components/_anon-3021b355c5af06a2]}, :public-names {[:result :item] :item}}
+   {:name :_anon-36c0adf3bbeb377b, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :$lexical-58c63184-15ba-5c4f-8551-d2738f39e483 {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :required false}, :result {:type [:union :null [:map :keyword :any]], :description nil, :required false, :default nil}}, :parent :app.ui-components/_configuration-default-failure, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-58c63184-15ba-5c4f-8551-d2738f39e483 [:ref :app.ui-components/_ui-failure-outcome], [:$lexical-58c63184-15ba-5c4f-8551-d2738f39e483 :vals :item-2 :result] [:project [:result]], [:$lexical-58c63184-15ba-5c4f-8551-d2738f39e483 :vals :item-3 :result] [:project [:result]], [:value :test :a :outcome] [:project [:$lexical-58c63184-15ba-5c4f-8551-d2738f39e483]]}}
+   {:name :_anon-4deca782cd83d1ee, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :input {:type :jsonb, :description nil, :required true}}, :parent :app.ui-components/_editor-server-call, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:input [:ref :web.crud/parse-json-body], [:result :input] [:project [:input]]}}
+   {:name :_anon-53a21b802861e033, :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}, :parent :core.logic/and, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.ui-components/_anon-f4e25a33d6f3d465] [:ref :app.ui-components/_anon-4608113ad2c8e25a]]}]}}
+   {:name :_anon-804fa2acde9e22ba, :input {:result {:type [:map :keyword :any], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:result]], :key [:value :server-stale?], :default [:value false]}, :configure {[:coll] {:type :core.refinements/keyword-map}}}
+   {:name :_anon-5277dcc1b4ef56ba, :input {:result {:type [:map :keyword :any], :description nil, :required false}, :map {:type :jsonb, :description "Map to remove from.", :required true}, :key {:type :any, :description "Key to remove.", :required true}}, :parent :core.collections/dissoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :publication-incomplete?], :map [:project [:result]]}, :configure {[:map] {:type :core.refinements/keyword-map}}}
+   {:name :_anon-b5bfd0eb2a34ae0b, :input {:outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :$lexical-577e889b-4773-539d-820d-a89406378c00 {:type :jsonb, :required false}, :request {:type :any, :required false}}, :parent :app.ui-components/_editor-configuration-prepare, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-577e889b-4773-539d-820d-a89406378c00 [:ref :web.crud/parse-json-body], [:outcome :input] [:project [:$lexical-577e889b-4773-539d-820d-a89406378c00]], [:$lexical-577e889b-4773-539d-820d-a89406378c00 :request] [:project [:request]]}}
+   {:name :_anon-2b5e662825f17501, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required false}}, :parent :app.ui-components/_configuration-component-missing, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:outcome [:ref :app.ui-components/_ui-failure-outcome], [:test :values :item-1 :a :outcome] [:project [:outcome]], [:test :values :item-0 :a :outcome] [:project [:outcome]]}, :alias-sources {:outcome {:path [:test :values :item-0 :a :outcome], :shared true}}}
+   {:name :_anon-eaaca1b6789ae17b, :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}, :parent :core.logic/and, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.ui-components/_configuration-unsupported?] [:ref :app.ui-components/_anon-5d59387967f35f51]]}]}}
+   {:name :_anon-3021b355c5af06a2, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type {:component :text, :result [:map :keyword :any]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]], :default [:value {}], :key [:value :result]}, :configure {[:coll] {:type {:component :text, :result :keyword-map}}}}
+   {:name :_anon-56e179fe62d35df5, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :$lexical-be5ed7d4-174c-5d63-a624-b9868dcba8bb {:type :jsonb, :required false}, :request {:type :any, :required false}}, :parent :app.ui-components/_editor-configuration-apply, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-be5ed7d4-174c-5d63-a624-b9868dcba8bb [:ref :web.crud/parse-json-body], [:$lexical-be5ed7d4-174c-5d63-a624-b9868dcba8bb :request] [:project [:request]], [:outcome :input] [:project [:$lexical-be5ed7d4-174c-5d63-a624-b9868dcba8bb]]}}
+   {:name :_anon-01af2a116c9d5cb0, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}, :input {:type :jsonb, :description nil, :required true}}, :parent :app.ui-components/_editor-configuration-plan, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:input [:ref :web.crud/parse-json-body], [:input :request] [:project [:request]], [:else :result :input] [:project [:input]], [:test :coll :input] [:project [:input]], [:then :vals :item-1 :coll :coll :input] [:project [:input]]}}
+   {:name :_anon-5c7ed7d69b6f871b, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:value {:ok false, :reason "Server call is unavailable."}], :value [:ref :app.ui-components/_anon-4d8675ceb440c0e2], :key [:value :http-status]}, :public-names {[:value :test :a :result] :result}}
+   {:name :_anon-457f365343bfb9c5, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "stale-configuration"], :a [:ref :app.ui-components/_configuration-failure-reason]}, :public-names {[:a :outcome] :outcome}}
+   {:name :_anon-99693c9aa4c7cf43, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:else [:value nil], :then [:value {:code "server-call-stale"}], :test [:ref :app.ui-components/_anon-804fa2acde9e22ba]}, :public-names {[:test :result] :result}}
+   {:name :_anon-7f727a6e25594bb6, :input {:outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :$lexical-721e8936-cb49-5fb7-a3cd-459289e042ec {:type :jsonb, :required false}, :request {:type :any, :required false}}, :parent :app.ui-components/_editor-root-migration-apply, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-721e8936-cb49-5fb7-a3cd-459289e042ec [:ref :web.crud/parse-json-body], [:outcome :input] [:project [:$lexical-721e8936-cb49-5fb7-a3cd-459289e042ec]], [:$lexical-721e8936-cb49-5fb7-a3cd-459289e042ec :request] [:project [:request]]}}
+   {:name :_anon-4e97294ce1345119, :input {:outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :$lexical-1332bdba-06ff-50e5-9bda-608ff3088fa9 {:type :jsonb, :required false}, :request {:type :any, :required false}}, :parent :app.ui-components/_editor-configuration-reconcile, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-1332bdba-06ff-50e5-9bda-608ff3088fa9 [:ref :web.crud/parse-json-body], [:outcome :input] [:project [:$lexical-1332bdba-06ff-50e5-9bda-608ff3088fa9]], [:$lexical-1332bdba-06ff-50e5-9bda-608ff3088fa9 :request] [:project [:request]]}}
+   {:name :_anon-e3654ef14dff22dd, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :batch-complete?], :coll [:ref :app.ui-components/_editor-configuration-plan-facts], :default [:value false]}, :public-names {[:coll :input] :input}}
+   {:name :_anon-f889aaf4a9bb89ad, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :result {:type [:union :null [:map :keyword :any]], :description nil, :required false, :default nil}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :failure-status], :default [:value nil], :coll [:project [:result]]}, :configure {[:coll] {:type [:union :null [:map :keyword :any]]}}}
+   {:name :_anon-fe8b8956eed2970e, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :web.errors/json-envelope-response, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:envelope [:ref :app.ui-components/_anon-ce46fad9f166864d]}, :public-names {[:envelope :result :item] :item}}
+   {:name :_anon-7ccfe51d3ab85318, :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}, :parent :core.logic/or, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.ui-components/_anon-0bedb86fbab91d43] [:ref :app.ui-components/_anon-adb861cf206e046b]]}]}}
+   {:name :_anon-c6cd4a056e08a4c7, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required false}}, :parent :app.ui-components/_configuration-policy-refresh, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:outcome [:ref :app.ui-components/_ui-failure-outcome], [:test :values :item-1 :a :outcome] [:project [:outcome]], [:test :values :item-0 :a :outcome] [:project [:outcome]]}, :alias-sources {:outcome {:path [:test :values :item-0 :a :outcome], :shared true}}}
+   {:name :_anon-191858438cdb7881, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:value [:ok :committed :http-status :reason]], :vals [:list-builder {:tail :append-only, :items [[:value false] [:value false] [:ref :app.ui-components/_component-creation-status] [:ref :app.ui-components/_component-creation-reason]]}]}}
+   {:name :_anon-60b57b628072cfb2, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.ui-components/_component-export-failure], :value [:value "Editor root is unavailable."], :key [:value :reason]}}]
+ :input-format 2 :namespace "app.ui-components"
  :description "Personal editor components: ordinary identity bindings select bounded graph templates."
  :fns
  [;; Native operations retain authority, receipt checks and publication. Only
@@ -8,231 +64,215 @@
           :failure-type :nullable-text :failure-reason :nullable-text}}
   {:name :_configuration-succeeded?
    :parent :get
-   :args {:coll {:as :outcome :type :_configuration-outcome}
-          :key {:value :succeeded?} :default false}}
+   :input {:outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:outcome]], :default [:value false], :key [:value :succeeded?]}
+   :configure {[:coll] {:type :app.ui-components/_configuration-outcome}}}
   {:name :_configuration-value
    :parent :get
-   :args {:coll {:as :outcome :type :_configuration-outcome}
-          :key {:value :value} :default nil}}
+   :input {:outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:outcome]], :key [:value :value], :default [:value nil]}
+   :configure {[:coll] {:type :app.ui-components/_configuration-outcome}}}
   {:name :_configuration-failure-type
    :parent :get
-   :args {:coll {:as :outcome :type :_configuration-outcome}
-          :key {:value :failure-type} :default nil}}
+   :input {:outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :failure-type], :default [:value nil], :coll [:project [:outcome]]}
+   :configure {[:coll] {:type :app.ui-components/_configuration-outcome}}}
   {:name :_configuration-failure-reason
    :parent :get
-   :args {:coll {:as :outcome :type :_configuration-outcome}
-          :key {:value :failure-reason} :default nil}}
+   :input {:outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:outcome]], :key [:value :failure-reason], :default [:value nil]}
+   :configure {[:coll] {:type :app.ui-components/_configuration-outcome}}}
   {:name :_configuration-unsupported?
    :parent :equal?
-   :args {:a :_configuration-failure-type :b "unsupported"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-components/_configuration-failure-type], :b [:value "unsupported"]}
+   :public-names {[:a :outcome] :outcome}}
   {:name :_configuration-failure-status
    :parent :if
-   :args {:test {:parent :equal? :args {:a :_configuration-failure-type :b "forbidden"}}
-          :then 403 :else 422}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-components/_anon-2440033335f9b672], :then [:value 403], :else [:value 422]}
+   :public-names {[:test :a :outcome] :outcome}}
   {:name :_configuration-default-failure
    :parent :assoc
-   :args {:map {:value {:ok false :reason "Personal UI graph is unavailable. Using built-in components."}}
-          :key {:value :http-status} :value :_configuration-failure-status}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-components/_configuration-failure-status], :map [:value {:ok false, :reason "Personal UI graph is unavailable. Using built-in components."}], :key [:value :http-status]}
+   :public-names {[:value :test :a :outcome] :outcome}}
   {:name :_configuration-component-missing
    :parent :if
-   :args {:test {:parent :and
-                 :args {:values [:_configuration-unsupported?
-                                 {:parent :equal? :args {:a :_configuration-failure-reason :b "component-missing"}}]}}
-          :then {:value {:code "component-missing" :fallback "builtin"}} :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value nil], :test [:ref :app.ui-components/_anon-eaaca1b6789ae17b], :then [:value {:code "component-missing", :fallback "builtin"}]}}
   {:name :_configuration-policy-refresh
    :parent :if
-   :args {:test {:parent :and
-                 :args {:values [:_configuration-unsupported?
-                                 {:parent :equal? :args {:a :_configuration-failure-reason :b "policy-refresh-required"}}]}}
-          :then {:value {:code "policy-refresh-required" :retryable true :retry-after 1}} :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-components/_anon-838299daadba8bb7], :then [:value {:code "policy-refresh-required", :retryable true, :retry-after 1}], :else [:value nil]}}
   {:name :_configuration-quota
    :parent :if
-   :args {:test {:parent :equal? :args {:a :_configuration-failure-type :b "quota"}}
-          :then {:value {:http-status 429 :code "graph-limit"
-                         :reason "Your organization has reached its graph limit. Free space or change your plan before creating more graphs."}}
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-components/_anon-f0378ad6eec8bc70], :then [:value {:code "graph-limit", :reason "Your organization has reached its graph limit. Free space or change your plan before creating more graphs.", :http-status 429}], :else [:value nil]}
+   :public-names {[:test :a :outcome] :outcome}}
   {:name :_configuration-invalid
    :parent :if
-   :args {:test {:parent :or
-                 :args {:values [{:parent :equal? :args {:a :_configuration-failure-reason :b "invalid-request"}}
-                                 {:parent :equal? :args {:a :_configuration-failure-type :b "delete-receipts"}}]}}
-          :then {:value {:http-status 400}} :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value {:http-status 400}], :test [:ref :app.ui-components/_anon-7ccfe51d3ab85318], :else [:value nil]}}
   {:name :_configuration-stale
    :parent :if
-   :args {:test {:parent :equal? :args {:a :_configuration-failure-reason :b "stale-configuration"}}
-          :then {:value {:http-status 409 :code "stale-configuration"
-                         :reason "The editor configuration changed. Refresh before selecting another configuration."}}
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-components/_anon-457f365343bfb9c5], :then [:value {:code "stale-configuration", :reason "The editor configuration changed. Refresh before selecting another configuration.", :http-status 409}], :else [:value nil]}
+   :public-names {[:test :a :outcome] :outcome}}
   {:name :_configuration-personal-home
    :parent :if
-   :args {:test {:parent :and
-                 :args {:values [{:parent :or
-                                  :args {:values [:_configuration-unsupported?
-                                                  {:parent :equal? :args {:a :_configuration-failure-type :b "personal-home"}}]}}
-                                 {:parent :equal? :args {:a :_configuration-failure-reason :b "personal-home-unavailable"}}]}}
-          :then {:value {:code "personal-home-unavailable"
-                         :reason "Your deployment has no available personal graph namespace."}}
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-components/_anon-53a21b802861e033], :else [:value nil], :then [:value {:code "personal-home-unavailable", :reason "Your deployment has no available personal graph namespace."}]}}
   {:name :_configuration-failure
    :parent :merge
-   :args {:maps [:_configuration-default-failure :_configuration-component-missing
-                 :_configuration-policy-refresh :_configuration-quota
-                 :_configuration-invalid :_configuration-stale :_configuration-personal-home]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :app.ui-components/_configuration-default-failure] [:ref :app.ui-components/_configuration-component-missing] [:ref :app.ui-components/_configuration-policy-refresh] [:ref :app.ui-components/_configuration-quota] [:ref :app.ui-components/_configuration-invalid] [:ref :app.ui-components/_configuration-stale] [:ref :app.ui-components/_configuration-personal-home]]}]}}
   {:name :configuration-result
    :description "Format an authorized configuration operation's safe outcome. Failures expose only finite native tags; HTTP status, retry and fallback messages are graph policy."
    :parent :if
-   :args {:test :_configuration-succeeded?
-          :then {:parent :assoc
-                 :args {:map :_configuration-value :key {:value :ok} :value true}}
-          :else :_configuration-failure
-          :outcome {:type :_configuration-outcome}}
+   :input {:outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {[:else :maps :item-1 :test :values :item-1 :a :outcome] [:project [:outcome]], [:else :maps :item-2 :test :values :item-0 :a :outcome] [:project [:outcome]], :else [:ref :app.ui-components/_configuration-failure], [:else :maps :item-2 :test :values :item-1 :a :outcome] [:project [:outcome]], [:else :maps :item-0 :value :test :a :outcome] [:project [:outcome]], [:else :maps :item-4 :test :values :item-1 :a :outcome] [:project [:outcome]], [:else :maps :item-6 :test :values :item-1 :a :outcome] [:project [:outcome]], [:else :maps :item-6 :test :values :item-0 :values :item-1 :a :outcome] [:project [:outcome]], [:else :maps :item-3 :test :a :outcome] [:project [:outcome]], [:else :maps :item-5 :test :a :outcome] [:project [:outcome]], [:then :map :outcome] [:project [:outcome]], :then [:ref :app.ui-components/_anon-3dd2613b2540d037], [:else :maps :item-6 :test :values :item-0 :values :item-0 :a :outcome] [:project [:outcome]], [:else :maps :item-4 :test :values :item-0 :a :outcome] [:project [:outcome]], [:else :maps :item-1 :test :values :item-0 :a :outcome] [:project [:outcome]], :test [:ref :app.ui-components/_configuration-succeeded?], [:test :outcome] [:project [:outcome]]}
+   :alias-sources {:outcome {:path [:test :outcome], :type :app.ui-components/_configuration-outcome}}
    :return-type :keyword-map}
 
   ;; Native operations export only safe receipts or finite refusal facts.
   {:name :_ui-operation-ok?
-   :parent :get :args {:coll {:as :result :type :keyword-map} :key {:value :ok} :default false}}
+   :parent :get :input {:result {:type [:map :keyword :any], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:default [:value false], :key [:value :ok], :coll [:project [:result]]}
+                :configure {[:coll] {:type :core.refinements/keyword-map}}}
   {:name :_ui-operation-value
-   :parent :coalesce :args {:value {:as :result :type :keyword-map} :default {:value {}}}}
+   :parent :coalesce :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :result {:type [:map :keyword :any], :description nil, :required false}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+                     :bind {:default [:value {}], :value [:project [:result]]}
+                     :configure {[:value] {:type :core.refinements/keyword-map}}}
   {:name :_ui-failure-type
-   :parent :get :args {:coll {:as :result :type :keyword-map} :key {:value :failure-type} :default nil}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :result {:type [:union :null [:map :keyword :any]], :description nil, :required false, :default nil}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:default [:value nil], :key [:value :failure-type], :coll [:project [:result]]}
+                :configure {[:coll] {:type [:union :null [:map :keyword :any]]}}}
   {:name :_ui-failure-reason
-   :parent :get :args {:coll {:as :result :type :keyword-map} :key {:value :failure-reason} :default nil}}
+   :parent :get :input {:result {:type [:map :keyword :any], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:key [:value :failure-reason], :default [:value nil], :coll [:project [:result]]}
+                :configure {[:coll] {:type :core.refinements/keyword-map}}}
   {:name :_ui-failure-outcome
    :parent :zipmap
-   :args {:keys {:value [:succeeded? :value :failure-type :failure-reason]}
-          :vals [false nil :_ui-failure-type :_ui-failure-reason]}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:value [:succeeded? :value :failure-type :failure-reason]], :vals [:list-builder {:tail :append-only, :items [[:value false] [:value nil] [:ref :app.ui-components/_ui-failure-type] [:ref :app.ui-components/_ui-failure-reason]]}]}
    :return-type :_configuration-outcome}
   {:name :_component-export-failure
    :parent :merge
-   :args {:maps [{:parent :_configuration-default-failure :args {:outcome :_ui-failure-outcome}}
-                 {:parent :_configuration-component-missing :args {:outcome :_ui-failure-outcome}}
-                 {:parent :_configuration-policy-refresh :args {:outcome :_ui-failure-outcome}}
-                 {:parent :_configuration-quota :args {:outcome :_ui-failure-outcome}}]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :app.ui-components/_anon-36c0adf3bbeb377b] [:ref :app.ui-components/_anon-2b5e662825f17501] [:ref :app.ui-components/_anon-c6cd4a056e08a4c7] [:ref :app.ui-components/_anon-08b10102776cd954]]}]}}
   {:name :component-export-result
    :description "Public component export response over safe native receipts/refusal tags. Invalid source requests remain opaque 422 refusals; only trusted freshness failures request retry."
    :parent :if
-   :args {:test :_ui-operation-ok? :then :_ui-operation-value :else :_component-export-failure}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type [:map :keyword :any], :description nil, :required false}}
+   :bind {[:then :result] [:project [:result]], [:else :maps :item-3 :result] [:project [:result]], :else [:ref :app.ui-components/_component-export-failure], [:else :maps :item-0 :result] [:project [:result]], [:else :maps :item-1 :outcome :vals :item-2 :result] [:project [:result]], [:test :result] [:project [:result]], [:else :maps :item-2 :outcome :vals :item-3 :result] [:project [:result]], [:else :maps :item-1 :outcome :vals :item-3 :result] [:project [:result]], :then [:ref :app.ui-components/_ui-operation-value], [:else :maps :item-2 :outcome :vals :item-2 :result] [:project [:result]], :test [:ref :app.ui-components/_ui-operation-ok?]}
+   :alias-sources {:result {:path [:test :result], :shared true}}
    :return-type :keyword-map}
   {:name :root-export-result
    :description "Root export uses the same source refusal policy with its fixed root-specific reason."
    :parent :if
-   :args {:test :_ui-operation-ok? :then :_ui-operation-value
-          :else {:parent :assoc
-                 :args {:map :_component-export-failure :key {:value :reason}
-                        :value "Editor root is unavailable."}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type [:map :keyword :any], :description nil, :required false}}
+   :bind {[:then :result] [:project [:result]], :else [:ref :app.ui-components/_anon-60b57b628072cfb2], [:else :map :maps :item-2 :outcome :vals :item-2 :result] [:project [:result]], [:else :map :maps :item-1 :outcome :vals :item-2 :result] [:project [:result]], [:else :map :maps :item-1 :outcome :vals :item-3 :result] [:project [:result]], [:else :map :maps :item-2 :outcome :vals :item-3 :result] [:project [:result]], [:test :result] [:project [:result]], [:else :map :maps :item-3 :result] [:project [:result]], :then [:ref :app.ui-components/_ui-operation-value], :test [:ref :app.ui-components/_ui-operation-ok?], [:else :map :maps :item-0 :result] [:project [:result]]}
+   :alias-sources {:result {:path [:test :result], :shared true}}
    :return-type :keyword-map}
   {:name :server-call-result
    :description "Map authorized server-call outcomes to the opaque response. Native exact stale proof is required before adding the stale code."
    :parent :if
-   :args {:test :_ui-operation-ok? :then :_ui-operation-value
-          :else {:parent :merge
-                 :args {:maps [{:parent :assoc
-                                :args {:map {:value {:ok false :reason "Server call is unavailable."}}
-                                       :key {:value :http-status}
-                                       :value {:parent :if
-                                               :args {:test {:parent :equal? :args {:a :_ui-failure-type :b "forbidden"}}
-                                                      :then 403 :else 422}}}}
-                               {:parent :if
-                                :args {:test {:parent :get
-                                              :args {:coll {:as :result :type :keyword-map}
-                                                     :key {:value :server-stale?} :default false}}
-                                       :then {:value {:code "server-call-stale"}} :else nil}}]}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type [:map :keyword :any], :description nil, :required false}}
+   :bind {:else [:ref :app.ui-components/_anon-f452dfe6e0d83588], :test [:ref :app.ui-components/_ui-operation-ok?], :then [:ref :app.ui-components/_ui-operation-value], [:else :maps :item-1 :test :result] [:project [:result]], [:else :maps :item-0 :value :test :a :result] [:project [:result]], [:then :result] [:project [:result]], [:test :result] [:project [:result]]}
+   :alias-sources {:result {:path [:test :result], :shared true}}
    :return-type :keyword-map}
   {:name :_component-creation-status
    :parent :coalesce
-   :args {:value {:parent :get
-                  :args {:coll {:as :result :type :keyword-map}
-                         :key {:value :failure-status} :default nil}}
-          :default {:parent :get
-                    :args {:coll {:parent :zipmap
-                                  :args {:keys {:value ["forbidden" "quota" "unsupported" "bounded-storage"]}
-                                         :vals {:value [403 429 422 422]}}}
-                           :key :_ui-failure-type :default 500}}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}, :$lexical-b7240900-1988-591f-a010-a0f34b5a43a0 {:type :any, :required false}, :result {:type [:union :null [:map :keyword :any]], :description nil, :required false, :default nil}}
+   :bind {:default [:project [:$lexical-b7240900-1988-591f-a010-a0f34b5a43a0]], :$lexical-b7240900-1988-591f-a010-a0f34b5a43a0 [:ref :app.ui-components/_anon-746eaf3e3b51bd3d], :value [:ref :app.ui-components/_anon-f889aaf4a9bb89ad], [:value :result] [:project [:result]], [:$lexical-b7240900-1988-591f-a010-a0f34b5a43a0 :key :result] [:project [:result]]}}
   {:name :_component-creation-reason
    :parent :get
-   :args {:coll {:parent :zipmap
-                 :args {:keys {:value [400 403 409 422 429]}
-                        :vals {:value ["The UI graph creation request is invalid. Refresh and try Create again."
-                                       "Choose an available writable namespace for your UI graphs."
-                                       "The UI graph preview has changed. Refresh and try Create again."
-                                       "This UI graph template is unavailable. Choose another template or try again later."
-                                       "Your plan's graph limit has been reached. Free capacity or upgrade your plan before creating UI graphs."]}}}
-          :key :_component-creation-status
-          :default "UI graphs were not created. Try Create again after refreshing."}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:ref :app.ui-components/_component-creation-status], :default [:value "UI graphs were not created. Try Create again after refreshing."], :coll [:ref :app.ui-components/_anon-5ea6e5ab9c77622b]}}
   {:name :_component-creation-success
    :parent :if
-   :args {:test {:parent :get
-                 :args {:coll {:as :result :type :keyword-map}
-                        :key {:value :publication-incomplete?} :default false}}
-          :then {:parent :assoc
-                 :args {:map {:parent :dissoc
-                              :args {:map {:as :result :type :keyword-map}
-                                     :key {:value :publication-incomplete?}}}
-                        :key {:value :publication-warnings}
-                        :value {:value [{:reason "Your UI graphs were created. Refresh the editor to reload their derived state."}]}}}
-          :else :_ui-operation-value}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-components/_anon-acabf7965e306513], :test [:ref :app.ui-components/_anon-69300108c0f64034], :else [:ref :app.ui-components/_ui-operation-value]}}
   {:name :component-creation-result
    :description "Map creation failures to their public status/reason, preserving explicit native refusal-status precedence. Committed receipts and publication warnings pass through intact."
    :parent :if
-   :args {:test :_ui-operation-ok? :then :_component-creation-success
-          :else {:parent :zipmap
-                 :args {:keys {:value [:ok :committed :http-status :reason]}
-                        :vals [false false :_component-creation-status :_component-creation-reason]}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type [:map :keyword :any], :description nil, :required false}}
+   :bind {[:else :vals :item-2 :result] [:project [:result]], :else [:ref :app.ui-components/_anon-191858438cdb7881], [:else :vals :item-3 :key :result] [:project [:result]], [:test :result] [:project [:result]], :then [:ref :app.ui-components/_component-creation-success], [:then :then :result] [:project [:result]], [:then :test :result] [:project [:result]], :test [:ref :app.ui-components/_ui-operation-ok?], [:then :else :result] [:project [:result]]}
+   :alias-sources {:result {:path [:test :result], :shared true}}
    :return-type :keyword-map}
 
   {:name :_editor-root-plan-facts
    :description "Export the root HOF selected by the editor handler's protected graph resolver. No client target identity is accepted; every source dependency is authorized in one snapshot."
-   :args {:request {:type :ring-request-shape}} :return-type :keyword-map :effects #{:db}}
+   :input {:request {:type :ring-request-shape}} :return-type :keyword-map :effects #{:db}}
   {:name :_editor-root-plan
    :parent :root-export-result
-   :args {:result :_editor-root-plan-facts}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type [:map :keyword :any], :description nil, :required false}}
+   :bind {:result [:ref :app.ui-components/_editor-root-plan-facts]}
+   :public-names {[:result :request] :request}
    :return-type :keyword-map}
 
   {:name :_editor-root-plan-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope :_editor-root-plan}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:envelope [:ref :app.ui-components/_editor-root-plan]}
+   :public-names {[:envelope :result :request] :request}}
   {:name :api-editor-root-plan :parent :get-auth-required
-   :args {:path "/ui/root/plan" :handler :_editor-root-plan-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/ui/root/plan"], [:items :item-1 :map :value :handler] [:ref :app.ui-components/_editor-root-plan-handler]}}
   {:name :_editor-root-migration-preview
    :description "Read-only proposal to preserve the checked ordinary component selection by reference in a new personal HOF root."
    :parent :configuration-result
-   :args {:outcome :_editor-root-migration-preview-outcome}
+   :input {:outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:outcome [:ref :app.ui-components/_editor-root-migration-preview-outcome]}
+   :public-names {[:outcome :input] :input}
    :return-type :keyword-map}
   {:name :_editor-root-migration-preview-outcome
    :description "Native authorized operation and finite, redacted failure facts; response policy is graph composition."
-   :args {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
+   :input {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
   {:name :_editor-root-migration-preview-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope {:parent :_editor-root-migration-preview :args {:input :parse-json-body}}}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :request {:type :any, :required false}}
+   :bind {:envelope [:ref :app.ui-components/_anon-18c0945ad9124fc3], [:envelope :request] [:project [:request]]}}
   {:name :api-editor-root-migration-preview :parent :app.routes.auth/post
-   :args {:path "/ui/root/migration/preview" :handler :_editor-root-migration-preview-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-a7345d5f-04c6-5867-9a2c-37931e0fcc1b {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/ui/root/migration/preview"], :$lexical-a7345d5f-04c6-5867-9a2c-37931e0fcc1b [:ref :app.ui-components/_editor-root-migration-preview-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-a7345d5f-04c6-5867-9a2c-37931e0fcc1b]]}}
   {:name :_editor-root-migration-apply
    :description "Recheck a root migration proposal under current source and ACL, then atomically create only the new personal HOF cohort."
    :parent :configuration-result
-   :args {:outcome :_editor-root-migration-apply-outcome}
+   :input {:outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:outcome [:ref :app.ui-components/_editor-root-migration-apply-outcome]}
+   :public-names {[:outcome :input] :input}
    :return-type :keyword-map}
   {:name :_editor-root-migration-apply-outcome
    :description "Native authorized operation and finite, redacted failure facts; response policy is graph composition."
-   :args {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
+   :input {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
   {:name :_editor-root-migration-apply-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope {:parent :_editor-root-migration-apply :args {:input :parse-json-body}}}}
+   :input {:envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :request {:type :any, :required false}}
+   :bind {:envelope [:ref :app.ui-components/_anon-7f727a6e25594bb6], [:envelope :request] [:project [:request]]}}
   {:name :api-editor-root-migration-apply :parent :app.routes.auth/post
-   :args {:path "/ui/root/migration/apply" :handler :_editor-root-migration-apply-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-04e99e9f-e091-5d6a-8bd1-4c3754cac837 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/ui/root/migration/apply"], :$lexical-04e99e9f-e091-5d6a-8bd1-4c3754cac837 [:ref :app.ui-components/_editor-root-migration-apply-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-04e99e9f-e091-5d6a-8bd1-4c3754cac837]]}}
   {:name :_editor-server-call-facts
    :description "Reauthorize an opaque server descriptor and execute its read-only typed target. No caller-provided target or captures are accepted."
-   :args {:request {:type :ring-request-shape} :input {:type :jsonb}}
+   :input {:request {:type :ring-request-shape} :input {:type :jsonb}}
    :return-type :keyword-map :effects #{:db}}
   {:name :_editor-server-call
    :parent :server-call-result
-   :args {:result :_editor-server-call-facts}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type [:map :keyword :any], :description nil, :required false}}
+   :bind {:result [:ref :app.ui-components/_editor-server-call-facts]}
+   :public-names {[:result :request] :request, [:result :input] :input}
    :return-type :keyword-map}
 
   {:name :_editor-server-call-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope {:parent :_editor-server-call :args {:input :parse-json-body}}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required true}}
+   :bind {:envelope [:ref :app.ui-components/_anon-4deca782cd83d1ee], [:envelope :result :request] [:project [:request]], [:envelope :input :request] [:project [:request]]}
+   :alias-sources {:request {:path [:envelope :result :request], :shared true}}}
   {:name :api-editor-server-call :parent :app.routes.auth/post
-   :args {:path "/ui/server-call" :handler :_editor-server-call-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/ui/server-call"], [:items :item-1 :map :value :handler] [:ref :app.ui-components/_editor-server-call-handler]}}
   {:name :ui-component-entry
    :type {:role :keyword :fn-id :uuid}}
   {:name :ui-component-entries :list :ui-component-entry}
@@ -243,158 +283,183 @@
    :type {:menu-initial :uuid :menu-update :uuid :menu-view :uuid :picker-view :uuid}}
   {:name :ui-components
    :description "A personal editor UI configuration. Bind component entry functions by identity; selecting this configuration changes only your editor preference. The host retains callbacks and validates each component's bounded DOM and style contract."
-   :args {:menu-initial {:type :fn-ref}
+   :input {:menu-initial {:type :fn-ref}
           :menu-update {:type :fn-ref}
           :menu-view {:type :fn-ref}
           :picker-view {:type :fn-ref}}
    :return-type :_ui-components-identities}
   {:name :_editor-configuration-plan-facts
    :description "Export one component selected by the protected ordinary authenticated editor resolver. Default and personal source use the same authorization and snapshot."
-   :args {:input {:type :jsonb}} :return-type :keyword-map :effects #{:db}}
+   :input {:input {:type :jsonb}} :return-type :keyword-map :effects #{:db}}
   {:name :_component-plan-batch-item
    :parent :assoc
-   :args {:map {:as :item :type {:component :text :result :keyword-map}}
-          :key {:value :result}
-          :value {:parent :json-envelope-response
-                  :args {:envelope {:parent :component-export-result
-                                    :args {:result {:parent :get
-                                                    :args {:coll {:as :item :type {:component :text :result :keyword-map}}
-                                                           :key {:value :result} :default {:value {}}}}}}}}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :item {:type {:component :text, :result [:map :keyword :any]}, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-components/_anon-fe8b8956eed2970e], :key [:value :result], :map [:project [:item]]}
+   :configure {[:map] {:type {:component :text, :result :keyword-map}}}}
   {:name :_editor-configuration-plan
    :parent :if
-   :args {:test {:parent :get
-                 :args {:coll :_editor-configuration-plan-facts
-                        :key {:value :batch-complete?} :default false}}
-          :then {:parent :zipmap
-                 :args {:keys {:value [:ok :items]}
-                        :vals [true {:parent :map
-                                     :args {:func {:parent :_component-plan-batch-item :lambda-params [:item]}
-                                            :coll {:parent :get
-                                                   :args {:coll :_editor-configuration-plan-facts
-                                                          :key {:value :items} :default {:value []}}}}}]}}
-          :else {:parent :component-export-result
-                 :args {:result :_editor-configuration-plan-facts}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-components/_anon-f6b5edeb37a3025d], :then [:ref :app.ui-components/_anon-20197c7d19bd4964], :test [:ref :app.ui-components/_anon-e3654ef14dff22dd]}
+   :public-names {[:test :coll :input] [:project [:else :result :input]], [:then :vals :item-1 :coll :coll :input] [:project [:else :result :input]], [:else :result :input] :input}
    :return-type :keyword-map}
 
   {:name :_editor-configuration-plan-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope {:parent :_editor-configuration-plan :args {:input :parse-json-body}}}}
+   :input {:envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :request {:type :any, :required false}}
+   :bind {:envelope [:ref :app.ui-components/_anon-01af2a116c9d5cb0], [:envelope :request] [:project [:request]]}}
   {:name :api-editor-configuration-plan :parent :app.routes.auth/post
-   :args {:path "/ui/configuration/plan" :handler :_editor-configuration-plan-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/ui/configuration/plan"], [:items :item-1 :map :value :handler] [:ref :app.ui-components/_editor-configuration-plan-handler]}}
   {:name :_editor-configuration-prepare
    :description "Explicitly prepare the owner's ordinary editor root, preserving legacy configuration by reference. Creates no component closure copy."
    :parent :configuration-result
-   :args {:outcome :_editor-configuration-prepare-outcome}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:outcome [:ref :app.ui-components/_editor-configuration-prepare-outcome]}
+   :public-names {[:outcome :input] :input}
    :return-type :keyword-map}
   {:name :_editor-configuration-prepare-outcome
    :description "Native authorized operation and finite, redacted failure facts; response policy is graph composition."
-   :args {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
+   :input {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
   {:name :_editor-configuration-prepare-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope {:parent :_editor-configuration-prepare :args {:input :parse-json-body}}}}
+   :input {:envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :request {:type :any, :required false}}
+   :bind {:envelope [:ref :app.ui-components/_anon-b5bfd0eb2a34ae0b], [:envelope :request] [:project [:request]]}}
   {:name :api-editor-configuration-prepare :parent :app.routes.auth/post
-   :args {:path "/ui/configuration/prepare" :handler :_editor-configuration-prepare-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-fba4686b-f479-574b-85e0-04d17721356a {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/ui/configuration/prepare"], :$lexical-fba4686b-f479-574b-85e0-04d17721356a [:ref :app.ui-components/_editor-configuration-prepare-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-fba4686b-f479-574b-85e0-04d17721356a]]}}
   {:name :_editor-configuration-preview
    :description "Read-only preparation of exact original receipts and a scoped source proof before any configuration write."
    :parent :configuration-result
-   :args {:outcome :_editor-configuration-preview-outcome}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:outcome [:ref :app.ui-components/_editor-configuration-preview-outcome]}
+   :public-names {[:outcome :input] :input}
    :return-type :keyword-map}
   {:name :_editor-configuration-preview-outcome
    :description "Native authorized operation and finite, redacted failure facts; response policy is graph composition."
-   :args {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
+   :input {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
   {:name :_editor-configuration-preview-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope {:parent :_editor-configuration-preview :args {:input :parse-json-body}}}}
+   :input {:envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :request {:type :any, :required false}}
+   :bind {:envelope [:ref :app.ui-components/_anon-5bc4a634831790ff], [:envelope :request] [:project [:request]]}}
   {:name :api-editor-configuration-preview :parent :app.routes.auth/post
-   :args {:path "/ui/configuration/preview" :handler :_editor-configuration-preview-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-0029c830-ca76-57c6-a330-af16a230bcd3 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/ui/configuration/preview"], :$lexical-0029c830-ca76-57c6-a330-af16a230bcd3 [:ref :app.ui-components/_editor-configuration-preview-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-0029c830-ca76-57c6-a330-af16a230bcd3]]}}
   {:name :_editor-configuration-undo
    :description "Atomically undo one exact LIFO activation receipt: delete only its new identities and restore the previous root's versioned name after fresh source and write checks."
    :parent :configuration-result
-   :args {:outcome :_editor-configuration-undo-outcome}
+   :input {:outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:outcome [:ref :app.ui-components/_editor-configuration-undo-outcome]}
+   :public-names {[:outcome :input] :input}
    :return-type :keyword-map}
   {:name :_editor-configuration-undo-outcome
    :description "Native authorized operation and finite, redacted failure facts; response policy is graph composition."
-   :args {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
+   :input {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
   {:name :_editor-configuration-undo-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope {:parent :_editor-configuration-undo :args {:input :parse-json-body}}}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :request {:type :any, :required false}}
+   :bind {:envelope [:ref :app.ui-components/_anon-9c381655ef0f2fc8], [:envelope :request] [:project [:request]]}}
   {:name :api-editor-configuration-undo :parent :app.routes.auth/post
-   :args {:path "/ui/configuration/undo" :handler :_editor-configuration-undo-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-466263b3-ddad-550d-a755-486dd524716f {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/ui/configuration/undo"], :$lexical-466263b3-ddad-550d-a755-486dd524716f [:ref :app.ui-components/_editor-configuration-undo-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-466263b3-ddad-550d-a755-486dd524716f]]}}
   {:name :_editor-configuration-apply
    :description "Revalidate the exact preview under current source, policy and revision expectations, then atomically create the planned ordinary graph."
    :parent :configuration-result
-   :args {:outcome :_editor-configuration-apply-outcome}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:outcome [:ref :app.ui-components/_editor-configuration-apply-outcome]}
+   :public-names {[:outcome :input] :input}
    :return-type :keyword-map}
   {:name :_editor-configuration-apply-outcome
    :description "Native authorized operation and finite, redacted failure facts; response policy is graph composition."
-   :args {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
+   :input {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
   {:name :_editor-configuration-apply-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope {:parent :_editor-configuration-apply :args {:input :parse-json-body}}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :request {:type :any, :required false}}
+   :bind {:envelope [:ref :app.ui-components/_anon-56e179fe62d35df5], [:envelope :request] [:project [:request]]}}
   {:name :api-editor-configuration-apply :parent :app.routes.auth/post
-   :args {:path "/ui/configuration/apply" :handler :_editor-configuration-apply-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-61dabfdd-9341-5d2b-98ba-298e9ed148e4 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/ui/configuration/apply"], :$lexical-61dabfdd-9341-5d2b-98ba-298e9ed148e4 [:ref :app.ui-components/_editor-configuration-apply-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-61dabfdd-9341-5d2b-98ba-298e9ed148e4]]}}
   {:name :_editor-configuration-reconcile
    :description "Read-only confirmation of an original uncertain receipt. Never recreates, deletes or adopts changed source."
    :parent :configuration-result
-   :args {:outcome :_editor-configuration-reconcile-outcome}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:outcome [:ref :app.ui-components/_editor-configuration-reconcile-outcome]}
+   :public-names {[:outcome :input] :input}
    :return-type :keyword-map}
   {:name :_editor-configuration-reconcile-outcome
    :description "Native authorized operation and finite, redacted failure facts; response policy is graph composition."
-   :args {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
+   :input {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
   {:name :_editor-configuration-reconcile-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope {:parent :_editor-configuration-reconcile :args {:input :parse-json-body}}}}
+   :input {:envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :request {:type :any, :required false}}
+   :bind {:envelope [:ref :app.ui-components/_anon-4e97294ce1345119], [:envelope :request] [:project [:request]]}}
   {:name :api-editor-configuration-reconcile :parent :app.routes.auth/post
-   :args {:path "/ui/configuration/reconcile" :handler :_editor-configuration-reconcile-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-f64d9087-0bd0-5dc6-8b08-c0a09689004e {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-f64d9087-0bd0-5dc6-8b08-c0a09689004e [:ref :app.ui-components/_editor-configuration-reconcile-handler], :path [:value "/ui/configuration/reconcile"], [:items :item-1 :map :value :handler] [:project [:$lexical-f64d9087-0bd0-5dc6-8b08-c0a09689004e]]}}
   {:name :_editor-configuration-reconcile-undo
    :description "Read-only confirmation of staged undo postconditions. Exact scoped restored source and absent cohort are required; no mutation or new source certificate."
    :parent :configuration-result
-   :args {:outcome :_editor-configuration-reconcile-undo-outcome}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:outcome [:ref :app.ui-components/_editor-configuration-reconcile-undo-outcome]}
+   :public-names {[:outcome :input] :input}
    :return-type :keyword-map}
   {:name :_editor-configuration-reconcile-undo-outcome
    :description "Native authorized operation and finite, redacted failure facts; response policy is graph composition."
-   :args {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
+   :input {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
   {:name :_editor-configuration-reconcile-undo-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope {:parent :_editor-configuration-reconcile-undo :args {:input :parse-json-body}}}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :request {:type :any, :required false}}
+   :bind {:envelope [:ref :app.ui-components/_anon-6f02d570f069905b], [:envelope :request] [:project [:request]]}}
   {:name :api-editor-configuration-reconcile-undo :parent :app.routes.auth/post
-   :args {:path "/ui/configuration/reconcile-undo" :handler :_editor-configuration-reconcile-undo-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-dc18ec39-4816-5f35-946e-5cc17166b775 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/ui/configuration/reconcile-undo"], :$lexical-dc18ec39-4816-5f35-946e-5cc17166b775 [:ref :app.ui-components/_editor-configuration-reconcile-undo-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-dc18ec39-4816-5f35-946e-5cc17166b775]]}}
   {:name :_editor-configuration-cleanup-preview
    :description "Read-only exact deletion proposal for visible consent. Retain original IDs and restore anchor; current source revisions are a new reviewed decision, not an amended creation receipt."
    :parent :configuration-result
-   :args {:outcome :_editor-configuration-cleanup-preview-outcome}
+   :input {:outcome {:type {:succeeded? :bool, :value [:union :null [:map :keyword :any]], :failure-type [:union :null :text], :failure-reason [:union :null :text]}, :description nil, :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:outcome [:ref :app.ui-components/_editor-configuration-cleanup-preview-outcome]}
+   :public-names {[:outcome :input] :input}
    :return-type :keyword-map}
   {:name :_editor-configuration-cleanup-preview-outcome
    :description "Native authorized operation and finite, redacted failure facts; response policy is graph composition."
-   :args {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
+   :input {:input {:type :jsonb}} :return-type :_configuration-outcome :effects #{:db}}
   {:name :_editor-configuration-cleanup-preview-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope {:parent :_editor-configuration-cleanup-preview :args {:input :parse-json-body}}}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :request {:type :any, :required false}}
+   :bind {:envelope [:ref :app.ui-components/_anon-bc74c9966954a27f], [:envelope :request] [:project [:request]]}}
   {:name :api-editor-configuration-cleanup-preview :parent :app.routes.auth/post
-   :args {:path "/ui/configuration/cleanup-preview" :handler :_editor-configuration-cleanup-preview-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-ea503122-e5a9-5d24-998d-6595c333bdc5 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-ea503122-e5a9-5d24-998d-6595c333bdc5 [:ref :app.ui-components/_editor-configuration-cleanup-preview-handler], :path [:value "/ui/configuration/cleanup-preview"], [:items :item-1 :map :value :handler] [:project [:$lexical-ea503122-e5a9-5d24-998d-6595c333bdc5]]}}
   {:name :_ui-components-create-preview-facts
    :description "Reserve a create-only fixed-template manifest for exact recovery. This does not create graph rows."
-   :args {:input {:type :jsonb}} :return-type :keyword-map :effects #{:db}}
+   :input {:input {:type :jsonb}} :return-type :keyword-map :effects #{:db}}
   {:name :_ui-components-create-preview
    :parent :component-creation-result
-   :args {:result :_ui-components-create-preview-facts}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type [:map :keyword :any], :description nil, :required false}}
+   :bind {:result [:ref :app.ui-components/_ui-components-create-preview-facts]}
+   :public-names {[:result :input] :input}
    :return-type :keyword-map}
 
   {:name :_ui-components-create-apply-facts
    :description "Atomically create the unchanged authorized fixed-template manifest. Never revives an existing identity."
-   :args {:input {:type :jsonb}} :return-type :keyword-map :effects #{:db}}
+   :input {:input {:type :jsonb}} :return-type :keyword-map :effects #{:db}}
   {:name :_ui-components-create-apply
    :parent :component-creation-result
-   :args {:result :_ui-components-create-apply-facts}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type [:map :keyword :any], :description nil, :required false}}
+   :bind {:result [:ref :app.ui-components/_ui-components-create-apply-facts]}
+   :public-names {[:result :input] :input}
    :return-type :keyword-map}
 
   {:name :_ui-components-create-preview-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope {:parent :_ui-components-create-preview :args {:input :parse-json-body}}}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :request {:type :any, :required false}}
+   :bind {:envelope [:ref :app.ui-components/_anon-1e4708e1978cf72e], [:envelope :request] [:project [:request]]}}
   {:name :_ui-components-create-apply-handler :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope {:parent :_ui-components-create-apply :args {:input :parse-json-body}}}}
+   :input {:envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :request {:type :any, :required false}}
+   :bind {:envelope [:ref :app.ui-components/_anon-f73d925b5458ec5e], [:envelope :request] [:project [:request]]}}
   {:name :api-ui-components-create-preview :parent :app.routes.auth/post
-   :args {:path "/ui/components/create/preview" :handler :_ui-components-create-preview-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/ui/components/create/preview"], [:items :item-1 :map :value :handler] [:ref :app.ui-components/_ui-components-create-preview-handler]}}
   {:name :api-ui-components-create-apply :parent :app.routes.auth/post
-   :args {:path "/ui/components/create/apply" :handler :_ui-components-create-apply-handler}}]}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/ui/components/create/apply"], [:items :item-1 :map :value :handler] [:ref :app.ui-components/_ui-components-create-apply-handler]}}]}

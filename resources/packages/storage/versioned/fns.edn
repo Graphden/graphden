@@ -23,7 +23,7 @@
 ;; vary the algorithm (e.g. add merge-record awareness, or sort by
 ;; a different timestamp field) reparent the relevant step.
 
-{:namespace "storage.versioned"
+{:input-format 2 :namespace "storage.versioned"
  :description "Versioned-entity row resolution as graph composition: merges identity + latest-on-chain version into the live row set. Used by versioned read sites to express `:list-entities`-equivalent queries without going through the generic CRUD wrap."
  :fns
  [;; =====================================================================
@@ -245,8 +245,8 @@
   {:name :resolve-versioned-rows
    :description "Resolve a versioned entity's live row set on the current branch by merging identity rows with the latest version on the branch chain. Pure graph composition over `:group-by` / `:some` / `:filter`. Inputs: `:identities`, `:version-rows`, `:branch-chain`, `:version-id-field`, `:version-data-fields`. Returns rows for entities with a version somewhere on the chain."
    :parents [:filter :ResolveVersionedRowsInput]
-   :args {:pred :some?
-          :coll :_rv-mapped-rows}}
+   :input {:identities {:type [:list :jsonb], :description nil, :required true}, :pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :version-rows {:type [:list :jsonb], :description nil, :required true}, :branch-chain {:type [:list :uuid], :description nil, :required true}, :version-id-field {:type :keyword, :description nil, :required true}, :version-data-fields {:type [:list :keyword], :description nil, :required true}}
+   :bind {:coll [:ref :storage.versioned/_rv-mapped-rows], :pred [:ref :core.logic/some?], [:coll :identities] [:project [:identities]], [:coll :version-data-fields] [:project [:version-data-fields]], [:coll :branch-chain] [:project [:branch-chain]], [:coll :versions-by-eid :key-fn :version-id-field] [:project [:version-id-field]], [:coll :versions-by-eid :version-rows] [:project [:version-rows]]}}
 
   ;; ---------------------------------------------------------------------
   ;; Per-identity → resolved-row-or-nil.
@@ -259,11 +259,10 @@
   ;; ---------------------------------------------------------------------
   {:name :_rv-mapped-rows
    :parent :map
-   :args {:func :_rv-resolve-one
-          :coll {:as :identities}
-          :versions-by-eid :_rv-versions-by-eid
-          :branch-chain {:as :branch-chain}
-          :version-data-fields {:as :version-data-fields}}}
+   :input {:identities {:type :sequence, :description nil, :required false}, :func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}, :versions-by-eid {:type :any, :description nil, :required false}, :version-data-fields {:type :sequence, :description nil, :required false}, :branch-chain {:type :sequence, :description nil, :required false}}
+   :bind {[:func :then :maps :item-1 :version-data-fields] [:project [:version-data-fields]], [:func :test :values :item-0 :value :versions-by-bid :coll :versions-by-eid] [:project [:versions-by-eid]], [:func :test :values :item-1 :value :coll :branch-chain] [:project [:branch-chain]], :func [:ref :storage.versioned/_rv-resolve-one], :coll [:project [:identities]], :versions-by-eid [:ref :storage.versioned/_rv-versions-by-eid], [:func :then :maps :item-1 :m :versions-by-bid :coll :versions-by-eid] [:project [:versions-by-eid]], [:func :test :values :item-1 :value :coll :versions-by-bid :coll :versions-by-eid] [:project [:versions-by-eid]], [:func :then :maps :item-1 :m :branch-chain] [:project [:branch-chain]], [:func :test :values :item-0 :value :branch-chain] [:project [:branch-chain]]}
+   :configure {[:branch-chain] {}, [:version-data-fields] {}}
+   :shared-order [:versions-by-eid :version-data-fields :branch-chain]}
 
   ;; ---------------------------------------------------------------------
   ;; Pre-compute `{eid → [version-row …]}` (one-shot for the whole
@@ -273,15 +272,15 @@
   ;; ---------------------------------------------------------------------
   {:name :_rv-versions-by-eid
    :parent :group-by
-   :args {:key-fn :_rv-version-id-extractor
-          :coll {:as :version-rows}}}
+   :input {:version-rows {:type :sequence, :description nil, :required false}, :key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the grouping key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to group.", :required true}}
+   :bind {:key-fn [:ref :storage.versioned/_rv-version-id-extractor], :coll [:project [:version-rows]]}}
 
   {:name :_rv-version-id-extractor
    :description "HOF key-fn for `:group-by` over version rows — return the column named by `:version-id-field` (e.g. `:fn-id`)."
    :parent :get
-   :args {:coll {:as :item}
-          :key {:as :version-id-field}
-          :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :version-id-field {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :item {:type :any, :description nil, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:project [:version-id-field]], :default [:value nil], :coll [:project [:item]]}
+   :alias-order [:version-id-field :item]}
 
   ;; ---------------------------------------------------------------------
   ;; Resolve ONE identity to a merged row, or nil if no version on chain.
@@ -294,30 +293,35 @@
   ;; ---------------------------------------------------------------------
   {:name :_rv-resolve-one
    :parent :if
-   :args {:test :_rv-version-found?
-          :then :_rv-merged-row
-          :else {:value nil}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :storage.versioned/_rv-merged-row], :else [:value nil], :test [:ref :storage.versioned/_rv-version-found?]}}
 
   {:name :_rv-version-found?
    :description "Present AND not a tombstone. A tombstone-winner (`:deleted-at` set) resolves the entity ABSENT — mirrors the Clojure `resolution/tombstone?` filter so the graph list handlers (`:list-entities`, secrets) hide user-deleted entities exactly as the CRUD resolver does."
    :parent :and
-   :args {:values [:_rv-version-present? :_rv-version-live?]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :storage.versioned/_rv-version-present?] [:ref :storage.versioned/_rv-version-live?]]}]}
+   :public-names {[:values :item-0 :value :branch-chain] :branch-chain, [:values :item-0 :value :versions-by-bid :coll :versions-by-eid] :versions-by-eid, [:values :item-0 :value :versions-by-bid :coll :key :item] :item, [:values :item-1 :value :coll :versions-by-bid :coll :key :item] [:project [:values :item-0 :value :versions-by-bid :coll :key :item]], [:values :item-1 :value :coll :branch-chain] [:project [:values :item-0 :value :branch-chain]], [:values :item-1 :value :coll :versions-by-bid :coll :versions-by-eid] [:project [:values :item-0 :value :versions-by-bid :coll :versions-by-eid]]}}
 
   {:name :_rv-version-present?
    :parent :some?
-   :args {:value :_rv-resolved-version-for-eid}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :storage.versioned/_rv-resolved-version-for-eid]}
+   :public-names {[:value :versions-by-bid :coll :versions-by-eid] :versions-by-eid, [:value :branch-chain] :branch-chain, [:value :versions-by-bid :coll :key :item] :item}}
 
   {:name :_rv-version-live?
    :description "True when the winning version is NOT a tombstone."
    :parent :nil?
-   :args {:value :_rv-resolved-version-deleted-at}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :storage.versioned/_rv-resolved-version-deleted-at]}
+   :public-names {[:value :coll :versions-by-bid :coll :key :item] :item, [:value :coll :branch-chain] :branch-chain, [:value :coll :versions-by-bid :coll :versions-by-eid] :versions-by-eid}}
 
   {:name :_rv-resolved-version-deleted-at
    :description "`:deleted-at` of the winning version — nil for live, a timestamp for a tombstone. SELECT * carries the column; `:decode-row` surfaces it."
    :parent :get
-   :args {:coll :_rv-resolved-version-for-eid
-          :key {:value :deleted-at}
-          :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :storage.versioned/_rv-resolved-version-for-eid], :key [:value :deleted-at], :default [:value nil]}
+   :public-names {[:coll :branch-chain] :branch-chain, [:coll :versions-by-bid :coll :versions-by-eid] :versions-by-eid, [:coll :versions-by-bid :coll :key :item] :item}}
 
   ;; ---------------------------------------------------------------------
   ;; Walk the branch chain, picking the first non-nil per-branch
@@ -331,36 +335,35 @@
   ;; ---------------------------------------------------------------------
   {:name :_rv-resolved-version-for-eid
    :parent :some
-   :args {:pred :_rv-latest-version-on-branch
-          :coll {:as :branch-chain}
-          :versions-by-bid :_rv-versions-grouped-by-bid}}
+   :input {:pred {:type [:fn {:item a} :any #{} :unknown], :description "Pure predicate callable.", :required true}, :branch-chain {:type :sequence, :description nil, :required false}, :coll {:type :sequence, :description "Collection to scan.", :required true}, :versions-by-bid {:type :any, :description nil, :required false}}
+   :bind {:coll [:project [:branch-chain]], :pred [:ref :storage.versioned/_rv-latest-version-on-branch], :versions-by-bid [:ref :storage.versioned/_rv-versions-grouped-by-bid], [:pred :coll :coll :coll :versions-by-bid] [:project [:versions-by-bid]]}
+   :public-names {[:versions-by-bid :coll :versions-by-eid] :versions-by-eid, [:versions-by-bid :coll :key :item] :item}}
 
   ;; Per-eid index `{bid → [version-row …]}`. Closure-captures `:item`
   ;; (the identity row) from `:_rv-resolve-one`'s scope.
   {:name :_rv-versions-grouped-by-bid
    :parent :group-by
-   :args {:key-fn :_rv-extract-branch-id
-          :coll :_rv-versions-for-this-eid}}
+   :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the grouping key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to group.", :required true}}
+   :bind {:coll [:ref :storage.versioned/_rv-versions-for-this-eid], :key-fn [:ref :storage.versioned/_rv-extract-branch-id]}
+   :public-names {[:coll :versions-by-eid] :versions-by-eid, [:coll :key :item] :item}}
 
   {:name :_rv-versions-for-this-eid
    :description "Look up the (already-grouped) versions for the current identity's id."
    :parent :get
-   :args {:coll {:as :versions-by-eid}
-          :key :_rv-this-eid
-          :default {:value []}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :versions-by-eid {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value []], :coll [:project [:versions-by-eid]], :key [:ref :storage.versioned/_rv-this-eid]}
+   :public-names {[:key :item] :item}}
 
   {:name :_rv-this-eid
    :parent :get
-   :args {:coll {:as :item}
-          :key {:value :id}
-          :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :id], :default [:value nil], :coll [:project [:item]]}}
 
   {:name :_rv-extract-branch-id
    :description "HOF key-fn for `:group-by` over per-eid versions — the rows are version records, so the branch is at `:branch-id`."
    :parent :get
-   :args {:coll {:as :item}
-          :key {:value :branch-id}
-          :default nil}}
+   :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:item]], :default [:value nil], :key [:value :branch-id]}}
 
   ;; ---------------------------------------------------------------------
   ;; Latest version on ONE branch: take versions-by-bid[bid], sort by
@@ -371,29 +374,33 @@
   {:name :_rv-latest-version-on-branch
    :description "HOF pred for `:some` walking the branch chain — return the latest version row on this branch, or nil."
    :parent :first
-   :args {:coll :_rv-versions-on-bid-sorted}}
+   :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+   :bind {:coll [:ref :storage.versioned/_rv-versions-on-bid-sorted]}
+   :public-names {[:coll :coll :coll :versions-by-bid] :versions-by-bid, [:coll :coll :coll :item] :item}}
 
   {:name :_rv-versions-on-bid
    :parent :get
-   :args {:coll {:as :versions-by-bid}
-          :key {:as :item}
-          :default {:value []}}}
+   :input {:versions-by-bid {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:project [:item]], :default [:value []], :coll [:project [:versions-by-bid]]}
+   :alias-order [:versions-by-bid :item]}
 
   {:name :_rv-versions-on-bid-sorted
    :description "Descending-by-created-at view of one branch's versions, so `:first` picks the newest."
    :parent :reverse
-   :args {:coll :_rv-versions-on-bid-sorted-asc}}
+   :input {:coll {:type :sequence, :description "List to reverse.", :required true}}
+   :bind {:coll [:ref :storage.versioned/_rv-versions-on-bid-sorted-asc]}
+   :public-names {[:coll :coll :item] :item, [:coll :coll :versions-by-bid] :versions-by-bid}}
 
   {:name :_rv-versions-on-bid-sorted-asc
    :parent :sort-by
-   :args {:key-fn :_rv-extract-created-at
-          :coll :_rv-versions-on-bid}}
+   :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the sort key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to sort.", :required true}}
+   :bind {:coll [:ref :storage.versioned/_rv-versions-on-bid], :key-fn [:ref :storage.versioned/_rv-extract-created-at]}
+   :public-names {[:coll :item] :item, [:coll :versions-by-bid] :versions-by-bid}}
 
   {:name :_rv-extract-created-at
    :parent :get
-   :args {:coll {:as :item}
-          :key {:value :created-at}
-          :default nil}}
+   :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :created-at], :coll [:project [:item]], :default [:value nil]}}
 
   ;; ---------------------------------------------------------------------
   ;; Merge identity ∪ select-keys(version, version-data-fields).
@@ -405,13 +412,14 @@
   ;; ---------------------------------------------------------------------
   {:name :_rv-merged-row
    :parent :merge
-   :args {:maps [{:as :item}
-                 :_rv-version-data-selected]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}, :item {:type :any, :description nil, :required false}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:project [:item]] [:ref :storage.versioned/_rv-version-data-selected]]}]}}
 
   {:name :_rv-version-data-selected
    :parent :select-keys
-   :args {:m :_rv-resolved-version-for-eid
-          :ks {:as :version-data-fields}}}
+   :input {:version-data-fields {:type [:list :keyword], :description nil, :required false}, :m {:type :any, :description "Source map. Nil treated as empty.", :required true}, :ks {:type :sequence, :description "Keys to keep — keyword each (records in graphden are keyword-keyed). Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:m [:ref :storage.versioned/_rv-resolved-version-for-eid], :ks [:project [:version-data-fields]]}
+   :public-names {[:m :versions-by-bid :coll :key :item] :item, [:m :versions-by-bid :coll :versions-by-eid] :versions-by-eid, [:m :branch-chain] :branch-chain}}
 
   ;; =====================================================================
   ;; Per-entity-type wrappers — pin the `:version-id-field`, the
@@ -438,94 +446,98 @@
   {:name :resolve-fn-rows
    :description "Resolve the live `:fn` row set on the current branch. Pins entity-type-specific args; exposes `:identities` + `:branch-chain` for the call site to wire."
    :parent :resolve-versioned-rows
-   :args {:version-id-field {:value :fn-id}
-          :version-data-fields {:value [:name :description :constraint
-                                        :base-fn-id :element-fn-id
-                                        :return-type-fn-id :anonymous-hash
-                                        :expects-effects]}
-          :version-rows :_resolve-fn-versions}}
+   :input {:identities {:type [:list :jsonb], :description nil, :required true}, :pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :version-rows {:type [:list :jsonb], :description nil, :required true}, :branch-chain {:type [:list :uuid], :description nil, :required true}, :version-id-field {:type :keyword, :description nil, :required true}, :version-data-fields {:type [:list :keyword], :description nil, :required true}}
+   :bind {:version-rows [:ref :storage.versioned/_resolve-fn-versions], :version-id-field [:value :fn-id], :version-data-fields [:value [:name :description :constraint :base-fn-id :element-fn-id :return-type-fn-id :anonymous-hash :expects-effects]], [:version-rows :coll :hsql :value :branch-chain] [:project [:branch-chain]]}}
 
   {:name :_resolve-fn-versions
    :parent :map
-   :args {:func :_resolve-fn-versions-decode
-          :coll :_resolve-fn-versions-raw}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:ref :storage.versioned/_resolve-fn-versions-decode], :coll [:ref :storage.versioned/_resolve-fn-versions-raw]}
+   :public-names {[:coll :hsql :value :branch-chain] :branch-chain}}
 
   {:name :_resolve-fn-versions-raw
    :parent :pg-query
-   :args {:hsql :_resolve-fn-versions-hsql}}
+   :input {:hsql {:type [:map :keyword :any], :description "HoneySQL map, e.g. `{:select [:id :name] :from :users :where [:= :id ?]}`. See honeysql docs for the full vocabulary.", :required true}}
+   :bind {:hsql [:ref :storage.versioned/_resolve-fn-versions-hsql]}
+   :public-names {[:hsql :value :branch-chain] :branch-chain}}
 
   {:name :_resolve-fn-versions-hsql
    :parent :assoc
-   :args {:map {:value {:select [:*] :from :fn-version}}
-          :key {:value :where}
-          :value :_version-rows-branch-where}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :where], :map [:value {:from :fn-version, :select [:*]}], :value [:ref :storage.versioned/_version-rows-branch-where]}
+   :public-names {[:value :branch-chain] :branch-chain}}
 
   ;; `[:in :branch-id <chain>]` — the branch-visibility filter every
   ;; version-table read shares (fn / binding / binding-list-item).
   {:name :_version-rows-branch-where
    :parent :vec
-   :args {:coll [{:value :in} {:value :branch-id} {:as :branch-chain}]}}
+   :input {:branch-chain {:type :any, :description nil, :required false}, :coll {:type [:list a], :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:list-builder {:tail :append-only, :items [[:value :in] [:value :branch-id] [:project [:branch-chain]]]}]}}
 
   {:name :_resolve-fn-versions-decode
    :parent :decode-row
    :return-type :fn-version-row-shape
-   :args {:row {:as :item} :entity-type {:value "fn-version"}}}
+   :input {:item {:type [:union :null [:map [:union :keyword :text] :any]], :description nil, :required false}, :row {:type :any, :description "Raw row map with undecoded values and snake_case keyword or text column labels. Pass nil when the query has no matching row.", :required true}, :entity-type {:type :text, :description "Entity table name (e.g. `\"service\"`, `\"fn\"`). Used to look up field-specs for decoding.", :required true}}
+   :bind {:entity-type [:value "fn-version"], :row [:project [:item]]}}
 
   ;; ---- :binding -------------------------------------------------------
   {:name :resolve-binding-rows
    :description "Resolve the live `:binding` row set on the current branch."
    :parent :resolve-versioned-rows
-   :args {:version-id-field {:value :binding-id}
-          :version-data-fields {:value [:fn-id :slot-id :value :ref-fn-id
-                                        :description :list-append
-                                        :list-closed]}
-          :version-rows :_resolve-binding-versions}}
+   :input {:identities {:type [:list :jsonb], :description nil, :required true}, :pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :version-rows {:type [:list :jsonb], :description nil, :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :branch-chain {:type [:list :uuid], :description nil, :required true}, :version-id-field {:type :keyword, :description nil, :required true}, :version-data-fields {:type [:list :keyword], :description nil, :required true}}
+   :bind {:version-data-fields [:value [:fn-id :slot-id :value :ref-fn-id :description :list-append :list-closed]], :version-id-field [:value :binding-id], :version-rows [:ref :storage.versioned/_resolve-binding-versions], [:version-rows :coll :hsql :value :branch-chain] [:project [:branch-chain]]}}
 
   {:name :_resolve-binding-versions
    :parent :map
-   :args {:func :_resolve-binding-versions-decode
-          :coll :_resolve-binding-versions-raw}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:ref :storage.versioned/_resolve-binding-versions-decode], :coll [:ref :storage.versioned/_resolve-binding-versions-raw]}
+   :public-names {[:coll :hsql :value :branch-chain] :branch-chain}}
 
   {:name :_resolve-binding-versions-raw
    :parent :pg-query
-   :args {:hsql :_resolve-binding-versions-hsql}}
+   :input {:hsql {:type [:map :keyword :any], :description "HoneySQL map, e.g. `{:select [:id :name] :from :users :where [:= :id ?]}`. See honeysql docs for the full vocabulary.", :required true}}
+   :bind {:hsql [:ref :storage.versioned/_resolve-binding-versions-hsql]}
+   :public-names {[:hsql :value :branch-chain] :branch-chain}}
 
   {:name :_resolve-binding-versions-hsql
    :parent :assoc
-   :args {:map {:value {:select [:*] :from :binding-version}}
-          :key {:value :where}
-          :value :_version-rows-branch-where}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:value {:from :binding-version, :select [:*]}], :key [:value :where], :value [:ref :storage.versioned/_version-rows-branch-where]}
+   :public-names {[:value :branch-chain] :branch-chain}}
 
   {:name :_resolve-binding-versions-decode
    :parent :decode-row
    :return-type :binding-version-row-shape
-   :args {:row {:as :item} :entity-type {:value "binding-version"}}}
+   :input {:row {:type :any, :description "Raw row map with undecoded values and snake_case keyword or text column labels. Pass nil when the query has no matching row.", :required true}, :item {:type [:union :null [:map [:union :keyword :text] :any]], :description nil, :required false}, :entity-type {:type :text, :description "Entity table name (e.g. `\"service\"`, `\"fn\"`). Used to look up field-specs for decoding.", :required true}}
+   :bind {:entity-type [:value "binding-version"], :row [:project [:item]]}}
 
   ;; ---- :binding-list-item ---------------------------------------------
   {:name :resolve-binding-list-item-rows
    :description "Resolve the live `:binding-list-item` row set on the current branch."
    :parent :resolve-versioned-rows
-   :args {:version-id-field {:value :item-id}
-          :version-data-fields {:value [:binding-id :position :value
-                                        :ref-fn-id :literal]}
-          :version-rows :_resolve-binding-list-item-versions}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :identities {:type [:list :jsonb], :description nil, :required true}, :version-rows {:type [:list :jsonb], :description nil, :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :branch-chain {:type [:list :uuid], :description nil, :required true}, :version-id-field {:type :keyword, :description nil, :required true}, :version-data-fields {:type [:list :keyword], :description nil, :required true}}
+   :bind {:version-id-field [:value :item-id], :version-data-fields [:value [:binding-id :position :value :ref-fn-id :literal]], :version-rows [:ref :storage.versioned/_resolve-binding-list-item-versions], [:version-rows :coll :hsql :value :branch-chain] [:project [:branch-chain]]}}
 
   {:name :_resolve-binding-list-item-versions
    :parent :map
-   :args {:func :_resolve-binding-list-item-versions-decode
-          :coll :_resolve-binding-list-item-versions-raw}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :storage.versioned/_resolve-binding-list-item-versions-raw], :func [:ref :storage.versioned/_resolve-binding-list-item-versions-decode]}
+   :public-names {[:coll :hsql :value :branch-chain] :branch-chain}}
 
   {:name :_resolve-binding-list-item-versions-raw
    :parent :pg-query
-   :args {:hsql :_resolve-binding-list-item-versions-hsql}}
+   :input {:hsql {:type [:map :keyword :any], :description "HoneySQL map, e.g. `{:select [:id :name] :from :users :where [:= :id ?]}`. See honeysql docs for the full vocabulary.", :required true}}
+   :bind {:hsql [:ref :storage.versioned/_resolve-binding-list-item-versions-hsql]}
+   :public-names {[:hsql :value :branch-chain] :branch-chain}}
 
   {:name :_resolve-binding-list-item-versions-hsql
    :parent :assoc
-   :args {:map {:value {:select [:*] :from :binding-list-item-version}}
-          :key {:value :where}
-          :value :_version-rows-branch-where}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:value {:from :binding-list-item-version, :select [:*]}], :key [:value :where], :value [:ref :storage.versioned/_version-rows-branch-where]}
+   :public-names {[:value :branch-chain] :branch-chain}}
 
   {:name :_resolve-binding-list-item-versions-decode
    :parent :decode-row
    :return-type :binding-list-item-version-row-shape
-   :args {:row {:as :item} :entity-type {:value "binding-list-item-version"}}}]}
+   :input {:item {:type [:union :null [:map [:union :keyword :text] :any]], :description nil, :required false}, :row {:type :any, :description "Raw row map with undecoded values and snake_case keyword or text column labels. Pass nil when the query has no matching row.", :required true}, :entity-type {:type :text, :description "Entity table name (e.g. `\"service\"`, `\"fn\"`). Used to look up field-specs for decoding.", :required true}}
+   :bind {:row [:project [:item]], :entity-type [:value "binding-list-item-version"]}}]}

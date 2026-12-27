@@ -18,7 +18,135 @@
 ;; `:zipmap` at run time: a `{:value {"p" …}}` literal round-trips through
 ;; jsonb with its keys keywordised.
 
-{:namespace "app.registry.tests"
+{:private-fns [{:name :_anon-77e3fd8c5f46db17, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :rating], :default [:value nil], :coll [:ref :app.registry.tests/_t-card-q]}}
+   {:name :_anon-e4c31d544ec96a59, :input {:value {:type :any, :description "Value to return as-is.", :required true}}, :parent :core.logic/const, :description "Synthetic — extracted from an inline anon fn-def.", :return-type :any, :bind {:value [:ref :app.registry.tests/_anon-971877ace5f07e47]}}
+   {:name :_anon-8669c1b9291e2586, :input {:from {:type :text, :description "Published version.", :required true}, :to {:type :text, :description "Candidate version.", :required true}}, :parent :app.registry/semver-compatible?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:to [:value "2.0.0"], :from [:value "1.2.0"]}}
+   {:name :_anon-651f0a0b824e6a0d, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value 4] [:value 5]]}], :keys [:list-builder {:tail :append-only, :items [[:value "a"] [:value "b"]]}]}}
+   {:name :_anon-99eaf7e5c7686f25, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:ref :app.registry.tests/_anon-5f66799ca6e9ccba], :key [:value :description]}, :public-names {[:coll :vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-c2732f741bcfcbaa, :input {:number {:type :numeric, :description "Number to round down.", :required true}, :version {:type [:union :null :text], :description nil, :required true}}, :parent :app.marketplace/semver-rank, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:version [:value "junk"]}}
+   {:name :_anon-b6ca56c48df093da, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.registry.tests/_anon-c95b734e624f9561]}}
+   {:name :_anon-c95b734e624f9561, :input {:m {:type :any, :description "Map whose values to transform. Nil treated as empty.", :required true}, :f {:type [:fn {:value v} w :any :unknown], :description "Callable receiving each value under the convention name `:value` (alpha-equivalent for 1-arg callees), returning the new one.", :required true}}, :parent :app.marketplace/review-map-over, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:m [:value {}]}}
+   {:name :_anon-0d232dbf1d470d0e, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :app.registry/package-index-over, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:value []]}}
+   {:name :_anon-04528fa25b0faef2, :input {:count {:type [:refine :int [:>= 0]], :description nil, :required false}, :keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :avg {:type :numeric, :description nil, :required false}}, :parent :app.registry.tests/_review-test-expected-summary, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:count [:value 1], :avg [:value 2.0]}}
+   {:name :_anon-f8f202e03f684443, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :payload {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :$lexical-b1e0160b-1a47-57e1-bbb9-7174688d9bb8 {:type [:union :null :text], :required false}, :$lexical-200b1a20-47f7-5689-96b2-509ba1c21a2d {:type [:union :null :text], :required false}, :$lexical-58d6e620-3c5c-5e4e-9af2-4a24bd1ff884 {:type [:union :null :text], :required false}}, :parent :app.marketplace/listing-normalize, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:vals :item-5 :clauses :item-2 :value :values :item-1 :substring :coll :item-1 :string :string :category] [:project [:$lexical-58d6e620-3c5c-5e4e-9af2-4a24bd1ff884]], :payload [:value {:a 1}], [:vals :item-5 :clauses :item-0 :value :substring :coll :item-1 :kind] [:project [:$lexical-200b1a20-47f7-5689-96b2-509ba1c21a2d]], [:vals :item-2 :test :coll :string :string :category] [:project [:$lexical-58d6e620-3c5c-5e4e-9af2-4a24bd1ff884]], [:vals :item-1 :else :string :string :description] [:project [:$lexical-b1e0160b-1a47-57e1-bbb9-7174688d9bb8]], [:vals :item-0 :kind] [:project [:$lexical-200b1a20-47f7-5689-96b2-509ba1c21a2d]], [:vals :item-5 :clauses :item-2 :value :values :item-0 :coll :string :string :category] [:project [:$lexical-58d6e620-3c5c-5e4e-9af2-4a24bd1ff884]], [:vals :item-1 :test :coll :string :string :description] [:project [:$lexical-b1e0160b-1a47-57e1-bbb9-7174688d9bb8]], :$lexical-58d6e620-3c5c-5e4e-9af2-4a24bd1ff884 [:value " Dark "], [:vals :item-5 :clauses :item-2 :value :values :item-1 :string :coll :item-1 :coll :key :string :kind] [:project [:$lexical-200b1a20-47f7-5689-96b2-509ba1c21a2d]], [:vals :item-2 :else :string :string :category] [:project [:$lexical-58d6e620-3c5c-5e4e-9af2-4a24bd1ff884]], [:vals :item-3 :coll :coll :coll :coll :coll :string :tags] [:value " Foo,bar!,foo,,baz "], :$lexical-200b1a20-47f7-5689-96b2-509ba1c21a2d [:value "theme"], :$lexical-b1e0160b-1a47-57e1-bbb9-7174688d9bb8 [:value "  hi  "]}, :public-names {[:vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-f70b6885f86c555f, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.registry.tests/_t-card-html-bare-str], :substring [:value "mk-status"]}}
+   {:name :_anon-d6b0f80a386b7a50, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :app.marketplace/marketplace-cards-fold, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:value [[{:name "a", :version "1.0.0"}] [{:name "b", :version "2.0.0"} {:name "b", :version "2.1.0"}]]], [:func :vals :item-12 :else :reviews] [:value {}], [:func :vals :item-13 :else :installs] [:value {}]}}
+   {:name :_anon-2f03c847f4097cd0, :input {:from {:type :text, :description "Published version.", :required true}, :to {:type :text, :description "Candidate version.", :required true}}, :parent :app.registry/semver-compatible?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:from [:value "1.5.0"], :to [:value "1.2.0"]}}
+   {:name :_anon-753806430ee1c134, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :app.marketplace/marketplace-card-shell, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:children [:list-builder {:tail :append-only, :items [[:value "c"]]}], [:attrs :value :item] [:value {:name "x"}]}}
+   {:name :_anon-17192c4f36557e81, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :item {:type :sequence, :description nil, :required false}}, :parent :app.marketplace/marketplace-card, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:vals :item-15 :coll :coll :coll :item] [:project [:item]], [:vals :item-2 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :then :coll :coll :coll :coll :item] [:project [:item]], [:vals :item-11 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :test :value :coll :coll :coll :item] [:project [:item]], [:vals :item-3 :coll :coll :coll :item] [:project [:item]], :item [:value [{:name "q", :version "0.1.0"}]], [:vals :item-10 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :else :installs] [:value {}], [:vals :item-16 :coll :coll :coll :item] [:project [:item]], [:vals :item-12 :then :coll :coll :coll :coll :item] [:project [:item]], [:vals :item-6 :coll :coll :coll :item] [:project [:item]], [:vals :item-12 :else :key :coll :coll :coll :item] [:project [:item]], [:vals :item-12 :test :value :coll :coll :coll :item] [:project [:item]], [:vals :item-1 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :else :key :coll :coll :coll :item] [:project [:item]], [:vals :item-9 :item] [:project [:item]], [:vals :item-0 :coll :coll :coll :item] [:project [:item]], [:vals :item-12 :else :reviews] [:value {}], [:vals :item-14 :coll :coll :coll :item] [:project [:item]], [:vals :item-8 :coll :coll :item] [:project [:item]], [:vals :item-5 :coll :coll :coll :item] [:project [:item]], [:vals :item-4 :coll :coll :coll :item] [:project [:item]], [:vals :item-7 :coll :coll :coll :item] [:project [:item]]}, :alias-sources {:item {:path [:vals :item-8 :coll :coll :item], :shared true}}}
+   {:name :_anon-b685fcc3b4d62c0f, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :app.marketplace/marketplace-cards-fold, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.registry.tests/_anon-b1b3d03dac78c240], [:func :vals :item-12 :else :reviews] [:value {}], [:func :vals :item-13 :else :installs] [:value {}]}}
+   {:name :_anon-025b64cf9feba43a, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.registry.tests/_t-long-text], :map [:value {:name "long"}], :key [:value :description]}}
+   {:name :_anon-009933c47d401a72, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}, :$lexical-1b6a7cf9-2940-526a-9004-d7b126a0d8f2 {:type [:map :text :any], :required false}}, :parent :app.marketplace/marketplace-cards-fold, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-1b6a7cf9-2940-526a-9004-d7b126a0d8f2 [:ref :app.registry.tests/_anon-451407abf2f14b5b], :coll [:value [[{:name "a", :version "1.0.0"}] [{:name "b", :version "2.0.0"}]]], [:func :vals :item-12 :else :reviews] [:value {}], [:func :vals :item-13 :else :installs] [:project [:$lexical-1b6a7cf9-2940-526a-9004-d7b126a0d8f2]]}}
+   {:name :_anon-64de2bded52a9d00, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :$lexical-a5fe0e0a-150f-5623-9eef-116db0ca3599 {:type :sequence, :required false}, :$lexical-3c87cc93-5a7b-5090-b14c-8d197afb33de {:type :sequence, :required false}}, :parent :app.registry/incompatible-dependency-bumps, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:coll :coll :pred :values :item-1 :values :item-0 :coll :keys :old-deps] [:project [:$lexical-3c87cc93-5a7b-5090-b14c-8d197afb33de]], [:coll :coll :pred :values :item-0 :value :coll :keys :new-deps] [:project [:$lexical-a5fe0e0a-150f-5623-9eef-116db0ca3599]], [:coll :func :vals :item-2 :coll :vals :old-deps] [:project [:$lexical-3c87cc93-5a7b-5090-b14c-8d197afb33de]], [:coll :coll :coll :coll :map :vals :old-deps] [:project [:$lexical-3c87cc93-5a7b-5090-b14c-8d197afb33de]], [:coll :coll :pred :values :item-0 :value :coll :vals :new-deps] [:project [:$lexical-a5fe0e0a-150f-5623-9eef-116db0ca3599]], [:coll :coll :pred :values :item-1 :values :item-1 :coll :vals :new-deps] [:project [:$lexical-a5fe0e0a-150f-5623-9eef-116db0ca3599]], [:coll :func :vals :item-2 :coll :keys :old-deps] [:project [:$lexical-3c87cc93-5a7b-5090-b14c-8d197afb33de]], :$lexical-3c87cc93-5a7b-5090-b14c-8d197afb33de [:value [{:name "a", :version "1.0.0"} {:name "b", :version "1.0.0"}]], :$lexical-a5fe0e0a-150f-5623-9eef-116db0ca3599 [:value [{:name "a", :version "2.0.0"} {:name "c", :version "1.0.0"}]], [:coll :coll :pred :values :item-2 :value :from :coll :vals :old-deps] [:project [:$lexical-3c87cc93-5a7b-5090-b14c-8d197afb33de]], [:coll :coll :pred :values :item-1 :values :item-0 :coll :vals :old-deps] [:project [:$lexical-3c87cc93-5a7b-5090-b14c-8d197afb33de]], [:coll :coll :pred :values :item-2 :value :to :coll :keys :new-deps] [:project [:$lexical-a5fe0e0a-150f-5623-9eef-116db0ca3599]], [:coll :coll :pred :values :item-1 :values :item-1 :coll :keys :new-deps] [:project [:$lexical-a5fe0e0a-150f-5623-9eef-116db0ca3599]], [:coll :func :vals :item-3 :coll :keys :new-deps] [:project [:$lexical-a5fe0e0a-150f-5623-9eef-116db0ca3599]], [:coll :coll :pred :values :item-2 :value :to :coll :vals :new-deps] [:project [:$lexical-a5fe0e0a-150f-5623-9eef-116db0ca3599]], [:coll :func :vals :item-3 :coll :vals :new-deps] [:project [:$lexical-a5fe0e0a-150f-5623-9eef-116db0ca3599]], [:coll :coll :coll :coll :map :keys :old-deps] [:project [:$lexical-3c87cc93-5a7b-5090-b14c-8d197afb33de]], [:coll :coll :pred :values :item-2 :value :from :coll :keys :old-deps] [:project [:$lexical-3c87cc93-5a7b-5090-b14c-8d197afb33de]]}}
+   {:name :_anon-c62de20bc5fc6f11, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "hx-get=\"/partials/marketplace?kind=theme&amp;tag=x+y\""], :string [:ref :app.registry.tests/_t-card-html-full-str]}}
+   {:name :_anon-797ebc56402f9d6d, :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}, :parent :core.logic/and, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.registry.tests/_anon-70bf4e87d2dfe544] [:ref :app.registry.tests/_anon-62d6e785b28889dd]]}]}}
+   {:name :_anon-340d3dd0b0ed4a2b, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.registry.tests/_anon-e1ae4513fe96c863]}}
+   {:name :_anon-b3c2fd665e43cbc8, :input {:ns-root {:type :text, :description "Package ns-root.", :required true}, :version {:type :text, :description "Semver version — dots sanitized to dashes.", :required true}, :fn-ns {:type :text, :description "The fn's namespace; left as-is when not under ns-root.", :required true}}, :parent :app.registry/version-qualified-ns, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:fn-ns [:value "web.components.foo"], :version [:value "1.3.0"], :ns-root [:value "web.components"]}}
+   {:name :_anon-135045708491bdf5, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :app.marketplace/storefront-sitemap-urls-over, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:value [{:name "a"} {:name "b c"}]]}}
+   {:name :_anon-10a448faea52d3f9, :input {:payload {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :$lexical-842ed2ff-2ae1-54eb-aeb5-506c10714faf {:type [:union :null :text], :required false}, :$lexical-b9cceb2b-4995-584e-b0b0-0577762f63ba {:type [:union :null :text], :required false}, :$lexical-df23cdb5-b673-51dd-86aa-e3ba55059235 {:type [:union :null :text], :required false}}, :parent :app.marketplace/listing-normalize, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:vals :item-5 :clauses :item-2 :value :values :item-1 :substring :coll :item-1 :string :string :category] [:project [:$lexical-842ed2ff-2ae1-54eb-aeb5-506c10714faf]], :payload [:value nil], [:vals :item-5 :clauses :item-0 :value :substring :coll :item-1 :kind] [:project [:$lexical-b9cceb2b-4995-584e-b0b0-0577762f63ba]], :$lexical-b9cceb2b-4995-584e-b0b0-0577762f63ba [:value nil], [:vals :item-2 :test :coll :string :string :category] [:project [:$lexical-842ed2ff-2ae1-54eb-aeb5-506c10714faf]], :$lexical-842ed2ff-2ae1-54eb-aeb5-506c10714faf [:value nil], [:vals :item-1 :else :string :string :description] [:project [:$lexical-df23cdb5-b673-51dd-86aa-e3ba55059235]], [:vals :item-0 :kind] [:project [:$lexical-b9cceb2b-4995-584e-b0b0-0577762f63ba]], [:vals :item-5 :clauses :item-2 :value :values :item-0 :coll :string :string :category] [:project [:$lexical-842ed2ff-2ae1-54eb-aeb5-506c10714faf]], [:vals :item-1 :test :coll :string :string :description] [:project [:$lexical-df23cdb5-b673-51dd-86aa-e3ba55059235]], [:vals :item-5 :clauses :item-2 :value :values :item-1 :string :coll :item-1 :coll :key :string :kind] [:project [:$lexical-b9cceb2b-4995-584e-b0b0-0577762f63ba]], [:vals :item-2 :else :string :string :category] [:project [:$lexical-842ed2ff-2ae1-54eb-aeb5-506c10714faf]], [:vals :item-3 :coll :coll :coll :coll :coll :string :tags] [:value nil], :$lexical-df23cdb5-b673-51dd-86aa-e3ba55059235 [:value nil]}, :public-names {[:vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-103c1b66b2bca5fb, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.registry.tests/_t-card-html-bare-str], :substring [:value "no reviews yet"]}}
+   {:name :_anon-f21548d9c3e8cd85, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :payload {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :$lexical-bce70f1e-4136-5ec7-a9e5-07b4cedbb463 {:type [:union :null :text], :required false}, :$lexical-2ac71dc5-ddb0-5f17-bc12-5e2cd818c319 {:type [:union :null :text], :required false}, :$lexical-471fb671-c8e9-53f0-ab38-9f44dde2282d {:type [:union :null :text], :required false}}, :parent :app.marketplace/listing-normalize, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:vals :item-5 :clauses :item-2 :value :values :item-1 :substring :coll :item-1 :string :string :category] [:project [:$lexical-471fb671-c8e9-53f0-ab38-9f44dde2282d]], :payload [:value nil], [:vals :item-5 :clauses :item-0 :value :substring :coll :item-1 :kind] [:project [:$lexical-bce70f1e-4136-5ec7-a9e5-07b4cedbb463]], [:vals :item-2 :test :coll :string :string :category] [:project [:$lexical-471fb671-c8e9-53f0-ab38-9f44dde2282d]], :$lexical-bce70f1e-4136-5ec7-a9e5-07b4cedbb463 [:value "fns"], :$lexical-2ac71dc5-ddb0-5f17-bc12-5e2cd818c319 [:value nil], [:vals :item-1 :else :string :string :description] [:project [:$lexical-2ac71dc5-ddb0-5f17-bc12-5e2cd818c319]], [:vals :item-0 :kind] [:project [:$lexical-bce70f1e-4136-5ec7-a9e5-07b4cedbb463]], [:vals :item-5 :clauses :item-2 :value :values :item-0 :coll :string :string :category] [:project [:$lexical-471fb671-c8e9-53f0-ab38-9f44dde2282d]], [:vals :item-1 :test :coll :string :string :description] [:project [:$lexical-2ac71dc5-ddb0-5f17-bc12-5e2cd818c319]], :$lexical-471fb671-c8e9-53f0-ab38-9f44dde2282d [:value nil], [:vals :item-5 :clauses :item-2 :value :values :item-1 :string :coll :item-1 :coll :key :string :kind] [:project [:$lexical-bce70f1e-4136-5ec7-a9e5-07b4cedbb463]], [:vals :item-2 :else :string :string :category] [:project [:$lexical-471fb671-c8e9-53f0-ab38-9f44dde2282d]], [:vals :item-3 :coll :coll :coll :coll :coll :string :tags] [:value "a,b,c,d,e,f,g,h,i,j,k,l"]}, :public-names {[:vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-e5a5f47ebd306cba, :input {:value {:type :any, :description "Value to print.", :required true}}, :parent :core.strings/pr-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.registry.tests/_anon-5bcff2515f749f0f]}}
+   {:name :_anon-ad91bf38e5e1d761, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.registry.tests/_anon-a5bf03821f5cb60e]}}
+   {:name :_anon-6ddea403b55c5268, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :$lexical-dd5a4aac-1696-50cf-adee-f52ab93e5bf4 {:type :sequence, :required false}, :$lexical-3ea15446-d4bb-58da-ac0f-07756e9f85f3 {:type :sequence, :required false}}, :parent :app.registry/incompatible-dependency-bumps, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:coll :coll :pred :values :item-1 :values :item-0 :coll :keys :old-deps] [:project [:$lexical-dd5a4aac-1696-50cf-adee-f52ab93e5bf4]], [:coll :coll :pred :values :item-0 :value :coll :keys :new-deps] [:project [:$lexical-3ea15446-d4bb-58da-ac0f-07756e9f85f3]], [:coll :func :vals :item-2 :coll :vals :old-deps] [:project [:$lexical-dd5a4aac-1696-50cf-adee-f52ab93e5bf4]], [:coll :coll :coll :coll :map :vals :old-deps] [:project [:$lexical-dd5a4aac-1696-50cf-adee-f52ab93e5bf4]], [:coll :coll :pred :values :item-0 :value :coll :vals :new-deps] [:project [:$lexical-3ea15446-d4bb-58da-ac0f-07756e9f85f3]], [:coll :coll :pred :values :item-1 :values :item-1 :coll :vals :new-deps] [:project [:$lexical-3ea15446-d4bb-58da-ac0f-07756e9f85f3]], :$lexical-dd5a4aac-1696-50cf-adee-f52ab93e5bf4 [:value [{:name "a", :version "1.0.0"}]], [:coll :func :vals :item-2 :coll :keys :old-deps] [:project [:$lexical-dd5a4aac-1696-50cf-adee-f52ab93e5bf4]], [:coll :coll :pred :values :item-2 :value :from :coll :vals :old-deps] [:project [:$lexical-dd5a4aac-1696-50cf-adee-f52ab93e5bf4]], [:coll :coll :pred :values :item-1 :values :item-0 :coll :vals :old-deps] [:project [:$lexical-dd5a4aac-1696-50cf-adee-f52ab93e5bf4]], [:coll :coll :pred :values :item-2 :value :to :coll :keys :new-deps] [:project [:$lexical-3ea15446-d4bb-58da-ac0f-07756e9f85f3]], [:coll :coll :pred :values :item-1 :values :item-1 :coll :keys :new-deps] [:project [:$lexical-3ea15446-d4bb-58da-ac0f-07756e9f85f3]], [:coll :func :vals :item-3 :coll :keys :new-deps] [:project [:$lexical-3ea15446-d4bb-58da-ac0f-07756e9f85f3]], [:coll :coll :pred :values :item-2 :value :to :coll :vals :new-deps] [:project [:$lexical-3ea15446-d4bb-58da-ac0f-07756e9f85f3]], [:coll :func :vals :item-3 :coll :vals :new-deps] [:project [:$lexical-3ea15446-d4bb-58da-ac0f-07756e9f85f3]], :$lexical-3ea15446-d4bb-58da-ac0f-07756e9f85f3 [:value [{:name "a", :version "1.4.0"}]], [:coll :coll :coll :coll :map :keys :old-deps] [:project [:$lexical-dd5a4aac-1696-50cf-adee-f52ab93e5bf4]], [:coll :coll :pred :values :item-2 :value :from :coll :keys :old-deps] [:project [:$lexical-dd5a4aac-1696-50cf-adee-f52ab93e5bf4]]}}
+   {:name :_anon-2ee7ac83658ae994, :input {:string {:type :text, :description "EDN text to parse with wire readers.", :required true}}, :parent :app.registry/parse-graph-edn, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:value "{:a 1 :b [:x]}"]}}
+   {:name :_anon-a5bf03821f5cb60e, :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}, :parent :core.logic/or, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.registry.tests/_anon-143ef06cbc51130f] [:ref :app.registry.tests/_anon-f70b6885f86c555f] [:ref :app.registry.tests/_anon-807078238814eb01]]}]}}
+   {:name :_anon-d67f0669917e225f, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.registry.tests/_anon-8316499487b2580f]}, :public-names {[:coll :coll :vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-79c3dc6bd4072e65, :input {:version {:type [:union :null :text], :description nil, :required true}, :number {:type :numeric, :description "Number to round down.", :required true}}, :parent :app.marketplace/semver-rank, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:version [:value "1.2.3"]}}
+   {:name :_anon-a64ee0290985d06c, :input {:m {:type :any, :description "Source map. Nil treated as empty.", :required true}, :ks {:type [:list :keyword], :description "Keys to keep — keyword each (records in graphden are keyword-keyed). Each item may be a literal or a fn-ref.", :required true}}, :parent :core.collections/select-keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:m [:ref :app.registry.tests/_t-card-three-versions], :ks [:list-builder {:tail :append-only, :items [[:value :kind] [:value :description] [:value :category] [:value :tags] [:value :org-id] [:value :public] [:value :fn-count] [:value :published-at]]}]}}
+   {:name :_anon-5f66799ca6e9ccba, :input {:payload {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :$lexical-d92a9d85-5f5b-5ed1-adfd-68fcf4eb25f4 {:type [:union :null :text], :required false}, :$lexical-2fa4a9c3-9304-5d89-89b7-3897e9622b4b {:type [:union :null :text], :required false}, :$lexical-7c3ef99c-3d90-5586-baa4-d0261a1b3442 {:type [:union :null :text], :required false}}, :parent :app.marketplace/listing-normalize, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:vals :item-5 :clauses :item-2 :value :values :item-1 :substring :coll :item-1 :string :string :category] [:project [:$lexical-d92a9d85-5f5b-5ed1-adfd-68fcf4eb25f4]], :$lexical-2fa4a9c3-9304-5d89-89b7-3897e9622b4b [:value "   "], :payload [:value nil], [:vals :item-5 :clauses :item-0 :value :substring :coll :item-1 :kind] [:project [:$lexical-7c3ef99c-3d90-5586-baa4-d0261a1b3442]], [:vals :item-2 :test :coll :string :string :category] [:project [:$lexical-d92a9d85-5f5b-5ed1-adfd-68fcf4eb25f4]], [:vals :item-1 :else :string :string :description] [:project [:$lexical-2fa4a9c3-9304-5d89-89b7-3897e9622b4b]], [:vals :item-0 :kind] [:project [:$lexical-7c3ef99c-3d90-5586-baa4-d0261a1b3442]], [:vals :item-5 :clauses :item-2 :value :values :item-0 :coll :string :string :category] [:project [:$lexical-d92a9d85-5f5b-5ed1-adfd-68fcf4eb25f4]], [:vals :item-1 :test :coll :string :string :description] [:project [:$lexical-2fa4a9c3-9304-5d89-89b7-3897e9622b4b]], [:vals :item-5 :clauses :item-2 :value :values :item-1 :string :coll :item-1 :coll :key :string :kind] [:project [:$lexical-7c3ef99c-3d90-5586-baa4-d0261a1b3442]], :$lexical-d92a9d85-5f5b-5ed1-adfd-68fcf4eb25f4 [:value nil], [:vals :item-2 :else :string :string :category] [:project [:$lexical-d92a9d85-5f5b-5ed1-adfd-68fcf4eb25f4]], :$lexical-7c3ef99c-3d90-5586-baa4-d0261a1b3442 [:value "fns"], [:vals :item-3 :coll :coll :coll :coll :coll :string :tags] [:value nil]}, :public-names {[:vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-dd403428f7c48aa7, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :$lexical-9fa68318-daa7-51db-8a3f-0ccf57e74a6c {:type :sequence, :required false}, :$lexical-b77fea47-7f7b-5120-83fb-292e7874e4f8 {:type :sequence, :required false}}, :parent :app.registry/incompatible-dependency-bumps, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:coll :coll :pred :values :item-1 :values :item-0 :coll :keys :old-deps] [:project [:$lexical-9fa68318-daa7-51db-8a3f-0ccf57e74a6c]], [:coll :coll :pred :values :item-0 :value :coll :keys :new-deps] [:project [:$lexical-b77fea47-7f7b-5120-83fb-292e7874e4f8]], [:coll :func :vals :item-2 :coll :vals :old-deps] [:project [:$lexical-9fa68318-daa7-51db-8a3f-0ccf57e74a6c]], :$lexical-b77fea47-7f7b-5120-83fb-292e7874e4f8 [:value [{:name "z", :version "2.0.0"} {:name "a", :version "1.9.0"} {:name "a", :version "2.0.0"}]], [:coll :coll :coll :coll :map :vals :old-deps] [:project [:$lexical-9fa68318-daa7-51db-8a3f-0ccf57e74a6c]], [:coll :coll :pred :values :item-0 :value :coll :vals :new-deps] [:project [:$lexical-b77fea47-7f7b-5120-83fb-292e7874e4f8]], [:coll :coll :pred :values :item-1 :values :item-1 :coll :vals :new-deps] [:project [:$lexical-b77fea47-7f7b-5120-83fb-292e7874e4f8]], [:coll :func :vals :item-2 :coll :keys :old-deps] [:project [:$lexical-9fa68318-daa7-51db-8a3f-0ccf57e74a6c]], :$lexical-9fa68318-daa7-51db-8a3f-0ccf57e74a6c [:value [{:name "z", :version "1.0.0"} {:name "a", :version "1.0.0"} {:name "a", :version "1.2.0"}]], [:coll :coll :pred :values :item-2 :value :from :coll :vals :old-deps] [:project [:$lexical-9fa68318-daa7-51db-8a3f-0ccf57e74a6c]], [:coll :coll :pred :values :item-1 :values :item-0 :coll :vals :old-deps] [:project [:$lexical-9fa68318-daa7-51db-8a3f-0ccf57e74a6c]], [:coll :coll :pred :values :item-2 :value :to :coll :keys :new-deps] [:project [:$lexical-b77fea47-7f7b-5120-83fb-292e7874e4f8]], [:coll :coll :pred :values :item-1 :values :item-1 :coll :keys :new-deps] [:project [:$lexical-b77fea47-7f7b-5120-83fb-292e7874e4f8]], [:coll :func :vals :item-3 :coll :keys :new-deps] [:project [:$lexical-b77fea47-7f7b-5120-83fb-292e7874e4f8]], [:coll :coll :pred :values :item-2 :value :to :coll :vals :new-deps] [:project [:$lexical-b77fea47-7f7b-5120-83fb-292e7874e4f8]], [:coll :func :vals :item-3 :coll :vals :new-deps] [:project [:$lexical-b77fea47-7f7b-5120-83fb-292e7874e4f8]], [:coll :coll :coll :coll :map :keys :old-deps] [:project [:$lexical-9fa68318-daa7-51db-8a3f-0ccf57e74a6c]], [:coll :coll :pred :values :item-2 :value :from :coll :keys :old-deps] [:project [:$lexical-9fa68318-daa7-51db-8a3f-0ccf57e74a6c]]}}
+   {:name :_anon-094d4e84b4bfe87e, :input {:value {:type :any, :description "Bundle (or any EDN value) to encode for the text wire.", :required true}}, :parent :app.registry/encode-unreadable-kws, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.registry.tests/_t-versioned-ref]}}
+   {:name :_anon-cb158a9073dc9d13, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "mirror of https://x"], :string [:ref :app.registry.tests/_t-card-html-full-str]}}
+   {:name :_anon-8a214521b0c33b00, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :tags], :coll [:ref :app.registry.tests/_anon-f21548d9c3e8cd85], :default [:value nil]}, :public-names {[:coll :vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-62d6e785b28889dd, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.registry.tests/_t-card-html-full-str], :substring [:value "2 version(s)"]}}
+   {:name :_anon-389dd749df7ca203, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value 70]]}], :keys [:list-builder {:tail :append-only, :items [[:value "m"]]}]}}
+   {:name :_anon-80d67d3e774921b7, :input {:string {:type :text, :description "EDN text to parse with wire readers.", :required true}}, :parent :app.registry/parse-graph-edn, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:value "#graphden/ref \"web@1-0-0/foo\""]}}
+   {:name :_anon-c2c545db6517c6a8, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :payload {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :$lexical-f5ecb16c-4a04-57b5-a005-ebc7aa83ab04 {:type [:union :null :text], :required false}, :$lexical-33aa515a-3e07-5241-a744-d8867b88bd21 {:type [:union :null :text], :required false}, :$lexical-6b73c376-f044-51d9-b383-23356c348126 {:type [:union :null :text], :required false}}, :parent :app.marketplace/listing-normalize, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:vals :item-5 :clauses :item-2 :value :values :item-1 :substring :coll :item-1 :string :string :category] [:project [:$lexical-6b73c376-f044-51d9-b383-23356c348126]], :payload [:value nil], [:vals :item-5 :clauses :item-0 :value :substring :coll :item-1 :kind] [:project [:$lexical-f5ecb16c-4a04-57b5-a005-ebc7aa83ab04]], [:vals :item-2 :test :coll :string :string :category] [:project [:$lexical-6b73c376-f044-51d9-b383-23356c348126]], :$lexical-6b73c376-f044-51d9-b383-23356c348126 [:value nil], [:vals :item-1 :else :string :string :description] [:project [:$lexical-33aa515a-3e07-5241-a744-d8867b88bd21]], [:vals :item-0 :kind] [:project [:$lexical-f5ecb16c-4a04-57b5-a005-ebc7aa83ab04]], [:vals :item-5 :clauses :item-2 :value :values :item-0 :coll :string :string :category] [:project [:$lexical-6b73c376-f044-51d9-b383-23356c348126]], [:vals :item-1 :test :coll :string :string :description] [:project [:$lexical-33aa515a-3e07-5241-a744-d8867b88bd21]], [:vals :item-5 :clauses :item-2 :value :values :item-1 :string :coll :item-1 :coll :key :string :kind] [:project [:$lexical-f5ecb16c-4a04-57b5-a005-ebc7aa83ab04]], [:vals :item-2 :else :string :string :category] [:project [:$lexical-6b73c376-f044-51d9-b383-23356c348126]], :$lexical-f5ecb16c-4a04-57b5-a005-ebc7aa83ab04 [:value "bogus"], :$lexical-33aa515a-3e07-5241-a744-d8867b88bd21 [:value nil], [:vals :item-3 :coll :coll :coll :coll :coll :string :tags] [:value nil]}, :public-names {[:vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-2d7a9b1fda956edc, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :app.marketplace/storefront-sitemap-urls-over, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:value []]}}
+   {:name :_anon-7b2a89fb3090af48, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.registry.tests/_anon-8669c1b9291e2586]}}
+   {:name :_anon-70bf6383e236290d, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}, :parent :app.marketplace/storefront-rows-over, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:value [{:name "a", :public true, :status "approved"} {:name "b", :public false, :status "approved"} {:name "c", :public true, :status "pending"} {:name "d", :public true} {:name "e"}]]}}
+   {:name :_anon-db884a1ace930570, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "#graphden/ref"], :string [:ref :app.registry.tests/_anon-e5a5f47ebd306cba]}}
+   {:name :_anon-638d915f62c68a90, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value 7]]}], :keys [:list-builder {:tail :append-only, :items [[:value "q"]]}]}}
+   {:name :_anon-f41113a9d42134bb, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.registry.tests/_anon-597bf05427d4115f]}}
+   {:name :_anon-d03f4c8a392f1ee5, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :$lexical-fa9d98d5-49e6-5bc4-a00b-f71bec95c471 {:type :sequence, :required false}, :$lexical-7bb0aec5-34e9-53ea-9270-c892436cb899 {:type :sequence, :required false}}, :parent :app.registry/incompatible-dependency-bumps, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:coll :coll :pred :values :item-1 :values :item-0 :coll :keys :old-deps] [:project [:$lexical-fa9d98d5-49e6-5bc4-a00b-f71bec95c471]], [:coll :coll :pred :values :item-0 :value :coll :keys :new-deps] [:project [:$lexical-7bb0aec5-34e9-53ea-9270-c892436cb899]], [:coll :func :vals :item-2 :coll :vals :old-deps] [:project [:$lexical-fa9d98d5-49e6-5bc4-a00b-f71bec95c471]], [:coll :coll :coll :coll :map :vals :old-deps] [:project [:$lexical-fa9d98d5-49e6-5bc4-a00b-f71bec95c471]], [:coll :coll :pred :values :item-0 :value :coll :vals :new-deps] [:project [:$lexical-7bb0aec5-34e9-53ea-9270-c892436cb899]], :$lexical-7bb0aec5-34e9-53ea-9270-c892436cb899 [:value [{:name "a", :version "0.4.0"} {:name "b", :version "2.1.0"}]], [:coll :coll :pred :values :item-1 :values :item-1 :coll :vals :new-deps] [:project [:$lexical-7bb0aec5-34e9-53ea-9270-c892436cb899]], [:coll :func :vals :item-2 :coll :keys :old-deps] [:project [:$lexical-fa9d98d5-49e6-5bc4-a00b-f71bec95c471]], [:coll :coll :pred :values :item-2 :value :from :coll :vals :old-deps] [:project [:$lexical-fa9d98d5-49e6-5bc4-a00b-f71bec95c471]], [:coll :coll :pred :values :item-1 :values :item-0 :coll :vals :old-deps] [:project [:$lexical-fa9d98d5-49e6-5bc4-a00b-f71bec95c471]], [:coll :coll :pred :values :item-2 :value :to :coll :keys :new-deps] [:project [:$lexical-7bb0aec5-34e9-53ea-9270-c892436cb899]], [:coll :coll :pred :values :item-1 :values :item-1 :coll :keys :new-deps] [:project [:$lexical-7bb0aec5-34e9-53ea-9270-c892436cb899]], [:coll :func :vals :item-3 :coll :keys :new-deps] [:project [:$lexical-7bb0aec5-34e9-53ea-9270-c892436cb899]], :$lexical-fa9d98d5-49e6-5bc4-a00b-f71bec95c471 [:value [{:name "a", :version "0.3.1"} {:name "b", :version "2.5.0"}]], [:coll :coll :pred :values :item-2 :value :to :coll :vals :new-deps] [:project [:$lexical-7bb0aec5-34e9-53ea-9270-c892436cb899]], [:coll :func :vals :item-3 :coll :vals :new-deps] [:project [:$lexical-7bb0aec5-34e9-53ea-9270-c892436cb899]], [:coll :coll :coll :coll :map :keys :old-deps] [:project [:$lexical-fa9d98d5-49e6-5bc4-a00b-f71bec95c471]], [:coll :coll :pred :values :item-2 :value :from :coll :keys :old-deps] [:project [:$lexical-fa9d98d5-49e6-5bc4-a00b-f71bec95c471]]}}
+   {:name :_anon-66b54989b096efdd, :input {:count {:type [:refine :int [:>= 0]], :description "Number of copies.", :required true}, :item {:type :any, :description "Value repeated.", :required true}}, :parent :core.collections/repeat, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:item [:value "x"], :count [:value 2100]}}
+   {:name :_anon-262bd5ec774f00f3, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value "p"] [:value "q"]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.registry.tests/_anon-829c6c4af15984c6] [:ref :app.registry.tests/_anon-04528fa25b0faef2]]}]}}
+   {:name :_anon-4d30b376c3c5c8d0, :input {:value {:type :any, :description "Value to return as-is.", :required true}}, :parent :core.logic/const, :description "Synthetic — extracted from an inline anon fn-def.", :return-type :any, :bind {:value [:ref :app.registry.tests/_anon-638d915f62c68a90]}}
+   {:name :_anon-4e56e39159da0805, :input {:value {:type :any, :description "Value to return as-is.", :required true}}, :parent :core.logic/const, :description "Synthetic — extracted from an inline anon fn-def.", :return-type :any, :bind {:value [:ref :app.registry.tests/_anon-389dd749df7ca203]}}
+   {:name :_anon-bdee212429cd0a04, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}, :$lexical-565e3d2f-acfa-5284-a44f-47ab241f96f2 {:type :sequence, :required false}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:$lexical-565e3d2f-acfa-5284-a44f-47ab241f96f2]], :$lexical-565e3d2f-acfa-5284-a44f-47ab241f96f2 [:ref :app.registry.tests/_anon-6ddea403b55c5268]}}
+   {:name :_anon-9e731b502efdff71, :input {:to {:type :any, :description "Destination collection. Nil treated as empty.", :required true}, :from {:type :any, :description "Source items. Nil treated as empty.", :required true}}, :parent :app.marketplace/install-map-over, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:from [:value [["a" 3] ["b" 0]]]}}
+   {:name :_anon-247aa2b65f129bfa, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.registry.tests/_anon-8a214521b0c33b00]}, :public-names {[:coll :coll :vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-0743f274c62e845f, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}, :item {:type :any, :description nil, :required false}}, :parent :app.marketplace/marketplace-card-html, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:children :item-1 :children :item-2 :test :coll :value :item] [:project [:item]], [:children :item-1 :children :item-3 :clauses :item-2 :a :value :item] [:project [:item]], [:children :item-3 :children :coll :item] [:project [:item]], [:attrs :value :item] [:project [:item]], [:children :item-1 :children :item-4 :else :children :item-2 :value :item] [:project [:item]], [:children :item-1 :children :item-4 :else :children :item-0 :rating :item] [:project [:item]], :item [:ref :app.registry.tests/_anon-025b64cf9feba43a], [:children :item-0 :children :item-0 :children :item-0 :item] [:project [:item]], [:children :item-2 :children :item-0 :string :value :item] [:project [:item]], [:children :item-1 :children :item-5 :children :item-1 :value :item] [:project [:item]], [:children :item-1 :children :item-4 :else :children :item-4 :value :item] [:project [:item]], [:children :item-1 :children :item-1 :test :a :item] [:project [:item]], [:children :item-0 :children :item-1 :children :item-0 :item] [:project [:item]], [:children :item-0 :attrs :value :coll :item-1 :string :item] [:project [:item]], [:children :item-1 :children :item-3 :clauses :item-0 :a :value :item] [:project [:item]], [:children :item-1 :children :item-2 :else :children :item-1 :value :item] [:project [:item]], [:children :item-1 :children :item-0 :test :coll :value :item] [:project [:item]], [:children :item-1 :children :item-0 :else :children :item-0 :value :item] [:project [:item]], [:children :item-3 :children :kind :item] [:project [:item]], [:children :item-1 :children :item-6 :children :item-0 :value :item] [:project [:item]], [:children :item-1 :children :item-4 :test :value :item] [:project [:item]]}, :alias-sources {:item {:path [:attrs :value :item], :shared true}}}
+   {:name :_anon-a45ead2b5222ef2b, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :app.registry.tests/_anon-db34496c73fde041], :coll [:ref :app.registry.tests/_anon-009933c47d401a72]}}
+   {:name :_anon-b6a23d374b475b2e, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :installs], :coll [:ref :app.registry.tests/_t-card-q], :default [:value nil]}}
+   {:name :_anon-d871ec251f5dcd82, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :fn-defs {:type [:union :null [:list [:map :keyword :any]]], :description nil, :required false, :default nil}}, :parent :app.registry/strip-secret-paths, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:fn-defs [:value [{:args {:url "u", :token {:secret-path "kv/x"}}, :name :x, :parent :http-get}]]}}
+   {:name :_anon-4f1de2532e4035d2, :input {:m {:type :any, :description "Map whose values to transform. Nil treated as empty.", :required true}, :f {:type [:fn {:value v} w :any :unknown], :description "Callable receiving each value under the convention name `:value` (alpha-equivalent for 1-arg callees), returning the new one.", :required true}}, :parent :app.marketplace/review-map-over, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:m [:ref :app.registry.tests/_anon-20d493fc36c57d21]}}
+   {:name :_anon-ffc3f923036f46ae, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :app.marketplace/listing-invalid?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:value :listing] [:value {:kind "fns", :error "bad-kind"}]}}
+   {:name :_anon-8b837d992d0f1b4e, :input {:ns-root {:type :text, :description "Package ns-root.", :required true}, :version {:type :text, :description "Semver version — dots sanitized to dashes.", :required true}, :fn-ns {:type :text, :description "The fn's namespace; left as-is when not under ns-root.", :required true}}, :parent :app.registry/version-qualified-ns, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:fn-ns [:value "other.ns"], :ns-root [:value "web.components"], :version [:value "1.3.0"]}}
+   {:name :_anon-6ab642d386354767, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.registry.tests/_anon-2f03c847f4097cd0]}}
+   {:name :_anon-d4d8fe5cfcd37c66, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :app.registry.tests/_anon-ecbf8191fc970fa4], :coll [:ref :app.registry.tests/_anon-d6b0f80a386b7a50]}}
+   {:name :_anon-e1ae4513fe96c863, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :app.marketplace/listing-invalid?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:value :listing] [:value {:kind "fns", :error nil}]}}
+   {:name :_anon-971877ace5f07e47, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value "m"]]}], :vals [:list-builder {:tail :append-only, :items [[:value {:avg 4.5, :count 5}]]}]}}
+   {:name :_anon-ff886999ef8caac0, :input {:value {:type :any, :description "Bundle (or any EDN value) to encode for the text wire.", :required true}}, :parent :app.registry/encode-unreadable-kws, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:value {:a "b", :c [:d]}]}}
+   {:name :_anon-04c6401defc21d69, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :payload {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :$lexical-9c8de0e0-c60e-505f-b4bb-6f391e7c0b5e {:type [:union :null :text], :required false}, :$lexical-0bf1c4dc-bcfe-5804-83c6-e4e434393ff1 {:type [:union :null :text], :required false}, :$lexical-214c6cf9-44c8-5d57-8f59-b42a4b472e28 {:type [:union :null :text], :required false}}, :parent :app.marketplace/listing-normalize, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:vals :item-5 :clauses :item-2 :value :values :item-1 :substring :coll :item-1 :string :string :category] [:project [:$lexical-0bf1c4dc-bcfe-5804-83c6-e4e434393ff1]], :payload [:value nil], [:vals :item-5 :clauses :item-0 :value :substring :coll :item-1 :kind] [:project [:$lexical-214c6cf9-44c8-5d57-8f59-b42a4b472e28]], [:vals :item-2 :test :coll :string :string :category] [:project [:$lexical-0bf1c4dc-bcfe-5804-83c6-e4e434393ff1]], [:vals :item-1 :else :string :string :description] [:project [:$lexical-9c8de0e0-c60e-505f-b4bb-6f391e7c0b5e]], [:vals :item-0 :kind] [:project [:$lexical-214c6cf9-44c8-5d57-8f59-b42a4b472e28]], [:vals :item-5 :clauses :item-2 :value :values :item-0 :coll :string :string :category] [:project [:$lexical-0bf1c4dc-bcfe-5804-83c6-e4e434393ff1]], [:vals :item-1 :test :coll :string :string :description] [:project [:$lexical-9c8de0e0-c60e-505f-b4bb-6f391e7c0b5e]], [:vals :item-5 :clauses :item-2 :value :values :item-1 :string :coll :item-1 :coll :key :string :kind] [:project [:$lexical-214c6cf9-44c8-5d57-8f59-b42a4b472e28]], :$lexical-0bf1c4dc-bcfe-5804-83c6-e4e434393ff1 [:value "web"], :$lexical-9c8de0e0-c60e-505f-b4bb-6f391e7c0b5e [:value nil], [:vals :item-2 :else :string :string :category] [:project [:$lexical-0bf1c4dc-bcfe-5804-83c6-e4e434393ff1]], :$lexical-214c6cf9-44c8-5d57-8f59-b42a4b472e28 [:value "theme"], [:vals :item-3 :coll :coll :coll :coll :coll :string :tags] [:value nil]}, :public-names {[:vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-892da2e4301186fb, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.registry.tests/_anon-e41c971cc6e1ffac]}}
+   {:name :_anon-b67cd89eceaaa1b0, :input {:m {:type :any, :description "Source map. Nil treated as empty.", :required true}, :ks {:type [:list :keyword], :description "Keys to keep — keyword each (records in graphden are keyword-keyed). Each item may be a literal or a fn-ref.", :required true}}, :parent :core.collections/select-keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:m [:ref :app.registry.tests/_t-card-mirror], :ks [:list-builder {:tail :append-only, :items [[:value :rating] [:value :installs] [:value :origin]]}]}}
+   {:name :_anon-f544f49ecc089ce3, :input {:colls {:type :sequence, :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}, :fn-defs {:type [:union :null [:list [:map :keyword :any]]], :description nil, :required false, :default nil}}, :parent :app.registry/secret-path-args, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:fn-defs [:value [{:args {:url "u", :token {:secret-path "kv/x"}}, :name :x, :parent :http-get} {:args {:value 1}, :name :y, :parent :const}]]}}
+   {:name :_anon-93d417467582c57e, :input {:from {:type :text, :description "Published version.", :required true}, :to {:type :text, :description "Candidate version.", :required true}}, :parent :app.registry/semver-compatible?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:from [:value "1.2.0"], :to [:value "1.9.0"]}}
+   {:name :_anon-045e547879f71373, :input {:payload {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :$lexical-bb2c4f7c-3778-5f17-bbb1-550203d0bd5d {:type [:union :null :text], :required false}, :$lexical-ec73f310-cf25-5e0f-bacf-cf2ae6c850b0 {:type [:union :null :text], :required false}, :$lexical-47a1a001-e24d-50b0-b0f9-61daa80b8c08 {:type [:union :null :text], :required false}}, :parent :app.marketplace/listing-normalize, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:vals :item-5 :clauses :item-2 :value :values :item-1 :substring :coll :item-1 :string :string :category] [:project [:$lexical-bb2c4f7c-3778-5f17-bbb1-550203d0bd5d]], :$lexical-ec73f310-cf25-5e0f-bacf-cf2ae6c850b0 [:ref :app.registry.tests/_t-long-text], :payload [:value nil], :$lexical-bb2c4f7c-3778-5f17-bbb1-550203d0bd5d [:value nil], [:vals :item-5 :clauses :item-0 :value :substring :coll :item-1 :kind] [:project [:$lexical-47a1a001-e24d-50b0-b0f9-61daa80b8c08]], [:vals :item-2 :test :coll :string :string :category] [:project [:$lexical-bb2c4f7c-3778-5f17-bbb1-550203d0bd5d]], [:vals :item-1 :else :string :string :description] [:project [:$lexical-ec73f310-cf25-5e0f-bacf-cf2ae6c850b0]], [:vals :item-0 :kind] [:project [:$lexical-47a1a001-e24d-50b0-b0f9-61daa80b8c08]], [:vals :item-5 :clauses :item-2 :value :values :item-0 :coll :string :string :category] [:project [:$lexical-bb2c4f7c-3778-5f17-bbb1-550203d0bd5d]], :$lexical-47a1a001-e24d-50b0-b0f9-61daa80b8c08 [:value "fns"], [:vals :item-1 :test :coll :string :string :description] [:project [:$lexical-ec73f310-cf25-5e0f-bacf-cf2ae6c850b0]], [:vals :item-5 :clauses :item-2 :value :values :item-1 :string :coll :item-1 :coll :key :string :kind] [:project [:$lexical-47a1a001-e24d-50b0-b0f9-61daa80b8c08]], [:vals :item-2 :else :string :string :category] [:project [:$lexical-bb2c4f7c-3778-5f17-bbb1-550203d0bd5d]], [:vals :item-3 :coll :coll :coll :coll :coll :string :tags] [:value nil]}, :public-names {[:vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-b02f5eb99743b914, :input {:map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}, :parent :core.collections/get-in, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.registry.tests/_anon-154d05023c97f407], :default [:value nil], :path [:list-builder {:tail :append-only, :items [[:value :card] [:value 4] [:value 2]]}]}}
+   {:name :_anon-9f41b2e9f1435480, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}, :$lexical-4489bc87-6796-54fc-ae81-ad5b8d50234b {:type :sequence, :required false}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:$lexical-4489bc87-6796-54fc-ae81-ad5b8d50234b]], :$lexical-4489bc87-6796-54fc-ae81-ad5b8d50234b [:ref :app.registry.tests/_anon-a7e10886b4ccd524]}}
+   {:name :_anon-ecbf8191fc970fa4, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]], :key [:value :name], :default [:value ""]}}
+   {:name :_anon-4f3fdc891e977f3b, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :app.marketplace/index-groups-over, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:value [[{:name "a", :org-id "org-x"} {:name "a", :org-id "org-y"}]]]}}
+   {:name :_anon-7ea276e84ede4e10, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.registry.tests/_t-card-html-full-str], :substring [:value "★★★★☆ 4.0 (3)"]}}
+   {:name :_anon-c33db99c2fa161ea, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :$lexical-84bbb87f-b32a-53b6-a01a-6fb56bc5cff8 {:type :sequence, :required false}, :$lexical-70899946-9761-5d15-8257-a41ede8b061f {:type :sequence, :required false}}, :parent :app.registry/incompatible-dependency-bumps, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:coll :coll :pred :values :item-1 :values :item-0 :coll :keys :old-deps] [:project [:$lexical-84bbb87f-b32a-53b6-a01a-6fb56bc5cff8]], [:coll :coll :pred :values :item-0 :value :coll :keys :new-deps] [:project [:$lexical-70899946-9761-5d15-8257-a41ede8b061f]], [:coll :func :vals :item-2 :coll :vals :old-deps] [:project [:$lexical-84bbb87f-b32a-53b6-a01a-6fb56bc5cff8]], [:coll :coll :coll :coll :map :vals :old-deps] [:project [:$lexical-84bbb87f-b32a-53b6-a01a-6fb56bc5cff8]], :$lexical-70899946-9761-5d15-8257-a41ede8b061f [:value [{:name "a", :version "invalid"}]], [:coll :coll :pred :values :item-0 :value :coll :vals :new-deps] [:project [:$lexical-70899946-9761-5d15-8257-a41ede8b061f]], [:coll :coll :pred :values :item-1 :values :item-1 :coll :vals :new-deps] [:project [:$lexical-70899946-9761-5d15-8257-a41ede8b061f]], [:coll :func :vals :item-2 :coll :keys :old-deps] [:project [:$lexical-84bbb87f-b32a-53b6-a01a-6fb56bc5cff8]], :$lexical-84bbb87f-b32a-53b6-a01a-6fb56bc5cff8 [:value [{:name "a", :version "invalid"}]], [:coll :coll :pred :values :item-2 :value :from :coll :vals :old-deps] [:project [:$lexical-84bbb87f-b32a-53b6-a01a-6fb56bc5cff8]], [:coll :coll :pred :values :item-1 :values :item-0 :coll :vals :old-deps] [:project [:$lexical-84bbb87f-b32a-53b6-a01a-6fb56bc5cff8]], [:coll :coll :pred :values :item-2 :value :to :coll :keys :new-deps] [:project [:$lexical-70899946-9761-5d15-8257-a41ede8b061f]], [:coll :coll :pred :values :item-1 :values :item-1 :coll :keys :new-deps] [:project [:$lexical-70899946-9761-5d15-8257-a41ede8b061f]], [:coll :func :vals :item-3 :coll :keys :new-deps] [:project [:$lexical-70899946-9761-5d15-8257-a41ede8b061f]], [:coll :coll :pred :values :item-2 :value :to :coll :vals :new-deps] [:project [:$lexical-70899946-9761-5d15-8257-a41ede8b061f]], [:coll :func :vals :item-3 :coll :vals :new-deps] [:project [:$lexical-70899946-9761-5d15-8257-a41ede8b061f]], [:coll :coll :coll :coll :map :keys :old-deps] [:project [:$lexical-84bbb87f-b32a-53b6-a01a-6fb56bc5cff8]], [:coll :coll :pred :values :item-2 :value :from :coll :keys :old-deps] [:project [:$lexical-84bbb87f-b32a-53b6-a01a-6fb56bc5cff8]]}}
+   {:name :_anon-30c8746d3bc276f0, :input {:ns-root {:type :text, :description "Package ns-root.", :required true}, :version {:type :text, :description "Semver version — dots sanitized to dashes.", :required true}, :fn-ns {:type :text, :description "The fn's namespace; left as-is when not under ns-root.", :required true}}, :parent :app.registry/version-qualified-ns, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:ns-root [:value "web.components"], :version [:value "1.3.0"], :fn-ns [:value "web.components"]}}
+   {:name :_anon-e41c971cc6e1ffac, :input {:from {:type :text, :description "Published version.", :required true}, :to {:type :text, :description "Candidate version.", :required true}}, :parent :app.registry/semver-compatible?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:from [:value "0.1.0"], :to [:value "0.2.0"]}}
+   {:name :_anon-829c6c4af15984c6, :input {:count {:type [:refine :int [:>= 0]], :description nil, :required false}, :keys {:type :sequence, :description "Vector of map keys.", :required true}, :avg {:type :numeric, :description nil, :required false}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}, :parent :app.registry.tests/_review-test-expected-summary, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:count [:value 4], :avg [:value 4.3]}}
+   {:name :_anon-3f751f7d238be53e, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.registry.tests/_anon-b02f5eb99743b914]}}
+   {:name :_anon-8aa8aaf35568b1cb, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}, :parent :app.marketplace/storefront-rows-over, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:value [{:name "a", :public true, :version "1.0.0"} {:name "a", :public false, :version "1.1.0"}]]}}
+   {:name :_anon-a7e10886b4ccd524, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :$lexical-9cc96151-9e8e-5a85-bae0-d3bed5603f1d {:type :sequence, :required false}, :$lexical-af46a412-0a08-5cad-bbdd-b151e5702dbf {:type :sequence, :required false}}, :parent :app.registry/breaking-changes-between, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:coll :colls :func :else :items :item-0 :vals :item-1 :coll :coll :keys :old-fns] [:project [:$lexical-af46a412-0a08-5cad-bbdd-b151e5702dbf]], [:coll :colls :func :then :new :coll :vals :new-fns] [:project [:$lexical-9cc96151-9e8e-5a85-bae0-d3bed5603f1d]], [:coll :colls :coll :coll :map :vals :old-fns] [:project [:$lexical-af46a412-0a08-5cad-bbdd-b151e5702dbf]], [:coll :colls :func :then :new :coll :keys :new-fns] [:project [:$lexical-9cc96151-9e8e-5a85-bae0-d3bed5603f1d]], :$lexical-9cc96151-9e8e-5a85-bae0-d3bed5603f1d [:value [{:args {:nums [1]}, :name :x, :parent :add}]], [:coll :colls :func :then :old :coll :vals :old-fns] [:project [:$lexical-af46a412-0a08-5cad-bbdd-b151e5702dbf]], [:coll :colls :func :test :value :coll :vals :new-fns] [:project [:$lexical-9cc96151-9e8e-5a85-bae0-d3bed5603f1d]], [:coll :colls :func :else :items :item-0 :vals :item-1 :coll :coll :vals :old-fns] [:project [:$lexical-af46a412-0a08-5cad-bbdd-b151e5702dbf]], [:coll :colls :coll :coll :map :keys :old-fns] [:project [:$lexical-af46a412-0a08-5cad-bbdd-b151e5702dbf]], :$lexical-af46a412-0a08-5cad-bbdd-b151e5702dbf [:value [{:args {:nums [1]}, :name :x, :parent :add}]], [:coll :colls :func :then :old :coll :keys :old-fns] [:project [:$lexical-af46a412-0a08-5cad-bbdd-b151e5702dbf]], [:coll :colls :func :test :value :coll :keys :new-fns] [:project [:$lexical-9cc96151-9e8e-5a85-bae0-d3bed5603f1d]]}}
+   {:name :_anon-8316499487b2580f, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :description], :coll [:ref :app.registry.tests/_anon-045e547879f71373]}, :public-names {[:coll :vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-51544b9f1695060d, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value "q"]]}], :vals [:list-builder {:tail :append-only, :items [[:value {:avg 3.0, :count 1}]]}]}}
+   {:name :_anon-143ef06cbc51130f, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "packages-private-badge"], :string [:ref :app.registry.tests/_t-card-html-bare-str]}}
+   {:name :_anon-dc292482803151fe, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:ref :app.registry.tests/_anon-04c6401defc21d69], :key [:value :error]}, :public-names {[:coll :vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-3000d1a4a548da1b, :input {:number {:type :numeric, :description "Number to round down.", :required true}, :version {:type [:union :null :text], :description nil, :required true}}, :parent :app.marketplace/semver-rank, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:version [:value "1.2000.3"]}}
+   {:name :_anon-5d91db0e28a1c13c, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "packages-private-badge"], :string [:ref :app.registry.tests/_t-card-html-full-str]}}
+   {:name :_anon-21f1764840745edb, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}, :item {:type :any, :description nil, :required false}}, :parent :app.marketplace/marketplace-card-html, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:children :item-1 :children :item-2 :test :coll :value :item] [:project [:item]], [:children :item-1 :children :item-3 :clauses :item-2 :a :value :item] [:project [:item]], [:children :item-3 :children :coll :item] [:project [:item]], [:attrs :value :item] [:project [:item]], [:children :item-1 :children :item-4 :else :children :item-2 :value :item] [:project [:item]], [:children :item-1 :children :item-4 :else :children :item-0 :rating :item] [:project [:item]], :item [:value {:name "z"}], [:children :item-0 :children :item-0 :children :item-0 :item] [:project [:item]], [:children :item-2 :children :item-0 :string :value :item] [:project [:item]], [:children :item-1 :children :item-5 :children :item-1 :value :item] [:project [:item]], [:children :item-1 :children :item-4 :else :children :item-4 :value :item] [:project [:item]], [:children :item-1 :children :item-1 :test :a :item] [:project [:item]], [:children :item-0 :children :item-1 :children :item-0 :item] [:project [:item]], [:children :item-0 :attrs :value :coll :item-1 :string :item] [:project [:item]], [:children :item-1 :children :item-3 :clauses :item-0 :a :value :item] [:project [:item]], [:children :item-1 :children :item-2 :else :children :item-1 :value :item] [:project [:item]], [:children :item-1 :children :item-0 :test :coll :value :item] [:project [:item]], [:children :item-1 :children :item-0 :else :children :item-0 :value :item] [:project [:item]], [:children :item-3 :children :kind :item] [:project [:item]], [:children :item-1 :children :item-6 :children :item-0 :value :item] [:project [:item]], [:children :item-1 :children :item-4 :test :value :item] [:project [:item]]}, :alias-sources {:item {:path [:attrs :value :item], :shared true}}}
+   {:name :_anon-3c6df4bd616142f1, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :app.registry/package-result-record, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value true] [:value nil] [:value "p"] [:value "1.0.0"]]}]}}
+   {:name :_anon-c0a8cc92c7d14176, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :latest], :coll [:ref :app.registry.tests/_t-card-three-versions]}}
+   {:name :_anon-de0fa892e9ae3e8f, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :error], :coll [:ref :app.registry.tests/_anon-c2c545db6517c6a8], :default [:value nil]}, :public-names {[:coll :vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-db34496c73fde041, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]], :default [:value -1], :key [:value :installs]}}
+   {:name :_anon-8737fe05358d1089, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :app.registry/package-index-over, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:value [{:ns-root "p", :description "d", :category "web", :tags nil, :fns [{:name "x"} {:name "y"}], :moderation-note nil, :content-hash "h", :name "p", :org-id "o", :published-at "2026-01-01", :status nil, :id "abc", :kind nil, :public? true, :origin nil, :version "1.0.0", :dependencies ["x"]}]]}}
+   {:name :_anon-ceb4bb101b8f38e5, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.registry.tests/_t-card-html-full-str], :substring [:value "pending review"]}}
+   {:name :_anon-f783823538f628fd, :input {:value {:type :any, :description "Value to return as-is.", :required true}}, :parent :core.logic/const, :description "Synthetic — extracted from an inline anon fn-def.", :return-type :any, :bind {:value [:ref :app.registry.tests/_anon-51544b9f1695060d]}}
+   {:name :_anon-154d05023c97f407, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.registry.tests/_anon-0743f274c62e845f], :map [:value {}], :key [:value :card]}}
+   {:name :_anon-20d493fc36c57d21, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value [{:rating 4, :package-name "p"} {:rating 5, :package-name "p"} {:rating 5, :package-name "p"} {:rating 3, :package-name "p"}]] [:value [{:rating 2, :package-name "q"}]]]}], :keys [:list-builder {:tail :append-only, :items [[:value "p"] [:value "q"]]}]}}
+   {:name :_anon-dfe3676fa48a8c36, :input {:m {:type :any, :description "Source map. Nil treated as empty.", :required true}, :ks {:type [:list :keyword], :description "Keys to keep — keyword each (records in graphden are keyword-keyed). Each item may be a literal or a fn-ref.", :required true}}, :parent :core.collections/select-keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:m [:ref :app.registry.tests/_t-card-three-versions], :ks [:list-builder {:tail :append-only, :items [[:value :versions] [:value :version-count]]}]}}
+   {:name :_anon-807078238814eb01, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "mk-mirror"], :string [:ref :app.registry.tests/_t-card-html-bare-str]}}
+   {:name :_anon-ab8b4163c1d06f0f, :input {:value {:type :any, :description "Value to print.", :required true}}, :parent :core.strings/pr-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.registry.tests/_anon-094d4e84b4bfe87e]}}
+   {:name :_anon-886a662b352535a7, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value 3] [:value 0]]}], :keys [:list-builder {:tail :append-only, :items [[:value "a"] [:value "b"]]}]}}
+   {:name :_anon-474bff9c74dabfbc, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.registry.tests/_anon-4d4bdd06886d50f1]}}
+   {:name :_anon-870bcaa5e6ab5305, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/listing-categories], :default [:value nil], :key [:value :theme]}}
+   {:name :_anon-70bf4e87d2dfe544, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "↓ 7"], :string [:ref :app.registry.tests/_t-card-html-full-str]}}
+   {:name :_anon-451407abf2f14b5b, :input {:value {:type :any, :description "Value to return as-is.", :required true}}, :parent :core.logic/const, :description "Synthetic — extracted from an inline anon fn-def.", :return-type :any, :bind {:value [:ref :app.registry.tests/_anon-651f0a0b824e6a0d]}}
+   {:name :_anon-b1b3d03dac78c240, :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}, :parent :core.collections/list, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.registry.tests/_anon-8aa8aaf35568b1cb]]}]}}
+   {:name :_anon-7cec5df345d0f047, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :name], :coll [:project [:item]], :default [:value ""]}}
+   {:name :_anon-fd79034957a032a1, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.registry.tests/_anon-99eaf7e5c7686f25]}, :public-names {[:value :coll :vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-5bcff2515f749f0f, :input {:value {:type :any, :description "Bundle (or any EDN value) to encode for the text wire.", :required true}}, :parent :app.registry/encode-unreadable-kws, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.registry.tests/_t-versioned-ref]}}
+   {:name :_anon-dbbbebb10352d54e, :input {:from {:type :text, :description "Published version.", :required true}, :to {:type :text, :description "Candidate version.", :required true}}, :parent :app.registry/semver-compatible?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:to [:value "0.1.5"], :from [:value "0.1.0"]}}
+   {:name :_anon-f5d9cefe00bb1039, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.registry.tests/_t-card-html-full-str], :substring [:value "hx-get=\"/partials/marketplace/item?name=p+q\""]}}
+   {:name :_anon-8d16284e81ac740e, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.registry.tests/_anon-2d7a9b1fda956edc]}}
+   {:name :_anon-4b0d6b4405413cc2, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}, :parent :app.marketplace/listing-error-envelope, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:vals :item-1 :listing] [:value {:kind "theme", :error "bad-category"}]}}
+   {:name :_anon-b082cee9bc1553d9, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.registry.tests/_anon-0d232dbf1d470d0e]}}
+   {:name :_anon-597bf05427d4115f, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :app.marketplace/index-groups-over, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:value []]}}
+   {:name :_anon-135c0a47fb5fac2b, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :pkg-name {:type :text, :description nil, :required false}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :app.marketplace/storefront-item-title, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:pkg-name [:value "pkg"]}}
+   {:name :_anon-f1321ecacc797250, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :$lexical-cfd8d413-857a-59df-8385-2142140d4f3d {:type :sequence, :required false}, :$lexical-2f2adc8e-a909-5a63-9b5f-b9cbb2c7b9fc {:type :sequence, :required false}}, :parent :app.registry/breaking-changes-between, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:coll :colls :func :else :items :item-0 :vals :item-1 :coll :coll :keys :old-fns] [:project [:$lexical-cfd8d413-857a-59df-8385-2142140d4f3d]], [:coll :colls :func :then :new :coll :vals :new-fns] [:project [:$lexical-2f2adc8e-a909-5a63-9b5f-b9cbb2c7b9fc]], [:coll :colls :coll :coll :map :vals :old-fns] [:project [:$lexical-cfd8d413-857a-59df-8385-2142140d4f3d]], [:coll :colls :func :then :new :coll :keys :new-fns] [:project [:$lexical-2f2adc8e-a909-5a63-9b5f-b9cbb2c7b9fc]], [:coll :colls :func :then :old :coll :vals :old-fns] [:project [:$lexical-cfd8d413-857a-59df-8385-2142140d4f3d]], [:coll :colls :func :test :value :coll :vals :new-fns] [:project [:$lexical-2f2adc8e-a909-5a63-9b5f-b9cbb2c7b9fc]], [:coll :colls :func :else :items :item-0 :vals :item-1 :coll :coll :vals :old-fns] [:project [:$lexical-cfd8d413-857a-59df-8385-2142140d4f3d]], :$lexical-2f2adc8e-a909-5a63-9b5f-b9cbb2c7b9fc [:value []], [:coll :colls :coll :coll :map :keys :old-fns] [:project [:$lexical-cfd8d413-857a-59df-8385-2142140d4f3d]], :$lexical-cfd8d413-857a-59df-8385-2142140d4f3d [:value [{:args {:nums [1]}, :name :x, :parent :add}]], [:coll :colls :func :then :old :coll :keys :old-fns] [:project [:$lexical-cfd8d413-857a-59df-8385-2142140d4f3d]], [:coll :colls :func :test :value :coll :keys :new-fns] [:project [:$lexical-2f2adc8e-a909-5a63-9b5f-b9cbb2c7b9fc]]}}
+   {:name :_anon-81e8fa2d07a73593, :input {:string {:type :text, :description "EDN text to parse with wire readers.", :required true}}, :parent :app.registry/parse-graph-edn, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.registry.tests/_anon-ab8b4163c1d06f0f]}}
+   {:name :_anon-a557c6e3e48dbca1, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :app.registry.tests/_anon-7cec5df345d0f047], :coll [:ref :app.registry.tests/_anon-b685fcc3b4d62c0f]}}
+   {:name :_anon-4d4bdd06886d50f1, :input {:string {:type :text, :description "EDN text to parse with wire readers.", :required true}}, :parent :app.registry/parse-graph-edn, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:value "{{{"]}}]
+ :input-format 2 :namespace "app.registry.tests"
  :description "Platform self-tests for registry: the listing vocabulary + normaliser, the review / install aggregates, the marketplace card and its hiccup, the storefront filters, the index reshape and the pure semver / compat / secret-path / EDN-wire base-fns."
  :fns
  [;; =====================================================================
@@ -27,99 +155,91 @@
   {:name :listing-kinds-are-fns-theme-keymap
    :description "The three marketplace kinds, in vocabulary order."
    :parent :assert-eq
-   :args {:actual :listing-kinds :expected ["fns" "theme" "keymap"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.marketplace/listing-kinds], :expected [:value ["fns" "theme" "keymap"]]}}
 
   {:name :listing-categories-are-keyed-by-kind
    :description "The category vocabulary is looked up per kind (keyword key — the const map's keys round-trip keywordised)."
    :parent :assert-eq
-   :args {:actual {:parent :get :args {:coll :listing-categories :key {:value :theme} :default nil}}
-          :expected ["light" "dark" "high-contrast" "colorful" "minimal" "other"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value ["light" "dark" "high-contrast" "colorful" "minimal" "other"]], :actual [:ref :app.registry.tests/_anon-870bcaa5e6ab5305]}}
 
   {:name :listing-max-tags-is-ten
    :parent :assert-eq
-   :args {:actual :listing-max-tags :expected 10}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value 10], :actual [:ref :app.marketplace/listing-max-tags]}}
 
   {:name :listing-max-description-is-two-thousand
    :parent :assert-eq
-   :args {:actual :listing-max-description :expected 2000}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value 2000], :actual [:ref :app.marketplace/listing-max-description]}}
 
   {:name :listing-normalize-defaults-a-blank-listing
    :description "Nothing given: kind falls back to `fns`, category / description / payload / error are nil, tags empty."
    :parent :assert-eq
-   :args {:actual {:parent :listing-normalize
-                   :args {:kind {:value nil} :description {:value nil} :category {:value nil} :tags {:value nil} :payload {:value nil}}}
-          :expected {:value {:kind "fns" :description nil :category nil :tags [] :payload nil :error nil}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value {:kind "fns", :tags [], :error nil, :payload nil, :category nil, :description nil}], :actual [:ref :app.registry.tests/_anon-10a448faea52d3f9]}
+   :public-names {[:actual :vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
 
   {:name :listing-normalize-trims-lowercases-and-dedupes
    :description "Category is trimmed + lower-cased, tags are cleaned to [a-z0-9-] / distinct / non-empty, the description trimmed, the payload passed through."
    :parent :assert-eq
-   :args {:actual {:parent :listing-normalize
-                   :args {:kind {:value "theme"} :description {:value "  hi  "} :category {:value " Dark "}
-                          :tags {:value " Foo,bar!,foo,,baz "} :payload {:value {:a 1}}}}
-          :expected {:value {:kind "theme" :description "hi" :category "dark" :tags ["foo" "bar" "baz"] :payload {:a 1} :error nil}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value {:kind "theme", :tags ["foo" "bar" "baz"], :error nil, :payload {:a 1}, :category "dark", :description "hi"}], :actual [:ref :app.registry.tests/_anon-f8f202e03f684443]}
+   :public-names {[:actual :vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
 
   {:name :listing-normalize-rejects-an-unknown-kind
    :parent :assert-eq
-   :args {:actual {:parent :get
-                   :args {:coll {:parent :listing-normalize
-                                 :args {:kind {:value "bogus"} :description {:value nil} :category {:value nil} :tags {:value nil} :payload {:value nil}}}
-                          :key {:value :error} :default nil}}
-          :expected "bad-kind"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "bad-kind"], :actual [:ref :app.registry.tests/_anon-de0fa892e9ae3e8f]}
+   :public-names {[:actual :coll :vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
 
   {:name :listing-normalize-rejects-a-category-outside-the-kinds-vocabulary
    :description "`web` is a fns category, not a theme one."
    :parent :assert-eq
-   :args {:actual {:parent :get
-                   :args {:coll {:parent :listing-normalize
-                                 :args {:kind {:value "theme"} :description {:value nil} :category {:value "web"} :tags {:value nil} :payload {:value nil}}}
-                          :key {:value :error} :default nil}}
-          :expected "bad-category"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-dc292482803151fe], :expected [:value "bad-category"]}
+   :public-names {[:actual :coll :vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
 
   {:name :listing-normalize-caps-tags-at-the-maximum
    :description "Twelve distinct tags in, `:listing-max-tags` (10) out."
    :parent :assert-eq
-   :args {:actual {:parent :count
-                   :args {:coll {:parent :get
-                                 :args {:coll {:parent :listing-normalize
-                                               :args {:kind {:value "fns"} :description {:value nil} :category {:value nil}
-                                                      :tags {:value "a,b,c,d,e,f,g,h,i,j,k,l"} :payload {:value nil}}}
-                                        :key {:value :tags} :default nil}}}}
-          :expected 10}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-247aa2b65f129bfa], :expected [:value 10]}
+   :public-names {[:actual :coll :coll :vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
 
   {:name :listing-normalize-blank-description-is-nil
    :parent :assert
-   :args {:value {:parent :nil?
-                  :args {:value {:parent :get
-                                 :args {:coll {:parent :listing-normalize
-                                               :args {:kind {:value "fns"} :description {:value "   "} :category {:value nil} :tags {:value nil} :payload {:value nil}}}
-                                        :key {:value :description} :default nil}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-fd79034957a032a1]}
+   :public-names {[:value :value :coll :vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
 
   {:name :_t-long-text
    :description "2100 × `x` — longer than every clip limit in the package."
    :parent :str-join
-   :args {:coll {:parent :repeat :args {:count {:value 2100} :item {:value "x"}}} :separator {:value ""}}}
+   :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}
+   :bind {:separator [:value ""], :coll [:ref :app.registry.tests/_anon-66b54989b096efdd]}}
 
   {:name :listing-normalize-clips-the-description-at-the-maximum
    :parent :assert-eq
-   :args {:actual {:parent :count
-                   :args {:coll {:parent :get
-                                 :args {:coll {:parent :listing-normalize
-                                               :args {:kind {:value "fns"} :description :_t-long-text :category {:value nil} :tags {:value nil} :payload {:value nil}}}
-                                        :key {:value :description} :default nil}}}}
-          :expected 2000}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value 2000], :actual [:ref :app.registry.tests/_anon-d67f0669917e225f]}
+   :public-names {[:actual :coll :coll :vals :item-3 :coll :coll :coll :coll :coll :limit] :limit}}
 
   {:name :listing-invalid-is-true-with-an-error
    :parent :assert
-   :args {:value {:parent :listing-invalid? :args {:listing {:value {:kind "fns" :error "bad-kind"}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-ffc3f923036f46ae]}}
 
   {:name :listing-invalid-is-false-without-an-error
    :parent :assert
-   :args {:value {:parent :not :args {:value {:parent :listing-invalid? :args {:listing {:value {:kind "fns" :error nil}}}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-340d3dd0b0ed4a2b]}}
 
   {:name :listing-error-envelope-carries-the-reason
    :parent :assert-eq
-   :args {:actual {:parent :listing-error-envelope :args {:listing {:value {:kind "theme" :error "bad-category"}}}}
-          :expected {:value {:ok false :reason "bad-category"}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-4b0d6b4405413cc2], :expected [:value {:ok false, :reason "bad-category"}]}}
 
   ;; =====================================================================
   ;; CARDS — review / install aggregates, index groups, the card itself
@@ -129,77 +249,66 @@
   {:name :_review-test-expected-summary
    :description "Construct an expected summary from literal fields; validate counts as non-negative without repeating the aggregation under test."
    :parent :zipmap
-   :args {:keys [{:value :count} {:value :avg}]
-          :vals [{:as :count :type :non-negative-int}
-                 {:as :avg :type :numeric}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :count {:type [:refine :int [:>= 0]], :description nil, :required false}, :avg {:type :numeric, :description nil, :required false}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :count] [:value :avg]]}], :vals [:list-builder {:tail :append-only, :items [[:project [:count]] [:project [:avg]]]}]}
+   :alias-order [:count :avg]}
 
   {:name :review-map-aggregates-count-and-rounded-average
    :description "`{name {:count n :avg x}}` — the average rounded HALF_UP to one decimal (17 / 4 = 4.25 → 4.3). Ratings whose mean is a non-terminating decimal (e.g. 14 / 3) are avoided: `:round` over the ratio `:div` yields throws — a core arithmetic gap, not this fold's contract."
    :parent :assert-eq
-   :args {:actual {:parent :review-map-over
-                   :args {:m {:parent :zipmap
-                              :args {:keys [{:value "p"} {:value "q"}]
-                                     :vals [{:value [{:package-name "p" :rating 4} {:package-name "p" :rating 5} {:package-name "p" :rating 5} {:package-name "p" :rating 3}]}
-                                            {:value [{:package-name "q" :rating 2}]}]}}}}
-          :expected {:parent :zipmap
-                     :args {:keys [{:value "p"} {:value "q"}]
-                            :vals [{:parent :_review-test-expected-summary :args {:count 4 :avg 4.3}}
-                                   {:parent :_review-test-expected-summary :args {:count 1 :avg 2.0}}]}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-4f1de2532e4035d2], :expected [:ref :app.registry.tests/_anon-262bd5ec774f00f3]}}
 
   {:name :review-map-is-empty-without-reviews
    :parent :assert
-   :args {:value {:parent :empty? :args {:coll {:parent :review-map-over :args {:m {:value {}}}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-b6ca56c48df093da]}}
 
   {:name :install-map-folds-pairs-into-a-name-keyed-map
    :parent :assert-eq
-   :args {:actual {:parent :install-map-over :args {:from {:value [["a" 3] ["b" 0]]}}}
-          :expected {:parent :zipmap :args {:keys [{:value "a"} {:value "b"}] :vals [{:value 3} {:value 0}]}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:ref :app.registry.tests/_anon-886a662b352535a7], :actual [:ref :app.registry.tests/_anon-9e731b502efdff71]}}
 
   {:name :index-groups-keep-foreign-rows-when-none-are-mine
    :description "A name listed by two other orgs: nothing of mine to shadow them, both rows stay."
    :parent :assert-eq
-   :args {:actual {:parent :index-groups-over
-                   :args {:coll {:value [[{:name "a" :org-id "org-x"} {:name "a" :org-id "org-y"}]]}}}
-          :expected {:value [[{:name "a" :org-id "org-x"} {:name "a" :org-id "org-y"}]]}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-4f3fdc891e977f3b], :expected [:value [[{:name "a", :org-id "org-x"} {:name "a", :org-id "org-y"}]]]}}
 
   {:name :index-groups-are-empty-for-an-empty-index
    :parent :assert
-   :args {:value {:parent :empty? :args {:coll {:parent :index-groups-over :args {:coll {:value []}}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-f41113a9d42134bb]}}
 
   {:name :_t-card-three-versions
    :description "Subject: one package's three index rows (out of order), no reviews / installs."
    :parent :marketplace-card
-   :args {:item {:value [{:name "p" :version "1.0.0" :published-at "2026-01-01" :kind "fns" :description "old"}
-                         {:name "p" :version "1.10.0" :published-at "2026-02-01" :kind "theme" :description "new" :category "dark" :tags ["a"] :org-id "o" :public true :fn-count 3}
-                         {:name "p" :version "1.9.9" :published-at "2026-01-15"}]}
-          :reviews {:value {}} :installs {:value {}}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :item {:type :sequence, :description nil, :required false}}
+   :bind {[:vals :item-15 :coll :coll :coll :item] [:project [:item]], [:vals :item-2 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :then :coll :coll :coll :coll :item] [:project [:item]], [:vals :item-11 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :test :value :coll :coll :coll :item] [:project [:item]], [:vals :item-3 :coll :coll :coll :item] [:project [:item]], :item [:value [{:kind "fns", :name "p", :version "1.0.0", :description "old", :published-at "2026-01-01"} {:description "new", :category "dark", :tags ["a"], :name "p", :public true, :org-id "o", :published-at "2026-02-01", :kind "theme", :fn-count 3, :version "1.10.0"} {:name "p", :version "1.9.9", :published-at "2026-01-15"}]], [:vals :item-10 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :else :installs] [:value {}], [:vals :item-16 :coll :coll :coll :item] [:project [:item]], [:vals :item-12 :then :coll :coll :coll :coll :item] [:project [:item]], [:vals :item-6 :coll :coll :coll :item] [:project [:item]], [:vals :item-12 :else :key :coll :coll :coll :item] [:project [:item]], [:vals :item-12 :test :value :coll :coll :coll :item] [:project [:item]], [:vals :item-1 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :else :key :coll :coll :coll :item] [:project [:item]], [:vals :item-9 :item] [:project [:item]], [:vals :item-0 :coll :coll :coll :item] [:project [:item]], [:vals :item-12 :else :reviews] [:value {}], [:vals :item-14 :coll :coll :coll :item] [:project [:item]], [:vals :item-8 :coll :coll :item] [:project [:item]], [:vals :item-5 :coll :coll :coll :item] [:project [:item]], [:vals :item-4 :coll :coll :coll :item] [:project [:item]], [:vals :item-7 :coll :coll :coll :item] [:project [:item]]}
+   :alias-sources {:item {:path [:vals :item-8 :coll :coll :item], :shared true}}}
 
   {:name :card-latest-is-the-highest-semver
    :description "1.10.0 beats 1.9.9 — numeric, not lexical."
    :parent :assert-eq
-   :args {:actual {:parent :get :args {:coll :_t-card-three-versions :key {:value :latest} :default nil}}
-          :expected "1.10.0"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-c0a8cc92c7d14176], :expected [:value "1.10.0"]}}
 
   {:name :card-versions-descend-and-are-counted
    :parent :assert-eq
-   :args {:actual {:parent :select-keys :args {:m :_t-card-three-versions :ks [{:value :versions} {:value :version-count}]}}
-          :expected {:value {:versions ["1.10.0" "1.9.9" "1.0.0"] :version-count 3}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value {:versions ["1.10.0" "1.9.9" "1.0.0"], :version-count 3}], :actual [:ref :app.registry.tests/_anon-dfe3676fa48a8c36]}}
 
   {:name :card-listing-fields-come-from-the-latest-row
    :description "Kind / description / category / tags / org / public / fn-count / published-at are the newest version's."
    :parent :assert-eq
-   :args {:actual {:parent :select-keys
-                   :args {:m :_t-card-three-versions
-                          :ks [{:value :kind} {:value :description} {:value :category} {:value :tags} {:value :org-id} {:value :public} {:value :fn-count} {:value :published-at}]}}
-          :expected {:value {:kind "theme" :description "new" :category "dark" :tags ["a"] :org-id "o" :public true :fn-count 3 :published-at "2026-02-01"}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value {:kind "theme", :tags ["a"], :org-id "o", :public true, :category "dark", :fn-count 3, :description "new", :published-at "2026-02-01"}], :actual [:ref :app.registry.tests/_anon-a64ee0290985d06c]}}
 
   {:name :card-defaults-for-a-bare-row
    :description "A row with only name + version: kind `fns`, status `approved`, installs 0, rating nil, empty tags, one version."
    :parent :assert-eq
-   :args {:actual {:parent :marketplace-card :args {:item {:value [{:name "q" :version "0.1.0"}]} :reviews {:value {}} :installs {:value {}}}}
-          :expected {:value {:name "q" :kind "fns" :description nil :category nil :tags [] :org-id nil :public nil
-                             :latest "0.1.0" :versions ["0.1.0"] :version-count 1 :published-at "" :fn-count 0
-                             :rating nil :installs 0 :origin nil :status "approved" :moderation-note nil}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value {:description nil, :category nil, :installs 0, :tags [], :moderation-note nil, :name "q", :public nil, :org-id nil, :published-at "", :latest "0.1.0", :status "approved", :kind "fns", :version-count 1, :fn-count 0, :origin nil, :versions ["0.1.0"], :rating nil}], :actual [:ref :app.registry.tests/_anon-17192c4f36557e81]}}
 
   ;; A `:zipmap` with LITERAL keys computes a RECORD (`{:q {…}}`), and the
   ;; review / install slots are declared `[:map :text :any]` — a record is
@@ -209,51 +318,42 @@
   {:name :_t-card-q
    :description "Subject: a locally published package with one review aggregate and an install count captured."
    :parent :marketplace-card
-   :args {:item {:value [{:name "q" :version "0.1.0"}]}
-          :reviews {:parent :const :return-type :any :return-type-wide? true :args {:value {:parent :zipmap :args {:keys [{:value "q"}] :vals [{:value {:count 1 :avg 3.0}}]}}}}
-          :installs {:parent :const :return-type :any :return-type-wide? true :args {:value {:parent :zipmap :args {:keys [{:value "q"}] :vals [{:value 7}]}}}}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :$lexical-877dbdc1-a186-51b0-b39a-6eb35e453b11 {:type [:map :text :any], :required false}, :$lexical-212787a6-da0e-5cbc-a52d-9700a445398e {:type [:map :text :any], :required false}, :item {:type :sequence, :description nil, :required false}}
+   :bind {[:vals :item-15 :coll :coll :coll :item] [:project [:item]], [:vals :item-2 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :then :coll :coll :coll :coll :item] [:project [:item]], [:vals :item-11 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :test :value :coll :coll :coll :item] [:project [:item]], :$lexical-212787a6-da0e-5cbc-a52d-9700a445398e [:ref :app.registry.tests/_anon-4d30b376c3c5c8d0], [:vals :item-3 :coll :coll :coll :item] [:project [:item]], :item [:value [{:name "q", :version "0.1.0"}]], [:vals :item-10 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :else :installs] [:project [:$lexical-212787a6-da0e-5cbc-a52d-9700a445398e]], [:vals :item-16 :coll :coll :coll :item] [:project [:item]], [:vals :item-12 :then :coll :coll :coll :coll :item] [:project [:item]], [:vals :item-6 :coll :coll :coll :item] [:project [:item]], [:vals :item-12 :else :key :coll :coll :coll :item] [:project [:item]], [:vals :item-12 :test :value :coll :coll :coll :item] [:project [:item]], [:vals :item-1 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :else :key :coll :coll :coll :item] [:project [:item]], [:vals :item-9 :item] [:project [:item]], [:vals :item-0 :coll :coll :coll :item] [:project [:item]], :$lexical-877dbdc1-a186-51b0-b39a-6eb35e453b11 [:ref :app.registry.tests/_anon-f783823538f628fd], [:vals :item-12 :else :reviews] [:project [:$lexical-877dbdc1-a186-51b0-b39a-6eb35e453b11]], [:vals :item-14 :coll :coll :coll :item] [:project [:item]], [:vals :item-8 :coll :coll :item] [:project [:item]], [:vals :item-5 :coll :coll :coll :item] [:project [:item]], [:vals :item-4 :coll :coll :coll :item] [:project [:item]], [:vals :item-7 :coll :coll :coll :item] [:project [:item]]}
+   :alias-sources {:item {:path [:vals :item-8 :coll :coll :item], :shared true}}}
 
   {:name :card-rating-is-looked-up-by-name-in-the-review-map
    :parent :assert-eq
-   :args {:actual {:parent :get :args {:coll :_t-card-q :key {:value :rating} :default nil}}
-          :expected {:value {:count 1 :avg 3.0}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-77e3fd8c5f46db17], :expected [:value {:avg 3.0, :count 1}]}}
 
   {:name :card-installs-are-looked-up-by-name-in-the-install-map
    :parent :assert-eq
-   :args {:actual {:parent :get :args {:coll :_t-card-q :key {:value :installs} :default nil}}
-          :expected 7}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value 7], :actual [:ref :app.registry.tests/_anon-b6a23d374b475b2e]}}
 
   {:name :_t-card-mirror
    :description "Subject: a MIRROR (origin set) whose local aggregates disagree with the origin's snapshot."
    :parent :marketplace-card
-   :args {:item {:value [{:name "m" :version "1.0.0" :origin {:url "https://x" :rating {:count 1 :avg 3.0} :installs 9}}]}
-          :reviews {:parent :const :return-type :any :return-type-wide? true :args {:value {:parent :zipmap :args {:keys [{:value "m"}] :vals [{:value {:count 5 :avg 4.5}}]}}}}
-          :installs {:parent :const :return-type :any :return-type-wide? true :args {:value {:parent :zipmap :args {:keys [{:value "m"}] :vals [{:value 70}]}}}}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :$lexical-9ab10b13-b1f1-5cf2-b64e-864c280b865b {:type [:map :text :any], :required false}, :$lexical-e1bc2301-1c18-5037-8fd8-169f329f1383 {:type [:map :text :any], :required false}, :item {:type :sequence, :description nil, :required false}}
+   :bind {:$lexical-e1bc2301-1c18-5037-8fd8-169f329f1383 [:ref :app.registry.tests/_anon-4e56e39159da0805], [:vals :item-15 :coll :coll :coll :item] [:project [:item]], [:vals :item-2 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :then :coll :coll :coll :coll :item] [:project [:item]], [:vals :item-11 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :test :value :coll :coll :coll :item] [:project [:item]], [:vals :item-3 :coll :coll :coll :item] [:project [:item]], :item [:value [{:name "m", :origin {:url "https://x", :rating {:avg 3.0, :count 1}, :installs 9}, :version "1.0.0"}]], [:vals :item-10 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :else :installs] [:project [:$lexical-e1bc2301-1c18-5037-8fd8-169f329f1383]], [:vals :item-16 :coll :coll :coll :item] [:project [:item]], [:vals :item-12 :then :coll :coll :coll :coll :item] [:project [:item]], [:vals :item-6 :coll :coll :coll :item] [:project [:item]], :$lexical-9ab10b13-b1f1-5cf2-b64e-864c280b865b [:ref :app.registry.tests/_anon-e4c31d544ec96a59], [:vals :item-12 :else :key :coll :coll :coll :item] [:project [:item]], [:vals :item-12 :test :value :coll :coll :coll :item] [:project [:item]], [:vals :item-1 :coll :coll :coll :item] [:project [:item]], [:vals :item-13 :else :key :coll :coll :coll :item] [:project [:item]], [:vals :item-9 :item] [:project [:item]], [:vals :item-0 :coll :coll :coll :item] [:project [:item]], [:vals :item-12 :else :reviews] [:project [:$lexical-9ab10b13-b1f1-5cf2-b64e-864c280b865b]], [:vals :item-14 :coll :coll :coll :item] [:project [:item]], [:vals :item-8 :coll :coll :item] [:project [:item]], [:vals :item-5 :coll :coll :coll :item] [:project [:item]], [:vals :item-4 :coll :coll :coll :item] [:project [:item]], [:vals :item-7 :coll :coll :coll :item] [:project [:item]]}
+   :alias-sources {:item {:path [:vals :item-8 :coll :coll :item], :shared true}}}
 
   {:name :card-mirror-reports-the-origins-rating-and-installs
    :description "The origin is the one authority for a mirrored package — local reviews / installs are ignored."
    :parent :assert-eq
-   :args {:actual {:parent :select-keys :args {:m :_t-card-mirror :ks [{:value :rating} {:value :installs} {:value :origin}]}}
-          :expected {:value {:rating {:count 1 :avg 3.0} :installs 9 :origin {:url "https://x" :rating {:count 1 :avg 3.0} :installs 9}}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-b67cd89eceaaa1b0], :expected [:value {:origin {:url "https://x", :rating {:avg 3.0, :count 1}, :installs 9}, :rating {:avg 3.0, :count 1}, :installs 9}]}}
 
   {:name :cards-over-folds-one-card-per-group
    :parent :assert-eq
-   :args {:actual {:parent :map
-                   :args {:func {:parent :get :args {:coll {:as :item} :key {:value :name} :default {:value ""}}}
-                          :coll {:parent :marketplace-cards-fold
-                                 :args {:coll {:value [[{:name "a" :version "1.0.0"}] [{:name "b" :version "2.0.0"} {:name "b" :version "2.1.0"}]]}
-                                        :reviews {:value {}} :installs {:value {}}}}}}
-          :expected ["a" "b"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-d4d8fe5cfcd37c66], :expected [:value ["a" "b"]]}}
 
   {:name :cards-over-captures-the-install-map-for-every-card
    :parent :assert-eq
-   :args {:actual {:parent :map
-                   :args {:func {:parent :get :args {:coll {:as :item} :key {:value :installs} :default {:value -1}}}
-                          :coll {:parent :marketplace-cards-fold
-                                 :args {:coll {:value [[{:name "a" :version "1.0.0"}] [{:name "b" :version "2.0.0"}]]}
-                                        :reviews {:value {}}
-                                        :installs {:parent :const :return-type :any :return-type-wide? true :args {:value {:parent :zipmap :args {:keys [{:value "a"} {:value "b"}] :vals [{:value 4} {:value 5}]}}}}}}}}
-          :expected [4 5]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-a45ead2b5222ef2b], :expected [:value [4 5]]}}
 
   ;; =====================================================================
   ;; STOREFRONT — the anonymous catalog over literal rows
@@ -261,291 +361,258 @@
   {:name :storefront-rows-keep-only-public-approved-rows
    :description "Private, pending and public-less rows are dropped; a missing status reads as approved."
    :parent :assert-eq
-   :args {:actual {:parent :storefront-rows-over
-                   :args {:coll {:value [{:name "a" :public true :status "approved"}
-                                         {:name "b" :public false :status "approved"}
-                                         {:name "c" :public true :status "pending"}
-                                         {:name "d" :public true}
-                                         {:name "e"}]}}}
-          :expected {:value [{:name "a" :public true :status "approved"} {:name "d" :public true}]}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value [{:name "a", :public true, :status "approved"} {:name "d", :public true}]], :actual [:ref :app.registry.tests/_anon-70bf6383e236290d]}}
 
   {:name :storefront-cards-fold-the-public-rows
    :description "One card per public name, the private sibling filtered out before the fold."
    :parent :assert-eq
-   :args {:actual {:parent :map
-                   :args {:func {:parent :get :args {:coll {:as :item} :key {:value :name} :default {:value ""}}}
-                          :coll {:parent :marketplace-cards-fold
-                                 :args {:coll {:parent :list
-                                               :args {:items [{:parent :storefront-rows-over
-                                                               :args {:coll {:value [{:name "a" :version "1.0.0" :public true}
-                                                                                     {:name "a" :version "1.1.0" :public false}]}}}]}}
-                                        :reviews {:value {}} :installs {:value {}}}}}}
-          :expected ["a"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value ["a"]], :actual [:ref :app.registry.tests/_anon-a557c6e3e48dbca1]}}
 
   {:name :storefront-item-title-suffixes-the-marketplace
    :parent :assert-eq
-   :args {:actual {:parent :storefront-item-title :args {:pkg-name {:value "pkg"}}}
-          :expected "pkg — Graphden marketplace"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "pkg — Graphden marketplace"], :actual [:ref :app.registry.tests/_anon-135c0a47fb5fac2b]}}
 
   {:name :storefront-sitemap-urls-encode-one-path-per-card
    :parent :assert-eq
-   :args {:actual {:parent :storefront-sitemap-urls-over :args {:coll {:value [{:name "a"} {:name "b c"}]}}}
-          :expected ["/marketplace/a" "/marketplace/b+c"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value ["/marketplace/a" "/marketplace/b+c"]], :actual [:ref :app.registry.tests/_anon-135045708491bdf5]}}
 
   {:name :storefront-sitemap-urls-are-empty-without-cards
    :parent :assert
-   :args {:value {:parent :empty? :args {:coll {:parent :storefront-sitemap-urls-over :args {:coll {:value []}}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-8d16284e81ac740e]}}
 
   ;; =====================================================================
   ;; SURFACE — the card hiccup over literal cards
   ;; =====================================================================
   {:name :card-shell-carries-the-name-as-a-data-attribute
    :parent :assert-eq
-   :args {:actual {:parent :marketplace-card-shell :args {:item {:value {:name "x"}} :children [{:value "c"}]}}
-          :expected {:value [:article {:class "mk-card" :data-mk-card "x"} "c"]}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-753806430ee1c134], :expected [:value [:article {:class "mk-card", :data-mk-card "x"} "c"]]}}
 
   {:name :_t-card-html-full
    :description "Subject: a fully-listed private, pending, mirrored theme card."
    :parent :marketplace-card-html
-   :args {:item {:value {:name "p q" :kind "theme" :latest "1.2.0" :rating {:avg 4.0 :count 3} :installs 7 :version-count 2
-                         :description "desc" :category "dark" :tags ["dark" "x y"] :public false :status "pending" :origin {:url "https://x"}}}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}, :item {:type :any, :description nil, :required false}}
+   :bind {[:children :item-1 :children :item-2 :test :coll :value :item] [:project [:item]], [:children :item-1 :children :item-3 :clauses :item-2 :a :value :item] [:project [:item]], [:children :item-3 :children :coll :item] [:project [:item]], [:attrs :value :item] [:project [:item]], [:children :item-1 :children :item-4 :else :children :item-2 :value :item] [:project [:item]], [:children :item-1 :children :item-4 :else :children :item-0 :rating :item] [:project [:item]], :item [:value {:description "desc", :category "dark", :installs 7, :tags ["dark" "x y"], :name "p q", :public false, :latest "1.2.0", :status "pending", :kind "theme", :version-count 2, :origin {:url "https://x"}, :rating {:avg 4.0, :count 3}}], [:children :item-0 :children :item-0 :children :item-0 :item] [:project [:item]], [:children :item-2 :children :item-0 :string :value :item] [:project [:item]], [:children :item-1 :children :item-5 :children :item-1 :value :item] [:project [:item]], [:children :item-1 :children :item-4 :else :children :item-4 :value :item] [:project [:item]], [:children :item-1 :children :item-1 :test :a :item] [:project [:item]], [:children :item-0 :children :item-1 :children :item-0 :item] [:project [:item]], [:children :item-0 :attrs :value :coll :item-1 :string :item] [:project [:item]], [:children :item-1 :children :item-3 :clauses :item-0 :a :value :item] [:project [:item]], [:children :item-1 :children :item-2 :else :children :item-1 :value :item] [:project [:item]], [:children :item-1 :children :item-0 :test :coll :value :item] [:project [:item]], [:children :item-1 :children :item-0 :else :children :item-0 :value :item] [:project [:item]], [:children :item-3 :children :kind :item] [:project [:item]], [:children :item-1 :children :item-6 :children :item-0 :value :item] [:project [:item]], [:children :item-1 :children :item-4 :test :value :item] [:project [:item]]}
+   :alias-sources {:item {:path [:attrs :value :item], :shared true}}}
 
   {:name :_t-card-html-full-str
-   :parent :render-hiccup :args {:hiccup :_t-card-html-full}}
+   :parent :render-hiccup :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}
+                          :bind {:hiccup [:ref :app.registry.tests/_t-card-html-full]}}
 
   {:name :_t-card-html-bare-str
    :description "Subject: the rendered card of a name-only item."
    :parent :render-hiccup
-   :args {:hiccup {:parent :marketplace-card-html :args {:item {:value {:name "z"}}}}}}
+   :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}
+   :bind {:hiccup [:ref :app.registry.tests/_anon-21f1764840745edb]}}
 
   {:name :card-html-opens-the-item-by-url-encoded-name
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string :_t-card-html-full-str :substring {:value "hx-get=\"/partials/marketplace/item?name=p+q\""}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-f5d9cefe00bb1039]}}
 
   {:name :card-html-renders-stars-average-and-review-count
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string :_t-card-html-full-str :substring {:value "★★★★☆ 4.0 (3)"}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-7ea276e84ede4e10]}}
 
   {:name :card-html-marks-a-private-listing
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string :_t-card-html-full-str :substring {:value "packages-private-badge"}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-5d91db0e28a1c13c]}}
 
   {:name :card-html-marks-a-pending-listing
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string :_t-card-html-full-str :substring {:value "pending review"}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-ceb4bb101b8f38e5]}}
 
   {:name :card-html-marks-a-mirror-with-its-origin
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string :_t-card-html-full-str :substring {:value "mirror of https://x"}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-cb158a9073dc9d13]}}
 
   {:name :card-html-tag-chips-filter-by-kind-and-tag
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string :_t-card-html-full-str :substring {:value "hx-get=\"/partials/marketplace?kind=theme&amp;tag=x+y\""}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-c62de20bc5fc6f11]}}
 
   {:name :card-html-counts-installs-and-versions
    :parent :assert
-   :args {:value {:parent :and
-                  :args {:values [{:parent :str-contains? :args {:string :_t-card-html-full-str :substring {:value "↓ 7"}}}
-                                  {:parent :str-contains? :args {:string :_t-card-html-full-str :substring {:value "2 version(s)"}}}]}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-797ebc56402f9d6d]}}
 
   {:name :card-html-says-no-reviews-yet-without-a-rating
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string :_t-card-html-bare-str :substring {:value "no reviews yet"}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-103c1b66b2bca5fb]}}
 
   {:name :card-html-has-no-badges-for-a-public-approved-local-card
    :parent :assert
-   :args {:value {:parent :not
-                  :args {:value {:parent :or
-                                 :args {:values [{:parent :str-contains? :args {:string :_t-card-html-bare-str :substring {:value "packages-private-badge"}}}
-                                                 {:parent :str-contains? :args {:string :_t-card-html-bare-str :substring {:value "mk-status"}}}
-                                                 {:parent :str-contains? :args {:string :_t-card-html-bare-str :substring {:value "mk-mirror"}}}]}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-ad91bf38e5e1d761]}}
 
   {:name :card-html-clips-the-description-at-160
    :description "The description paragraph is `[:p attrs text]` at index 4 of the article. Read its text at index 2."
    :parent :assert-eq
-   :args {:actual {:parent :count
-                   :args {:coll {:parent :get-in
-                                 :args {:map {:parent :assoc
-                                              :args {:map {:value {}} :key {:value :card}
-                                                     :value {:parent :marketplace-card-html
-                                                             :args {:item {:parent :assoc
-                                                                           :args {:map {:value {:name "long"}}
-                                                                                  :key {:value :description}
-                                                                                  :value :_t-long-text}}}}}}
-                                        :path [{:value :card} {:value 4} {:value 2}] :default nil}}}}
-          :expected 160}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value 160], :actual [:ref :app.registry.tests/_anon-3f751f7d238be53e]}}
 
   ;; =====================================================================
   ;; REGISTRY — envelopes, the index reshape, the pure base-fns
   ;; =====================================================================
   {:name :package-result-record-zips-ok-reason-name-version
    :parent :assert-eq
-   :args {:actual {:parent :package-result-record :args {:vals [{:value true} {:value nil} {:value "p"} {:value "1.0.0"}]}}
-          :expected {:value {:ok true :reason nil :name "p" :version "1.0.0"}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-3c6df4bd616142f1], :expected [:value {:ok true, :name "p", :reason nil, :version "1.0.0"}]}}
 
   {:name :index-entry-reshapes-a-package-version-row
    :description "id / published-at stringified, `:fns` collapsed to `:fn-count`, `:public?` emitted as `:public`, nil kind / tags / status defaulted."
    :parent :assert-eq
-   :args {:actual {:parent :package-index-over
-                   :args {:coll {:value [{:id "abc" :name "p" :version "1.0.0" :ns-root "p" :content-hash "h" :published-at "2026-01-01"
-                                          :fns [{:name "x"} {:name "y"}] :dependencies ["x"] :org-id "o" :public? true
-                                          :kind nil :description "d" :category "web" :tags nil :origin nil :status nil :moderation-note nil}]}}}
-          :expected {:value [{:id "abc" :name "p" :version "1.0.0" :ns-root "p" :content-hash "h" :published-at "2026-01-01"
-                              :fn-count 2 :dependencies ["x"] :org-id "o" :public true
-                              :kind "fns" :description "d" :category "web" :tags [] :origin nil :status "approved" :moderation-note nil}]}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value [{:ns-root "p", :description "d", :category "web", :tags [], :moderation-note nil, :content-hash "h", :name "p", :public true, :org-id "o", :published-at "2026-01-01", :status "approved", :id "abc", :kind "fns", :fn-count 2, :origin nil, :version "1.0.0", :dependencies ["x"]}]], :actual [:ref :app.registry.tests/_anon-8737fe05358d1089]}}
 
   {:name :index-is-empty-without-rows
    :parent :assert
-   :args {:value {:parent :empty? :args {:coll {:parent :package-index-over :args {:coll {:value []}}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-b082cee9bc1553d9]}}
 
   {:name :semver-rank-weights-major-minor-patch
    :parent :assert-eq
-   :args {:actual {:parent :semver-rank :args {:version {:value "1.2.3"}}} :expected 1002003}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-79c3dc6bd4072e65], :expected [:value 1002003]}}
 
   {:name :semver-rank-caps-each-component-at-999
    :parent :assert-eq
-   :args {:actual {:parent :semver-rank :args {:version {:value "1.2000.3"}}} :expected 1999003}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-3000d1a4a548da1b], :expected [:value 1999003]}}
 
   {:name :semver-rank-is-zero-for-unparsable-text
    :parent :assert-eq
-   :args {:actual {:parent :semver-rank :args {:version {:value "junk"}}} :expected 0}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-c2732f741bcfcbaa], :expected [:value 0]}}
 
   {:name :semver-compatible-within-the-caret-major
    :parent :assert
-   :args {:value {:parent :semver-compatible? :args {:from {:value "1.2.0"} :to {:value "1.9.0"}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-93d417467582c57e]}}
 
   {:name :semver-compatible-rejects-a-major-bump
    :parent :assert
-   :args {:value {:parent :not :args {:value {:parent :semver-compatible? :args {:from {:value "1.2.0"} :to {:value "2.0.0"}}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-7b2a89fb3090af48]}}
 
   {:name :semver-compatible-rejects-a-downgrade
    :parent :assert
-   :args {:value {:parent :not :args {:value {:parent :semver-compatible? :args {:from {:value "1.5.0"} :to {:value "1.2.0"}}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-6ab642d386354767]}}
 
   {:name :semver-compatible-below-one-pins-the-minor
    :parent :assert
-   :args {:value {:parent :not :args {:value {:parent :semver-compatible? :args {:from {:value "0.1.0"} :to {:value "0.2.0"}}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-892da2e4301186fb]}}
 
   {:name :semver-compatible-below-one-allows-a-patch
    :parent :assert
-   :args {:value {:parent :semver-compatible? :args {:from {:value "0.1.0"} :to {:value "0.1.5"}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-dbbbebb10352d54e]}}
 
   {:name :version-qualified-ns-inserts-the-version-under-the-root
    :parent :assert-eq
-   :args {:actual {:parent :version-qualified-ns :args {:ns-root {:value "web.components"} :version {:value "1.3.0"} :fn-ns {:value "web.components.foo"}}}
-          :expected "web.components@1-3-0.foo"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-b3c2fd665e43cbc8], :expected [:value "web.components@1-3-0.foo"]}}
 
   {:name :version-qualified-ns-qualifies-the-root-itself
    :parent :assert-eq
-   :args {:actual {:parent :version-qualified-ns :args {:ns-root {:value "web.components"} :version {:value "1.3.0"} :fn-ns {:value "web.components"}}}
-          :expected "web.components@1-3-0"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "web.components@1-3-0"], :actual [:ref :app.registry.tests/_anon-30c8746d3bc276f0]}}
 
   {:name :version-qualified-ns-leaves-a-foreign-namespace-alone
    :parent :assert-eq
-   :args {:actual {:parent :version-qualified-ns :args {:ns-root {:value "web.components"} :version {:value "1.3.0"} :fn-ns {:value "other.ns"}}}
-          :expected "other.ns"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-8b837d992d0f1b4e], :expected [:value "other.ns"]}}
 
   {:name :dependency-bumps-flag-only-the-incompatible-advance
    :description "`a` 1→2 breaks; `b` dropped and `c` added are not breaks."
    :parent :assert-eq
-   :args {:actual {:parent :incompatible-dependency-bumps
-                   :args {:old-deps {:value [{:name "a" :version "1.0.0"} {:name "b" :version "1.0.0"}]}
-                          :new-deps {:value [{:name "a" :version "2.0.0"} {:name "c" :version "1.0.0"}]}}}
-          :expected {:value [{:kind :dependency-incompatible :name "a" :old "1.0.0" :new "2.0.0"}]}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value [{:new "2.0.0", :old "1.0.0", :kind :dependency-incompatible, :name "a"}]], :actual [:ref :app.registry.tests/_anon-64de2bded52a9d00]}}
 
   {:name :dependency-bumps-ignore-a-compatible-advance
    :parent :assert
-   :args {:value {:parent :empty?
-                  :args {:coll {:parent :incompatible-dependency-bumps
-                                :args {:old-deps {:value [{:name "a" :version "1.0.0"}]}
-                                       :new-deps {:value [{:name "a" :version "1.4.0"}]}}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-bdee212429cd0a04]}}
 
   {:name :dependency-bumps-sort-and-use-the-last-coordinate
    :parent :assert-eq
-   :args {:actual {:parent :incompatible-dependency-bumps
-                   :args {:old-deps {:value [{:name "z" :version "1.0.0"}
-                                             {:name "a" :version "1.0.0"}
-                                             {:name "a" :version "1.2.0"}]}
-                          :new-deps {:value [{:name "z" :version "2.0.0"}
-                                             {:name "a" :version "1.9.0"}
-                                             {:name "a" :version "2.0.0"}]}}}
-          :expected {:value [{:kind :dependency-incompatible :name "a" :old "1.2.0" :new "2.0.0"}
-                             {:kind :dependency-incompatible :name "z" :old "1.0.0" :new "2.0.0"}]}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value [{:new "2.0.0", :old "1.2.0", :kind :dependency-incompatible, :name "a"} {:new "2.0.0", :old "1.0.0", :kind :dependency-incompatible, :name "z"}]], :actual [:ref :app.registry.tests/_anon-dd403428f7c48aa7]}}
 
   {:name :dependency-bumps-reject-minor-below-one-and-downgrade
    :parent :assert-eq
-   :args {:actual {:parent :incompatible-dependency-bumps
-                   :args {:old-deps {:value [{:name "a" :version "0.3.1"} {:name "b" :version "2.5.0"}]}
-                          :new-deps {:value [{:name "a" :version "0.4.0"} {:name "b" :version "2.1.0"}]}}}
-          :expected {:value [{:kind :dependency-incompatible :name "a" :old "0.3.1" :new "0.4.0"}
-                             {:kind :dependency-incompatible :name "b" :old "2.5.0" :new "2.1.0"}]}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-d03f4c8a392f1ee5], :expected [:value [{:new "0.4.0", :old "0.3.1", :kind :dependency-incompatible, :name "a"} {:new "2.1.0", :old "2.5.0", :kind :dependency-incompatible, :name "b"}]]}}
 
   {:name :dependency-bumps-skip-unchanged-invalid-versions
    :parent :assert-eq
-   :args {:actual {:parent :incompatible-dependency-bumps
-                   :args {:old-deps {:value [{:name "a" :version "invalid"}]}
-                          :new-deps {:value [{:name "a" :version "invalid"}]}}}
-          :expected {:value []}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value []], :actual [:ref :app.registry.tests/_anon-c33db99c2fa161ea]}}
 
   {:name :breaking-changes-are-empty-for-identical-bundles
    :parent :assert
-   :args {:value {:parent :empty?
-                  :args {:coll {:parent :breaking-changes-between
-                                :args {:old-fns {:value [{:name :x :parent :add :args {:nums [1]}}]}
-                                       :new-fns {:value [{:name :x :parent :add :args {:nums [1]}}]}}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-9f41b2e9f1435480]}}
 
   {:name :breaking-changes-report-a-removed-fn
    :parent :assert-eq
-   :args {:actual {:parent :breaking-changes-between
-                   :args {:old-fns {:value [{:name :x :parent :add :args {:nums [1]}}]}
-                          :new-fns {:value []}}}
-          :expected {:value [{:kind :fn-removed :fn :x}]}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value [{:fn :x, :kind :fn-removed}]], :actual [:ref :app.registry.tests/_anon-f1321ecacc797250]}}
 
   {:name :secret-path-args-list-each-vault-binding
    :parent :assert-eq
-   :args {:actual {:parent :secret-path-args
-                   :args {:fn-defs {:value [{:name :x :parent :http-get :args {:token {:secret-path "kv/x"} :url "u"}}
-                                            {:name :y :parent :const :args {:value 1}}]}}}
-          :expected {:value [{:fn :x :arg :token}]}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-f544f49ecc089ce3], :expected [:value [{:fn :x, :arg :token}]]}}
 
   {:name :strip-secret-paths-drops-the-vault-bound-arg
    :description "The stripped arg reverts to a free slot at the importer; every other arg survives."
    :parent :assert-eq
-   :args {:actual {:parent :strip-secret-paths
-                   :args {:fn-defs {:value [{:name :x :parent :http-get :args {:token {:secret-path "kv/x"} :url "u"}}]}}}
-          :expected {:value [{:name :x :parent :http-get :args {:url "u"}}]}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value [{:args {:url "u"}, :name :x, :parent :http-get}]], :actual [:ref :app.registry.tests/_anon-d871ec251f5dcd82]}}
 
   {:name :parse-graph-edn-reads-plain-edn
    :parent :assert-eq
-   :args {:actual {:parent :parse-graph-edn :args {:string {:value "{:a 1 :b [:x]}"}}}
-          :expected {:value {:a 1 :b [:x]}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value {:a 1, :b [:x]}], :actual [:ref :app.registry.tests/_anon-2ee7ac83658ae994]}}
 
   {:name :parse-graph-edn-is-nil-on-malformed-text
    :parent :assert
-   :args {:value {:parent :nil? :args {:value {:parent :parse-graph-edn :args {:string {:value "{{{"}}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-474bff9c74dabfbc]}}
 
   {:name :_t-versioned-ref
    :description "Subject: a ref keyword no reader can spell — `web@1-0-0/foo`."
-   :parent :str-to-keyword :args {:string {:value "web@1-0-0/foo"}}}
+   :parent :str-to-keyword :input {:string {:type [:union :null :text], :description "String to convert (nil-safe).", :required true}}
+                           :bind {:string [:value "web@1-0-0/foo"]}}
 
   {:name :parse-graph-edn-decodes-a-graphden-ref-tag
    :parent :assert-eq
-   :args {:actual {:parent :parse-graph-edn :args {:string {:value "#graphden/ref \"web@1-0-0/foo\""}}}
-          :expected :_t-versioned-ref}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-80d67d3e774921b7], :expected [:ref :app.registry.tests/_t-versioned-ref]}}
 
   {:name :encode-unreadable-kws-tags-a-versioned-ref-for-the-text-wire
    :parent :assert
-   :args {:value {:parent :str-contains?
-                  :args {:string {:parent :pr-str :args {:value {:parent :encode-unreadable-kws :args {:value :_t-versioned-ref}}}}
-                         :substring {:value "#graphden/ref"}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.registry.tests/_anon-db884a1ace930570]}}
 
   {:name :encode-then-parse-round-trips-a-versioned-ref
    :parent :assert-eq
-   :args {:actual {:parent :parse-graph-edn
-                   :args {:string {:parent :pr-str :args {:value {:parent :encode-unreadable-kws :args {:value :_t-versioned-ref}}}}}}
-          :expected :_t-versioned-ref}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.registry.tests/_anon-81e8fa2d07a73593], :expected [:ref :app.registry.tests/_t-versioned-ref]}}
 
   {:name :encode-unreadable-kws-leaves-a-readable-value-alone
    :parent :assert-eq
-   :args {:actual {:parent :encode-unreadable-kws :args {:value {:value {:a "b" :c [:d]}}}}
-          :expected {:value {:a "b" :c [:d]}}}}]}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value {:a "b", :c [:d]}], :actual [:ref :app.registry.tests/_anon-ff886999ef8caac0]}}]}

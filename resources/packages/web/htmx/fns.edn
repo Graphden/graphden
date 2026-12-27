@@ -13,7 +13,8 @@
 ;; `/assets/htmx.min.js` (no CDN) — add it to a page via
 ;; `:with-htmx` (app.page).
 
-{:namespace "web.htmx"
+{:private-fns [{:name :_anon-f716713a58c5e6bc, :input {:extras {:type :any, :description nil, :required false}, :maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :core.collections/merge, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :web.htmx/hx-post-attrs] [:project [:extras] {:description "Extra attrs merged onto the button (`:class` / `:id` / more `hx-*`).", :required false}]]}]}, :public-names {[:maps :item-0 :swap] :swap, [:maps :item-0 :trigger] :trigger, [:maps :item-0 :url] :url, [:maps :item-0 :target] :target}}]
+ :input-format 2 :namespace "web.htmx"
  :description "htmx attrs builders for graph-composed pages — hx-get/hx-post requests with optional target/swap/trigger, plus the :hx-button convenience template. Pair with :fragment-route (app.page) for the server side."
  :fns
  [;; Closed enum of htmx swap strategies — the editor renders a
@@ -35,29 +36,21 @@
   {:name :hx-request-attrs
    :description "Generic htmx request attrs — `{<verb-attr> url, :hx-target …, :hx-swap …, :hx-trigger …}`; unbound options carry nil and vanish at render. Use `:hx-get-attrs` / `:hx-post-attrs` unless you need an unusual verb."
    :parent :zipmap
-   :args {:keys [{:as :verb-attr :type :keyword
-                  :description "The htmx verb attribute — `:hx-get` or `:hx-post`."}
-                 {:value :hx-target}
-                 {:value :hx-swap}
-                 {:value :hx-trigger}]
-          :vals [{:as :url :type :non-blank-text
-                  :description "URL the request goes to — typically a `:fragment-route` path."}
-                 {:as :target :required false :type :nullable-text
-                  :description "CSS selector the fragment swaps into (`hx-target`). Omit to swap into the requesting element."}
-                 {:as :swap :required false :type [:union :null :hx-swap-mode]
-                  :description "Swap strategy (`hx-swap`). Omit for htmx's default `innerHTML`."}
-                 {:as :trigger :required false :type :nullable-text
-                  :description "Trigger spec (`hx-trigger`), e.g. `\"load\"`, `\"every 10s\"`, `\"revealed\"`. Omit for the element's natural trigger (click / submit)."}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :url {:type [:refine :text [:matches "\\S"]], :description nil, :required false}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :swap {:type :any, :description nil, :required false}, :verb-attr {:type :keyword, :description nil, :required false}, :trigger {:type [:union :null :text], :description nil, :required false}, :target {:type [:union :null :text], :description nil, :required false}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:project [:verb-attr] {:description "The htmx verb attribute — `:hx-get` or `:hx-post`."}] [:value :hx-target] [:value :hx-swap] [:value :hx-trigger]]}], :vals [:list-builder {:tail :append-only, :items [[:project [:url] {:description "URL the request goes to — typically a `:fragment-route` path."}] [:project [:target] {:description "CSS selector the fragment swaps into (`hx-target`). Omit to swap into the requesting element.", :required false}] [:project [:swap] {:description "Swap strategy (`hx-swap`). Omit for htmx's default `innerHTML`.", :required false}] [:project [:trigger] {:description "Trigger spec (`hx-trigger`), e.g. `\"load\"`, `\"every 10s\"`, `\"revealed\"`. Omit for the element's natural trigger (click / submit).", :required false}]]}]}
+   :alias-order [:url :swap :verb-attr :trigger :target]}
 
   {:name :hx-get-attrs
    :description "Attrs map for an htmx GET — `{:hx-get <url>}` (+ optional `:target` selector, `:swap` strategy, `:trigger` spec). Bind into any component's `:attrs` slot; the fetched fragment swaps in on the element's trigger."
    :parent :hx-request-attrs
-   :args {:verb-attr {:value :hx-get}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :url {:type [:refine :text [:matches "\\S"]], :description nil, :required false}, :swap {:type :any, :description nil, :required false}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :verb-attr {:type :keyword, :description nil, :required false}, :trigger {:type [:union :null :text], :description nil, :required false}, :target {:type [:union :null :text], :description nil, :required false}}
+   :bind {:verb-attr [:value :hx-get]}}
 
   {:name :hx-post-attrs
    :description "Attrs map for an htmx POST — `{:hx-post <url>}` (+ optional `:target` / `:swap` / `:trigger`). On a `<form>` htmx serializes the fields into the POST body; pair with `:fragment-post-route` + `:parse-form-body` server-side."
    :parent :hx-request-attrs
-   :args {:verb-attr {:value :hx-post}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :url {:type [:refine :text [:matches "\\S"]], :description nil, :required false}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :swap {:type :any, :description nil, :required false}, :verb-attr {:type :keyword, :description nil, :required false}, :trigger {:type [:union :null :text], :description nil, :required false}, :target {:type [:union :null :text], :description nil, :required false}}
+   :bind {:verb-attr [:value :hx-post]}}
 
   ;; --- SSE subscription attrs --------------------------------------
   ;; The client half of web.sse: `hx-ext="sse"` activates the htmx SSE
@@ -71,29 +64,27 @@
   ;; `:_sse-interval-opt`).
   {:name :_sse-swap-event-opt
    :parent :first
-   :args {:coll [{:as :event :required false :type :nullable-text
-                  :description "SSE event name to swap on. Omit for \"message\" — what `:sse-stream` emits."}]}}
+   :input {:event {:type [:union :null :text], :description nil, :required false}, :coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+   :bind {:coll [:list-builder {:tail :append-only, :items [[:project [:event] {:description "SSE event name to swap on. Omit for \"message\" — what `:sse-stream` emits.", :required false}]]}]}}
 
   {:name :_sse-swap-event
    :parent :coalesce
-   :args {:value :_sse-swap-event-opt
-          :default {:value "message"}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:value "message"], :value [:ref :web.htmx/_sse-swap-event-opt]}
+   :public-names {[:value :event] :event}}
 
   {:name :sse-connect-attrs
    :description "Attrs map subscribing an element to an SSE stream — `{:hx-ext \"sse\" :sse-connect <url> :sse-swap <event>}`. Each pushed fragment replaces the element's content. Free args: `:url` (a `:sse-fragment-route` path), optional `:event` (default \"message\")."
    :parent :zipmap
-   :args {:keys [{:value :hx-ext} {:value :sse-connect} {:value :sse-swap}]
-          :vals [{:value "sse"}
-                 {:as :url :type :non-blank-text
-                  :description "The stream URL — typically the path of a `:get-route` whose handler is a `:sse-fragment-handler` child."}
-                 :_sse-swap-event]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :url {:type [:refine :text [:matches "\\S"]], :description nil, :required false}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "sse"] [:project [:url] {:description "The stream URL — typically the path of a `:get-route` whose handler is a `:sse-fragment-handler` child."}] [:ref :web.htmx/_sse-swap-event]]}], :keys [:list-builder {:tail :append-only, :items [[:value :hx-ext] [:value :sse-connect] [:value :sse-swap]]}]}
+   :public-names {[:vals :item-2 :value :event] :event}}
 
   ;; --- convenience template ----------------------------------------
 
   {:name :hx-button
    :description "`<button hx-post=<url> [hx-target] [hx-swap] [extras]>label</button>` — the htmx twin of `:submit-button`: clicking POSTs to `:url` and swaps the returned fragment into `:target`. Free args: `:label`, `:url`, optional `:target` / `:swap` / `:extras` (extra attrs, merged last so the caller wins)."
    :parent :button
-   :args {:attrs {:parent :merge
-                  :args {:maps [:hx-post-attrs
-                                {:as :extras :required false
-                                 :description "Extra attrs merged onto the button (`:class` / `:id` / more `hx-*`)."}]}}}}]}
+   :input {:label {:type :text, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :web.htmx/_anon-f716713a58c5e6bc]}
+   :public-names {[:attrs :maps :item-0 :target] :target, [:attrs :extras] :extras, [:attrs :maps :item-0 :swap] :swap, [:attrs :maps :item-0 :url] :url, [:attrs :maps :item-0 :trigger] :trigger}}]}

@@ -12,7 +12,8 @@
 ;; public ones in this same file.
 
 
-{:namespace "app.lookups"
+{:private-fns [{:name :_anon-b27795b58aa043f4, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}, :param-name {:type :text, :description nil, :required true}}, :parent :web.crud/query-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:param-name [:value "fn-id"]}, :configure {[:request] {}}}]
+ :input-format 2 :namespace "app.lookups"
  :description "Server-side lookups for partial renderers — read fn rows / namespace paths / usage counts / request auth state. Primitives for the row-actions + tooltip partials (docs/EDITOR_ROW_ACTIONS.md)."
  :fns
  [;; =============================================================================
@@ -41,25 +42,29 @@
 
   {:name :_frbi-id-nil?
    :parent :nil?
-   :args {:value {:as :fn-id}}}
+   :input {:fn-id {:type :any, :description nil, :required false}, :value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:project [:fn-id]]}}
 
   ;; Runs only in the non-nil branch of the `:if` below; `:assert-some`
   ;; narrows the nullable free arg to `:uuid` for `:get-entity`.
   {:name :_frbi-id-narrowed
    :parent :assert-some
-   :args {:value {:as :fn-id :type :nullable-uuid}}}
+   :input {:value {:type :any, :description "Maybe-nil value the caller has audited as unreachable-nil.", :required true}, :fn-id {:type [:union :null :uuid], :description nil, :required false}}
+   :bind {:value [:project [:fn-id]]}
+   :configure {[:value] {:type :core.refinements/nullable-uuid}}}
 
   {:name :_frbi-row
    :parent :get-entity
-   :args {:entity-type {:value "fn"}
-          :id {:ref :_frbi-id-narrowed :type :uuid}}}
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :id {:type :uuid, :description "Entity UUID.", :required true}}
+   :bind {:id [:ref :app.lookups/_frbi-id-narrowed], :entity-type [:value "fn"]}
+   :configure {[:id] {:type :uuid}}
+   :public-names {[:id :fn-id] :fn-id}}
 
   {:name :fn-row-by-id
    :description "Version-resolved decoded fn entity row by id; nil when id is nil or unknown. Free arg: `:fn-id` (:nullable-uuid). Returns `:nullable-keyword-map` (kebab-case kw keys, decoded enums/jsonb)."
    :parent :if
-   :args {:test :_frbi-id-nil?
-          :then {:value nil}
-          :else :_frbi-row}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.lookups/_frbi-row], :test [:ref :app.lookups/_frbi-id-nil?], :then [:value nil]}}
 
   ;; =============================================================================
   ;; FN-ID QUERY-PARAM READER — request → ?fn-id= → nullable uuid
@@ -74,9 +79,8 @@
   {:name :fn-id-param
    :description "The request's `fn-id` query param as a uuid; nil when absent/malformed (`parse-uuid` swallows garbage). Free arg: `:request`."
    :parent :parse-uuid
-   :args {:string {:parent :query-param
-                   :args {:request {:as :request}
-                          :param-name {:value "fn-id"}}}}}
+   :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}}
+   :bind {:string [:ref :app.lookups/_anon-b27795b58aa043f4], [:string :request] [:project [:request]]}}
 
   ;; =============================================================================
   ;; FN ID BY NAME — resolve a global fn name to its row id
@@ -93,23 +97,27 @@
 
   {:name :_fibn-where
    :parent :assoc
-   :args {:map {:value {}}
-          :key {:value :name}
-          :value {:as :fn-name}}}
+   :input {:fn-name {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:value {}], :key [:value :name], :value [:project [:fn-name]]}}
 
   {:name :_fibn-rows
    :parent :query-entities
-   :args {:entity-type {:value "fn"}
-          :where :_fibn-where}}
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :where {:type [:map :keyword :any], :description "Column-match filter — `{column-keyword value}`. Defaults to `{}` (all rows).", :required true}}
+   :bind {:entity-type [:value "fn"], :where [:ref :app.lookups/_fibn-where]}
+   :public-names {[:where :fn-name] :fn-name}}
 
   {:name :_fibn-row
    :parent :first
-   :args {:coll :_fibn-rows}}
+   :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+   :bind {:coll [:ref :app.lookups/_fibn-rows]}
+   :public-names {[:coll :where :fn-name] :fn-name}}
 
   {:name :fn-id-by-name
    :description "Fn row id (uuid) for a global fn name; nil when no fn with that name exists on the current branch. Free arg: `:fn-name` (text)."
    :parent :get
-   :args {:coll :_fibn-row :key {:value :id} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :id], :default [:value nil], :coll [:ref :app.lookups/_fibn-row]}
+   :public-names {[:coll :coll :where :fn-name] :fn-name}}
 
   ;; =============================================================================
   ;; NAMESPACE PATH WALKER — joins ns chain into a dotted path
@@ -138,96 +146,125 @@
   {:name :fn-ns-path
    :description "Walk the `:ns` parent-id chain from `ns-id` to root, joining each name with `.`. `:_<core.refinements ns-id>` → `\"core.refinements\"`. Empty string when `ns-id` is nil. Depth-capped at 20. Pure graph composition over `:fix` + `:get-entity`."
    :parent :const
-   :args {:value {:ref :_nsp-run :type :text}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.lookups/_nsp-run], [:value :step :else :arg :vals :item-2 :nums :item-0 :default] [:value nil], [:value :step :else :arg :vals :item-0 :item :default] [:value nil], [:value :step :else :arg :vals :item-0 :coll :default] [:value nil], [:value :step :then :coll :coll :default] [:value nil], [:value :step :test :values :item-0 :nums :item-0 :default] [:value nil], [:value :step :else :arg :vals :item-1 :default] [:value nil], [:value :step :test :values :item-1 :value :default] [:value nil], [:value :step :test :values :item-2 :value :id :default] [:value nil]}
+   :configure {[:value] {:type :text}}
    :return-type :text}
 
   {:name :_nsp-run
    :description "The `:fix` walk itself — see `:fn-ns-path`."
    :parents [:fix :FnNsPathInput]
-   :args {:step :_nsp-step
-          :input :_nsp-initial}}
+   :input {:ns-id {:type [:union :null :uuid], :description nil, :required true}, :step {:type [:fn {:self [:fn {:arg :any} :any :any :unknown], :input :any} :any :any :unknown], :description "Step fn. Receives `:input` (the current iteration's value) and `:self` (a 1-arg callable that re-enters the step with a new input). MUST have a base case that does NOT invoke `:self`.", :required true}, :input {:type :any, :description "Initial value passed to the first invocation of `:step`.", :required true}}
+   :bind {:input [:ref :app.lookups/_nsp-initial], :step [:ref :app.lookups/_nsp-step]}}
 
   {:name :_nsp-frame
    :description "One walk frame — `{:acc :cur :depth}` over `:vals`."
    :parent :zipmap
-   :args {:keys [{:value :acc} {:value :cur} {:value :depth}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :acc] [:value :cur] [:value :depth]]}]}}
 
   {:name :_nsp-initial
    :description "Initial walk state — empty name accumulator, cursor at the starting ns, depth 0."
    :parent :_nsp-frame
-   :args {:vals [{:value []} {:as :ns-id} {:value 0}]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :ns-id {:type :any, :description nil, :required false}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value []] [:project [:ns-id]] [:value 0]]}]}}
 
   {:name :_nsp-step
    :parent :if
-   :args {:test :_nsp-done?
-          :then :_nsp-result
-          :else :_nsp-recurse}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.lookups/_nsp-result], :else [:ref :app.lookups/_nsp-recurse], :test [:ref :app.lookups/_nsp-done?]}}
 
   {:name :_nsp-cur
    :parent :get
-   :args {:coll {:as :input} :key {:value :cur}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :input {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:input]], :key [:value :cur]}}
 
   {:name :_nsp-acc
    :parent :get
-   :args {:coll {:as :input} :key {:value :acc}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :input {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:input]], :key [:value :acc]}}
 
   {:name :_nsp-depth
    :parent :get
-   :args {:coll {:as :input} :key {:value :depth}}}
+   :input {:input {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:input]], :key [:value :depth]}}
 
   {:name :_nsp-depth-capped?
    :description "Defence in depth: storage constraints forbid ns cycles, but a corrupt chain must terminate (with a partial path) rather than run away. 20 ≫ any real hierarchy (3-4 levels)."
    :parent :gte
-   :args {:nums [:_nsp-depth {:value 20}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.lookups/_nsp-depth] [:value 20]]}]}
+   :public-names {[:nums :item-0 :input] :input, [:nums :item-0 :default] :default}}
 
   {:name :_nsp-cur-nil?
    :parent :nil?
-   :args {:value :_nsp-cur}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :app.lookups/_nsp-cur]}
+   :public-names {[:value :default] :default, [:value :input] :input}}
 
   ;; Only forced when the cursor is non-nil — `:or` short-circuits, so
   ;; the row read never sees a nil id.
   {:name :_nsp-row
    :parent :get-entity
-   :args {:entity-type {:value "ns"} :id {:ref :_nsp-cur :type :uuid}}}
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :id {:type :uuid, :description "Entity UUID.", :required true}}
+   :bind {:entity-type [:value "ns"], :id [:ref :app.lookups/_nsp-cur]}
+   :configure {[:id] {:type :uuid}}
+   :public-names {[:id :default] :default, [:id :input] :input}}
 
   {:name :_nsp-row-nil?
    :parent :nil?
-   :args {:value :_nsp-row}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :app.lookups/_nsp-row]}
+   :public-names {[:value :id :input] :input, [:value :id :default] :default}}
 
   {:name :_nsp-done?
    :parent :or
-   :args {:values [:_nsp-depth-capped? :_nsp-cur-nil? :_nsp-row-nil?]}}
+   :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.lookups/_nsp-depth-capped?] [:ref :app.lookups/_nsp-cur-nil?] [:ref :app.lookups/_nsp-row-nil?]]}]}}
 
   ;; The accumulator is appended leaf→root; reverse for the root-first
   ;; dotted path.
   {:name :_nsp-acc-root-first
    :parent :reverse
-   :args {:coll :_nsp-acc}}
+   :input {:coll {:type :sequence, :description "List to reverse.", :required true}}
+   :bind {:coll [:ref :app.lookups/_nsp-acc]}
+   :public-names {[:coll :default] :default, [:coll :input] :input}}
 
   {:name :_nsp-result
    :parent :str-join
-   :args {:coll :_nsp-acc-root-first :separator {:value "."}}}
+   :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}
+   :bind {:separator [:value "."], :coll [:ref :app.lookups/_nsp-acc-root-first]}
+   :public-names {[:coll :coll :default] :default, [:coll :coll :input] :input}}
 
   {:name :_nsp-row-name
    :parent :get
-   :args {:coll :_nsp-row :key {:value :name}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.lookups/_nsp-row], :key [:value :name]}
+   :public-names {[:coll :id :input] :input}}
 
   {:name :_nsp-parent-id
    :parent :get
-   :args {:coll :_nsp-row :key {:value :parent-id}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.lookups/_nsp-row], :key [:value :parent-id]}
+   :public-names {[:coll :id :input] :input}}
 
   {:name :_nsp-acc-extended
    :parent :conj
-   :args {:coll :_nsp-acc :item :_nsp-row-name}}
+   :input {:coll {:type :any, :description "Collection to add to. Nil treated as empty (becomes a vector).", :required true}, :item {:type :any, :description "Item to add.", :required true}}
+   :bind {:item [:ref :app.lookups/_nsp-row-name], :coll [:ref :app.lookups/_nsp-acc]}}
 
   {:name :_nsp-depth-inc
    :parent :add
-   :args {:nums [:_nsp-depth {:value 1}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers to add.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.lookups/_nsp-depth] [:value 1]]}]}
+   :public-names {[:nums :item-0 :default] :default, [:nums :item-0 :input] :input}}
 
   {:name :_nsp-next
    :parent :_nsp-frame
-   :args {:vals [:_nsp-acc-extended :_nsp-parent-id :_nsp-depth-inc]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.lookups/_nsp-acc-extended] [:ref :app.lookups/_nsp-parent-id] [:ref :app.lookups/_nsp-depth-inc]]}]}}
 
   {:name :_nsp-recurse
    :parent :invoke
-   :args {:func {:as :self} :arg :_nsp-next}}]}
+   :input {:self {:type [:fn {:arg a} b :any :unknown], :description nil, :required false}, :func {:type [:fn {:arg a} b :any :unknown], :description "Bound fn-graph whose `:return-type` is a fn-type — its evaluation produces a Clojure callable.", :required true}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:func [:project [:self]], :arg [:ref :app.lookups/_nsp-next]}}]}

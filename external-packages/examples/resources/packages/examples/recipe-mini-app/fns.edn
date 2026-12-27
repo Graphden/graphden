@@ -17,7 +17,7 @@
 ;; primitives are new, just their combination.
 
 
-{:namespace "examples.recipe-mini-app"
+{:input-format 2 :namespace "examples.recipe-mini-app"
  :description "End-to-end recipe combining free-args, cond, error-handling, inheritance, and string composition into a single age-greeting flow."
  :fns
  [;; ROOT: take :age and :name from the caller, validate, classify,
@@ -30,10 +30,8 @@
   {:name :ex-recipe-greeting
    :description "Top-level entry point. Free args: `:age` (int, validated 0..149) and `:name` (string). Returns `\"<NAME> is a/an <BAND>.\"`. The `:age` value flows through `:_ex-band` (classifier) which itself runs the validator, so an out-of-range age throws BEFORE the string is built."
    :parent :str
-   :args {:parts [{:as :name}
-                  {:value " is a/an "}
-                  :_ex-band
-                  {:value "."}]}}
+   :input {:name {:type :any, :description nil, :required false}, :parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:project [:name]] [:value " is a/an "] [:ref :examples.recipe-mini-app/_ex-band] [:value "."]]}]}}
 
   ;; CLASSIFIER LAYER — runs :cond on a validated :age. The flat
   ;; clause sequence alternates a comparison test and the
@@ -43,10 +41,8 @@
   {:name :_ex-band
    :description "Classify the validated :age into one of four band labels via a flat `:cond` — alternating `[age-comparison band-label]`, ending with `true → \"senior\"`. The comparison tests share the post-check :age, so an out-of-range age throws before any branch is evaluated."
    :parent :cond
-   :args {:clauses [:_ex-age-lt-2  {:value "infant"}
-                    :_ex-age-lt-13 {:value "child"}
-                    :_ex-age-lt-65 {:value "adult"}
-                    {:value true}  {:value "senior"}]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :examples.recipe-mini-app/_ex-age-lt-2] [:value "infant"] [:ref :examples.recipe-mini-app/_ex-age-lt-13] [:value "child"] [:ref :examples.recipe-mini-app/_ex-age-lt-65] [:value "adult"] [:value true] [:value "senior"]]}]}}
 
   ;; --- comparison helpers (each shares the validated :age) ---
   ;;
@@ -55,15 +51,18 @@
 
   {:name :_ex-age-lt-2
    :parent :lt
-   :args {:nums [:_ex-age-validated {:value 2}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :examples.recipe-mini-app/_ex-age-validated] [:value 2]]}]}}
 
   {:name :_ex-age-lt-13
    :parent :lt
-   :args {:nums [:_ex-age-validated {:value 13}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :examples.recipe-mini-app/_ex-age-validated] [:value 13]]}]}}
 
   {:name :_ex-age-lt-65
    :parent :lt
-   :args {:nums [:_ex-age-validated {:value 65}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :examples.recipe-mini-app/_ex-age-validated] [:value 65]]}]}}
 
   ;; --- validation layer ---
   ;;
@@ -72,36 +71,38 @@
   {:name :_ex-age-validated
    :description "Validate :age in [0, 150) using two :if checks (negative and >= 150) — throw `examples/age-out-of-range` if either fires; otherwise echo :age. This is the single-source-of-truth for the input."
    :parent :if
-   :args {:test :_ex-age-out-of-range?
-          :then :_ex-recipe-age-throw
-          :else {:as :age}}}
+   :input {:age {:type :any, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :examples.recipe-mini-app/_ex-recipe-age-throw], :test [:ref :examples.recipe-mini-app/_ex-age-out-of-range?], :else [:project [:age]]}}
 
   {:name :_ex-age-out-of-range?
    :description "True iff :age < 0 OR :age >= 150. The two halves are tested independently; the OR is composed below."
    :parent :or
-   :args {:values [:_ex-recipe-age-negative?
-                   :_ex-age-too-old?]}}
+   :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :examples.recipe-mini-app/_ex-recipe-age-negative?] [:ref :examples.recipe-mini-app/_ex-age-too-old?]]}]}}
 
   {:name :_ex-recipe-age-negative?
    :parent :lt
-   :args {:nums [{:as :age} {:value 0}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}, :age {:type :any, :description nil, :required false}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:project [:age]] [:value 0]]}]}}
 
   {:name :_ex-age-too-old?
    :parent :gte
-   :args {:nums [{:as :age} {:value 150}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}, :age {:type :any, :description nil, :required false}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:project [:age]] [:value 150]]}]}}
 
   {:name :_ex-recipe-age-throw
    :parent :throw
-   :args {:exception :_ex-recipe-age-error}}
+   :input {:exception {:type :any, :description "Exception to raise (typically built via `:ex-info`).", :required true}}
+   :bind {:exception [:ref :examples.recipe-mini-app/_ex-recipe-age-error]}
+   :public-names {[:exception :message :age] :age}}
 
   {:name :_ex-recipe-age-error
    :parent :ex-info
-   :args {:message :_ex-recipe-age-error-message
-          :data {"type" "examples/age-out-of-range"
-                 "max-exclusive" 150
-                 "min-inclusive" 0}}}
+   :input {:message {:type :text, :description "Human-readable error message.", :required true}, :data {:type :jsonb, :description "Structured `:data` payload attached to the exception.", :required true}}
+   :bind {:message [:ref :examples.recipe-mini-app/_ex-recipe-age-error-message], :data [:value {"type" "examples/age-out-of-range", "max-exclusive" 150, "min-inclusive" 0}]}
+   :public-names {[:message :age] :age}}
 
   {:name :_ex-recipe-age-error-message
    :parent :str
-   :args {:parts [{:value "Age must be in [0, 150), got: "}
-                  {:as :age}]}}]}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}, :age {:type :any, :description nil, :required false}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Age must be in [0, 150), got: "] [:project [:age]]]}]}}]}

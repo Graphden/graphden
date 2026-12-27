@@ -10,7 +10,8 @@
 ;; handler needs (`:data-fn-id`, `:data-card-fn-id`, …).
 
 
-{:namespace "web.runtime"
+{:private-fns [{:name :_anon-c37f1f8650ff4da3, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type :text, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :data-custom-handler], :value [:project [:body]], :map [:value {}]}, :configure {[:value] {:type :core.refinements/js-source, :description "JavaScript body executed on click — has `btn`, `event`, `host` bindings in scope."}}}]
+ :input-format 2 :namespace "web.runtime"
  :description "Server-side DSL for the JS runtime — build hiccup attrs that the client-side `bindActionDispatch` (in graphden-runtime.js) routes to a registered handler."
  :fns
  [;; Emit `{:data-action <name>}` as a hiccup attrs map.
@@ -28,10 +29,9 @@
   {:name :dispatch-action
    :description "Hiccup attrs `{:data-action <name>}` for an element the runtime should dispatch on click. Merge with `:merge` / `:assoc` to add `:data-fn-id` / `:data-card-fn-id` / `:data-binding-id` / etc when the handler needs additional context."
    :parent :assoc
-   :args {:map {:value {}}
-          :key {:value :data-action}
-          :value {:as :action :type :non-blank-text
-                  :description "Registered handler name (see graphden-runtime.js `registerActionHandler` calls)."}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :action {:type [:refine :text [:matches "\\S"]], :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:value {}], :value [:project [:action]], :key [:value :data-action]}
+   :configure {[:value] {:type :core.refinements/non-blank-text, :description "Registered handler name (see graphden-runtime.js `registerActionHandler` calls)."}}}
 
   ;; Escape-hatch DSL. Build attrs for a button that carries
   ;; an inline JS body the runtime evaluates on click:
@@ -53,9 +53,6 @@
   {:name :dispatch-custom
    :description "Hiccup attrs `{:data-action \"custom\" :data-custom-handler <body>}` — wires a button's click to the runtime's `custom` action handler, which evaluates the body as `(btn, event, host) => …`."
    :parent :merge
-   :args {:maps [{:value {:data-action "custom"}}
-                 {:parent :assoc
-                  :args {:map {:value {}}
-                         :key {:value :data-custom-handler}
-                         :value {:as :body :type :js-source
-                                 :description "JavaScript body executed on click — has `btn`, `event`, `host` bindings in scope."}}}]}}]}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:value {:data-action "custom"}] [:ref :web.runtime/_anon-c37f1f8650ff4da3]]}]}
+   :public-names {[:maps :item-1 :body] :body}}]}

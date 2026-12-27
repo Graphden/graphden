@@ -1,4 +1,9 @@
-{:namespace "app.ui-account-menu"
+{:private-fns [{:name :_anon-aabd560c43123637, :input {:input {:type {:state {:phase :text, :active :int, :handled :bool}, :theme {:accent [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]], :canvas-background [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]]}, :server {:phase :text, :label :text, :branch-name :text}}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :state], :coll [:project [:input]]}, :configure {[:coll] {:type :app.ui-account-menu/_root-view-input}}}
+   {:name :_anon-6a40a5bd1dc85968, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :input {:type {:state {:phase :text, :active :int, :handled :bool}, :context {:items [:list :text]}, :event {:kind :text, :key :text, :index :int}}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :context], :coll [:project [:input]]}, :configure {[:coll] {:type :app.ui-account-menu/_root-update-input}}}
+   {:name :_anon-48834446d9c4e9fc, :input {:input {:type {:state {:phase :text, :active :int, :handled :bool}, :context {:items [:list :text]}, :event {:kind :text, :key :text, :index :int}}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:input]], :key [:value :state]}, :configure {[:coll] {:type :app.ui-account-menu/_root-update-input}}}
+   {:name :_anon-be0f0672cc7422f4, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :input {:type {:state {:phase :text, :active :int, :handled :bool}, :context {:items [:list :text]}, :event {:kind :text, :key :text, :index :int}}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:input]], :key [:value :event]}, :configure {[:coll] {:type :app.ui-account-menu/_root-update-input}}}
+   {:name :_anon-be4cd202b7e7fb7d, :input {:input {:type {:state {:phase :text, :active :int, :handled :bool}, :theme {:accent [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]], :canvas-background [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]]}, :server {:phase :text, :label :text, :branch-name :text}}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:input]], :key [:value :theme]}, :configure {[:coll] {:type :app.ui-account-menu/_root-view-input}}}]
+ :input-format 2 :namespace "app.ui-account-menu"
  :fns
  [{:name :_root-update-input :type {:state :_account-menu-state :context :_account-menu-context :event :_account-menu-event}}
   {:name :_root-server-state :type {:phase :text :label :text :branch-name :text}}
@@ -17,264 +22,428 @@
   {:name :_root-query-callable :fn-type [{:input :app.ui-account-menu/_account-query-input} :app.ui-account-menu/_account-query-result]}
   {:name :_root-view-record :type {:initial :app.ui-account-menu/_root-initial-callable :update :app.ui-account-menu/_root-update-callable :view :app.ui-account-menu/_root-view-callable}}
   {:name :root-component :type {:initial :app.ui-account-menu/_root-initial-callable :update :app.ui-account-menu/_root-update-callable :view :app.ui-account-menu/_root-view-callable :query :app.ui-account-menu/_root-query-callable}}
-  {:name :root-initial :parent :account-menu-initial :lambda-params []}
+  {:input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {}
+   :name :root-initial :parent :account-menu-initial :lambda-params []}
   {:name :root-update :parent :account-menu-update :lambda-params [:input]
    :return-type :app.ui-account-menu/_root-update-result
-   :args {:state {:parent :get :args {:coll {:as :input :type :app.ui-account-menu/_root-update-input} :key {:value :state}}}
-          :context {:parent :get :args {:coll {:as :input :type :app.ui-account-menu/_root-update-input} :key {:value :context}}}
-          :event {:parent :get :args {:coll {:as :input :type :app.ui-account-menu/_root-update-input} :key {:value :event}}}}}
+   :input {:else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :$lexical-d45f4a37-07d4-5a55-89eb-dfe2fb510742 {:type {:items [:list :text]}, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :state {:type {:phase :text, :active :int, :handled :bool}, :description nil, :required false}, :event {:type {:kind :text, :key :text, :index :int}, :description nil, :required false}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :context {:type {:items [:list :text]}, :required true}, :input {:type {:state {:phase :text, :active :int, :handled :bool}, :context {:items [:list :text]}, :event {:kind :text, :key :text, :index :int}}, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}}
+   :bind {[:$lexical-d45f4a37-07d4-5a55-89eb-dfe2fb510742 :default] [:project [:default]], [:event :input] [:project [:input]], :$lexical-d45f4a37-07d4-5a55-89eb-dfe2fb510742 [:ref :app.ui-account-menu/_anon-6a40a5bd1dc85968], [:state :default] [:project [:default]], [:event :default] [:project [:default]], :state [:ref :app.ui-account-menu/_anon-48834446d9c4e9fc], :event [:ref :app.ui-account-menu/_anon-be0f0672cc7422f4], [:state :input] [:project [:input]], [:$lexical-d45f4a37-07d4-5a55-89eb-dfe2fb510742 :input] [:project [:input]], :context [:project [:$lexical-d45f4a37-07d4-5a55-89eb-dfe2fb510742]]}
+   :shared-order [:event :state]}
   {:name :_root-base-view :parent :account-menu-view
    :return-type :app.ui-account-menu/_root-view-result
-   :args {:state {:parent :get :args {:coll {:as :input :type :app.ui-account-menu/_root-view-input} :key {:value :state}}}
-          :theme {:parent :get :args {:coll {:as :input :type :app.ui-account-menu/_root-view-input} :key {:value :theme}}}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :state {:type {:phase :text, :active :int, :handled :bool}, :description nil, :required false}, :theme {:type {:accent [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]], :canvas-background [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]]}, :description nil, :required false}, :input {:type {:state {:phase :text, :active :int, :handled :bool}, :theme {:accent [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]], :canvas-background [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]]}, :server {:phase :text, :label :text, :branch-name :text}}, :description nil, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:theme [:ref :app.ui-account-menu/_anon-be4cd202b7e7fb7d], :state [:ref :app.ui-account-menu/_anon-aabd560c43123637], [:theme :default] [:project [:default]], [:theme :input] [:project [:input]], [:state :default] [:project [:default]], [:state :input] [:project [:input]]}
+   :alias-sources {:input {:path [:state :input], :shared true}}
+   :shared-order [:state :theme :input :default]}
   {:name :_root-server :parent :get
-   :args {:coll {:as :input :type :app.ui-account-menu/_root-view-input} :key {:value :server}}}
-  {:name :_root-server-phase :parent :get :args {:coll :_root-server :key {:value :phase} :default "idle"}}
-  {:name :_root-server-label :parent :get :args {:coll :_root-server :key {:value :label} :default ""}}
-  {:name :_root-server-branch :parent :get :args {:coll :_root-server :key {:value :branch-name} :default ""}}
-  {:name :_root-server-ready :parent :equal? :args {:a :_root-server-phase :b "ready"}}
-  {:name :_root-server-loading :parent :equal? :args {:a :_root-server-phase :b "loading"}}
-  {:name :_root-server-error :parent :equal? :args {:a :_root-server-phase :b "error"}}
-  {:name :_root-server-details :parent :str :args {:parts [:_root-server-label " · " :_root-server-branch]}}
-  {:name :_root-server-failure :parent :if :args {:test :_root-server-error :then "Account details could not be loaded." :else ""}}
-  {:name :_root-server-pending :parent :if :args {:test :_root-server-loading :then "Loading account details…" :else :_root-server-failure}}
-  {:name :_root-server-text :parent :if :args {:test :_root-server-ready :then :_root-server-details :else :_root-server-pending}}
+   :input {:input {:type {:state {:phase :text, :active :int, :handled :bool}, :theme {:accent [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]], :canvas-background [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]]}, :server {:phase :text, :label :text, :branch-name :text}}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:input]], :key [:value :server]}
+   :configure {[:coll] {:type :app.ui-account-menu/_root-view-input}}}
+  {:name :_root-server-phase :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                          :bind {:key [:value :phase], :default [:value "idle"], :coll [:ref :app.ui-account-menu/_root-server]}
+                                          :public-names {[:coll :input] :input}}
+  {:name :_root-server-label :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                          :bind {:default [:value ""], :coll [:ref :app.ui-account-menu/_root-server], :key [:value :label]}
+                                          :public-names {[:coll :input] :input}}
+  {:name :_root-server-branch :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                           :bind {:default [:value ""], :key [:value :branch-name], :coll [:ref :app.ui-account-menu/_root-server]}
+                                           :public-names {[:coll :input] :input}}
+  {:name :_root-server-ready :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                             :bind {:b [:value "ready"], :a [:ref :app.ui-account-menu/_root-server-phase]}
+                                             :public-names {[:a :coll :input] :input}}
+  {:name :_root-server-loading :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                               :bind {:b [:value "loading"], :a [:ref :app.ui-account-menu/_root-server-phase]}
+                                               :public-names {[:a :coll :input] :input}}
+  {:name :_root-server-error :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                             :bind {:b [:value "error"], :a [:ref :app.ui-account-menu/_root-server-phase]}
+                                             :public-names {[:a :coll :input] :input}}
+  {:name :_root-server-details :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                            :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/_root-server-label] [:value " · "] [:ref :app.ui-account-menu/_root-server-branch]]}]}
+                                            :public-names {[:parts :item-0 :coll :input] :input, [:parts :item-2 :coll :input] [:project [:parts :item-0 :coll :input]]}}
+  {:name :_root-server-failure :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                           :bind {:else [:value ""], :test [:ref :app.ui-account-menu/_root-server-error], :then [:value "Account details could not be loaded."]}
+                                           :public-names {[:test :a :coll :input] :input}}
+  {:name :_root-server-pending :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                           :bind {:else [:ref :app.ui-account-menu/_root-server-failure], :then [:value "Loading account details…"], :test [:ref :app.ui-account-menu/_root-server-loading]}
+                                           :public-names {[:test :a :coll :input] :input, [:else :test :a :coll :input] [:project [:test :a :coll :input]]}}
+  {:name :_root-server-text :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                        :bind {:test [:ref :app.ui-account-menu/_root-server-ready], :then [:ref :app.ui-account-menu/_root-server-details], :else [:ref :app.ui-account-menu/_root-server-pending]}
+                                        :public-names {[:else :else :test :a :coll :input] [:project [:test :a :coll :input]], [:else :test :a :coll :input] [:project [:test :a :coll :input]], [:then :parts :item-2 :coll :input] [:project [:test :a :coll :input]], [:then :parts :item-0 :coll :input] [:project [:test :a :coll :input]], [:test :a :coll :input] :input}}
   {:name :_root-server-node :parent :hiccup
-   :args {:tag "div" :attrs {:value {:role "status" :class "auth-menu-status"}} :children [:_root-server-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:role "status", :class "auth-menu-status"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/_root-server-text]]}]}
+   :public-names {[:children :item-0 :then :parts :item-0 :coll :input] [:project [:children :item-0 :test :a :coll :input]], [:children :item-0 :then :parts :item-2 :coll :input] [:project [:children :item-0 :test :a :coll :input]], [:children :item-0 :else :test :a :coll :input] [:project [:children :item-0 :test :a :coll :input]], [:children :item-0 :else :else :test :a :coll :input] [:project [:children :item-0 :test :a :coll :input]], [:children :item-0 :test :a :coll :input] :input}}
   {:name :_root-common-tree :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "auth-menu-common"}} :children [:settings-row :organization-row :_root-server-node]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "auth-menu-common"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/settings-row] [:ref :app.ui-account-menu/organization-row] [:ref :app.ui-account-menu/_root-server-node]]}]}
+   :public-names {[:children :item-2 :children :item-0 :else :test :a :coll :input] [:project [:children :item-2 :children :item-0 :test :a :coll :input]], [:children :item-2 :children :item-0 :then :parts :item-2 :coll :input] [:project [:children :item-2 :children :item-0 :test :a :coll :input]], [:children :item-2 :children :item-0 :then :parts :item-0 :coll :input] [:project [:children :item-2 :children :item-0 :test :a :coll :input]], [:children :item-2 :children :item-0 :else :else :test :a :coll :input] [:project [:children :item-2 :children :item-0 :test :a :coll :input]], [:children :item-2 :children :item-0 :test :a :coll :input] :input}}
   {:name :root-view :parent :assoc :lambda-params [:input] :return-type :app.ui-account-menu/_root-view-result
-   :args {:map :_root-base-view :key {:value :common-tree} :value :_root-common-tree}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-account-menu/_root-common-tree], :map [:ref :app.ui-account-menu/_root-base-view], :key [:value :common-tree]}}
   {:name :_root-initial-assoc :parent :assoc-fn
-   :args {:value {:as :value :type :app.ui-account-menu/_root-initial-callable}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {}
+   :configure {[:value] {:type :app.ui-account-menu/_root-initial-callable}}}
   {:name :_root-update-assoc :parent :assoc-fn
-   :args {:value {:as :value :type :app.ui-account-menu/_root-update-callable}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {}
+   :configure {[:value] {:type :app.ui-account-menu/_root-update-callable}}}
   {:name :_root-view-assoc :parent :assoc-fn
-   :args {:value {:as :value :type :app.ui-account-menu/_root-view-callable}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {}
+   :configure {[:value] {:type :app.ui-account-menu/_root-view-callable}}}
   {:name :_root-initial-field :parent :_root-initial-assoc :return-type :app.ui-account-menu/_root-initial-record
-   :args {:map {} :key {:value :initial} :value {:ref :root-initial}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:value {}], :value [:ref :app.ui-account-menu/root-initial], :key [:value :initial]}}
   {:name :_root-update-field :parent :_root-update-assoc :return-type :app.ui-account-menu/_root-update-record
-   :args {:map {:ref :_root-initial-field :type :app.ui-account-menu/_root-initial-record} :key {:value :update} :value {:ref :root-update}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :app.ui-account-menu/_root-initial-field], :key [:value :update], :value [:ref :app.ui-account-menu/root-update]}
+   :configure {[:map] {:type :app.ui-account-menu/_root-initial-record}}}
   {:name :_root-view-field :parent :_root-view-assoc :return-type :app.ui-account-menu/_root-view-record
-   :args {:map {:ref :_root-update-field :type :app.ui-account-menu/_root-update-record} :key {:value :view} :value {:ref :root-view}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :app.ui-account-menu/_root-update-field], :key [:value :view], :value [:ref :app.ui-account-menu/root-view]}
+   :configure {[:map] {:type :app.ui-account-menu/_root-update-record}}}
   {:name :_root-query-assoc :parent :assoc-fn
-   :args {:value {:as :value :type :app.ui-account-menu/_root-query-callable}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {}
+   :configure {[:value] {:type :app.ui-account-menu/_root-query-callable}}}
   {:name :account-menu-component :parent :_root-query-assoc :return-type :app.ui-account-menu/root-component
-   :args {:map {:ref :_root-view-field :type :app.ui-account-menu/_root-view-record} :key {:value :query} :value {:ref :account-menu-query}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :app.ui-account-menu/_root-view-field], :value [:ref :app.ui-account-menu/account-menu-query], :key [:value :query]}
+   :configure {[:map] {:type :app.ui-account-menu/_root-view-record}}}
   {:name :_account-menu-event :type {:kind :text :key :text :index :int}}
   {:name :_account-menu-state :type {:phase :text :active :int :handled :bool}}
   {:name :_account-menu-text-list :list :text}
   {:name :_account-menu-context :type {:items :_account-menu-text-list}}
   {:name :_account-menu-theme :type {:accent :core.refinements/color :canvas-background :core.refinements/color}}
   {:name :account-menu-initial :parent :const :return-type :_account-menu-state
-   :args {:value {:value {:phase "closed" :active 0 :handled false}}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:phase "closed", :active 0, :handled false}]}}
   {:name :account-menu-phase :parent :get :return-type :text
-   :args {:coll {:as :state :type :_account-menu-state} :key {:value :phase} :default "closed"}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :state {:type {:phase :text, :active :int, :handled :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:state]], :default [:value "closed"], :key [:value :phase]}
+   :configure {[:coll] {:type :app.ui-account-menu/_account-menu-state}}}
   {:name :account-menu-active-index :parent :get :return-type :int
-   :args {:coll {:as :state :type :_account-menu-state} :key {:value :active} :default 0}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :state {:type {:phase :text, :active :int, :handled :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value 0], :key [:value :active], :coll [:project [:state]]}
+   :configure {[:coll] {:type :app.ui-account-menu/_account-menu-state}}}
   {:name :_account-menu-handled :parent :get :return-type :bool
-   :args {:coll {:as :state :type :_account-menu-state} :key {:value :handled} :default false}}
+   :input {:state {:type {:phase :text, :active :int, :handled :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :key [:value :handled], :coll [:project [:state]]}
+   :configure {[:coll] {:type :app.ui-account-menu/_account-menu-state}}}
   {:name :_account-menu-raw-event-kind :parent :get :return-type :text
-   :args {:coll {:as :event :type :_account-menu-event} :key {:value :kind} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :event {:type {:kind :text, :key :text, :index :int}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :kind], :default [:value ""], :coll [:project [:event]]}
+   :configure {[:coll] {:type :app.ui-account-menu/_account-menu-event}}}
   {:name :_account-menu-event-key :parent :get :return-type :text
-   :args {:coll {:as :event :type :_account-menu-event} :key {:value :key} :default ""}}
+   :input {:event {:type {:kind :text, :key :text, :index :int}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :key [:value :key], :coll [:project [:event]]}
+   :configure {[:coll] {:type :app.ui-account-menu/_account-menu-event}}}
   {:name :account-menu-key-map :parent :zipmap
-   :args {:keys ["ArrowUp" "ArrowDown" "Home" "End" "Escape" "Tab"]
-          :vals ["up" "down" "first" "last" "close" "close"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "up"] [:value "down"] [:value "first"] [:value "last"] [:value "close"] [:value "close"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "ArrowUp"] [:value "ArrowDown"] [:value "Home"] [:value "End"] [:value "Escape"] [:value "Tab"]]}]}}
   {:name :_account-menu-key-kind :parent :get :return-type :text
-   :args {:coll :account-menu-key-map :key :_account-menu-event-key :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-account-menu/account-menu-key-map], :default [:value ""], :key [:ref :app.ui-account-menu/_account-menu-event-key]}
+   :public-names {[:key :event] :event}}
   {:name :_account-menu-is-key-event :parent :equal?
-   :args {:a :_account-menu-raw-event-kind :b "keydown"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-account-menu/_account-menu-raw-event-kind], :b [:value "keydown"]}
+   :public-names {[:a :event] :event}}
   {:name :account-menu-event-kind :parent :if :return-type :text
-   :args {:test :_account-menu-is-key-event :then :_account-menu-key-kind :else :_account-menu-raw-event-kind}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-account-menu/_account-menu-is-key-event], :else [:ref :app.ui-account-menu/_account-menu-raw-event-kind], :then [:ref :app.ui-account-menu/_account-menu-key-kind]}}
   {:name :_account-menu-event-index :parent :get :return-type :int
-   :args {:coll {:as :event :type :_account-menu-event} :key {:value :index} :default -1}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :event {:type {:kind :text, :key :text, :index :int}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :index], :default [:value -1], :coll [:project [:event]]}
+   :configure {[:coll] {:type :app.ui-account-menu/_account-menu-event}}}
   {:name :_account-menu-index-absent :parent :equal?
-   :args {:a :_account-menu-event-index :b -1}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-account-menu/_account-menu-event-index], :b [:value -1]}
+   :public-names {[:a :event] :event}}
   {:name :_account-menu-current-index :parent :if :return-type :int
-   :args {:test :_account-menu-index-absent :then :account-menu-active-index :else :_account-menu-event-index}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-account-menu/account-menu-active-index], :else [:ref :app.ui-account-menu/_account-menu-event-index], :test [:ref :app.ui-account-menu/_account-menu-index-absent]}
+   :public-names {[:test :a :event] [:project [:else :event]], [:then :state] :state, [:else :event] :event}}
   {:name :_account-menu-items :parent :get :return-type [:list :text]
-   :args {:coll {:as :context :type :_account-menu-context} :key {:value :items} :default {:value []}}}
+   :input {:context {:type {:items [:list :text]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :items], :default [:value []], :coll [:project [:context]]}
+   :configure {[:coll] {:type :app.ui-account-menu/_account-menu-context}}}
   {:name :_account-menu-item-count :parent :count
-   :args {:coll :_account-menu-items}}
+   :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+   :bind {:coll [:ref :app.ui-account-menu/_account-menu-items]}
+   :public-names {[:coll :context] :context}}
   {:name :_account-menu-empty :parent :equal?
-   :args {:a :_account-menu-item-count :b 0}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value 0], :a [:ref :app.ui-account-menu/_account-menu-item-count]}
+   :public-names {[:a :coll :context] :context}}
   {:name :_account-menu-event-open :parent :equal?
-   :args {:a :account-menu-event-kind :b "open"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-account-menu/account-menu-event-kind], :b [:value "open"]}}
   {:name :_account-menu-event-close :parent :equal?
-   :args {:a :account-menu-event-kind :b "close"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-account-menu/account-menu-event-kind], :b [:value "close"]}}
   {:name :_account-menu-event-outside :parent :equal?
-   :args {:a :account-menu-event-kind :b "outside"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-account-menu/account-menu-event-kind], :b [:value "outside"]}}
   {:name :_account-menu-event-activate :parent :equal?
-   :args {:a :account-menu-event-kind :b "activate"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "activate"], :a [:ref :app.ui-account-menu/account-menu-event-kind]}}
   {:name :_account-menu-event-hover :parent :equal?
-   :args {:a :account-menu-event-kind :b "hover"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-account-menu/account-menu-event-kind], :b [:value "hover"]}}
   {:name :_account-menu-event-focus :parent :equal?
-   :args {:a :account-menu-event-kind :b "focus"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "focus"], :a [:ref :app.ui-account-menu/account-menu-event-kind]}}
   {:name :_account-menu-event-up :parent :equal?
-   :args {:a :account-menu-event-kind :b "up"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-account-menu/account-menu-event-kind], :b [:value "up"]}}
   {:name :_account-menu-event-down :parent :equal?
-   :args {:a :account-menu-event-kind :b "down"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-account-menu/account-menu-event-kind], :b [:value "down"]}}
   {:name :_account-menu-event-first :parent :equal?
-   :args {:a :account-menu-event-kind :b "first"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "first"], :a [:ref :app.ui-account-menu/account-menu-event-kind]}}
   {:name :_account-menu-event-last :parent :equal?
-   :args {:a :account-menu-event-kind :b "last"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-account-menu/account-menu-event-kind], :b [:value "last"]}}
   {:name :_account-menu-event-animation-finished :parent :equal?
-   :args {:a :account-menu-event-kind :b "animation-finished"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-account-menu/account-menu-event-kind], :b [:value "animation-finished"]}}
   {:name :account-menu-is-closed :parent :equal?
-   :args {:a :account-menu-phase :b "closed"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "closed"], :a [:ref :app.ui-account-menu/account-menu-phase]}
+   :public-names {[:a :state] :state}}
   {:name :account-menu-is-closing :parent :equal?
-   :args {:a :account-menu-phase :b "closing"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-account-menu/account-menu-phase], :b [:value "closing"]}
+   :public-names {[:a :state] :state}}
   {:name :account-menu-is-opening :parent :equal?
-   :args {:a :account-menu-phase :b "opening"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-account-menu/account-menu-phase], :b [:value "opening"]}
+   :public-names {[:a :state] :state}}
   {:name :_account-menu-unhandled-state :parent :assoc
-   :args {:map {:as :state :type :_account-menu-state} :key {:value :handled} :value false}}
+   :input {:state {:type {:phase :text, :active :int, :handled :bool}, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:value false], :map [:project [:state]], :key [:value :handled]}
+   :configure {[:map] {:type :app.ui-account-menu/_account-menu-state}}}
   {:name :_account-menu-handled-state :parent :assoc
-   :args {:map {:as :state :type :_account-menu-state} :key {:value :handled} :value true}}
+   :input {:state {:type {:phase :text, :active :int, :handled :bool}, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:project [:state]], :key [:value :handled], :value [:value true]}
+   :configure {[:map] {:type :app.ui-account-menu/_account-menu-state}}}
   {:name :account-menu-first :parent :assoc
-   :args {:map :_account-menu-handled-state :key {:value :active} :value 0}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:value 0], :key [:value :active], :map [:ref :app.ui-account-menu/_account-menu-handled-state]}
+   :public-names {[:map :state] :state}}
   {:name :account-menu-open :parent :assoc
-   :args {:map :account-menu-first :key {:value :phase} :value "opening"}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:value "opening"], :key [:value :phase], :map [:ref :app.ui-account-menu/account-menu-first]}
+   :public-names {[:map :map :state] :state}}
   {:name :_account-menu-close-phase :parent :if :return-type :text
-   :args {:test :account-menu-is-closed :then "closed" :else "closing"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value "closing"], :then [:value "closed"], :test [:ref :app.ui-account-menu/account-menu-is-closed]}
+   :public-names {[:test :a :state] :state}}
   {:name :account-menu-close :parent :assoc
-   :args {:map :_account-menu-handled-state :key {:value :phase} :value :_account-menu-close-phase}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-account-menu/_account-menu-close-phase], :key [:value :phase], :map [:ref :app.ui-account-menu/_account-menu-handled-state]}}
   {:name :_account-menu-toggle-open :parent :if
-   :args {:test :account-menu-is-closing :then :account-menu-open :else :account-menu-close}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-account-menu/account-menu-open], :test [:ref :app.ui-account-menu/account-menu-is-closing], :else [:ref :app.ui-account-menu/account-menu-close]}}
   {:name :_account-menu-toggle :parent :if
-   :args {:test :account-menu-is-closed :then :account-menu-open :else :_account-menu-toggle-open}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-account-menu/_account-menu-toggle-open], :then [:ref :app.ui-account-menu/account-menu-open], :test [:ref :app.ui-account-menu/account-menu-is-closed]}}
   {:name :_account-menu-focus :parent :assoc
-   :args {:map :_account-menu-handled-state :key {:value :active} :value :_account-menu-current-index}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-account-menu/_account-menu-current-index], :map [:ref :app.ui-account-menu/_account-menu-handled-state], :key [:value :active]}}
   {:name :_account-menu-step-delta :parent :if :return-type :int
-   :args {:test :_account-menu-event-up :then -1 :else 1}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value -1], :else [:value 1], :test [:ref :app.ui-account-menu/_account-menu-event-up]}}
   {:name :_account-menu-step-sum :parent :add
-   :args {:nums [:_account-menu-current-index :_account-menu-step-delta]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers to add.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/_account-menu-current-index] [:ref :app.ui-account-menu/_account-menu-step-delta]]}]}}
   {:name :_account-menu-wrapped-index :parent :mod
-   :args {:dividend :_account-menu-step-sum :divisor :_account-menu-item-count}}
+   :input {:dividend {:type :numeric, :description "Number being divided.", :required true}, :divisor {:type :numeric, :description "Non-zero divisor.", :required true}}
+   :bind {:dividend [:ref :app.ui-account-menu/_account-menu-step-sum], :divisor [:ref :app.ui-account-menu/_account-menu-item-count]}}
   {:name :_account-menu-next-index :parent :if
-   :args {:test :_account-menu-empty :then 0 :else :_account-menu-wrapped-index}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-account-menu/_account-menu-empty], :else [:ref :app.ui-account-menu/_account-menu-wrapped-index], :then [:value 0]}}
   {:name :_account-menu-step :parent :assoc
-   :args {:map :_account-menu-handled-state :key {:value :active} :value :_account-menu-next-index}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :active], :map [:ref :app.ui-account-menu/_account-menu-handled-state], :value [:ref :app.ui-account-menu/_account-menu-next-index]}}
   {:name :_account-menu-last-index :parent :add
-   :args {:nums [:_account-menu-item-count -1]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers to add.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/_account-menu-item-count] [:value -1]]}]}
+   :public-names {[:nums :item-0 :coll :context] :context}}
   {:name :_account-menu-safe-last-index :parent :if
-   :args {:test :_account-menu-empty :then 0 :else :_account-menu-last-index}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-account-menu/_account-menu-empty], :else [:ref :app.ui-account-menu/_account-menu-last-index], :then [:value 0]}
+   :public-names {[:else :nums :item-0 :coll :context] [:project [:test :a :coll :context]], [:test :a :coll :context] :context}}
   {:name :_account-menu-last :parent :assoc
-   :args {:map :_account-menu-handled-state :key {:value :active} :value :_account-menu-safe-last-index}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-account-menu/_account-menu-safe-last-index], :key [:value :active], :map [:ref :app.ui-account-menu/_account-menu-handled-state]}
+   :public-names {[:value :test :a :coll :context] :context, [:value :else :nums :item-0 :coll :context] [:project [:value :test :a :coll :context]], [:map :state] :state}}
   {:name :_account-menu-finished-opening :parent :if :return-type :text
-   :args {:test :account-menu-is-opening :then "open" :else :account-menu-phase}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "open"], :else [:ref :app.ui-account-menu/account-menu-phase], :test [:ref :app.ui-account-menu/account-menu-is-opening]}
+   :public-names {[:test :a :state] [:project [:else :state]], [:else :state] :state}}
   {:name :_account-menu-finished-phase :parent :if :return-type :text
-   :args {:test :account-menu-is-closing :then "closed" :else :_account-menu-finished-opening}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-account-menu/_account-menu-finished-opening], :then [:value "closed"], :test [:ref :app.ui-account-menu/account-menu-is-closing]}
+   :public-names {[:test :a :state] [:project [:else :else :state]], [:else :else :state] :state, [:else :test :a :state] [:project [:else :else :state]]}}
   {:name :_account-menu-finished :parent :assoc
-   :args {:map :_account-menu-unhandled-state :key {:value :phase} :value :_account-menu-finished-phase}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :phase], :map [:ref :app.ui-account-menu/_account-menu-unhandled-state], :value [:ref :app.ui-account-menu/_account-menu-finished-phase]}}
   {:name :_account-menu-focus-update :parent :if
-   :args {:test :_account-menu-event-focus :then :_account-menu-focus :else :_account-menu-unhandled-state}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-account-menu/_account-menu-unhandled-state], :then [:ref :app.ui-account-menu/_account-menu-focus], :test [:ref :app.ui-account-menu/_account-menu-event-focus]}}
   {:name :_account-menu-hover-update :parent :if
-   :args {:test :_account-menu-event-hover :then :_account-menu-focus :else :_account-menu-focus-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-account-menu/_account-menu-event-hover], :else [:ref :app.ui-account-menu/_account-menu-focus-update], :then [:ref :app.ui-account-menu/_account-menu-focus]}}
   {:name :_account-menu-last-update :parent :if
-   :args {:test :_account-menu-event-last :then :_account-menu-last :else :_account-menu-hover-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-account-menu/_account-menu-event-last], :then [:ref :app.ui-account-menu/_account-menu-last], :else [:ref :app.ui-account-menu/_account-menu-hover-update]}}
   {:name :_account-menu-first-update :parent :if
-   :args {:test :_account-menu-event-first :then :account-menu-first :else :_account-menu-last-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-account-menu/_account-menu-event-first], :else [:ref :app.ui-account-menu/_account-menu-last-update], :then [:ref :app.ui-account-menu/account-menu-first]}}
   {:name :_account-menu-down-update :parent :if
-   :args {:test :_account-menu-event-down :then :_account-menu-step :else :_account-menu-first-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-account-menu/_account-menu-step], :test [:ref :app.ui-account-menu/_account-menu-event-down], :else [:ref :app.ui-account-menu/_account-menu-first-update]}}
   {:name :_account-menu-up-update :parent :if
-   :args {:test :_account-menu-event-up :then :_account-menu-step :else :_account-menu-down-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-account-menu/_account-menu-event-up], :else [:ref :app.ui-account-menu/_account-menu-down-update], :then [:ref :app.ui-account-menu/_account-menu-step]}}
   {:name :_account-menu-interactive :parent :if
-   :args {:test :account-menu-is-closing :then :_account-menu-unhandled-state :else :_account-menu-up-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-account-menu/_account-menu-up-update], :then [:ref :app.ui-account-menu/_account-menu-unhandled-state], :test [:ref :app.ui-account-menu/account-menu-is-closing]}}
   {:name :_account-menu-activate-update :parent :if
-   :args {:test :_account-menu-event-activate :then :account-menu-close :else :_account-menu-interactive}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-account-menu/_account-menu-event-activate], :else [:ref :app.ui-account-menu/_account-menu-interactive], :then [:ref :app.ui-account-menu/account-menu-close]}}
   {:name :_account-menu-outside-update :parent :if
-   :args {:test :_account-menu-event-outside :then :account-menu-close :else :_account-menu-activate-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-account-menu/account-menu-close], :test [:ref :app.ui-account-menu/_account-menu-event-outside], :else [:ref :app.ui-account-menu/_account-menu-activate-update]}}
   {:name :_account-menu-close-update :parent :if
-   :args {:test :_account-menu-event-close :then :account-menu-close :else :_account-menu-outside-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-account-menu/_account-menu-outside-update], :test [:ref :app.ui-account-menu/_account-menu-event-close], :then [:ref :app.ui-account-menu/account-menu-close]}}
   {:name :_account-menu-open-update :parent :if
-   :args {:test :_account-menu-event-open :then :_account-menu-toggle :else :_account-menu-close-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-account-menu/_account-menu-close-update], :then [:ref :app.ui-account-menu/_account-menu-toggle], :test [:ref :app.ui-account-menu/_account-menu-event-open]}}
   {:name :account-menu-update :parent :if
-   :args {:test :_account-menu-event-animation-finished :then :_account-menu-finished :else :_account-menu-open-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :event {:type {:kind :text, :key :text, :index :int}, :description nil, :required false}, :state {:type {:phase :text, :active :int, :handled :bool}, :description nil, :required false}, :context {:type {:items [:list :text]}, :required true}}
+   :bind {[:else :else :else :else :else :else :else :else :else :else :test :a :then :key :event] [:project [:event]], [:else :else :else :else :else :else :else :else :else :else :then :value :test :a :event] [:project [:event]], [:else :else :else :else :else :else :else :then :value :else :dividend :nums :item-1 :test :a :then :key :event] [:project [:event]], [:else :then :test :a :state] [:project [:state]], [:else :else :else :else :else :else :else :then :value :else :dividend :nums :item-0 :then :state] [:project [:state]], [:else :else :else :else :else :else :then :value :else :divisor :coll :context] [:project [:context]], [:else :else :test :a :test :a :event] [:project [:event]], [:else :else :test :a :then :key :event] [:project [:event]], [:else :else :then :map :state] [:project [:state]], [:else :then :else :test :a :state] [:project [:state]], [:else :else :else :else :else :else :else :else :else :else :else :test :a :test :a :event] [:project [:event]], [:else :else :else :else :else :else :else :test :a :then :key :event] [:project [:event]], [:then :value :else :else :state] [:project [:state]], [:else :else :else :else :else :else :test :a :else :event] [:project [:event]], [:else :else :else :else :test :a :else :event] [:project [:event]], [:else :else :else :then :value :test :a :state] [:project [:state]], [:else :else :else :else :then :value :test :a :state] [:project [:state]], :else [:ref :app.ui-account-menu/_account-menu-open-update], [:else :else :else :test :a :test :a :event] [:project [:event]], [:else :else :else :else :else :else :then :value :else :dividend :nums :item-0 :test :a :event] [:project [:event]], [:test :a :else :event] [:project [:event]], [:else :then :else :then :map :map :state] [:project [:state]], [:else :else :else :else :else :else :else :test :a :test :a :event] [:project [:event]], [:else :else :else :else :else :else :then :value :else :dividend :nums :item-1 :test :a :test :a :event] [:project [:event]], [:else :else :else :else :else :else :else :else :else :else :else :else :state] [:project [:state]], [:else :else :else :else :else :else :then :map :state] [:project [:state]], [:else :test :a :test :a :event] [:project [:event]], [:else :else :else :else :else :else :else :else :else :else :else :test :a :else :event] [:project [:event]], [:then :value :else :test :a :state] [:project [:state]], [:else :else :else :else :else :else :then :value :test :a :coll :context] [:project [:context]], [:else :else :else :else :else :else :else :else :else :else :else :test :a :then :key :event] [:project [:event]], [:else :else :else :else :test :a :then :key :event] [:project [:event]], [:test :a :test :a :event] [:project [:event]], [:else :else :else :else :else :else :else :else :test :a :then :key :event] [:project [:event]], [:else :else :else :else :else :else :else :else :else :test :a :then :key :event] [:project [:event]], [:else :else :else :else :else :else :else :else :else :else :then :map :state] [:project [:state]], [:else :else :else :else :else :else :else :else :else :else :then :value :then :state] [:project [:state]], [:then :value :test :a :state] [:project [:state]], [:else :else :else :else :else :else :else :else :else :test :a :test :a :event] [:project [:event]], [:else :else :else :else :else :else :else :else :else :else :test :a :test :a :event] [:project [:event]], [:else :else :else :else :else :else :else :else :then :map :state] [:project [:state]], [:else :test :a :then :key :event] [:project [:event]], [:else :else :else :else :else :else :else :else :else :else :else :then :map :state] [:project [:state]], [:else :else :else :else :then :map :state] [:project [:state]], [:else :else :else :else :else :else :else :then :value :else :dividend :nums :item-0 :test :a :event] [:project [:event]], [:else :then :else :else :value :test :a :state] [:project [:state]], [:else :else :else :else :else :else :else :then :value :test :a :coll :context] [:project [:context]], [:else :else :test :a :else :event] [:project [:event]], [:else :else :else :else :else :then :state] [:project [:state]], [:else :else :else :else :else :else :then :value :else :dividend :nums :item-1 :test :a :then :key :event] [:project [:event]], [:test :a :then :key :event] [:project [:event]], [:else :else :else :else :else :else :else :then :value :else :dividend :nums :item-1 :test :a :else :event] [:project [:event]], [:else :else :else :else :else :else :test :a :then :key :event] [:project [:event]], [:else :else :else :else :else :else :then :value :else :dividend :nums :item-0 :else :event] [:project [:event]], [:else :else :else :else :else :else :else :else :test :a :else :event] [:project [:event]], [:else :else :else :else :else :else :else :else :else :else :else :then :value :then :state] [:project [:state]], [:else :else :else :else :else :else :then :value :else :dividend :nums :item-1 :test :a :else :event] [:project [:event]], :then [:ref :app.ui-account-menu/_account-menu-finished], [:else :then :else :else :map :state] [:project [:state]], [:else :else :else :else :else :else :else :else :else :then :value :test :a :coll :context] [:project [:context]], [:else :else :else :else :else :else :else :else :else :else :else :then :value :else :event] [:project [:event]], [:else :else :else :else :else :else :else :then :value :else :dividend :nums :item-1 :test :a :test :a :event] [:project [:event]], [:else :else :else :else :else :else :then :value :else :dividend :nums :item-0 :then :state] [:project [:state]], [:else :else :else :else :else :else :else :else :else :else :else :then :value :test :a :event] [:project [:event]], [:else :else :else :then :map :state] [:project [:state]], [:then :map :state] [:project [:state]], [:else :else :else :else :else :else :else :else :else :then :value :else :nums :item-0 :coll :context] [:project [:context]], [:else :else :else :else :test :a :test :a :event] [:project [:event]], [:else :else :else :test :a :then :key :event] [:project [:event]], [:else :else :else :else :else :else :else :else :else :test :a :else :event] [:project [:event]], [:else :else :else :test :a :else :event] [:project [:event]], [:else :else :then :value :test :a :state] [:project [:state]], [:else :else :else :else :else :else :else :else :else :then :map :state] [:project [:state]], [:else :else :else :else :else :else :else :else :else :else :test :a :else :event] [:project [:event]], [:else :else :else :else :else :else :else :else :else :else :then :value :else :event] [:project [:event]], [:else :then :then :map :map :state] [:project [:state]], [:else :else :else :else :else :else :test :a :test :a :event] [:project [:event]], :test [:ref :app.ui-account-menu/_account-menu-event-animation-finished], [:else :else :else :else :else :else :else :then :value :else :dividend :nums :item-0 :else :event] [:project [:event]], [:else :else :else :else :else :else :else :then :map :state] [:project [:state]], [:else :else :else :else :else :else :else :test :a :else :event] [:project [:event]], [:else :test :a :else :event] [:project [:event]], [:else :else :else :else :else :else :else :then :value :else :divisor :coll :context] [:project [:context]], [:else :else :else :else :else :test :a :state] [:project [:state]], [:else :else :else :else :else :else :else :else :test :a :test :a :event] [:project [:event]]}
+   :alias-sources {:event {:path [:test :a :else :event], :shared true}, :state {:path [:then :map :state], :shared true}}
+   :shared-order [:event :state :context]}
   ;; Theme inputs are the effective built-in/saved theme BEFORE this graph layer.
   {:name :_theme-base-accent :parent :get :return-type :core.refinements/color
-   :args {:coll {:as :theme :type :_account-menu-theme} :key {:value :accent} :default "#137c74"}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :theme {:type {:accent [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]], :canvas-background [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:theme]], :default [:value "#137c74"], :key [:value :accent]}
+   :configure {[:coll] {:type :app.ui-account-menu/_account-menu-theme}}}
   {:name :theme-accent :parent :core.refinements/color-const :return-type :core.refinements/color
-   :args {:value :_theme-base-accent}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-account-menu/_theme-base-accent]}
+   :public-names {[:value :theme] :theme}}
   {:name :_theme-base-canvas-background :parent :get :return-type :core.refinements/color
-   :args {:coll {:as :theme :type :_account-menu-theme} :key {:value :canvas-background} :default "#eff1f0"}}
+   :input {:theme {:type {:accent [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]], :canvas-background [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:theme]], :default [:value "#eff1f0"], :key [:value :canvas-background]}
+   :configure {[:coll] {:type :app.ui-account-menu/_account-menu-theme}}}
   {:name :theme-canvas-background :parent :core.refinements/color-const :return-type :core.refinements/color
-   :args {:value :_theme-base-canvas-background}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-account-menu/_theme-base-canvas-background]}
+   :public-names {[:value :theme] :theme}}
   {:name :account-menu-hover :parent :core.refinements/color-const :return-type :core.refinements/color
-   :args {:value :theme-canvas-background}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-account-menu/theme-canvas-background]}
+   :public-names {[:value :value :theme] :theme}}
   {:name :_theme-tokens :parent :zipmap
-   :args {:keys [{:value "--gd-flow"} {:value "--bg"}]
-          :vals [:theme-accent :theme-canvas-background]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/theme-accent] [:ref :app.ui-account-menu/theme-canvas-background]]}], :keys [:list-builder {:tail :append-only, :items [[:value "--gd-flow"] [:value "--bg"]]}]}}
   {:name :_account-menu-tokens :parent :zipmap
-   :args {:keys [{:value "--gd-account-menu-hover"}]
-          :vals [:account-menu-hover]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/account-menu-hover]]}], :keys [:list-builder {:tail :append-only, :items [[:value "--gd-account-menu-hover"]]}]}
+   :public-names {[:vals :item-0 :value :value :theme] :theme}}
   ;; These are the real common rows; the host inserts native gated/session/footer rows.
   {:name :settings-row :parent :hiccup
-   :args {:tag "button"
-          :attrs {:value {:type "button" :class "auth-menu-item" :role "menuitem"
-                          :key "settings" :tabindex -1 :data-action "settings" :data-item "Settings"}}
-          :children ["Settings"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "button"], :attrs [:value {:key "settings", :role "menuitem", :type "button", :class "auth-menu-item", :tabindex -1, :data-item "Settings", :data-action "settings"}], :children [:list-builder {:tail :append-only, :items [[:value "Settings"]]}]}}
   {:name :organization-row :parent :hiccup
-   :args {:tag "button"
-          :attrs {:value {:type "button" :class "auth-menu-item" :role "menuitem"
-                          :key "operate" :tabindex -1 :data-action "operate" :data-item "Organization"}}
-          :children ["Organization"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "button"], :attrs [:value {:key "operate", :role "menuitem", :type "button", :class "auth-menu-item", :tabindex -1, :data-item "Organization", :data-action "operate"}], :children [:list-builder {:tail :append-only, :items [[:value "Organization"]]}]}}
   {:name :_account-menu-common-rows :parent :list
-   :args {:items [:settings-row :organization-row]}}
+   :input {:items {:type [:list a], :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/settings-row] [:ref :app.ui-account-menu/organization-row]]}]}}
   {:name :account-menu-common-tree :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "auth-menu-common"}}
-          :children :_account-menu-common-rows}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "auth-menu-common"}], :children [:ref :app.ui-account-menu/_account-menu-common-rows], :tag [:value "div"]}}
   {:name :account-menu-item-highlight :parent :zipmap
    :return-type :text-map
-   :args {:keys ["background-color"] :vals [:account-menu-hover]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "background-color"]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/account-menu-hover]]}]}
+   :public-names {[:vals :item-0 :value :value :theme] :theme}}
   {:name :_account-menu-style :type {:selector :text :declarations :text-map}}
   {:name :_account-menu-hover-rule :parent :zipmap
    :return-type :_account-menu-style
-   :args {:keys [{:value :selector} {:value :declarations}]
-          :vals ["& .auth-menu-item:hover" :account-menu-item-highlight]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .auth-menu-item:hover"] [:ref :app.ui-account-menu/account-menu-item-highlight]]}]}
+   :public-names {[:vals :item-1 :vals :item-0 :value :value :theme] :theme}}
   {:name :_account-menu-focus-rule :parent :zipmap
    :return-type :_account-menu-style
-   :args {:keys [{:value :selector} {:value :declarations}]
-          :vals ["& .auth-menu-item:focus-visible" :account-menu-item-highlight]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .auth-menu-item:focus-visible"] [:ref :app.ui-account-menu/account-menu-item-highlight]]}]}
+   :public-names {[:vals :item-1 :vals :item-0 :value :value :theme] :theme}}
   {:name :_account-menu-styles :list :_account-menu-style}
   {:name :account-menu-styles :parent :list
    :return-type :_account-menu-styles
-   :args {:items [{:value {:selector "&" :declarations {"display" "contents"}}}
-                  {:value {:selector "& > .auth-menu-common" :declarations {"display" "contents"}}}
-                  :_account-menu-hover-rule :_account-menu-focus-rule]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value {:selector "&", :declarations {"display" "contents"}}] [:value {:selector "& > .auth-menu-common", :declarations {"display" "contents"}}] [:ref :app.ui-account-menu/_account-menu-hover-rule] [:ref :app.ui-account-menu/_account-menu-focus-rule]]}]}
+   :public-names {[:items :item-3 :vals :item-1 :vals :item-0 :value :value :theme] [:project [:items :item-2 :vals :item-1 :vals :item-0 :value :value :theme]], [:items :item-2 :vals :item-1 :vals :item-0 :value :value :theme] :theme}}
   {:name :account-menu-frame :parent :hiccup
-   :args {:tag "div"
-          :attrs {:value {:class "auth-menu" :role "menu" :aria-label "Account and editor"}}
-          :children []}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:role "menu", :class "auth-menu", :aria-label "Account and editor"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items []}]}}
   {:name :account-menu-animation-duration :parent :const :return-type :int
-   :args {:value 160}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value 160]}}
   {:name :_account-menu-hidden-phase :parent :if :return-type :bool
-   :args {:test :account-menu-is-closed :then true :else :account-menu-is-closing}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-account-menu/account-menu-is-closing], :test [:ref :app.ui-account-menu/account-menu-is-closed], :then [:value true]}
+   :public-names {[:else :a :state] :state, [:test :a :state] [:project [:else :a :state]]}}
   {:name :_account-menu-opacity :parent :if :return-type :non-negative-int
-   :args {:test :_account-menu-hidden-phase :then 0 :else 1}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value 1], :then [:value 0], :test [:ref :app.ui-account-menu/_account-menu-hidden-phase]}
+   :public-names {[:test :else :a :state] :state, [:test :test :a :state] [:project [:test :else :a :state]]}}
   {:name :_account-menu-offset :parent :if :return-type :int
-   :args {:test :_account-menu-hidden-phase :then -4 :else 0}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-account-menu/_account-menu-hidden-phase], :else [:value 0], :then [:value -4]}
+   :public-names {[:test :else :a :state] :state, [:test :test :a :state] [:project [:test :else :a :state]]}}
   {:name :_account-menu-motion :parent :zipmap
-   :args {:keys [{:value :duration-ms} {:value :offset-y} {:value :opacity}]
-          :vals [:account-menu-animation-duration :_account-menu-offset :_account-menu-opacity]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :duration-ms] [:value :offset-y] [:value :opacity]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/account-menu-animation-duration] [:ref :app.ui-account-menu/_account-menu-offset] [:ref :app.ui-account-menu/_account-menu-opacity]]}]}
+   :public-names {[:vals :item-1 :test :test :a :state] [:project [:vals :item-1 :test :else :a :state]], [:vals :item-2 :test :test :a :state] [:project [:vals :item-1 :test :else :a :state]], [:vals :item-2 :test :else :a :state] [:project [:vals :item-1 :test :else :a :state]], [:vals :item-1 :test :else :a :state] :state}}
   {:name :account-menu-view :parent :zipmap
-   :args {:keys [{:value :frame} {:value :common-rows} {:value :common-tree} {:value :styles} {:value :active} {:value :phase} {:value :handled} {:value :theme-tokens} {:value :menu-tokens} {:value :motion}]
-          :vals [:account-menu-frame :_account-menu-common-rows :account-menu-common-tree :account-menu-styles :account-menu-active-index :account-menu-phase :_account-menu-handled :_theme-tokens :_account-menu-tokens :_account-menu-motion]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :theme {:type {:accent [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]], :canvas-background [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]]}, :description nil, :required false}, :state {:type {:phase :text, :active :int, :handled :bool}, :description nil, :required false}}
+   :bind {[:vals :item-3 :items :item-3 :vals :item-1 :vals :item-0 :value :value :theme] [:project [:theme]], [:vals :item-9 :vals :item-2 :test :else :a :state] [:project [:state]], [:vals :item-9 :vals :item-1 :test :test :a :state] [:project [:state]], [:vals :item-7 :vals :item-0 :value :theme] [:project [:theme]], [:vals :item-7 :vals :item-1 :value :theme] [:project [:theme]], [:vals :item-4 :state] [:project [:state]], [:vals :item-9 :vals :item-2 :test :test :a :state] [:project [:state]], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/account-menu-frame] [:ref :app.ui-account-menu/_account-menu-common-rows] [:ref :app.ui-account-menu/account-menu-common-tree] [:ref :app.ui-account-menu/account-menu-styles] [:ref :app.ui-account-menu/account-menu-active-index] [:ref :app.ui-account-menu/account-menu-phase] [:ref :app.ui-account-menu/_account-menu-handled] [:ref :app.ui-account-menu/_theme-tokens] [:ref :app.ui-account-menu/_account-menu-tokens] [:ref :app.ui-account-menu/_account-menu-motion]]}], [:vals :item-5 :state] [:project [:state]], [:vals :item-6 :state] [:project [:state]], [:vals :item-9 :vals :item-1 :test :else :a :state] [:project [:state]], :keys [:list-builder {:tail :append-only, :items [[:value :frame] [:value :common-rows] [:value :common-tree] [:value :styles] [:value :active] [:value :phase] [:value :handled] [:value :theme-tokens] [:value :menu-tokens] [:value :motion]]}], [:vals :item-8 :vals :item-0 :value :value :theme] [:project [:theme]], [:vals :item-3 :items :item-2 :vals :item-1 :vals :item-0 :value :value :theme] [:project [:theme]]}
+   :alias-sources {:state {:path [:vals :item-4 :state], :shared true}, :theme {:path [:vals :item-7 :vals :item-1 :value :theme], :shared true}}
+   :shared-order [:theme :state]}
   {:name :_account-query-input :type {:query :text}}
   {:name :_account-query-result :type {:label :text :branch-name :text}}
   {:name :_account-query-text :parent :get :return-type :text
-   :args {:coll {:as :input :type :_account-query-input} :key {:value :query} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :input {:type {:query :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :key [:value :query], :coll [:project [:input]]}
+   :configure {[:coll] {:type :app.ui-account-menu/_account-query-input}}}
   {:name :_account-query-matches :parent :str-contains?
-   :args {:string :current-branch-name :substring :_account-query-text}}
+   :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}
+   :bind {:substring [:ref :app.ui-account-menu/_account-query-text], :string [:ref :storage.branches/current-branch-name]}
+   :public-names {[:substring :input] :input}}
   {:name :_account-query-branch :parent :if :return-type :text
-   :args {:test :_account-query-matches :then :current-branch-name :else ""}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-account-menu/_account-query-matches], :then [:ref :storage.branches/current-branch-name], :else [:value ""]}
+   :public-names {[:test :substring :input] :input}}
   {:name :_account-menu-branch-query :parent :zipmap :lambda-params [:input]
    :description "Read-only server query. The label is configured here and is never exported as a browser capture."
    :return-type :_account-query-result
-   :args {:keys [{:value :label} {:value :branch-name}]
-          :vals [{:value "Branch"} :_account-query-branch]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :label] [:value :branch-name]]}], :vals [:list-builder {:tail :append-only, :items [[:value "Branch"] [:ref :app.ui-account-menu/_account-query-branch]]}]}
+   :public-names {[:vals :item-1 :test :substring :input] :input}}
   {:name :account-menu-query :parent :server-call :lambda-params [:input]
    :description "Explicit async account-menu query; its server HOF remains on the server."
    :return-type :_account-query-result
-   :args {:func {:ref :_account-menu-branch-query}
-          :arg {:as :input :type :_account-query-input}}}]}
+   :input {:input {:type {:query :text}, :description nil, :required false}, :func {:type [:fn {:arg a} b :any #{:jvm-server}], :description nil, :required true}, :arg {:type :any, :description nil, :required true}}
+   :bind {:arg [:project [:input]], :func [:ref :app.ui-account-menu/_account-menu-branch-query]}
+   :configure {[:arg] {:type :app.ui-account-menu/_account-query-input}}}]}

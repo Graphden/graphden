@@ -1,30 +1,11 @@
-{:namespace "app.http-host"
+{:input-format 2 :namespace "app.http-host"
  :description "Finite public HTTP publication controls. Markup belongs to the graph; transport and focus lifecycle belong to the editor."
  :fns
  [{:name :_http-host-popover-html
    :parent :render-hiccup
-   :args {:hiccup {:value
-                   [:div {:class "http-host-content"}
-                    [:div {:class "service-popover-header"}
-                     [:strong "Publish HTTP"]]
-                    [:p {:data-http-host-name "true"}]
-                    [:p {:class "service-popover-note"}
-                     "A public URL for 30 minutes. Each request runs this response handler once; no background service starts."]
-                    [:p {:class "service-popover-note"}
-                     "Bind the handler's inputs except request. Return plain text or JSON. Anyone with the URL can call it."]
-                    [:p [:a {:data-http-host-url "true" :target "_blank" :rel "noopener noreferrer" :hidden true}
-                         "Open public URL"]]
-                    [:p {:data-http-host-expiry "true"}]
-                    [:div {:class "service-popover-actions"}
-                     [:button {:type "button" :data-http-host-publish "true"} "Publish for 30 minutes"]
-                     [:button {:type "button" :data-http-host-stop "true" :disabled true} "Stop publication"]]
-                    [:section {:data-handler-preview "true" :hidden true}
-                     [:p {:class "service-popover-note"}
-                      "HTML preview runs on your isolated app domain for two minutes. Use relative fragment URLs and assets/htmx.min.js. It cannot read editor cookies."]
-                     [:button {:type "button" :data-handler-preview-mint "true"} "Preview HTML handler"]
-                     [:p [:a {:data-handler-preview-url "true" :target "_blank" :rel "noopener noreferrer" :hidden true}
-                          "Open HTML preview"]]]
-                    [:p {:data-http-host-status "true" :role "status" :aria-live "polite"}]]}}}
+   :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}
+   :bind {:hiccup [:value [:div {:class "http-host-content"} [:div {:class "service-popover-header"} [:strong "Publish HTTP"]] [:p {:data-http-host-name "true"}] [:p {:class "service-popover-note"} "A public URL for 30 minutes. Each request runs this response handler once; no background service starts."] [:p {:class "service-popover-note"} "Bind the handler's inputs except request. Return plain text or JSON. Anyone with the URL can call it."] [:p [:a {:rel "noopener noreferrer", :hidden true, :target "_blank", :data-http-host-url "true"} "Open public URL"]] [:p {:data-http-host-expiry "true"}] [:div {:class "service-popover-actions"} [:button {:type "button", :data-http-host-publish "true"} "Publish for 30 minutes"] [:button {:type "button", :disabled true, :data-http-host-stop "true"} "Stop publication"]] [:section {:hidden true, :data-handler-preview "true"} [:p {:class "service-popover-note"} "HTML preview runs on your isolated app domain for two minutes. Use relative fragment URLs and assets/htmx.min.js. It cannot read editor cookies."] [:button {:type "button", :data-handler-preview-mint "true"} "Preview HTML handler"] [:p [:a {:rel "noopener noreferrer", :hidden true, :target "_blank", :data-handler-preview-url "true"} "Open HTML preview"]]] [:p {:role "status", :aria-live "polite", :data-http-host-status "true"}]]]}}
   {:name :_http-host-popover-handler
    :parent :html-ok-response
-   :args {:body :_http-host-popover-html}}]}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.http-host/_http-host-popover-html]}}]}

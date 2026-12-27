@@ -6,32 +6,41 @@
 ;; router preset"; the parent fn-def says "this is a router".
 
 
-{:namespace "web.reitit.text"
+{:input-format 2 :namespace "web.reitit.text"
  :description "Reitit router presets with plain-text bodies for the 404, 405 and not-acceptable/500 fallback slots."
  :fns
  [{:name :r404
    :description "Router preset with a plain-text \"Not Found\" body for the 404 slot."
    :parent :router
-   :args {:not-found-response :_r404-body}}
+   :input {:router {:type :any, :description "Compiled reitit router (e.g. from `:ring-router`).", :required true}, :default-handler {:type :any, :description "Already-built Ring callable invoked when no route matches (e.g. from `:ring-create-default-handler`). `:any` because the value flows through unchanged.", :required true}, :routes {:type :sequence, :description "Already-shaped reitit route data — list of `[path method-data]` entries; nested values follow reitit's vector + keyword-key convention.", :required true}, :not-found-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description "Response served when no route matches the request path.", :required true}, :method-not-allowed-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description "Response served when the path matches but the method doesn't.", :required true}, :error-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description "Response served when reitit's no-per-method-handler slot fires.", :required true}}
+   :bind {:not-found-response [:ref :web.reitit.text/_r404-body]}
+   :shared-order [:routes :not-found-response :method-not-allowed-response]}
 
   {:name :_r404-body
    :parent :text-not-found-response
-   :args {:body "Not Found"}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:value "Not Found"]}}
 
   {:name :r405
    :description "Router preset with a plain-text \"Method Not Allowed\" body for the 405 slot."
    :parent :router
-   :args {:method-not-allowed-response :_r405-body}}
+   :input {:router {:type :any, :description "Compiled reitit router (e.g. from `:ring-router`).", :required true}, :default-handler {:type :any, :description "Already-built Ring callable invoked when no route matches (e.g. from `:ring-create-default-handler`). `:any` because the value flows through unchanged.", :required true}, :routes {:type :sequence, :description "Already-shaped reitit route data — list of `[path method-data]` entries; nested values follow reitit's vector + keyword-key convention.", :required true}, :not-found-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description "Response served when no route matches the request path.", :required true}, :method-not-allowed-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description "Response served when the path matches but the method doesn't.", :required true}, :error-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description "Response served when reitit's no-per-method-handler slot fires.", :required true}}
+   :bind {:method-not-allowed-response [:ref :web.reitit.text/_r405-body]}
+   :shared-order [:routes :not-found-response :method-not-allowed-response]}
 
   {:name :_r405-body
    :parent :text-method-not-allowed-response
-   :args {:body "Method Not Allowed"}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:value "Method Not Allowed"]}}
 
   {:name :r500
    :description "Router preset with a plain-text \"Handler not configured\" body for the not-acceptable/500 slot."
    :parent :router
-   :args {:error-response :_r500-body}}
+   :input {:router {:type :any, :description "Compiled reitit router (e.g. from `:ring-router`).", :required true}, :default-handler {:type :any, :description "Already-built Ring callable invoked when no route matches (e.g. from `:ring-create-default-handler`). `:any` because the value flows through unchanged.", :required true}, :routes {:type :sequence, :description "Already-shaped reitit route data — list of `[path method-data]` entries; nested values follow reitit's vector + keyword-key convention.", :required true}, :not-found-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description "Response served when no route matches the request path.", :required true}, :method-not-allowed-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description "Response served when the path matches but the method doesn't.", :required true}, :error-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description "Response served when reitit's no-per-method-handler slot fires.", :required true}}
+   :bind {:error-response [:ref :web.reitit.text/_r500-body]}
+   :shared-order [:routes :not-found-response :method-not-allowed-response]}
 
   {:name :_r500-body
    :parent :text-error-response
-   :args {:body "Handler not configured"}}]}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:value "Handler not configured"]}}]}

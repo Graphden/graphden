@@ -1,4 +1,4 @@
-{:namespace "app.ui-canvas-metadata",
+{:input-format 2 :namespace "app.ui-canvas-metadata",
  :description
  "Ordinary passive canvas presentation; native owners retain authority and interaction.",
  :fns
@@ -6,27 +6,34 @@
   {:name :_param-list :list :_param}
   {:name :_param-label,
    :parent :get,
-   :args
-   {:coll {:as :param, :type :_param},
-    :key {:value :label},
-    :default ""}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :param {:type {:label :text, :first :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:param]], :key [:value :label], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-metadata/_param}}}
   {:name :_param-first,
    :parent :get,
-   :args
-   {:coll {:as :param, :type :_param},
-    :key {:value :first},
-    :default false}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :param {:type {:label :text, :first :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :coll [:project [:param]], :key [:value :first]}
+   :configure {[:coll] {:type :app.ui-canvas-metadata/_param}}}
   {:name :_param-separator,
    :parent :if,
-   :args {:test :_param-first, :then "", :else ", "}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value ", "], :then [:value ""], :test [:ref :app.ui-canvas-metadata/_param-first]}
+   :public-names {[:test :param] :param}}
   {:name :_param-text,
    :parent :str,
    :lambda-params [:param],
-   :args {:parts [:_param-separator :_param-label]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-metadata/_param-separator] [:ref :app.ui-canvas-metadata/_param-label]]}]}}
   {:name :_param-texts,
    :parent :map,
-   :args {:func :_param-text, :coll :_params}}
-  {:name :_param-count, :parent :count, :args {:coll :_params}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-canvas-metadata/_params], :func [:ref :app.ui-canvas-metadata/_param-text]}
+   :public-names {[:coll :inputs] :inputs}}
+  {:name :_param-count, :parent :count, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                                        :bind {:coll [:ref :app.ui-canvas-metadata/_params]}
+                                        :public-names {[:coll :inputs] :inputs}}
   {:name :_inputs,
    :type
    {:constraint :text,
@@ -43,446 +50,469 @@
     [:refine :text {:constraint [:in #{"return" "effect" "lambda"}]}]}}
   {:name :_surface,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :surface},
-    :default "return"}}
+   :input
+   {:inputs {:type {:constraint :text, :computed :bool, :params [:list {:label :text, :first :bool}], :has-contract :bool, :declared :bool, :declared-return :text, :lambda-mode :text, :constraint-title :text, :effect :text, :computed-return :text, :surface [:refine :text [:in #{"return" "effect" "lambda"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value "return"], :coll [:project [:inputs]], :key [:value :surface]}
+   :configure {[:coll] {:type :app.ui-canvas-metadata/_inputs}}}
   {:name :_declared-return,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :declared-return},
-    :default ""}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:constraint :text, :computed :bool, :params [:list {:label :text, :first :bool}], :has-contract :bool, :declared :bool, :declared-return :text, :lambda-mode :text, :constraint-title :text, :effect :text, :computed-return :text, :surface [:refine :text [:in #{"return" "effect" "lambda"}]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :key [:value :declared-return], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-metadata/_inputs}}}
   {:name :_computed-return,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :computed-return},
-    :default ""}}
+   :input
+   {:inputs {:type {:constraint :text, :computed :bool, :params [:list {:label :text, :first :bool}], :has-contract :bool, :declared :bool, :declared-return :text, :lambda-mode :text, :constraint-title :text, :effect :text, :computed-return :text, :surface [:refine :text [:in #{"return" "effect" "lambda"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :default [:value ""], :key [:value :computed-return]}
+   :configure {[:coll] {:type :app.ui-canvas-metadata/_inputs}}}
   {:name :_constraint,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :constraint},
-    :default ""}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:constraint :text, :computed :bool, :params [:list {:label :text, :first :bool}], :has-contract :bool, :declared :bool, :declared-return :text, :lambda-mode :text, :constraint-title :text, :effect :text, :computed-return :text, :surface [:refine :text [:in #{"return" "effect" "lambda"}]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :constraint], :coll [:project [:inputs]], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-metadata/_inputs}}}
   {:name :_constraint-title,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :constraint-title},
-    :default ""}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:constraint :text, :computed :bool, :params [:list {:label :text, :first :bool}], :has-contract :bool, :declared :bool, :declared-return :text, :lambda-mode :text, :constraint-title :text, :effect :text, :computed-return :text, :surface [:refine :text [:in #{"return" "effect" "lambda"}]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :key [:value :constraint-title], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-metadata/_inputs}}}
   {:name :_lambda-mode,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :lambda-mode},
-    :default "derived"}}
+   :input
+   {:inputs {:type {:constraint :text, :computed :bool, :params [:list {:label :text, :first :bool}], :has-contract :bool, :declared :bool, :declared-return :text, :lambda-mode :text, :constraint-title :text, :effect :text, :computed-return :text, :surface [:refine :text [:in #{"return" "effect" "lambda"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :default [:value "derived"], :key [:value :lambda-mode]}
+   :configure {[:coll] {:type :app.ui-canvas-metadata/_inputs}}}
   {:name :_params,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :params},
-    :default {:value []}},
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:constraint :text, :computed :bool, :params [:list {:label :text, :first :bool}], :has-contract :bool, :declared :bool, :declared-return :text, :lambda-mode :text, :constraint-title :text, :effect :text, :computed-return :text, :surface [:refine :text [:in #{"return" "effect" "lambda"}]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :key [:value :params], :default [:value []]}
+   :configure {[:coll] {:type :app.ui-canvas-metadata/_inputs}},
    :return-type :_param-list}
   {:name :_effect,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :effect},
-    :default ""}}
+   :input
+   {:inputs {:type {:constraint :text, :computed :bool, :params [:list {:label :text, :first :bool}], :has-contract :bool, :declared :bool, :declared-return :text, :lambda-mode :text, :constraint-title :text, :effect :text, :computed-return :text, :surface [:refine :text [:in #{"return" "effect" "lambda"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :effect], :default [:value ""], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-metadata/_inputs}}}
   {:name :_computed,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :computed},
-    :default false}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:constraint :text, :computed :bool, :params [:list {:label :text, :first :bool}], :has-contract :bool, :declared :bool, :declared-return :text, :lambda-mode :text, :constraint-title :text, :effect :text, :computed-return :text, :surface [:refine :text [:in #{"return" "effect" "lambda"}]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :coll [:project [:inputs]], :key [:value :computed]}
+   :configure {[:coll] {:type :app.ui-canvas-metadata/_inputs}}}
   {:name :_declared,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :declared},
-    :default false}}
+   :input
+   {:inputs {:type {:constraint :text, :computed :bool, :params [:list {:label :text, :first :bool}], :has-contract :bool, :declared :bool, :declared-return :text, :lambda-mode :text, :constraint-title :text, :effect :text, :computed-return :text, :surface [:refine :text [:in #{"return" "effect" "lambda"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :declared], :default [:value false], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-metadata/_inputs}}}
   {:name :_has-contract,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :has-contract},
-    :default false}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:constraint :text, :computed :bool, :params [:list {:label :text, :first :bool}], :has-contract :bool, :declared :bool, :declared-return :text, :lambda-mode :text, :constraint-title :text, :effect :text, :computed-return :text, :surface [:refine :text [:in #{"return" "effect" "lambda"}]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :has-contract], :default [:value false], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-metadata/_inputs}}}
   {:name :_computed-empty,
    :parent :equal?,
-   :args {:a :_computed-return, :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value ""], :a [:ref :app.ui-canvas-metadata/_computed-return]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_return-label,
    :parent :if,
-   :args
-   {:test :_computed-empty,
-    :then :_declared-return,
-    :else :_computed-return}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-metadata/_computed-return], :test [:ref :app.ui-canvas-metadata/_computed-empty], :then [:ref :app.ui-canvas-metadata/_declared-return]}}
   {:name :_return-empty,
    :parent :equal?,
-   :args {:a :_return-label, :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-metadata/_return-label], :b [:value ""]}}
   {:name :_return-shown,
    :parent :if,
-   :args {:test :_return-empty, :then "(none)", :else :_return-label}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "(none)"], :test [:ref :app.ui-canvas-metadata/_return-empty], :else [:ref :app.ui-canvas-metadata/_return-label]}}
   {:name :_return-normal,
    :parent :hiccup,
-   :args
-   {:tag "span",
-    :attrs {:value {:class "gd-canvas-metadata-return-text"}},
-    :children [:_return-shown]}}
+   :input
+   {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "gd-canvas-metadata-return-text"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-metadata/_return-shown]]}]}}
   {:name :_return-base,
    :parent :hiccup,
-   :args
-   {:tag "span",
-    :attrs {:value {:class "gd-canvas-metadata-return-base"}},
-    :children [:_return-label]}}
+   :input
+   {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-canvas-metadata-return-base"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-metadata/_return-label]]}]}}
   {:name :_constraint-attrs,
    :parent :zipmap,
-   :args
-   {:keys [{:value :class} {:value :title}],
-    :vals ["gd-canvas-metadata-constraint" :_constraint-title]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "gd-canvas-metadata-constraint"] [:ref :app.ui-canvas-metadata/_constraint-title]]}], :keys [:list-builder {:tail :append-only, :items [[:value :class] [:value :title]]}]}
+   :public-names {[:vals :item-1 :inputs] :inputs}}
   {:name :_constraint-body,
    :parent :hiccup,
-   :args
-   {:tag "span", :attrs :_constraint-attrs, :children [:_constraint]}}
+   :input
+   {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-canvas-metadata/_constraint-attrs], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-metadata/_constraint]]}]}}
   {:name :_return-refine,
    :parent :hiccup,
-   :args
-   {:tag "span",
-    :attrs {:value {:class "gd-canvas-metadata-refine"}},
-    :children [:_return-base :_constraint-body]}}
+   :input
+   {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "gd-canvas-metadata-refine"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-metadata/_return-base] [:ref :app.ui-canvas-metadata/_constraint-body]]}]}}
   {:name :_constraint-empty,
    :parent :equal?,
-   :args {:a :_constraint, :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-metadata/_constraint], :b [:value ""]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_return-body,
    :parent :if,
-   :args
-   {:test :_constraint-empty,
-    :then :_return-normal,
-    :else :_return-refine}}
-  {:name :_params-joined, :parent :str, :args {:parts :_param-texts}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-metadata/_constraint-empty], :else [:ref :app.ui-canvas-metadata/_return-refine], :then [:ref :app.ui-canvas-metadata/_return-normal]}}
+  {:name :_params-joined, :parent :str, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                        :bind {:parts [:ref :app.ui-canvas-metadata/_param-texts]}
+                                        :public-names {[:parts :coll :inputs] :inputs}}
   {:name :_lambda-derived,
    :parent :equal?,
-   :args {:a :_lambda-mode, :b "derived"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-metadata/_lambda-mode], :b [:value "derived"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_lambda-empty,
    :parent :equal?,
-   :args {:a :_param-count, :b 0}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-metadata/_param-count], :b [:value 0]}
+   :public-names {[:a :coll :inputs] :inputs}}
   {:name :_lambda-explicit,
    :parent :if,
-   :args {:test :_lambda-empty, :then "[]", :else :_params-joined}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-metadata/_params-joined], :test [:ref :app.ui-canvas-metadata/_lambda-empty], :then [:value "[]"]}
+   :public-names {[:test :a :coll :inputs] [:project [:else :parts :coll :inputs]], [:else :parts :coll :inputs] :inputs}}
   {:name :_lambda-shown,
    :parent :if,
-   :args
-   {:test :_lambda-derived, :then "derived", :else :_lambda-explicit}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-metadata/_lambda-explicit], :then [:value "derived"], :test [:ref :app.ui-canvas-metadata/_lambda-derived]}}
   {:name :_lambda-body,
    :parent :hiccup,
-   :args
-   {:tag "span",
-    :attrs {:value {:class "gd-canvas-metadata-lambda"}},
-    :children [:_lambda-shown]}}
+   :input
+   {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-canvas-metadata-lambda"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-metadata/_lambda-shown]]}]}}
   {:name :_not-computed,
    :parent :if,
-   :args {:test :_computed, :then false, :else true}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value true], :then [:value false], :test [:ref :app.ui-canvas-metadata/_computed]}
+   :public-names {[:test :inputs] :inputs}}
   {:name :_ghost,
    :parent :if,
-   :args
-   {:test :_not-computed, :then :_ghost-remaining-1, :else false}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value false], :test [:ref :app.ui-canvas-metadata/_not-computed], :then [:ref :app.ui-canvas-metadata/_ghost-remaining-1]}}
   {:name :_ghost-remaining-1,
    :parent :if,
-   :args {:test :_declared, :then true, :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-metadata/_declared], :then [:value true], :else [:value false]}
+   :public-names {[:test :inputs] :inputs}}
   {:name :_not-declared,
    :parent :if,
-   :args {:test :_declared, :then false, :else true}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-metadata/_declared], :else [:value true], :then [:value false]}
+   :public-names {[:test :inputs] :inputs}}
   {:name :_drift,
    :parent :if,
-   :args {:test :_computed, :then :_drift-remaining-1, :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value false], :then [:ref :app.ui-canvas-metadata/_drift-remaining-1], :test [:ref :app.ui-canvas-metadata/_computed]}}
   {:name :_drift-remaining-1,
    :parent :if,
-   :args
-   {:test :_has-contract, :then :_drift-remaining-2, :else false}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-metadata/_has-contract], :then [:ref :app.ui-canvas-metadata/_drift-remaining-2], :else [:value false]}}
   {:name :_drift-remaining-2,
    :parent :if,
-   :args {:test :_not-declared, :then true, :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value false], :test [:ref :app.ui-canvas-metadata/_not-declared], :then [:value true]}
+   :public-names {[:test :test :inputs] :inputs}}
   {:name :_effect-drift,
    :parent :if,
-   :args {:test :_drift, :then " gd-canvas-metadata-drift", :else ""}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value ""], :test [:ref :app.ui-canvas-metadata/_drift], :then [:value " gd-canvas-metadata-drift"]}}
   {:name :_effect-status,
    :parent :if,
-   :args
-   {:test :_ghost,
-    :then " gd-canvas-metadata-ghost",
-    :else :_effect-drift}}
-  {:name :_category-db, :parent :equal?, :args {:a :_effect, :b "db"}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-metadata/_effect-drift], :then [:value " gd-canvas-metadata-ghost"], :test [:ref :app.ui-canvas-metadata/_ghost]}}
+  {:name :_category-db, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                         :bind {:a [:ref :app.ui-canvas-metadata/_effect], :b [:value "db"]}
+                                         :public-names {[:a :inputs] :inputs}}
   {:name :_category-env,
    :parent :equal?,
-   :args {:a :_effect, :b "env"}}
-  {:name :_category-io, :parent :equal?, :args {:a :_effect, :b "io"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-metadata/_effect], :b [:value "env"]}
+   :public-names {[:a :inputs] :inputs}}
+  {:name :_category-io, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                         :bind {:b [:value "io"], :a [:ref :app.ui-canvas-metadata/_effect]}
+                                         :public-names {[:a :inputs] :inputs}}
   {:name :_category-network,
    :parent :equal?,
-   :args {:a :_effect, :b "network"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-metadata/_effect], :b [:value "network"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_category-time,
    :parent :equal?,
-   :args {:a :_effect, :b "time"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "time"], :a [:ref :app.ui-canvas-metadata/_effect]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_category-random,
    :parent :equal?,
-   :args {:a :_effect, :b "random"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-metadata/_effect], :b [:value "random"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_category-process,
    :parent :equal?,
-   :args {:a :_effect, :b "process"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-metadata/_effect], :b [:value "process"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_category-raw-sql,
    :parent :equal?,
-   :args {:a :_effect, :b "raw-sql"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-metadata/_effect], :b [:value "raw-sql"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_known-category,
    :parent :if,
-   :args
-   {:test :_category-db,
-    :then true,
-    :else :_known-category-remaining-1}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-metadata/_category-db], :then [:value true], :else [:ref :app.ui-canvas-metadata/_known-category-remaining-1]}
+   :public-names {[:test :a :inputs] :inputs, [:else :else :else :else :else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :else :else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :else :else :else :else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :test :a :inputs] [:project [:test :a :inputs]]}}
   {:name :_known-category-remaining-1,
    :parent :if,
-   :args
-   {:test :_category-env,
-    :then true,
-    :else :_known-category-remaining-2}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-metadata/_category-env], :else [:ref :app.ui-canvas-metadata/_known-category-remaining-2], :then [:value true]}
+   :public-names {[:else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :else :else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :else :else :else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :test :a :inputs] [:project [:test :a :inputs]], [:test :a :inputs] :inputs}}
   {:name :_known-category-remaining-2,
    :parent :if,
-   :args
-   {:test :_category-io,
-    :then true,
-    :else :_known-category-remaining-3}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value true], :test [:ref :app.ui-canvas-metadata/_category-io], :else [:ref :app.ui-canvas-metadata/_known-category-remaining-3]}
+   :public-names {[:else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :else :else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :else :else :test :a :inputs] [:project [:test :a :inputs]], [:test :a :inputs] :inputs}}
   {:name :_known-category-remaining-3,
    :parent :if,
-   :args
-   {:test :_category-network,
-    :then true,
-    :else :_known-category-remaining-4}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-metadata/_known-category-remaining-4], :test [:ref :app.ui-canvas-metadata/_category-network], :then [:value true]}
+   :public-names {[:test :a :inputs] :inputs, [:else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :else :else :test :a :inputs] [:project [:test :a :inputs]]}}
   {:name :_known-category-remaining-4,
    :parent :if,
-   :args
-   {:test :_category-time,
-    :then true,
-    :else :_known-category-remaining-5}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value true], :test [:ref :app.ui-canvas-metadata/_category-time], :else [:ref :app.ui-canvas-metadata/_known-category-remaining-5]}
+   :public-names {[:else :test :a :inputs] [:project [:test :a :inputs]], [:test :a :inputs] :inputs, [:else :else :else :test :a :inputs] [:project [:test :a :inputs]], [:else :else :test :a :inputs] [:project [:test :a :inputs]]}}
   {:name :_known-category-remaining-5,
    :parent :if,
-   :args
-   {:test :_category-random,
-    :then true,
-    :else :_known-category-remaining-6}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-metadata/_known-category-remaining-6], :test [:ref :app.ui-canvas-metadata/_category-random], :then [:value true]}
+   :public-names {[:else :else :test :a :inputs] [:project [:test :a :inputs]], [:test :a :inputs] :inputs, [:else :test :a :inputs] [:project [:test :a :inputs]]}}
   {:name :_known-category-remaining-6,
    :parent :if,
-   :args
-   {:test :_category-process,
-    :then true,
-    :else :_known-category-remaining-7}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-metadata/_known-category-remaining-7], :test [:ref :app.ui-canvas-metadata/_category-process], :then [:value true]}
+   :public-names {[:test :a :inputs] :inputs, [:else :test :a :inputs] [:project [:test :a :inputs]]}}
   {:name :_known-category-remaining-7,
    :parent :if,
-   :args {:test :_category-raw-sql, :then true, :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value false], :then [:value true], :test [:ref :app.ui-canvas-metadata/_category-raw-sql]}
+   :public-names {[:test :a :inputs] :inputs}}
   {:name :_effect-category,
    :parent :if,
-   :args {:test :_known-category, :then :_effect, :else "misc"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-metadata/_known-category], :else [:value "misc"], :then [:ref :app.ui-canvas-metadata/_effect]}
+   :public-names {[:test :else :else :else :test :a :inputs] [:project [:then :inputs]], [:test :else :else :else :else :test :a :inputs] [:project [:then :inputs]], [:test :else :else :else :else :else :else :test :a :inputs] [:project [:then :inputs]], [:test :else :test :a :inputs] [:project [:then :inputs]], [:test :test :a :inputs] [:project [:then :inputs]], [:test :else :else :test :a :inputs] [:project [:then :inputs]], [:test :else :else :else :else :else :test :a :inputs] [:project [:then :inputs]], [:then :inputs] :inputs, [:test :else :else :else :else :else :else :else :test :a :inputs] [:project [:then :inputs]]}}
   {:name :_effect-class,
    :parent :str,
-   :args
-   {:parts
-    ["gd-canvas-metadata-effect gd-canvas-metadata-effect-"
-     :_effect-category
-     :_effect-status]}}
+   :input
+   {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "gd-canvas-metadata-effect gd-canvas-metadata-effect-"] [:ref :app.ui-canvas-metadata/_effect-category] [:ref :app.ui-canvas-metadata/_effect-status]]}]}}
   {:name :_effect-attrs,
    :parent :zipmap,
-   :args {:keys [{:value :class}], :vals [:_effect-class]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :class]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-metadata/_effect-class]]}]}}
   {:name :_effect-body,
    :parent :hiccup,
-   :args {:tag "span", :attrs :_effect-attrs, :children [:_effect]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:ref :app.ui-canvas-metadata/_effect-attrs], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-metadata/_effect]]}]}}
   {:name :_surface-return,
    :parent :equal?,
-   :args {:a :_surface, :b "return"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "return"], :a [:ref :app.ui-canvas-metadata/_surface]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_surface-lambda,
    :parent :equal?,
-   :args {:a :_surface, :b "lambda"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-metadata/_surface], :b [:value "lambda"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_non-return,
    :parent :if,
-   :args
-   {:test :_surface-lambda, :then :_lambda-body, :else :_effect-body}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-metadata/_surface-lambda], :then [:ref :app.ui-canvas-metadata/_lambda-body], :else [:ref :app.ui-canvas-metadata/_effect-body]}}
   {:name :_body,
    :parent :if,
-   :args
-   {:test :_surface-return, :then :_return-body, :else :_non-return}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-metadata/_return-body], :test [:ref :app.ui-canvas-metadata/_surface-return], :else [:ref :app.ui-canvas-metadata/_non-return]}}
   {:name :_style-return,
    :parent :zipmap,
-   :args {:keys ["white-space"], :vals ["nowrap"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "nowrap"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "white-space"]]}]}}
   {:name :_rule-return,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-metadata-return-text" :_style-return]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-metadata-return-text"] [:ref :app.ui-canvas-metadata/_style-return]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_style-refine,
    :parent :zipmap,
-   :args {:keys ["display"], :vals ["inline"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "inline"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "display"]]}]}}
   {:name :_rule-refine,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-metadata-refine" :_style-refine]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-metadata-refine"] [:ref :app.ui-canvas-metadata/_style-refine]]}]}}
   {:name :_style-constraint,
    :parent :zipmap,
-   :args
-   {:keys ["display" "padding-left" "font-size" "opacity"],
-    :vals ["block" "1em" "0.5625rem" "0.7"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "block"] [:value "1em"] [:value "0.5625rem"] [:value "0.7"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "display"] [:value "padding-left"] [:value "font-size"] [:value "opacity"]]}]}}
   {:name :_rule-constraint,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-metadata-constraint" :_style-constraint]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-metadata-constraint"] [:ref :app.ui-canvas-metadata/_style-constraint]]}]}}
   {:name :_style-lambda,
    :parent :zipmap,
-   :args {:keys ["white-space"], :vals ["nowrap"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "nowrap"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "white-space"]]}]}}
   {:name :_rule-lambda,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-metadata-lambda" :_style-lambda]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-metadata-lambda"] [:ref :app.ui-canvas-metadata/_style-lambda]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_style-effect,
    :parent :zipmap,
-   :args
-   {:keys
-    ["display"
-     "padding"
-     "font-family"
-     "font-size"
-     "line-height"
-     "letter-spacing"
-     "text-transform"
-     "border-radius"
-     "color"
-     "background-color"],
-    :vals
-    ["inline-flex"
-     "0 5px"
-     "var(--gd-body-font)"
-     "0.5312rem"
-     "1.4117647059"
-     "0.3px"
-     "uppercase"
-     "2px"
-     "var(--effect-chip-fg)"
-     "var(--muted-fg)"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "inline-flex"] [:value "0 5px"] [:value "var(--gd-body-font)"] [:value "0.5312rem"] [:value "1.4117647059"] [:value "0.3px"] [:value "uppercase"] [:value "2px"] [:value "var(--effect-chip-fg)"] [:value "var(--muted-fg)"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "display"] [:value "padding"] [:value "font-family"] [:value "font-size"] [:value "line-height"] [:value "letter-spacing"] [:value "text-transform"] [:value "border-radius"] [:value "color"] [:value "background-color"]]}]}}
   {:name :_rule-effect,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-metadata-effect" :_style-effect]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-metadata-effect"] [:ref :app.ui-canvas-metadata/_style-effect]]}]}}
   {:name :_style-effect-db,
    :parent :zipmap,
-   :args {:keys ["background-color"], :vals ["var(--effect-chip-db)"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "background-color"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "var(--effect-chip-db)"]]}]}}
   {:name :_rule-effect-db,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-metadata-effect-db" :_style-effect-db]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-metadata-effect-db"] [:ref :app.ui-canvas-metadata/_style-effect-db]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_style-effect-env,
    :parent :zipmap,
-   :args
-   {:keys ["background-color"], :vals ["var(--effect-chip-env)"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "background-color"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "var(--effect-chip-env)"]]}]}}
   {:name :_rule-effect-env,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-metadata-effect-env" :_style-effect-env]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-metadata-effect-env"] [:ref :app.ui-canvas-metadata/_style-effect-env]]}]}}
   {:name :_style-effect-io,
    :parent :zipmap,
-   :args {:keys ["background-color"], :vals ["var(--effect-chip-io)"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "background-color"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "var(--effect-chip-io)"]]}]}}
   {:name :_rule-effect-io,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-metadata-effect-io" :_style-effect-io]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-metadata-effect-io"] [:ref :app.ui-canvas-metadata/_style-effect-io]]}]}}
   {:name :_style-effect-network,
    :parent :zipmap,
-   :args
-   {:keys ["background-color"], :vals ["var(--effect-chip-network)"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "background-color"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "var(--effect-chip-network)"]]}]}}
   {:name :_rule-effect-network,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals
-    ["& .gd-canvas-metadata-effect-network" :_style-effect-network]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-metadata-effect-network"] [:ref :app.ui-canvas-metadata/_style-effect-network]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_style-effect-time,
    :parent :zipmap,
-   :args
-   {:keys ["background-color"], :vals ["var(--effect-chip-time)"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "var(--effect-chip-time)"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "background-color"]]}]}}
   {:name :_rule-effect-time,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-metadata-effect-time" :_style-effect-time]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-metadata-effect-time"] [:ref :app.ui-canvas-metadata/_style-effect-time]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_style-effect-random,
    :parent :zipmap,
-   :args
-   {:keys ["background-color"], :vals ["var(--effect-chip-random)"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "var(--effect-chip-random)"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "background-color"]]}]}}
   {:name :_rule-effect-random,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals
-    ["& .gd-canvas-metadata-effect-random" :_style-effect-random]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-metadata-effect-random"] [:ref :app.ui-canvas-metadata/_style-effect-random]]}]}}
   {:name :_style-effect-process,
    :parent :zipmap,
-   :args
-   {:keys ["background-color"], :vals ["var(--effect-chip-process)"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "background-color"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "var(--effect-chip-process)"]]}]}}
   {:name :_rule-effect-process,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals
-    ["& .gd-canvas-metadata-effect-process" :_style-effect-process]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-metadata-effect-process"] [:ref :app.ui-canvas-metadata/_style-effect-process]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_style-effect-raw-sql,
    :parent :zipmap,
-   :args
-   {:keys ["background-color"], :vals ["var(--effect-chip-raw-sql)"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "background-color"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "var(--effect-chip-raw-sql)"]]}]}}
   {:name :_rule-effect-raw-sql,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals
-    ["& .gd-canvas-metadata-effect-raw-sql" :_style-effect-raw-sql]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-metadata-effect-raw-sql"] [:ref :app.ui-canvas-metadata/_style-effect-raw-sql]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_style-drift,
    :parent :zipmap,
-   :args {:keys ["border"], :vals ["1.5px solid var(--error-fg)"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "1.5px solid var(--error-fg)"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "border"]]}]}}
   {:name :_rule-drift,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-metadata-drift" :_style-drift]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-metadata-drift"] [:ref :app.ui-canvas-metadata/_style-drift]]}]}}
   {:name :_style-ghost,
    :parent :zipmap,
-   :args
-   {:keys ["background-color" "color" "border"],
-    :vals ["transparent" "var(--muted-fg)" "1px dashed currentcolor"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "transparent"] [:value "var(--muted-fg)"] [:value "1px dashed currentcolor"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "background-color"] [:value "color"] [:value "border"]]}]}}
   {:name :_rule-ghost,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-metadata-ghost" :_style-ghost]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-metadata-ghost"] [:ref :app.ui-canvas-metadata/_style-ghost]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :metadata-styles,
    :parent :list,
-   :args
-   {:items
-    [:_rule-return
-     :_rule-refine
-     :_rule-constraint
-     :_rule-lambda
-     :_rule-effect
-     :_rule-effect-db
-     :_rule-effect-env
-     :_rule-effect-io
-     :_rule-effect-network
-     :_rule-effect-time
-     :_rule-effect-random
-     :_rule-effect-process
-     :_rule-effect-raw-sql
-     :_rule-drift
-     :_rule-ghost]},
+   :input
+   {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-metadata/_rule-return] [:ref :app.ui-canvas-metadata/_rule-refine] [:ref :app.ui-canvas-metadata/_rule-constraint] [:ref :app.ui-canvas-metadata/_rule-lambda] [:ref :app.ui-canvas-metadata/_rule-effect] [:ref :app.ui-canvas-metadata/_rule-effect-db] [:ref :app.ui-canvas-metadata/_rule-effect-env] [:ref :app.ui-canvas-metadata/_rule-effect-io] [:ref :app.ui-canvas-metadata/_rule-effect-network] [:ref :app.ui-canvas-metadata/_rule-effect-time] [:ref :app.ui-canvas-metadata/_rule-effect-random] [:ref :app.ui-canvas-metadata/_rule-effect-process] [:ref :app.ui-canvas-metadata/_rule-effect-raw-sql] [:ref :app.ui-canvas-metadata/_rule-drift] [:ref :app.ui-canvas-metadata/_rule-ghost]]}]},
    :return-type
    [:list {:selector :text, :declarations [:map :text :text]}]}
   {:name :metadata-view,
    :parent :app.ui-canvas/canvas-view-fields,
-   :args {:vals [:_body "" :metadata-styles]}}]}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :inputs {:type {:constraint :text, :computed :bool, :params [:list {:label :text, :first :bool}], :has-contract :bool, :declared :bool, :declared-return :text, :lambda-mode :text, :constraint-title :text, :effect :text, :computed-return :text, :surface [:refine :text [:in #{"return" "effect" "lambda"}]]}, :required true}}
+   :bind {[:vals :item-0 :else :else :attrs :vals :item-0 :parts :item-1 :test :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :attrs :vals :item-0 :parts :item-2 :test :then :test :inputs] [:project [:inputs]], [:vals :item-0 :then :then :children :item-0 :test :a :test :a :inputs] [:project [:inputs]], [:vals :item-0 :then :then :children :item-0 :else :then :inputs] [:project [:inputs]], [:vals :item-0 :then :then :children :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :then :children :item-0 :else :else :parts :coll :inputs] [:project [:inputs]], [:vals :item-0 :then :else :children :item-1 :children :item-0 :inputs] [:project [:inputs]], [:vals :item-0 :then :else :children :item-0 :children :item-0 :then :inputs] [:project [:inputs]], [:vals :item-0 :else :else :attrs :vals :item-0 :parts :item-2 :test :test :test :inputs] [:project [:inputs]], [:vals :item-0 :else :else :attrs :vals :item-0 :parts :item-1 :then :inputs] [:project [:inputs]], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-metadata/_body] [:value ""] [:ref :app.ui-canvas-metadata/metadata-styles]]}], [:vals :item-0 :then :then :children :item-0 :else :else :inputs] [:project [:inputs]], [:vals :item-0 :else :then :children :item-0 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :then :then :children :item-0 :test :a :else :inputs] [:project [:inputs]], [:vals :item-0 :else :else :attrs :vals :item-0 :parts :item-2 :else :test :then :then :test :test :inputs] [:project [:inputs]], [:vals :item-0 :then :else :children :item-1 :attrs :vals :item-1 :inputs] [:project [:inputs]], [:vals :item-0 :else :then :children :item-0 :else :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :else :attrs :vals :item-0 :parts :item-1 :test :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :attrs :vals :item-0 :parts :item-1 :test :else :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :attrs :vals :item-0 :parts :item-1 :test :test :a :inputs] [:project [:inputs]], [:vals :item-0 :then :else :children :item-0 :children :item-0 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :attrs :vals :item-0 :parts :item-1 :test :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :children :item-0 :inputs] [:project [:inputs]], [:vals :item-0 :else :else :attrs :vals :item-0 :parts :item-1 :test :else :else :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :attrs :vals :item-0 :parts :item-1 :test :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :attrs :vals :item-0 :parts :item-1 :test :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :then :else :children :item-0 :children :item-0 :else :inputs] [:project [:inputs]], [:vals :item-0 :then :then :children :item-0 :test :a :then :inputs] [:project [:inputs]], [:vals :item-0 :then :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :attrs :vals :item-0 :parts :item-2 :else :test :then :test :inputs] [:project [:inputs]], [:vals :item-0 :else :else :attrs :vals :item-0 :parts :item-2 :else :test :test :inputs] [:project [:inputs]]}}]}

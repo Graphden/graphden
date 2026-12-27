@@ -21,7 +21,7 @@
 ;; an `ExceptionInfo` and can be caught upstream.
 
 
-{:namespace "examples.runtime-refinement"
+{:input-format 2 :namespace "examples.runtime-refinement"
  :description "Runtime narrowing via :ensure-X validators — convert a base-typed value at execute time, throwing :refinement/violated on mismatch."
  :fns
  [;; --- positive-int validator passthrough ---
@@ -30,7 +30,9 @@
   ;; single free arg `:value :int` as our interface. Caller passes
   ;; any int; the runtime check either lets it through (now narrowed
   ;; to :positive-int) or throws.
-  {:name :ex-narrow-positive-int
+  {:input {:value {:type :any, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {}
+   :name :ex-narrow-positive-int
    :description "Caller-supplied :int → :positive-int at runtime. Pass 5 → returns 5 typed as :positive-int. Pass 0 or -1 → throws `refinement/violated`. Free arg: :value."
    :parent :ensure-positive-int}
 
@@ -44,7 +46,8 @@
   {:name :ex-double-positive
    :description "Pass any :int through `:ex-narrow-positive-int` (= runtime narrow), then double it. Free arg: :value. At runtime: 7 → 14, but -7 → throws before the multiplication runs."
    :parent :mul
-   :args {:nums [:ex-narrow-positive-int 2]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers to multiply.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :examples.runtime-refinement/ex-narrow-positive-int] [:value 2]]}]}}
 
   ;; --- non-empty-text validator with a literal fast-path ---
   ;;
@@ -52,7 +55,9 @@
   ;; can still route through a runtime validator — useful when the
   ;; same fn-graph is reused for both literal and dynamic inputs.
   ;; The literal "" branch would throw at runtime; "hello" passes.
-  {:name :ex-narrow-non-empty-text
+  {:input {:value {:type :any, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {}
+   :name :ex-narrow-non-empty-text
    :description "Caller-supplied :text → :non-empty-text at runtime. \"hello\" passes; \"\" throws `refinement/violated`. Free arg: :value."
    :parent :ensure-non-empty-text}
 
@@ -63,7 +68,8 @@
   {:name :ex-shout-non-empty
    :description "Upper-case a non-empty string. Free arg: :value (forwarded from the validator). Empty input throws BEFORE :str-upper sees it."
    :parent :str-upper
-   :args {:string :ex-narrow-non-empty-text}}
+   :input {:string {:type :text, :description "String to upper-case.", :required true}}
+   :bind {:string [:ref :examples.runtime-refinement/ex-narrow-non-empty-text]}}
 
   ;; --- combining with explicit error catch (pattern from
   ;; `examples.error-handling`) ---
@@ -76,16 +82,17 @@
   {:name :ex-pos-or-default
    :description "If `:value` is positive, double it; otherwise return `:default`. Free args: :value, :default. Demonstrates: pre-check the runtime constraint with a plain :gt? guard so the validator never throws — useful when the caller has a sane fallback."
    :parent :if
-   :args {:test :_ex-pos-test
-          :then :_ex-pos-doubled
-          :else {:as :default}}}
+   :input {:default {:type :any, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :examples.runtime-refinement/_ex-pos-test], :else [:project [:default]], :then [:ref :examples.runtime-refinement/_ex-pos-doubled]}}
 
   {:name :_ex-pos-test
    :description "Predicate: is :value strictly > 0?"
    :parent :gt
-   :args {:nums [{:as :value} {:value 0}]}}
+   :input {:value {:type :any, :description nil, :required false}, :nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:project [:value]] [:value 0]]}]}}
 
   {:name :_ex-pos-doubled
    :description "Doubling under the positive precondition; safe to skip the runtime ensure."
    :parent :mul
-   :args {:nums [{:as :value} {:value 2}]}}]}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers to multiply.", :required true}, :value {:type :any, :description nil, :required false}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:project [:value]] [:value 2]]}]}}]}

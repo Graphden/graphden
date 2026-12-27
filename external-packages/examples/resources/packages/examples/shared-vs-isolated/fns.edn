@@ -12,7 +12,7 @@
 ;; bodies are identical.
 
 
-{:namespace "examples.shared-vs-isolated"
+{:input-format 2 :namespace "examples.shared-vs-isolated"
  :description "When ONE shared sub-graph is enough, when you need TWO independent copies."
  :fns
  [;; SHARED: one helper, referenced twice. Both call-sites collapse to the
@@ -20,31 +20,34 @@
   {:name :ex-shared-pair
    :description "References `:_ex-shared-upper` TWICE in `:parts`. Both refs are the same node, so the single free `:value` flows to both positions. Result is `\"<VALUE> & <VALUE>\"`."
    :parent :str
-   :args {:parts [:_ex-shared-upper
-                  {:value " & "}
-                  :_ex-shared-upper]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :examples.shared-vs-isolated/_ex-shared-upper] [:value " & "] [:ref :examples.shared-vs-isolated/_ex-shared-upper]]}]}
+   :public-names {[:parts :item-0 :value] :value, [:parts :item-2 :value] [:project [:parts :item-0 :value]]}}
 
   {:name :_ex-shared-upper
    :description "Single helper — upper-case the renamed `:value` arg. Referenced from two slots in `:ex-shared-pair` but is one node, one free arg."
    :parent :str-upper
-   :args {:string {:as :value}}}
+   :input {:string {:type :text, :description "String to upper-case.", :required true}, :value {:type :text, :description nil, :required false}}
+   :bind {:string [:project [:value]]}}
 
   ;; ISOLATED: two separate helpers, each with its own free arg.
   ;; Caller passes two different values; the result combines them.
   {:name :ex-isolated-pair
    :description "Uses TWO separate helpers (`:_ex-iso-left`, `:_ex-iso-right`), each with its own free arg (`:left` and `:right`). The two values flow independently. Use when the positions are conceptually different (different roles, different data)."
    :parent :str
-   :args {:parts [:_ex-iso-left
-                  {:value " & "}
-                  :_ex-iso-right]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :examples.shared-vs-isolated/_ex-iso-left] [:value " & "] [:ref :examples.shared-vs-isolated/_ex-iso-right]]}]}
+   :public-names {[:parts :item-0 :left] :left, [:parts :item-2 :right] :right}}
 
   {:name :_ex-iso-left
    :parent :str-upper
-   :args {:string {:as :left}}}
+   :input {:string {:type :text, :description "String to upper-case.", :required true}, :left {:type :text, :description nil, :required false}}
+   :bind {:string [:project [:left]]}}
 
   {:name :_ex-iso-right
    :parent :str-upper
-   :args {:string {:as :right}}}
+   :input {:string {:type :text, :description "String to upper-case.", :required true}, :right {:type :text, :description nil, :required false}}
+   :bind {:string [:project [:right]]}}
 
   ;; Mutually-exclusive `:if` branches: the two slots must be SEPARATE
   ;; instances even though both are `:str-upper` over a string. Sharing
@@ -53,6 +56,6 @@
   {:name :ex-pick-by-flag
    :description "Demonstrates correct ISOLATION across mutually-exclusive `:if` branches: each branch carries its own helper instance. If `:flag?` is truthy → upper-cased `:left`; else upper-cased `:right`. Sharing a helper here would force `:left = :right`, so we don't."
    :parent :if
-   :args {:test {:as :flag?}
-          :then :_ex-iso-left
-          :else :_ex-iso-right}}]}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :flag? {:type :any, :description nil, :required false}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:project [:flag?]], :then [:ref :examples.shared-vs-isolated/_ex-iso-left], :else [:ref :examples.shared-vs-isolated/_ex-iso-right]}
+   :public-names {[:else :right] :right, [:then :left] :left}}]}

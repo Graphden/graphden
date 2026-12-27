@@ -21,29 +21,33 @@
 ;;   ;; fails sync with `:fn-composition/append-against-closed`.
 
 
-{:namespace "examples.types-append-list"
+{:input-format 2 :namespace "examples.types-append-list"
  :description "`{:append [...]}` extends a parent's sequence-arg chain (vs. replacing it). `{:closed true}` seals further extension."
  :fns
  [;; Base composition: produces ["a" "b" "c"].
   {:name :ex-base-list
    :description "Replaces the whole `:items` chain — the canonical default for sequence-args."
    :parent :list
-   :args {:items ["a" "b" "c"]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "a"] [:value "b"] [:value "c"]]}]}}
 
   ;; First level of extension: ["a" "b" "c" "d" "e"].
   {:name :ex-extended-list
    :description "Appends [\"d\" \"e\"] to the parent's chain via `{:append [...]}`. Parent's items remain locked."
    :parent :ex-base-list
-   :args {:items {:append ["d" "e"]}}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "d"] [:value "e"]]}]}}
 
   ;; Second level of extension: ["a" "b" "c" "d" "e" "f"].
   {:name :ex-deeper-list
    :description "Append further down the chain — `:f` is added on top of the already-extended list."
    :parent :ex-extended-list
-   :args {:items {:append ["f"]}}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "f"]]}]}}
 
   ;; Sealing: append + close so descendants cannot extend further.
   {:name :ex-sealed-list
    :description "Appends `:x` and seals the chain — any descendant trying `{:append ...}` fails sync."
    :parent :ex-extended-list
-   :args {:items {:append ["x"] :closed true}}}]}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :closed, :items [[:value "x"]]}]}}]}

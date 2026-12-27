@@ -12,54 +12,52 @@
 ;; examples.literal-keyword-in-sequence.
 
 
-{:namespace "examples.collections"
+{:input-format 2 :namespace "examples.collections"
  :description "`:list` with mixed items, `:concat` with inline collections, stacked `:assoc` for map-building."
  :fns
  [{:name :ex-mixed-list
    :description "A vector with two literals and one fn-ref interleaved. Each `:items` entry is its own arg-entity, so fn-refs resolve per item."
    :parent :list
-   :args {:items [{:value 1}
-                  :_ex-three
-                  {:value 5}]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value 1] [:ref :examples.collections/_ex-three] [:value 5]]}]}}
 
   {:name :_ex-three
    :description "Local helper providing the value 3."
    :parent :const
-   :args {:value 3}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value 3]}}
 
   ;; :concat — `:colls` is sequence-typed. Inline mix works: each entry is
   ;; either a literal collection or a fn-ref to a computed one.
   {:name :ex-prepended
    :description "Prepend `[0]` in front of `:ex-mixed-list`. Inline `[{:value [0]} :ex-mixed-list]` — the literal vector and the fn-ref to a computed list both resolve as separate items."
    :parent :concat
-   :args {:colls [{:value [0]}
-                  :ex-mixed-list]}}
+   :input {:colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}}
+   :bind {:colls [:list-builder {:tail :append-only, :items [[:value [0]] [:ref :examples.collections/ex-mixed-list]]}]}}
 
   ;; Stacked :assoc — `:map`/`:value` are `:any`-typed, fn-refs resolve directly.
   {:name :ex-status-map
    :description "Builds `{\"version\" \"1.0\" \"status\" \"ok\"}` by stacking two `:assoc` calls. `:assoc/:map` is `:any`-typed, so `:_ex-status-stage-1` resolves cleanly."
    :parent :assoc
-   :args {:map :_ex-status-stage-1
-          :key "status"
-          :value "ok"}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value "status"], :map [:ref :examples.collections/_ex-status-stage-1], :value [:value "ok"]}}
 
   {:name :_ex-status-stage-1
    :description "First stage — empty map plus `\"version\" => \"1.0\"`."
    :parent :assoc
-   :args {:map {}
-          :key "version"
-          :value "1.0"}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value "version"], :map [:value {}], :value [:value "1.0"]}}
 
   ;; :count over a computed collection
   {:name :ex-count-prepended
    :description "Number of items in `:ex-prepended`. Confirms the prepended collection has 4 items: 0, 1, 3, 5."
    :parent :count
-   :args {:coll :ex-prepended}}
+   :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+   :bind {:coll [:ref :examples.collections/ex-prepended]}}
 
   ;; Numeric :nums slot — also sequence-typed. Same inline rule.
   {:name :ex-sum-mixed
    :description "Sum `[10, ex-three=3, 100]`. `:add/:nums` is sequence-typed, so a fn-ref sitting next to literals resolves correctly."
    :parent :add
-   :args {:nums [{:value 10}
-                 :_ex-three
-                 {:value 100}]}}]}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers to add.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:value 10] [:ref :examples.collections/_ex-three] [:value 100]]}]}}]}

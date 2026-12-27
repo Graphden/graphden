@@ -5,29 +5,38 @@
 ;; "this is an auth-required route template".
 
 
-{:namespace "app.routes.auth"
+{:input-format 2 :namespace "app.routes.auth"
  :description "Auth-required route templates — `auth-required-middleware` baked into the per-method route shape. Concrete `app.routes` leaves use these as their parent."
  :fns
  [{:name :_middleware-list
    :parent :list
-   :args {:items [:auth-required-middleware]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :web.ring-adapter/auth-required-middleware]]}]}}
 
   {:name :post
    :description "POST route template wired with `auth-required-middleware`. Caller provides `:path` and `:handler`."
    :parent :post-route-with-middleware
-   :args {:middleware :_middleware-list}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list]}
+   :public-names {[:items :item-1 :map :value :handler] :handler}}
 
   {:name :get-auth-required
    :description "GET route template wired with `auth-required-middleware`. Used for endpoints that read state but should be admin-only — e.g. `/api/auth/check` for password validation in the editor's lock-icon popover. (The `-auth-required` suffix is necessary because `:get` is already a `core.collections` base-fn — bare `:get` would silently shadow it.)"
    :parent :get-route-with-middleware
-   :args {:middleware :_middleware-list}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list]}
+   :public-names {[:items :item-1 :map :value :handler] :handler}}
 
   {:name :put
    :description "PUT route template wired with `auth-required-middleware`. Caller provides `:path` and `:handler`. Used for entity updates (rename, etc.)."
    :parent :put-route-with-middleware
-   :args {:middleware :_middleware-list}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list]}
+   :public-names {[:items :item-1 :map :value :handler] :handler}}
 
   {:name :delete
    :description "DELETE route template wired with `auth-required-middleware`. Caller provides `:path` and `:handler`. Used by `app.branches/api-branch-delete`."
    :parent :delete-route-with-middleware
-   :args {:middleware :_middleware-list}}]}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:middleware [:ref :app.routes.auth/_middleware-list]}
+   :public-names {[:items :item-1 :map :value :handler] :handler}}]}

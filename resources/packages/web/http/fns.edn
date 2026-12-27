@@ -13,7 +13,15 @@
 ;; exposes `:base-handler` as a free arg; composition pins it.
 
 
-{:namespace "web.http"
+{:private-fns [{:name :_anon-2eb4736e9351e23b, :input {:header-name {:type :text, :description nil, :required false}, :string {:type :text, :description "String to lower-case.", :required true}}, :parent :core.strings/str-lower, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:header-name]]}, :configure {[:string] {:type :text}}}
+   {:name :_anon-8cc730a6caa3af55, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:else [:value "identity"], :test [:ref :web.http/_anon-8b8f7218c004fe13], :then [:value "gzip"]}, :public-names {[:test :header :headers] :headers}}
+   {:name :_anon-980514b314659b01, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :header-name {:type :text, :description nil, :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :headers {:type [:union :null [:map :any :any]], :description nil, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :web.http/header-get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:headers [:ref :web.http/_response-headers], :header-name [:value "Cache-Control"]}, :public-names {[:headers :response] :response}}
+   {:name :_anon-8b8f7218c004fe13, :input {:header {:type [:union :null :text], :description nil, :required true}, :coding {:type :text, :description nil, :required true}}, :parent :web.http/_encoding-acceptable?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coding [:value "gzip"], :header [:ref :web.http/_accept-encoding]}, :public-names {[:header :headers] :headers}}
+   {:name :_anon-90a1c68acca7576b, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :headers {:type [:union :null [:map [:union :keyword :text] :text]], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:ref :web.http/_anon-c526a47e2e331eb8], :coll [:project [:headers]]}, :public-names {[:key :header-name] :header-name}, :configure {[:coll] {:type [:union :null [:map [:union :keyword :text] :text]]}}}
+   {:name :_anon-c526a47e2e331eb8, :input {:string {:type :text, :description "String to lower-case.", :required true}, :header-name {:type :text, :description nil, :required false}}, :parent :core.strings/str-lower, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:header-name]]}, :configure {[:string] {:type :text}}}
+   {:name :_anon-6da925ddd12db570, :input {:header {:type [:union :null :text], :description nil, :required true}, :coding {:type :text, :description nil, :required true}}, :parent :web.http/_encoding-acceptable?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coding [:value "br"], :header [:ref :web.http/_accept-encoding]}, :public-names {[:header :headers] :headers}}
+   {:name :_anon-6a02af68504bd565, :input {:header-name {:type :text, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:test [:ref :web.http/_anon-90a1c68acca7576b], :else [:project [:header-name]], :then [:ref :web.http/_anon-2eb4736e9351e23b]}, :configure {[:else] {:type :text}}}]
+ :input-format 2 :namespace "web.http"
  :description "HTTP server primitive (http-kit) plus the per-request handler-wrap chain that injects body realisation, response post-processing, and the immutable-response cache."
  :fns
  [;; Type-alias for the http-kit stop-callable.
@@ -23,7 +31,7 @@
 
   {:name :http-server
    :description "Start an http-kit HTTP server. The `:handler` is a Ring-style fn `(fn [request] response)`; the executor's hof-wrap turns the bound fn-graph into a single-arg Ring callable per request. http-server itself does nothing beyond starting the listener, forwarding the request and stringifying the response's header keys on the way out (the graph carries them keyword-keyed; http-kit wants strings) — body realisation, the rest of the response post-processing, and the response cache are composed in via the wraps below."
-   :args {:handler {:type [:fn {:request :ring-request-shape} :ring-response-shape]
+   :input {:handler {:type [:fn {:request :ring-request-shape} :ring-response-shape]
                     :description "Ring-style handler — typically the full wrap chain (see this package's fn-defs below)."}
           :port {:type :port
                  :description "TCP port to listen on (e.g., 8080) — refinement narrows :int to 1..65535."}}
@@ -33,7 +41,7 @@
 
   {:name :http-stop
    :description "Stop a running http-kit server returned by `:http-server`."
-   :args {:server {:type :http-server-handle
+   :input {:server {:type :http-server-handle
                    :description "Server handle returned by `:http-server`."}}
    :return-type :null
    :effects #{:network}}
@@ -44,13 +52,13 @@
 
   {:name :realize-request-body
    :description "Slurp `:body InputStream` into a UTF-8 String so downstream handlers can read it more than once. Pass-through on non-stream bodies. Used by `:realize-body-wrap`."
-   :args {:request {:type :ring-request-shape
+   :input {:request {:type :ring-request-shape
                     :description "Inbound Ring request."}}
    :return-type :ring-request-shape}
 
   {:name :stringify-response-headers
    :description "Boundary coercion — keyword header keys → strings (the shape http-kit's writer expects). Pass-through when `:headers` isn't a map."
-   :args {:response {:type :ring-response-shape
+   :input {:response {:type :ring-response-shape
                      :description "Response whose header keys may be keywords."}}
    :return-type :ring-response-shape}
 
@@ -59,57 +67,48 @@
   {:name :header-get
    :description "Try the lowercase header key first, then the exact spelling; nil when absent. This is not a case-insensitive scan."
    :parent :get
-   :args {:header-name {:type :text}
-          :coll {:as :headers :type [:union :null [:map :any :any]]}
-          :key {:parent :if
-                :args {:test {:parent :get
-                              :args {:coll {:as :headers :type [:union :null [:map [:union :keyword :text] :text]]}
-                                     :key {:parent :str-lower
-                                           :args {:string {:as :header-name :type :text}}}
-                                     :default nil}}
-                       :then {:parent :str-lower
-                              :args {:string {:as :header-name :type :text}}}
-                       :else {:as :header-name :type :text}}}
-          :default nil}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :header-name {:type :text, :description nil, :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :headers {:type [:union :null [:map :any :any]], :description nil, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {[:key :test :headers :type] [:value [:union :null [:map [:union :keyword :text] :text]]], [:key :header-name] [:project [:header-name]], :key [:ref :web.http/_anon-6a02af68504bd565], :default [:value nil], [:key :test :key :header-name] [:project [:header-name]], :coll [:project [:headers]], [:key :test :headers :value] [:project [:headers]], [:key :then :header-name] [:project [:header-name]], [:key :test :headers] [:ref :core.logic/ensure-type]}
+   :configure {[:coll] {:type [:union :null [:map :any :any]]}}
+   :alias-order [:header-name :headers]
+   :alias-sources {:header-name {:path [:key :header-name], :type :text}}
    :return-type :nullable-text}
 
   {:name :_encoding-acceptable?
    :description "Parse Accept-Encoding tokens and q=0 exclusions for one coding; token matching is case-insensitive."
-   :args {:header {:type :nullable-text} :coding {:type :text}}
+   :input {:header {:type :nullable-text} :coding {:type :text}}
    :return-type :bool}
-  {:name :_accept-encoding :parent :header-get :args {:header-name "Accept-Encoding"}}
+  {:name :_accept-encoding :parent :header-get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :header-name {:type :text, :description nil, :required true}, :headers {:type [:union :null [:map :any :any]], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                               :bind {:header-name [:value "Accept-Encoding"]}}
   {:name :pick-encoding
    :description "Prefer acceptable br, then gzip, otherwise identity. q=0 excludes a coding."
    :parent :if
-   :args {:headers {:type [:union :null :text-map]}
-          :test {:parent :_encoding-acceptable? :args {:header :_accept-encoding :coding "br"}}
-          :then "br"
-          :else {:parent :if
-                 :args {:test {:parent :_encoding-acceptable? :args {:header :_accept-encoding :coding "gzip"}}
-                        :then "gzip" :else "identity"}}}
+   :input {:headers {:type :any, :description nil, :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "br"], :else [:ref :web.http/_anon-8cc730a6caa3af55], :test [:ref :web.http/_anon-6da925ddd12db570], [:test :header :headers] [:project [:headers]], [:else :test :header :headers] [:project [:headers]]}
+   :alias-sources {:headers {:path [:test :header :headers], :type :any}}
    :return-type :text}
 
   {:name :utf8-bytes
    :description "String → UTF-8 byte[] (byte[] passes through; anything else → nil). The graph has no bytes type — the value flows through `:any` slots into the compressors."
-   :args {:value {:type :any :required false
+   :input {:value {:type :any :required false
                   :description "Response body — String or byte[]."}}
    :return-type :any}
 
   {:name :byte-count
    :description "Length of a byte[] — nil-safe."
-   :args {:bytes {:type :any :required false
+   :input {:bytes {:type :any :required false
                   :description "byte[] (from `:utf8-bytes` / a compressor), or nil."}}
    :return-type :nullable-int}
 
   {:name :gzip-bytes
    :description "gzip-compress a byte[] (java.util.zip.GZIPOutputStream)."
-   :args {:raw {:type :any :description "byte[] to compress."}}
+   :input {:raw {:type :any :description "byte[] to compress."}}
    :return-type :any}
 
   {:name :brotli-bytes
    :description "brotli-compress a byte[] (brotli4j). `:quality` 0-11 — higher is smaller/slower."
-   :args {:raw {:type :any :description "byte[] to compress."}
-          :quality {:required false :type :int :value 6
+   :input {:raw {:type :any :description "byte[] to compress."}
+          :quality {:required false :type :int :default 6
                     :description "Brotli quality 0-11. Default 6 — the speed/ratio sweet spot for on-the-fly encoding."}}
    :return-type :any}
 
@@ -128,7 +127,9 @@
   {:name :_resp-headers-stringified
    :description "Step 1 — response with keyword header keys stringified."
    :parent :stringify-response-headers
-   :args {:response {:as :response :type :ring-response-shape}}}
+   :input {:response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description "Response whose header keys may be keywords.", :required true}}
+   :bind {}
+   :configure {[:response] {:type :core.system/ring-response-shape}}}
 
   ;; `Connection: close` on every response. http-kit honours this —
   ;; flushes the body, then closes the channel and releases its
@@ -142,14 +143,16 @@
   {:name :_resp-connection-closed
    :description "Step 2 — the blanket `Connection: close` policy (heap-leak guard; see comment). Graph-visible so a deployment can compose a chain without it."
    :parent :assoc-in
-   :args {:m :_resp-headers-stringified
-          :path {:value [:headers "Connection"]}
-          :v {:value "close"}}}
+   :input {:m {:type :any, :description "Map to update (nil treated as empty).", :required true}, :path {:type :sequence, :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :v {:type :any, :description "Value to write at the path.", :required true}}
+   :bind {:m [:ref :web.http/_resp-headers-stringified], :v [:value "close"], :path [:value [:headers "Connection"]]}
+   :public-names {[:m :response] :response}}
 
   {:name :process-response
    :description "Full response post-process: stringify keyword header keys → inject the `Connection: close` policy → content-negotiated encoding (`:encode-response`). Pure graph composition; free args `:request`, `:response`."
    :parent :encode-response
-   :args {:unencoded-response :_resp-connection-closed}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}, :unencoded-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description nil, :required false}}
+   :bind {[:value :map :value :test :values :item-4 :nums :item-0 :value :bytes :value :unencoded-response] [:project [:unencoded-response]], [:value :value :test :values :item-3 :unencoded-response] [:project [:unencoded-response]], [:value :value :test :values :item-2 :string :value :headers :unencoded-response] [:project [:unencoded-response]], [:value :value :then :value :test :value :coll :unencoded-response] [:project [:unencoded-response]], [:value :value :then :value :then :parts :item-0 :coll :unencoded-response] [:project [:unencoded-response]], [:value :map :unencoded-response] [:project [:unencoded-response]], [:value :map :value :test :values :item-3 :unencoded-response] [:project [:unencoded-response]], [:value :value :else :unencoded-response] [:project [:unencoded-response]], [:value :map :value :test :values :item-2 :string :value :headers :unencoded-response] [:project [:unencoded-response]], [:value :map :value :then :else :raw :value :unencoded-response] [:project [:unencoded-response]], [:value :value :test :values :item-1 :value :headers :unencoded-response] [:project [:unencoded-response]], [:value :map :value :else :unencoded-response] [:project [:unencoded-response]], [:value :value :then :map :value :value :bytes :then :raw :value :unencoded-response] [:project [:unencoded-response]], :unencoded-response [:ref :web.http/_resp-connection-closed], [:value :map :value :test :values :item-1 :value :headers :unencoded-response] [:project [:unencoded-response]], [:value :value :test :values :item-4 :nums :item-0 :value :bytes :value :unencoded-response] [:project [:unencoded-response]], [:value :value :then :map :map :map :unencoded-response] [:project [:unencoded-response]], [:value :map :value :then :then :raw :value :unencoded-response] [:project [:unencoded-response]], [:value :value :then :map :value :value :bytes :else :raw :value :unencoded-response] [:project [:unencoded-response]]}
+   :alias-sources {:unencoded-response {:path [:value :map :unencoded-response], :shared true}}
    :return-type :ring-response-shape}
 
   ;; --- :encode-response — the encode decision + application ---
@@ -157,84 +160,106 @@
   {:name :_enc-resp-headers
    :description "Header map of the response under consideration."
    :parent :get
-   :args {:coll {:as :unencoded-response :type :ring-response-shape}
-          :key {:value :headers}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :unencoded-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:unencoded-response]], :key [:value :headers]}
+   :configure {[:coll] {:type :core.system/ring-response-shape}}}
 
   {:name :_enc-prior-encoding
    :description "`Content-Encoding` already present on the response (nil when none)."
    :parent :header-get
-   :args {:headers :_enc-resp-headers
-          :header-name {:value "Content-Encoding"}}}
+   :input {:header-name {:type :text, :description nil, :required true}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :headers {:type [:union :null [:map :any :any]], :description nil, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:headers [:ref :web.http/_enc-resp-headers], :header-name [:value "Content-Encoding"]}
+   :public-names {[:headers :unencoded-response] :unencoded-response}}
 
   {:name :_enc-content-type
    :description "Response `Content-Type`, defaulted to \"\" for the regex test."
    :parent :coalesce
-   :args {:value :_enc-content-type-raw
-          :default {:value ""}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:value [:ref :web.http/_enc-content-type-raw], :default [:value ""]}
+   :public-names {[:value :headers :unencoded-response] :unencoded-response}}
 
   {:name :_enc-content-type-raw
    :parent :header-get
-   :args {:headers :_enc-resp-headers
-          :header-name {:value "Content-Type"}}}
+   :input {:header-name {:type :text, :description nil, :required true}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :headers {:type [:union :null [:map :any :any]], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:headers [:ref :web.http/_enc-resp-headers], :header-name [:value "Content-Type"]}
+   :public-names {[:headers :unencoded-response] :unencoded-response}}
 
   {:name :_enc-encoding
    :description "Negotiated coding for this request — `br` / `gzip` / `identity`."
    :parent :pick-encoding
-   :args {:headers :ring-headers}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :headers {:type :any, :description nil, :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:headers [:ref :web.ring-adapter/ring-headers]}
+   :public-names {[:headers :coll :request] :request, [:headers :default] :default}}
 
   {:name :_enc-wanted?
    :description "Client accepts a real coding (not `identity`)."
    :parent :not
-   :args {:value :_enc-identity?}}
+   :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}
+   :bind {:value [:ref :web.http/_enc-identity?]}
+   :public-names {[:value :a :headers :coll :request] :request, [:value :a :headers :default] :default}}
 
   {:name :_enc-identity?
    :parent :equal?
-   :args {:a :_enc-encoding
-          :b {:value "identity"}}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :web.http/_enc-encoding], :b [:value "identity"]}
+   :public-names {[:a :headers :default] :default, [:a :headers :coll :request] :request}}
 
   {:name :_enc-not-already-encoded?
    :parent :nil?
-   :args {:value :_enc-prior-encoding}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.http/_enc-prior-encoding]}
+   :public-names {[:value :headers :unencoded-response] :unencoded-response}}
 
   {:name :_enc-compressible?
    :description "Content-Type matches the compressible pattern. The pattern is a graph-visible slot (`:compressible-pattern`) with the platform default."
    :parent :re-find?
-   :args {:string :_enc-content-type
-          :pattern {:as :compressible-pattern :type :text}}}
+   :input {:compressible-pattern {:type :text, :description nil, :required false}, :string {:type :any, :description "String to search. Non-string / nil → false.", :required false}, :pattern {:type :text, :description "Regex pattern (Java syntax).", :required true}}
+   :bind {:pattern [:project [:compressible-pattern]], :string [:ref :web.http/_enc-content-type]}
+   :configure {[:pattern] {:type :text}}
+   :public-names {[:string :value :headers :unencoded-response] :unencoded-response}}
 
   {:name :_enc-raw
    :description "Response body as UTF-8 bytes (nil for non-string/bytes bodies)."
    :parent :utf8-bytes
-   :args {:value :_enc-body}}
+   :input {:value {:type :any, :description "Response body — String or byte[].", :required false}}
+   :bind {:value [:ref :web.http/_enc-body]}
+   :public-names {[:value :default] :default, [:value :unencoded-response] :unencoded-response}}
 
   {:name :_enc-body
    :parent :get
-   :args {:coll {:as :unencoded-response :type :ring-response-shape}
-          :key {:value :body}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :unencoded-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:unencoded-response]], :key [:value :body]}
+   :configure {[:coll] {:type :core.system/ring-response-shape}}}
 
   {:name :_enc-raw-some?
    :parent :some?
-   :args {:value :_enc-raw}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}, :$lexical-a3afe914-a71c-5393-93a6-a90d720863e3 {:type :any, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :unencoded-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description nil, :required false}}
+   :bind {:$lexical-a3afe914-a71c-5393-93a6-a90d720863e3 [:ref :web.http/_enc-raw], :value [:project [:$lexical-a3afe914-a71c-5393-93a6-a90d720863e3]], [:$lexical-a3afe914-a71c-5393-93a6-a90d720863e3 :value :unencoded-response] [:project [:unencoded-response]], [:$lexical-a3afe914-a71c-5393-93a6-a90d720863e3 :value :default] [:project [:default]]}}
 
   {:name :_enc-raw-size
    :parent :byte-count
-   :args {:bytes :_enc-raw}}
+   :input {:bytes {:type :any, :description "byte[] (from `:utf8-bytes` / a compressor), or nil.", :required false}}
+   :bind {:bytes [:ref :web.http/_enc-raw]}
+   :public-names {[:bytes :value :unencoded-response] :unencoded-response, [:bytes :value :default] :default}}
 
   {:name :_enc-raw-size-nz
    :description "Byte count with the nil case (non-string/bytes body) collapsed to 0 — `:gte` wants `:numeric`, and 0 is always under the threshold."
    :parent :coalesce
-   :args {:value :_enc-raw-size
-          :default {:value 0}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:value 0], :value [:ref :web.http/_enc-raw-size]}}
 
   {:name :_enc-min-size
    :description "The `:min-encode-size` threshold surfaced as a scalar `:const` node — an `{:as …}` rename inside a sequence literal doesn't register as a closure-capture seed."
    :parent :const
-   :args {:value {:as :min-encode-size :type :int}}}
+   :input {:min-encode-size {:type :int, :description nil, :required false}, :value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:project [:min-encode-size]]}
+   :configure {[:value] {:type :int}}}
 
   {:name :_enc-size-ok?
    :description "Body at least `:min-encode-size` bytes — smaller payloads aren't worth the CPU + header overhead."
    :parent :gte
-   :args {:nums [:_enc-raw-size-nz :_enc-min-size]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.http/_enc-raw-size-nz] [:ref :web.http/_enc-min-size]]}]}}
 
   ;; Order matters: `:and` short-circuits, so `:_enc-size-ok?` (which
   ;; compares against a possibly-nil byte count) is only forced after
@@ -242,77 +267,88 @@
   {:name :_enc-should?
    :description "The encode decision — wanted ∧ not-already-encoded ∧ compressible ∧ body-is-bytes ∧ over-threshold."
    :parent :and
-   :args {:values [:_enc-wanted? :_enc-not-already-encoded? :_enc-compressible?
-                   :_enc-raw-some? :_enc-size-ok?]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.http/_enc-wanted?] [:ref :web.http/_enc-not-already-encoded?] [:ref :web.http/_enc-compressible?] [:ref :web.http/_enc-raw-some?] [:ref :web.http/_enc-size-ok?]]}]}}
 
   {:name :_enc-br?
    :parent :equal?
-   :args {:a :_enc-encoding
-          :b {:value "br"}}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :web.http/_enc-encoding], :b [:value "br"]}
+   :public-names {[:a :headers :default] :default, [:a :headers :coll :request] :request}}
 
   {:name :_enc-brotli
    :parent :brotli-bytes
-   :args {:raw :_enc-raw
-          :quality {:as :brotli-quality :type :int}}}
+   :input {:brotli-quality {:type :int, :description nil, :required false}, :raw {:type :any, :description "byte[] to compress.", :required true}, :quality {:type :int, :description "Brotli quality 0-11. Default 6 — the speed/ratio sweet spot for on-the-fly encoding.", :required false}}
+   :bind {:raw [:ref :web.http/_enc-raw], :quality [:project [:brotli-quality]]}
+   :configure {[:quality] {:type :int}}
+   :public-names {[:raw :value :unencoded-response] :unencoded-response, [:raw :value :default] :default}}
 
   {:name :_enc-gzip
    :parent :gzip-bytes
-   :args {:raw :_enc-raw}}
+   :input {:raw {:type :any, :description "byte[] to compress.", :required true}}
+   :bind {:raw [:ref :web.http/_enc-raw]}
+   :public-names {[:raw :value :default] :default, [:raw :value :unencoded-response] :unencoded-response}}
 
   {:name :_enc-compressed
    :description "Compressed body bytes — brotli when negotiated, else gzip (`:_enc-should?` already guaranteed a real coding)."
    :parent :if
-   :args {:test :_enc-br?
-          :then :_enc-brotli
-          :else :_enc-gzip}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :web.http/_enc-gzip], :then [:ref :web.http/_enc-brotli], :test [:ref :web.http/_enc-br?]}
+   :public-names {[:then :raw :value :default] [:project [:else :raw :value :default]], [:else :raw :value :unencoded-response] :unencoded-response, [:then :raw :value :unencoded-response] [:project [:else :raw :value :unencoded-response]], [:else :raw :value :default] :default, [:test :a :headers :coll :request] :request, [:test :a :headers :default] [:project [:else :raw :value :default]], [:then :brotli-quality] :brotli-quality}}
 
   {:name :_enc-compressed-size-text
    :parent :to-str
-   :args {:value :_enc-compressed-size}}
+   :input {:value {:type :any, :description "Value to stringify.", :required true}}
+   :bind {:value [:ref :web.http/_enc-compressed-size]}
+   :public-names {[:value :bytes :test :a :headers :coll :request] :request, [:value :bytes :then :brotli-quality] :brotli-quality, [:value :bytes :then :raw :value :unencoded-response] [:project [:value :bytes :else :raw :value :unencoded-response]], [:value :bytes :then :raw :value :default] [:project [:value :bytes :else :raw :value :default]], [:value :bytes :else :raw :value :unencoded-response] :unencoded-response, [:value :bytes :test :a :headers :default] [:project [:value :bytes :else :raw :value :default]], [:value :bytes :else :raw :value :default] :default}}
 
   {:name :_enc-compressed-size
    :parent :byte-count
-   :args {:bytes :_enc-compressed}}
+   :input {:bytes {:type :any, :description "byte[] (from `:utf8-bytes` / a compressor), or nil.", :required false}}
+   :bind {:bytes [:ref :web.http/_enc-compressed]}
+   :public-names {[:bytes :test :a :headers :coll :request] :request, [:bytes :test :a :headers :default] [:project [:bytes :else :raw :value :default]], [:bytes :else :raw :value :default] :default, [:bytes :then :raw :value :unencoded-response] [:project [:bytes :else :raw :value :unencoded-response]], [:bytes :else :raw :value :unencoded-response] :unencoded-response, [:bytes :then :raw :value :default] [:project [:bytes :else :raw :value :default]], [:bytes :then :brotli-quality] :brotli-quality}}
 
   ;; Vary handling: append `Accept-Encoding` to an existing Vary
   ;; header, else set it — proxies must key their cache on the
   ;; request coding once the body is negotiated.
   {:name :_enc-vary-existing
    :parent :get
-   :args {:coll :_enc-resp-headers
-          :key {:value "Vary"}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value "Vary"], :coll [:ref :web.http/_enc-resp-headers]}
+   :public-names {[:coll :unencoded-response] :unencoded-response}}
 
   {:name :_enc-vary-present?
    :parent :some?
-   :args {:value :_enc-vary-existing}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.http/_enc-vary-existing]}
+   :public-names {[:value :default] :default, [:value :coll :unencoded-response] :unencoded-response}}
 
   {:name :_enc-vary-appended
    :parent :str
-   :args {:parts [:_enc-vary-existing {:value ", Accept-Encoding"}]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :web.http/_enc-vary-existing] [:value ", Accept-Encoding"]]}]}
+   :public-names {[:parts :item-0 :coll :unencoded-response] :unencoded-response, [:parts :item-0 :default] :default}}
 
   {:name :_enc-vary-value
    :parent :if
-   :args {:test :_enc-vary-present?
-          :then :_enc-vary-appended
-          :else {:value "Accept-Encoding"}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.http/_enc-vary-appended], :test [:ref :web.http/_enc-vary-present?], :else [:value "Accept-Encoding"]}}
 
   {:name :_enc-headers-with-ce
    :parent :assoc
-   :args {:map :_enc-resp-headers
-          :key {:value "Content-Encoding"}
-          :value :_enc-encoding}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :web.http/_enc-resp-headers], :value [:ref :web.http/_enc-encoding], :key [:value "Content-Encoding"]}
+   :public-names {[:value :headers :default] [:project [:map :default]], [:value :headers :coll :request] :request, [:map :unencoded-response] :unencoded-response, [:map :default] :default}}
 
   {:name :_enc-headers-with-len
    :parent :assoc
-   :args {:map :_enc-headers-with-ce
-          :key {:value "Content-Length"}
-          :value :_enc-compressed-size-text}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value "Content-Length"], :value [:ref :web.http/_enc-compressed-size-text], :map [:ref :web.http/_enc-headers-with-ce]}}
 
   {:name :_enc-headers-encoded
    :parent :assoc
-   :args {:map :_enc-headers-with-len
-          :key {:value "Vary"}
-          :value :_enc-vary-value}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :web.http/_enc-headers-with-len], :value [:ref :web.http/_enc-vary-value], :key [:value "Vary"]}}
 
   ;; The encode decision is applied FIELD-WISE (`:if` per field, same
   ;; `:_enc-should?` test — result-cached, evaluated once) rather than
@@ -322,28 +358,25 @@
   ;; one into the other.
   {:name :_enc-final-body
    :parent :if
-   :args {:test :_enc-should?
-          :then :_enc-compressed
-          :else :_enc-body}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :web.http/_enc-body], :then [:ref :web.http/_enc-compressed], :test [:ref :web.http/_enc-should?]}}
 
   {:name :_enc-final-headers
    :parent :if
-   :args {:test :_enc-should?
-          :then :_enc-headers-encoded
-          :else :_enc-resp-headers}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.http/_enc-should?], :then [:ref :web.http/_enc-headers-encoded], :else [:ref :web.http/_enc-resp-headers]}}
 
   {:name :_enc-with-body
    :parent :assoc
-   :args {:map {:as :unencoded-response :type :ring-response-shape}
-          :key {:value :body}
-          :value :_enc-final-body}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :unencoded-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:project [:unencoded-response]], :value [:ref :web.http/_enc-final-body], :key [:value :body]}
+   :configure {[:map] {:type :core.system/ring-response-shape}}}
 
   {:name :_enc-final
    :description "The response with the (maybe-)encoded body + headers written back."
    :parent :assoc
-   :args {:map :_enc-with-body
-          :key {:value :headers}
-          :value :_enc-final-headers}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :headers], :map [:ref :web.http/_enc-with-body], :value [:ref :web.http/_enc-final-headers]}}
 
   ;; The compressed `:body` is a byte[] (`:any` — the graph has no
   ;; bytes type): a valid http-kit body but not provably `:text`, so
@@ -352,10 +385,10 @@
   {:name :encode-response
    :description "Content-negotiated response encoding: compress `:body` with the coding the request advertises (`br` > `gzip` > identity) when the response is compressible (`:compressible-pattern`), not already encoded, and at least `:min-encode-size` bytes. The triggers are bound slots — a deployment tunes them by composing a variant, no Clojure change. Free args: `:request`, `:unencoded-response` (named distinctly from `:process-response`'s raw `:response` so binding one into the other can't shadow-collide)."
    :parent :const
-   :args {:value {:ref :_enc-final :type :ring-response-shape}
-          :compressible-pattern {:value "(?i)\\b(?:json|text|javascript|xml|svg|html)\\b"}
-          :min-encode-size {:value 1024}
-          :brotli-quality {:value 6}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}, :compressible-pattern {:type :text, :description nil, :required false}, :brotli-quality {:type :int, :description nil, :required false}, :min-encode-size {:type :int, :description nil, :required false}}
+   :bind {[:value :value :test :values :item-4 :nums :item-1 :min-encode-size] [:project [:min-encode-size]], :min-encode-size [:value 1024], :value [:ref :web.http/_enc-final], [:value :value :then :map :value :value :bytes :then :brotli-quality] [:project [:brotli-quality]], [:value :map :value :then :then :brotli-quality] [:project [:brotli-quality]], [:value :value :test :values :item-2 :compressible-pattern] [:project [:compressible-pattern]], [:value :map :value :test :values :item-2 :compressible-pattern] [:project [:compressible-pattern]], [:value :map :value :test :values :item-4 :nums :item-1 :min-encode-size] [:project [:min-encode-size]], :compressible-pattern [:value "(?i)\\b(?:json|text|javascript|xml|svg|html)\\b"], :brotli-quality [:value 6]}
+   :configure {[:value] {:type :core.system/ring-response-shape}}
+   :shared-order [:compressible-pattern :brotli-quality :min-encode-size]
    :return-type :ring-response-shape}
 
   ;; =============================================================================
@@ -380,19 +413,21 @@
   {:name :response-cache-cell
    :description "Persistent per-registry map `{key → cached-response}`. A `:cell`, so the SAME atom backs every request this compiled registry serves (per-JVM for the server handler); NOT shared across executor instances. Only immutable static-asset responses are ever stored here (org-agnostic — no tenant data)."
    :parent :cell
-   :args {:initial-value {:value {}}}}
+   :input {:initial-value {:type :any, :description "Literal value the cell starts holding. A fn-ref works but forfeits persistence (per-call, like `:atom`).", :required true}}
+   :bind {:initial-value [:value {}]}}
 
   {:name :_response-cache-current
    :description "Current cache-map snapshot for this request — `(deref cell)`."
    :parent :deref
-   :args {:a :response-cache-cell}}
+   :input {:a {:type :any, :description "Atom to read.", :required true}}
+   :bind {:a [:ref :web.http/response-cache-cell]}}
 
   {:name :response-cache-get
    :description "Lookup the per-registry immutable-response cache — `(get (deref cell) key)`. Returns the stored Ring response (already post-process) or nil on miss."
    :parent :get
-   :args {:coll :_response-cache-current
-          :key {:as :key :type [:list :any]}
-          :default {:value nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :web.http/_response-cache-current], :default [:value nil]}
+   :configure {[:key] {:type :sequence}}
    :return-type [:union :null :ring-response-shape]}
 
   ;; --- store: (reset! cell (assoc (if over-cap? {} (deref cell)) key value)) ---
@@ -410,45 +445,50 @@
   {:name :_cache-current-count
    :description "Number of entries in the current cache map."
    :parent :count
-   :args {:coll :_response-cache-current}}
+   :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+   :bind {:coll [:ref :web.http/_response-cache-current]}}
 
   {:name :_cache-over-capacity?
    :description "True once the cache holds ≥ 64 entries — the flush-all trigger (matches the old capacity constant)."
    :parent :gte
-   :args {:nums [:_cache-current-count {:value 64}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.http/_cache-current-count] [:value 64]]}]}}
 
   {:name :_cache-store-into-current
    :description "`(assoc (deref cell) key value)` — the normal path, below capacity."
    :parent :assoc
-   :args {:map :_response-cache-current
-          :key {:as :key :type [:list :any]}
-          :value {:as :value :type :ring-response-shape}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :web.http/_response-cache-current]}
+   :configure {[:value] {:type :core.system/ring-response-shape}, [:key] {:type :sequence}}}
 
   {:name :_cache-store-fresh
    :description "`(assoc {} key value)` — the flush-all path: start from an empty map when at capacity."
    :parent :assoc-empty
-   :args {:key {:as :key :type [:list :any]}
-          :value {:as :value :type :ring-response-shape}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {}
+   :configure {[:key] {:type :sequence}, [:value] {:type :core.system/ring-response-shape}}}
 
   {:name :_cache-updated
    :description "The next cache map: flush-all-then-assoc at capacity, else assoc into the current map."
    :parent :if
-   :args {:test :_cache-over-capacity?
-          :then :_cache-store-fresh
-          :else :_cache-store-into-current}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :web.http/_cache-store-into-current], :then [:ref :web.http/_cache-store-fresh], :test [:ref :web.http/_cache-over-capacity?]}
+   :public-names {[:else :value] :value, [:then :key] [:project [:else :key]], [:then :value] [:project [:else :value]], [:else :key] :key}}
 
   {:name :_response-cache-store
    :description "Install the updated cache map into the cell (`reset!`). The response `:value` reaches `:assoc` as an ordinary binding, so the layout can trace `:base-handler` to its use-site."
    :parent :reset
-   :args {:a :response-cache-cell
-          :v :_cache-updated}}
+   :input {:a {:type :any, :description "Atom (from `:atom` or `:cell`).", :required true}, :v {:type :any, :description "New value to install.", :required true}}
+   :bind {:a [:ref :web.http/response-cache-cell], :v [:ref :web.http/_cache-updated]}
+   :public-names {[:v :then :value] [:project [:v :else :value]], [:v :else :value] :value, [:v :else :key] :key, [:v :then :key] [:project [:v :else :key]]}}
 
   {:name :_response-cache-maybe-store
    :description "Store the response only when `:when?` is truthy (the immutable trigger), else no-op. The `:if`'s result is discarded — this node exists for its store side-effect."
    :parent :if
-   :args {:test {:as :when? :type :nullable-bool}
-          :then :_response-cache-store
-          :else {:value nil}}}
+   :input {:when? {:type [:union :bool :null], :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.http/_response-cache-store], :test [:project [:when?]], :else [:value nil]}
+   :configure {[:test] {:type :core.refinements/nullable-bool}}
+   :public-names {[:then :v :else :key] :key, [:then :v :else :value] :value, [:then :v :then :key] [:project [:then :v :else :key]], [:then :v :then :value] [:project [:then :v :else :value]]}}
 
   ;; put-if! is a `:do` (NOT an `:if`): force the conditional store for
   ;; its side-effect, then yield `:value`. Keeping the top node a `:do`
@@ -459,29 +499,29 @@
   {:name :response-cache-put-if!
    :description "If `:when?` is truthy, store `:value` under `:key` in the immutable-response cell; always return `:value`. The eviction + assoc are graph-visible (`:reset` over `:if`/`:count`/`:assoc`), not a bespoke impl."
    :parent :do
-   :args {:steps [:_response-cache-maybe-store {:as :value}]}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}, :value {:type :any, :description nil, :required false}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :web.http/_response-cache-maybe-store] [:project [:value]]]}]}
    :return-type :ring-response-shape}
 
   {:name :_response-cache-control
    :description "The response's `Cache-Control` header, `\"\"` when absent."
    :parent :coalesce
-   :args {:value {:parent :header-get
-                  :args {:headers :_response-headers
-                         :header-name {:value "Cache-Control"}}}
-          :default {:value ""}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:value ""], :value [:ref :web.http/_anon-980514b314659b01]}
+   :public-names {[:value :headers :response] :response}}
 
   {:name :_response-headers
    :parent :get
-   :args {:coll {:as :response :type :ring-response-shape
-                 :description "Response to inspect."}
-          :key {:value :headers}
-          :default nil}}
+   :input {:response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :headers], :coll [:project [:response]], :default [:value nil]}
+   :configure {[:coll] {:type :core.system/ring-response-shape, :description "Response to inspect."}}}
 
   {:name :response-immutable?
    :description "Predicate — does the response carry `Cache-Control: ... immutable ...`? Trigger for the response cache to remember the URL. Pure composition: `:re-find?` of `\\bimmutable\\b` over the header."
    :parent :re-find?
-   :args {:string :_response-cache-control
-          :pattern {:value "\\bimmutable\\b"}}}
+   :input {:string {:type :any, :description "String to search. Non-string / nil → false.", :required false}, :pattern {:type :text, :description "Regex pattern (Java syntax).", :required true}}
+   :bind {:string [:ref :web.http/_response-cache-control], :pattern [:value "\\bimmutable\\b"]}
+   :public-names {[:string :value :headers :response] :response}}
 
   ;; =============================================================================
   ;; HANDLER-WRAP CHAIN — fn-def composition over :call + :if
@@ -496,21 +536,26 @@
   {:name :_call-base-handler
    :description "Invoke the wrapped `:base-handler` with the current `:request`. The leaf reused by every wrap below."
    :parent :call
-   :args {:func {:as :base-handler :type [:fn {:request :ring-request-shape} :ring-response-shape]}
-          :arg  {:as :request      :type :ring-request-shape}}}
+   :input {:request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required false}, :func {:type [:fn {:arg a} b :any :unknown], :description "Fn-graph to wrap into a callable. Single-arg slot; positional unify (the callee's leftover free-arg name is alpha-equivalent).", :required true}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}, :base-handler {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description nil, :required false}}
+   :bind {:arg [:project [:request]], :func [:project [:base-handler]]}
+   :configure {[:arg] {:type :web.ring-adapter/ring-request-shape}, [:func] {:type [:fn {:request :ring-request-shape} :ring-response-shape]}}
+   :alias-order [:request :base-handler]}
 
   ;; --- realize-body wrap: slurps :body InputStream before the handler ---
 
   {:name :_realized-request
    :description "Request with `:body` slurped into a String."
    :parent :realize-request-body
-   :args {:request {:as :request :type :ring-request-shape}}}
+   :input {:request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description "Inbound Ring request.", :required true}}
+   :bind {}
+   :configure {[:request] {:type :web.ring-adapter/ring-request-shape}}}
 
   {:name :realize-body-wrap
    :description "Handler wrap — slurps `:body InputStream` into a String, then invokes `:base-handler` with the realised request. Free args: `:base-handler`, `:request`."
    :parent :call
-   :args {:func {:as :base-handler :type [:fn {:request :ring-request-shape} :ring-response-shape]}
-          :arg  :_realized-request}
+   :input {:base-handler {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description nil, :required false}, :func {:type [:fn {:arg a} b :any :unknown], :description "Fn-graph to wrap into a callable. Single-arg slot; positional unify (the callee's leftover free-arg name is alpha-equivalent).", :required true}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description "Inbound Ring request.", :required true}}
+   :bind {:func [:project [:base-handler]], :arg [:ref :web.http/_realized-request], [:arg :request] [:project [:request]]}
+   :configure {[:func] {:type [:fn {:request :ring-request-shape} :ring-response-shape]}}
    :return-type :ring-response-shape}
 
   ;; --- encode-stringify wrap: post-processes the response ---
@@ -518,8 +563,11 @@
   {:name :encode-stringify-wrap
    :description "Handler wrap — invokes `:base-handler` and post-processes the response: stringify keyword header keys + maybe-encode body (`br` > `gzip` > identity from `Accept-Encoding`, only for compressible content-types over 1 KB). Free args: `:base-handler`, `:request`."
    :parent :process-response
-   :args {:request  {:as :request :type :ring-request-shape}
-          :response :_call-base-handler}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required false}, :base-handler {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description nil, :required false}, :response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description "Response whose header keys may be keywords.", :required true}}
+   :bind {:response [:ref :web.http/_call-base-handler], [:value :value :test :values :item-0 :value :a :headers :coll :request] [:project [:request]], [:value :map :value :test :values :item-0 :value :a :headers :coll :request] [:project [:request]], [:value :value :then :map :value :value :bytes :test :a :headers :coll :request] [:project [:request]], [:value :map :value :then :test :a :headers :coll :request] [:project [:request]], [:response :base-handler] [:project [:base-handler]], [:value :value :then :map :map :value :headers :coll :request] [:project [:request]], [:response :request] [:project [:request]], [:unencoded-response :m :response] [:project [:response]]}
+   :configure {[:request] {:type :web.ring-adapter/ring-request-shape}}
+   :alias-sources {:request {:path [:value :map :value :then :test :a :headers :coll :request], :shared true}}
+   :shared-order [:request :base-handler :response]
    :return-type :ring-response-shape}
 
   ;; --- response-cache wrap: short-circuit on `Cache-Control: immutable` ---
@@ -533,55 +581,62 @@
   {:name :_request-accept-encoding
    :description "Raw `Accept-Encoding` header from the request, or `\"\"`. Different headers (`br, gzip` vs `gzip`) land on different cache slots because they get different encoded bodies."
    :parent :get
-   :args {:coll :ring-headers
-          :key {:value "accept-encoding"}
-          :default {:value ""}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :coll [:ref :web.ring-adapter/ring-headers], :key [:value "accept-encoding"]}
+   :public-names {[:coll :coll :request] :request}}
 
   {:name :_request-query-string
    :description "Raw query string (e.g. `\"v=abc123\"`), or `\"\"`. Part of the cache key so hash-busted asset URLs cache PER `?v=` — an asset override rolls the effective hash, the new URL is a fresh key, and every node cache-misses into the new bytes without a cross-node flush."
    :parent :get
-   :args {:coll {:ref :ring-request :type :ring-request-shape}
-          :key {:value :query-string}
-          :default {:value ""}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :web.ring-adapter/ring-request], :default [:value ""], :key [:value :query-string]}
+   :configure {[:coll] {:type :web.ring-adapter/ring-request-shape}}
+   :public-names {[:coll :request] :request}}
 
   {:name :_response-cache-key
    :description "`[uri method accept-encoding query-string]` — distinguishes one cached response from another. The query string is load-bearing: static assets carry `?v=<effective-hash>`, so a rolled hash (deploy OR asset override) is a new key and the stale entry is simply never requested again — correct across every node without a shared flush."
    :parent :list
-   :args {:items [:ring-uri :ring-method :_request-accept-encoding :_request-query-string]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :web.ring-adapter/ring-uri] [:ref :web.ring-adapter/ring-method] [:ref :web.http/_request-accept-encoding] [:ref :web.http/_request-query-string]]}]}}
 
   {:name :_cached-response
    :description "Cache lookup result for the current request — nil on miss."
    :parent :response-cache-get
-   :args {:key :_response-cache-key}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:ref :web.http/_response-cache-key]}
+   :public-names {[:key :items :item-2 :coll :coll :request] [:project [:key :items :item-0 :coll :request]], [:key :items :item-3 :coll :request] [:project [:key :items :item-0 :coll :request]], [:key :items :item-0 :coll :request] :request, [:key :items :item-1 :coll :request] [:project [:key :items :item-0 :coll :request]]}}
 
   {:name :_cache-hit?
    :description "True iff the cache lookup returned a stored response."
    :parent :some?
-   :args {:value :_cached-response}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.http/_cached-response]}
+   :public-names {[:value :key :items :item-1 :coll :request] [:project [:value :key :items :item-0 :coll :request]], [:value :key :items :item-2 :coll :coll :request] [:project [:value :key :items :item-0 :coll :request]], [:value :key :items :item-3 :coll :request] [:project [:value :key :items :item-0 :coll :request]], [:value :key :items :item-0 :coll :request] :request}}
 
-  {:name :_fresh-response
+  {:input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {}
+   :name :_fresh-response
    :description "Run the wrapped handler chain to produce a fresh, fully-processed response (used only on cache miss)."
    :parent :encode-stringify-wrap}
 
   {:name :_fresh-immutable?
    :description "Whether the fresh response should be cached for later hits."
    :parent :response-immutable?
-   :args {:response :_fresh-response}}
+   :input {:string {:type :any, :description "String to search. Non-string / nil → false.", :required false}, :pattern {:type :text, :description "Regex pattern (Java syntax).", :required true}, :response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description nil, :required false}}
+   :bind {:response [:ref :web.http/_fresh-response], [:string :value :headers :response] [:project [:response]]}}
 
   {:name :_fresh-with-maybe-store
    :description "Compute the fresh response and conditionally store it under the cache key. Returns the response either way."
    :parent :response-cache-put-if!
-   :args {:key   :_response-cache-key
-          :value :_fresh-response
-          :when? :_fresh-immutable?}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}, :value {:type :any, :description nil, :required false}, :$lexical-fb1ef388-d0cc-5066-9d71-8628ae790403 {:type :any, :required false}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :when? {:type [:union :bool :null], :description nil, :required false}}
+   :bind {[:when? :response :value :value :then :map :value :value :bytes :test :a :headers :default] [:project [:default]], [:when? :response :value :map :value :then :then :raw :value :default] [:project [:default]], [:value :value :value :then :value :test :value :coll :default] [:project [:default]], [:value :value :map :value :test :values :item-2 :string :value :headers :default] [:project [:default]], [:steps :item-0 :then :v :then :key] [:project [:$lexical-fb1ef388-d0cc-5066-9d71-8628ae790403]], [:value :value :map :value :test :values :item-3 :default] [:project [:default]], [:when? :response :value :value :then :map :value :value :bytes :then :raw :value :default] [:project [:default]], [:when? :response :value :value :test :values :item-1 :value :headers :default] [:project [:default]], [:value :value :value :test :values :item-1 :value :headers :default] [:project [:default]], [:when? :response :value :map :value :test :values :item-1 :value :headers :default] [:project [:default]], [:value :value :map :value :test :values :item-0 :value :a :headers :default] [:project [:default]], [:when? :response :value :value :test :values :item-3 :default] [:project [:default]], [:value :value :value :else :default] [:project [:default]], [:value :value :value :then :map :value :value :bytes :then :raw :value :default] [:project [:default]], [:value :value :map :value :test :values :item-1 :value :headers :default] [:project [:default]], [:when? :response :value :value :test :values :item-2 :string :value :headers :default] [:project [:default]], [:when? :response :value :value :then :map :value :value :bytes :else :raw :value :default] [:project [:default]], [:when? :response :value :map :value :test :values :item-4 :nums :item-0 :value :bytes :value :default] [:project [:default]], [:when? :response :value :value :test :values :item-0 :value :a :headers :default] [:project [:default]], :value [:ref :web.http/_fresh-response], [:$lexical-fb1ef388-d0cc-5066-9d71-8628ae790403 :items :item-1 :coll :request] [:project [:request]], [:$lexical-fb1ef388-d0cc-5066-9d71-8628ae790403 :items :item-0 :default] [:project [:default]], :when? [:ref :web.http/_fresh-immutable?], [:value :value :map :value :then :then :raw :value :default] [:project [:default]], :$lexical-fb1ef388-d0cc-5066-9d71-8628ae790403 [:ref :web.http/_response-cache-key], [:when? :response :request] [:project [:request]], [:value :request] [:project [:request]], [:when? :response :value :map :value :test :values :item-0 :value :a :headers :default] [:project [:default]], [:steps :item-0 :when?] [:project [:when?]], [:when? :response :value :value :then :value :test :value :coll :default] [:project [:default]], [:value :value :value :then :value :test :value :default] [:project [:default]], [:when? :response :value :map :value :test :values :item-3 :default] [:project [:default]], [:value :value :value :then :map :value :value :bytes :test :a :headers :default] [:project [:default]], [:steps :item-0 :then :v :else :value] [:project [:value]], [:value :value :value :then :value :then :parts :item-0 :default] [:project [:default]], [:when? :response :value :value :then :value :then :parts :item-0 :coll :default] [:project [:default]], [:when? :response :value :map :value :then :test :a :headers :default] [:project [:default]], [:when? :response :value :value :else :default] [:project [:default]], [:value :value :value :test :values :item-2 :string :value :headers :default] [:project [:default]], [:when? :response :value :value :test :values :item-4 :nums :item-0 :value :bytes :value :default] [:project [:default]], [:$lexical-fb1ef388-d0cc-5066-9d71-8628ae790403 :items :item-1 :default] [:project [:default]], [:value :value :value :test :values :item-0 :value :a :headers :default] [:project [:default]], [:$lexical-fb1ef388-d0cc-5066-9d71-8628ae790403 :items :item-3 :coll :request] [:project [:request]], [:$lexical-fb1ef388-d0cc-5066-9d71-8628ae790403 :items :item-0 :coll :request] [:project [:request]], [:value :value :map :value :then :else :raw :value :default] [:project [:default]], [:value :value :map :value :else :default] [:project [:default]], [:when? :response :value :map :value :test :values :item-2 :string :value :headers :default] [:project [:default]], [:$lexical-fb1ef388-d0cc-5066-9d71-8628ae790403 :items :item-2 :coll :default] [:project [:default]], [:value :value :map :value :then :test :a :headers :default] [:project [:default]], [:value :value :value :then :map :map :value :headers :default] [:project [:default]], [:steps :item-0 :then :v :else :key] [:project [:$lexical-fb1ef388-d0cc-5066-9d71-8628ae790403]], [:value :value :value :then :map :map :map :default] [:project [:default]], [:steps :item-0 :then :v :then :value] [:project [:value]], [:value :value :value :test :values :item-3 :default] [:project [:default]], [:when? :response :value :value :then :map :map :value :headers :default] [:project [:default]], [:when? :response :value :value :then :value :test :value :default] [:project [:default]], [:value :value :map :value :test :values :item-4 :nums :item-0 :value :bytes :value :default] [:project [:default]], [:value :value :value :test :values :item-4 :nums :item-0 :value :bytes :value :default] [:project [:default]], [:when? :response :value :map :value :then :else :raw :value :default] [:project [:default]], [:when? :response :value :value :then :value :then :parts :item-0 :default] [:project [:default]], [:value :value :value :then :value :then :parts :item-0 :coll :default] [:project [:default]], [:value :value :value :then :map :value :value :bytes :else :raw :value :default] [:project [:default]], [:when? :response :value :map :value :else :default] [:project [:default]], [:$lexical-fb1ef388-d0cc-5066-9d71-8628ae790403 :items :item-2 :coll :coll :request] [:project [:request]], [:when? :response :value :value :then :map :map :map :default] [:project [:default]]}
+   :public-names {[:value :base-handler] :base-handler, [:when? :response :base-handler] [:project [:value :base-handler]]}}
 
   {:name :response-cache-wrap
    :description "Outermost handler wrap. On cache HIT serves the stored response verbatim — no executor work, no encoding, no body realisation. On MISS calls `:base-handler` to produce a fresh response, then stores iff the response is `Cache-Control: immutable`. Free args: `:base-handler` (the inner chain — typically `:realize-body-wrap` over the app handler), `:request`."
    :parent :if
-   :args {:test :_cache-hit?
-          :then :_cached-response
-          :else :_fresh-with-maybe-store
-          :base-handler {:type [:fn {:request :ring-request-shape} :ring-response-shape]
-                         :description "Inner handler chain. NOT called on cache hit."}
-          :request {:as :request :type :ring-request-shape}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :base-handler {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description "Inner handler chain. NOT called on cache hit.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required false}}
+   :bind {[:test :value :key :items :item-0 :coll :request] [:project [:request]], [:test :value :key :items :item-3 :coll :request] [:project [:request]], :else [:ref :web.http/_fresh-with-maybe-store], [:then :key :items :item-2 :coll :coll :request] [:project [:request]], [:else :request] [:project [:request]], [:test :value :key :items :item-2 :coll :coll :request] [:project [:request]], [:then :key :items :item-3 :coll :request] [:project [:request]], [:else :value :base-handler] [:project [:base-handler]], [:else :when? :response :base-handler] [:project [:base-handler]], [:test :value :key :items :item-1 :coll :request] [:project [:request]], [:then :key :items :item-0 :coll :request] [:project [:request]], :then [:ref :web.http/_cached-response], [:then :key :items :item-1 :coll :request] [:project [:request]], :test [:ref :web.http/_cache-hit?]}
+   :configure {[:request] {:type :web.ring-adapter/ring-request-shape}}
+   :alias-sources {:request {:path [:then :key :items :item-0 :coll :request], :shared true}, :base-handler {:path [:else :value :base-handler], :type [:fn {:request :ring-request-shape} :ring-response-shape]}}
    :return-type :ring-response-shape}]}

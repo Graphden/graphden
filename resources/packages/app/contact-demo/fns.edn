@@ -25,7 +25,12 @@
 ;; See docs/PACKAGE_DISTRIBUTION.md § 15.1 ("Also deliberately kept…").
 
 
-{:namespace "app.contact-demo"
+{:private-fns [{:name :_anon-1cbb99974adfe0f3, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.contact-demo/_anon-abb6e41e5f7b6ff1]}}
+   {:name :_anon-1343fdea0377ea1a, :input {:head {:type :sequence, :description nil, :required false}, :colls {:type :sequence, :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}}, :parent :app.page/with-htmx-sse, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:head [:ref :app.editor/graphden-page-head]}, :public-names {[:colls :item-1 :items :item-0 :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:head :items :item-0 :attrs :value :coll :item-1 :then :string :default]], [:head :items :item-0 :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:head :items :item-0 :attrs :value :coll :item-1 :then :string :default]], [:colls :item-1 :items :item-1 :attrs :value :coll :item-1 :then :string :default] [:project [:head :items :item-0 :attrs :value :coll :item-1 :then :string :default]], [:colls :item-1 :items :item-0 :attrs :value :coll :item-1 :then :string :default] [:project [:head :items :item-0 :attrs :value :coll :item-1 :then :string :default]], [:colls :item-1 :items :item-1 :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:head :items :item-0 :attrs :value :coll :item-1 :then :string :default]], [:head :items :item-0 :attrs :value :coll :item-1 :then :string :default] :default}}
+   {:name :_anon-b303021deb9bd2a1, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :url {:type [:refine :text [:matches "\\S"]], :description nil, :required false}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}, :parent :web.htmx/sse-connect-attrs, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:url [:value "/demo/contact/clock"]}}
+   {:name :_anon-4899c12bc1e38c27, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "server time: "] [:ref :app.contact-demo/_anon-1cbb99974adfe0f3]]}]}}
+   {:name :_anon-abb6e41e5f7b6ff1, :input {}, :parent :core.system/current-time-ms, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}}]
+ :input-format 2 :namespace "app.contact-demo"
  :description "Block-2 demo — graph-composed contact-form page using web.components + web.runtime + the built-in :submit-form action handler."
  :fns
  [;; ---------------------------------------------------------------------------
@@ -35,19 +40,14 @@
   {:name :_contact-demo-email-input
    :description "Email field — `<input type=email name=email required>`. Styling comes from the default components stylesheet (input rule)."
    :parent :input
-   :args {:attrs {:value {:type "email"
-                          :name "email"
-                          :placeholder "you@example.com"
-                          :required true}}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:name "email", :type "email", :required true, :placeholder "you@example.com"}]}}
 
   {:name :_contact-demo-message-textarea
    :description "Message field — `<textarea name=message rows=5>`. Styling comes from the default components stylesheet (textarea rule)."
    :parent :textarea
-   :args {:attrs {:value {:name "message"
-                          :rows 5
-                          :placeholder "Tell us how we can help..."
-                          :required true}}
-          :content ""}}
+   :input {:content {:type :text, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:content [:value ""], :attrs [:value {:name "message", :rows 5, :required true, :placeholder "Tell us how we can help..."}]}}
 
   ;; Submit button via the :submit-button convenience template —
   ;; the raw `:merge` + `:dispatch-action` + `:type "submit"` chain
@@ -55,8 +55,8 @@
   {:name :_contact-demo-submit-button
    :description "Send button — uses :submit-button (wires data-action=\"submit-form\" + type=submit) with :data-target so the runtime swaps the response into #contact-result."
    :parent :submit-button
-   :args {:label "Send"
-          :extras {:value {:data-target "#contact-result"}}}}
+   :input {:label {:type :text, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:label [:value "Send"], [:attrs :extras] [:value {:data-target "#contact-result"}]}}
 
   ;; ---------------------------------------------------------------------------
   ;; FORM + RESULT PANEL
@@ -67,19 +67,14 @@
   {:name :_contact-demo-result-panel
    :description "Empty `#contact-result` div the submit-form handler swaps the POST response into."
    :parent :hiccup
-   :args {:tag {:value "div"}
-          :attrs {:value {:id "contact-result"
-                          :style "margin-top:1em;min-height:1.5em"}}
-          :children {:value [""]}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:id "contact-result", :style "margin-top:1em;min-height:1.5em"}], :children [:value [""]], :tag [:value "div"]}}
 
   {:name :_contact-demo-form
    :description "POST /demo/contact form with email + textarea + submit; the runtime intercepts the submit click and swaps the response."
    :parent :form
-   :args {:attrs {:value {:method "POST"
-                          :action "/demo/contact"}}
-          :children [:_contact-demo-email-input
-                     :_contact-demo-message-textarea
-                     :_contact-demo-submit-button]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:action "/demo/contact", :method "POST"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.contact-demo/_contact-demo-email-input] [:ref :app.contact-demo/_contact-demo-message-textarea] [:ref :app.contact-demo/_contact-demo-submit-button]]}]}}
 
   ;; Escape-hatch button via :custom-button — inline JS body
   ;; evaluated on click (`btn` / `event` / `host` in scope). Lives
@@ -87,9 +82,8 @@
   {:name :_contact-demo-custom-button
    :description "Escape-hatch demo button via :custom-button — toggles the result panel's text via inline JS without any server roundtrip."
    :parent :custom-button
-   :args {:label "Wave at me"
-          :body "var t = document.getElementById('contact-result'); t.textContent = (t.textContent.trim() === '👋') ? '' : '👋';"
-          :extras {:value {:type "button"}}}}
+   :input {:label {:type :text, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:label [:value "Wave at me"], [:attrs :maps :item-0 :maps :item-1 :body] [:value "var t = document.getElementById('contact-result'); t.textContent = (t.textContent.trim() === '👋') ? '' : '👋';"], [:attrs :extras] [:value {:type "button"}]}}
 
   ;; ---------------------------------------------------------------------------
   ;; PAGE BODY
@@ -98,21 +92,9 @@
   {:name :_contact-demo-page-body
    :description "Contact-form page body with heading + intro paragraph + form + result panel + escape-hatch button. Layout comes from the components stylesheet (form gap, button padding); only the page-width wrapper carries inline style."
    :parent :hiccup
-   :args {:tag {:value "div"}
-          :attrs {:value {:style "max-width:520px;margin:2em auto;padding:0 1em"}}
-          :children [{:value [:h1 "Contact us"]}
-                     {:value [:p
-                              "Demo — every element on this page is composed from "
-                              [:code "web.components"]
-                              " + "
-                              [:code "web.runtime"]
-                              " fn-defs. Submit goes through the runtime's "
-                              [:code "submit-form"]
-                              " action handler."]}
-                     :_contact-demo-form
-                     :_contact-demo-result-panel
-                     :_contact-demo-custom-button
-                     :_contact-demo-clock-panel]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:style "max-width:520px;margin:2em auto;padding:0 1em"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:value [:h1 "Contact us"]] [:value [:p "Demo — every element on this page is composed from " [:code "web.components"] " + " [:code "web.runtime"] " fn-defs. Submit goes through the runtime's " [:code "submit-form"] " action handler."]] [:ref :app.contact-demo/_contact-demo-form] [:ref :app.contact-demo/_contact-demo-result-panel] [:ref :app.contact-demo/_contact-demo-custom-button] [:ref :app.contact-demo/_contact-demo-clock-panel]]}]}
+   :public-names {[:children :item-5 :event] :event}}
 
   ;; ---------------------------------------------------------------------------
   ;; LIVE SSE CLOCK — demo of web.sse + web.htmx's sse-connect-attrs:
@@ -123,33 +105,28 @@
   {:name :_contact-demo-clock-fragment
    :description "The pushed fragment — current server time in ms, re-rendered per stream tick."
    :parent :wrap-element
-   :args {:tag "p"
-          :content {:parent :str
-                    :args {:parts ["server time: "
-                                   {:parent :to-str
-                                    :args {:value {:parent :current-time-ms
-                                                   :args {}}}}]}}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :content {:type :any, :description nil, :required false}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "p"], :content [:ref :app.contact-demo/_anon-4899c12bc1e38c27]}}
 
   {:name :_contact-demo-clock-handler
    :lambda-params [:request]
    :description "The stream handler — `:sse-fragment-handler` child binding the clock fragment: 5s keepalive ticks PLUS event-driven wakes (`:wake-on-writes`), so any graph write refreshes the panel in well under a second — watch it jump when you save an fn in the editor."
    :parent :sse-fragment-handler
-   :args {:fragment :_contact-demo-clock-fragment
-          :interval-ms 5000
-          :wake-on-writes true}}
+   :input {:request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description "The incoming ring request — carries the httpkit async channel the stream opens on.", :required true}, :render {:type [:fn {} :text :any :unknown], :description "0-arg fragment renderer — typically an `:html-fragment-rendered`-shaped fn-def; re-executed per tick as a fresh logical execution.", :required true}, :interval-ms {:type :int, :description "Re-render period in ms; the impl clamps to >= 1000 (an :int rather than :positive-int slot — the graph-side default flows through :coalesce, which the checker can only prove to :int).", :required true}, :max-lifetime-ms {:type :int, :description "Stream lifetime in ms; the impl clamps to <= 30 min, then the stream closes and the client reconnects.", :required true}, :wake-on-writes {:type :bool, :description "When true (and the deployment wires a NOTIFY listener), any graph/data write schedules one debounced extra tick — a change reaches the client in well under a second and `:interval-ms` degrades to the keepalive ceiling. Spurious wakes cost one render (only CHANGED fragments push).", :required true}}
+   :bind {[:interval-ms :value :interval-ms] [:value 5000], [:render :hiccup :fragment] [:ref :app.contact-demo/_contact-demo-clock-fragment], [:wake-on-writes :value :wake-on-writes] [:value true]}
+   :public-names {[:max-lifetime-ms :value :max-lifetime-ms] :max-lifetime-ms}}
 
   {:name :demo-contact-clock
    :description "GET /demo/contact/clock — the SSE stream pushing the clock fragment (5s keepalive + write-event wakes)."
    :parent :get-route
-   :args {:path "/demo/contact/clock"
-          :handler :_contact-demo-clock-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/demo/contact/clock"], [:items :item-1 :value :handler :max-lifetime-ms :value :max-lifetime-ms] [:value nil], [:items :item-1 :value :handler] [:ref :app.contact-demo/_contact-demo-clock-handler]}}
 
   {:name :_contact-demo-clock-panel
    :description "The subscribing element — a card that swaps in each pushed clock fragment (`:sse-connect-attrs`)."
    :parent :card
-   :args {:children ["connecting to the server clock…"]
-          :attrs {:parent :sse-connect-attrs
-                  :args {:url "/demo/contact/clock"}}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}, :$lexical-817751c7-543d-5370-9f8e-e2aa402378cb {:type :any, :required false}, :event {:type [:union :null :text], :description nil, :required false}}
+   :bind {:$lexical-817751c7-543d-5370-9f8e-e2aa402378cb [:ref :app.contact-demo/_anon-b303021deb9bd2a1], :children [:list-builder {:tail :append-only, :items [[:value "connecting to the server clock…"]]}], [:attrs :attrs] [:project [:$lexical-817751c7-543d-5370-9f8e-e2aa402378cb]], [:$lexical-817751c7-543d-5370-9f8e-e2aa402378cb :vals :item-2 :value :event] [:project [:event]]}}
 
   ;; ---------------------------------------------------------------------------
   ;; GET HANDLER — via :html-page-handler template
@@ -165,11 +142,9 @@
    :lambda-params [:default]
    :description "GET /demo/contact handler — full HTML page via :html-page-handler with the default components stylesheet + graphden runtime scripts wired in."
    :parent :html-page-handler
-   :args {:title "Contact (Graphden demo)"
-          :body :_contact-demo-page-body
-          :head {:parent :with-htmx-sse
-                 :args {:head :graphden-page-head}}
-          :scripts :graphden-runtime-scripts}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false, :default nil}, :event {:type [:union :null :text], :description nil, :required false, :default nil}}
+   :bind {[:body :body] [:ref :app.contact-demo/_contact-demo-page-body], [:body :scripts :items :item-0 :attrs :value :coll :item-1 :then :string :default] [:project [:default]], [:body :head :colls :item-1 :items :item-0 :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:default]], [:body :head :colls :item-1 :items :item-0 :attrs :value :coll :item-1 :then :string :default] [:project [:default]], [:body :scripts] [:ref :app.editor/graphden-runtime-scripts], [:body :body :children :item-5 :event] [:project [:event]], [:body :scripts :items :item-0 :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:default]], [:body :head :colls :item-1 :items :item-1 :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:default]], [:body :head :head :items :item-0 :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:default]], [:body :head :head :items :item-0 :attrs :value :coll :item-1 :then :string :default] [:project [:default]], [:body :head :colls :item-1 :items :item-1 :attrs :value :coll :item-1 :then :string :default] [:project [:default]], [:body :head] [:ref :app.contact-demo/_anon-1343fdea0377ea1a], [:body :title] [:value "Contact (Graphden demo)"]}
+   :shared-order [:default :event]}
 
   ;; ---------------------------------------------------------------------------
   ;; POST HANDLER — parses the form body and echoes back the email
@@ -181,37 +156,37 @@
   ;; the POST handler's free arg `:request` propagates up from
   ;; `:parse-form-body` and is provided by the Ring adapter.
 
-  {:name :_contact-demo-form-body
+  {:input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {}
+   :name :_contact-demo-form-body
    :description "Parsed POST body of `/demo/contact` — `{\"email\" \"...\" \"message\" \"...\"}` (string keys) or `{}` when the body is missing / wrong content-type."
    :parent :parse-form-body}
 
   {:name :_contact-demo-email-from-form
    :description "Email field from the parsed form body, or empty string when the field is absent."
    :parent :get
-   :args {:coll :_contact-demo-form-body
-          :key {:value "email"}
-          :default {:value ""}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :coll [:ref :app.contact-demo/_contact-demo-form-body], :key [:value "email"]}}
 
   {:name :_contact-demo-thanks-partial
    :description "Thanks-partial hiccup — `<p style=...>Thanks, {email}! We got your message.</p>`. Echoes the submitted email back so the demo proves form-data flowed end-to-end."
    :parent :hiccup
-   :args {:tag {:value "p"}
-          :attrs {:value {:style "color:green;font-weight:600"}}
-          :children [{:value "Thanks, "}
-                     :_contact-demo-email-from-form
-                     {:value "! We got your message."}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "p"], :attrs [:value {:style "color:green;font-weight:600"}], :children [:list-builder {:tail :append-only, :items [[:value "Thanks, "] [:ref :app.contact-demo/_contact-demo-email-from-form] [:value "! We got your message."]]}]}}
 
   {:name :_contact-demo-rendered-thanks
    :description "Render `:_contact-demo-thanks-partial` to an HTML string for the Ring response body."
    :parent :render-hiccup
    :return-type :text
-   :args {:hiccup :_contact-demo-thanks-partial}}
+   :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}
+   :bind {:hiccup [:ref :app.contact-demo/_contact-demo-thanks-partial]}}
 
   {:name :_contact-demo-post-handler
    :lambda-params [:request]
    :description "POST /demo/contact handler — returns a thanks partial that the runtime swaps into `#contact-result`."
    :parent :html-ok-response
-   :args {:body :_contact-demo-rendered-thanks}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.contact-demo/_contact-demo-rendered-thanks]}}
 
   ;; ---------------------------------------------------------------------------
   ;; ROUTE ENTRIES — GET + POST merged into one /demo/contact path
@@ -225,21 +200,23 @@
   {:name :_demo-contact-get-data
    :description "Method-data for GET on `/demo/contact`. Combined into `:demo-contact`."
    :parent :method-map
-   :args {:method "get"
-          :handler :_contact-demo-page-handler}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :method {:type :any, :description nil, :required false}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:method [:value "get"], [:value :handler] [:ref :app.contact-demo/_contact-demo-page-handler]}}
 
   {:name :_demo-contact-post-data
    :description "Method-data for POST on `/demo/contact`. Combined into `:demo-contact`."
    :parent :method-map
-   :args {:method "post"
-          :handler :_contact-demo-post-handler}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :method {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :$lexical-e89646de-064d-5695-929f-c09b6f0414d7 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-e89646de-064d-5695-929f-c09b6f0414d7 [:ref :app.contact-demo/_contact-demo-post-handler], :method [:value "post"], [:value :handler] [:project [:$lexical-e89646de-064d-5695-929f-c09b6f0414d7]]}}
 
   {:name :_demo-contact-methods
    :description "Merged method-data — `{:get … :post …}` — for `/demo/contact`."
    :parent :merge
-   :args {:maps [:_demo-contact-get-data :_demo-contact-post-data]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :app.contact-demo/_demo-contact-get-data] [:ref :app.contact-demo/_demo-contact-post-data]]}]}}
 
   {:name :demo-contact
    :description "Multi-method route entry `[\"/demo/contact\" {:get … :post …}]` for the contact-form demo. Mounted directly in `app.route-groups.all`."
    :parent :list
-   :args {:items ["/demo/contact" :_demo-contact-methods]}}]}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "/demo/contact"] [:ref :app.contact-demo/_demo-contact-methods]]}], [:items :item-1 :maps :item-0 :value :handler :event] [:value nil]}}]}

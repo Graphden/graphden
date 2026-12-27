@@ -8,7 +8,7 @@
 ;; the top of the consumer chain (free-arg injection). See
 ;; PHILOSOPHY § Self-Describing System → Protocols via type-row.
 
-{:namespace "storage.protocol"
+{:input-format 2 :namespace "storage.protocol"
  :description "Abstract storage contract: type-row :Storage whose :fn-typed slots are the abstract operations a backend must satisfy."
  :fns
  [{:name :Storage
@@ -30,6 +30,6 @@
   {:name :storage-query-call
    :description "Invoke the :query slot of the active :Storage impl with the given HoneySQL bundle. Replaces direct `:parent :pg-query` refs — routes through the abstract slot."
    :parent :call
-   :args {:func {:as :storage-query
-                 :type [:fn {:hsql :jsonb} [:list :jsonb]]
-                 :description "Storage protocol :query slot. Bound to a concrete impl (e.g. :pg-query) at the top of the consumer chain."}}}]}
+   :input {:storage-query {:type [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown], :description nil, :required false}, :func {:type [:fn {:arg a} b :any :unknown], :description "Fn-graph to wrap into a callable. Single-arg slot; positional unify (the callee's leftover free-arg name is alpha-equivalent).", :required true}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:func [:project [:storage-query]]}
+   :configure {[:func] {:type [:fn {:hsql :jsonb} [:list :jsonb]], :description "Storage protocol :query slot. Bound to a concrete impl (e.g. :pg-query) at the top of the consumer chain."}}}]}

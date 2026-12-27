@@ -16,7 +16,7 @@
 ;; status × content-type axes.
 
 
-{:namespace "examples.multi-inheritance"
+{:input-format 2 :namespace "examples.multi-inheritance"
  :description "Multi-parent inheritance — :parents [a b]. Two parents binding different args of a common ancestor; child inherits both bindings."
  :fns
  [;; Two single-purpose parents, each binding ONE arg of `:assoc`.
@@ -26,17 +26,21 @@
   {:name :ex-with-key-status
    :description "Inherits :assoc, binds :key to \"status\". Free args: :map, :value. One axis of the eventual matrix."
    :parent :assoc
-   :args {:key "status"}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value "status"]}}
 
   {:name :ex-with-value-ok
    :description "Inherits :assoc, binds :value to \"ok\". Free args: :map, :key. The other axis."
    :parent :assoc
-   :args {:value "ok"}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:value "ok"]}}
 
   ;; MULTI-INHERITANCE: combine both. Child inherits BOTH bindings,
   ;; leaving only :map as the free arg. Diamond merge is OK because
   ;; each parent bound a DIFFERENT slot.
-  {:name :ex-mi-status-ok
+  {:input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {}
+   :name :ex-mi-status-ok
    :description "Combines `:ex-with-key-status` and `:ex-with-value-ok` via :parents. Diamond inheritance from :assoc; the two parents bound disjoint slots so MI accepts. Free arg remaining: :map."
    :parents [:ex-with-key-status :ex-with-value-ok]}
 
@@ -44,13 +48,16 @@
   {:name :ex-mi-status-ok-on-empty
    :description "(`:ex-mi-status-ok` {}) — three-arg :assoc fully bound through MI + one final binding. Effectively `(assoc {} \"status\" \"ok\")` ⇒ `{\"status\" \"ok\"}`."
    :parent :ex-mi-status-ok
-   :args {:map {}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:value {}]}}
 
   ;; ORDER independence: reverse the parent list — same effective fn.
   ;; (Order would matter only if the same arg name appeared in both
   ;; parents' chains, which is exactly what the MI-collision check
   ;; rejects at sync. Disjoint = order doesn't matter.)
-  {:name :ex-mi-status-ok-reversed
+  {:input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {}
+   :name :ex-mi-status-ok-reversed
    :description "Same composition as `:ex-mi-status-ok` but :parents listed in the opposite order. Identical bindings, identical free-args interface — MI is set-like over disjoint bindings."
    :parents [:ex-with-value-ok :ex-with-key-status]}
 
@@ -59,8 +66,11 @@
   {:name :ex-with-map-empty
    :description "Inherits :assoc, binds :map to `{}`."
    :parent :assoc
-   :args {:map {}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:value {}]}}
 
-  {:name :ex-mi-status-ok-on-empty-via-3mi
+  {:input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {}
+   :name :ex-mi-status-ok-on-empty-via-3mi
    :description "Three-way MI — combines key-binding, value-binding, AND map-binding parents into one fully-saturated `:assoc`. Equivalent to `:ex-mi-status-ok-on-empty` above; demonstrates MI scales beyond two parents."
    :parents [:ex-with-key-status :ex-with-value-ok :ex-with-map-empty]}]}

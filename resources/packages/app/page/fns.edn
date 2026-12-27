@@ -29,35 +29,32 @@
 ;; doesn't need them.
 
 
-{:namespace "app.page"
+{:private-fns [{:name :_anon-ab7ecb76a93c3425, :input {:f {:type [:fn {:value v} v :any :unknown], :description "Callable receiving each form under the convention name `:value`, returning the replacement. Same input/output type because postwalk preserves shape; specialise via `:if` on `:map?` / `:vector?` / etc. inside.", :required true}, :coll {:type :any, :description "Root form to walk — map, vector, sequence, scalar.", :required true}, :tree {:type :any, :description nil, :required false}, :title {:type :any, :description "Document `<title>` text.", :required false, :default nil}, :head {:type :any, :description "Extra `<head>` hiccup elements appended after the base meta tags.", :required false, :default nil}, :scripts {:type :any, :description "Sequence of `<script>` hiccup elements appended at the end of `<body>`.", :required false, :default nil}, :body {:type :any, :description nil, :required false, :default nil}}, :parent :web.html/html-page, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:scripts] {:type :any, :description "End-of-body `<script>` hiccup nodes — typically `:graphden-runtime-scripts` for the standard dispatcher bundle, or `{:value []}` for none."}, [:body] {:type :any, :description "Page body hiccup tree."}, [:head] {:type :any, :description "Extra `<head>` hiccup nodes — typically `:graphden-page-head` for the default stylesheet, or `{:value []}` for none."}, [:title] {:type :any, :description "Document `<title>` text."}}}
+   {:name :_anon-1505e7fbb8ba33e4, :input {:func {:type [:fn {} a :any :unknown], :description "Fn-graph wrapped as a 0-arg callable. Captured args resolve from the calling fn's binding-chain at wrap time.", :required true}, :fragment {:type [:fn {} [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]] :any :unknown], :description nil, :required false}}, :parent :core.system/call-noargs, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:project [:fragment]]}, :configure {[:func] {:type [:fn {} :hiccup-node], :description "The fragment fn — a 0-arg fn-def returning hiccup, called afresh on every tick."}}}]
+ :input-format 2 :namespace "app.page"
  :description "HTML-page route templates — :html-page-rendered / :html-page-handler / :html-page-route, each collapsing one more layer of the :html-page → :render-hiccup → :html-ok-response → :get-route chain."
  :fns
  [{:name :html-page-rendered
    :description "Render a full HTML page (`:html-page`) to a string via `:render-hiccup`. Free args: `:title`, `:body`, `:head`, `:scripts`."
    :parent :render-hiccup
    :return-type :text
-   :args {:hiccup {:parent :html-page
-                   :args {:title {:as :title :type :text
-                                  :description "Document `<title>` text."}
-                          :body {:as :body :type :hiccup-node
-                                 :description "Page body hiccup tree."}
-                          :head {:as :head :type [:list :hiccup-node]
-                                 :description "Extra `<head>` hiccup nodes — typically `:graphden-page-head` for the default stylesheet, or `{:value []}` for none."}
-                          :scripts {:as :scripts :type [:list :hiccup-node]
-                                    :description "End-of-body `<script>` hiccup nodes — typically `:graphden-runtime-scripts` for the standard dispatcher bundle, or `{:value []}` for none."}}}}}
+   :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}, :title {:type :any, :description "Document `<title>` text.", :required false, :default nil}, :head {:type :any, :description "Extra `<head>` hiccup elements appended after the base meta tags.", :required false, :default nil}, :body {:type :any, :description nil, :required false, :default nil}, :scripts {:type :any, :description "Sequence of `<script>` hiccup elements appended at the end of `<body>`.", :required false, :default nil}}
+   :bind {:hiccup [:ref :app.page/_anon-ab7ecb76a93c3425], [:hiccup :scripts] [:project [:scripts]], [:hiccup :title] [:project [:title]], [:hiccup :body] [:project [:body]], [:hiccup :head] [:project [:head]]}
+   :shared-order [:title :head :body :scripts]}
 
   {:name :html-page-handler
    :lambda-params []
    :description "Ring handler returning a full HTML page — `:html-ok-response` wrapping `:html-page-rendered`. Free args: `:title`, `:body`, `:head`, `:scripts`. Use as the `:handler` of a `:get-route`, or as the GET-side `:handler` of a method-map merge."
    :parent :html-ok-response
-   :args {:body :html-page-rendered}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.page/html-page-rendered]}}
 
   {:name :html-page-route
    :description "GET-route template for a full HTML page. Collapses `:html-page` + `:render-hiccup` + `:html-ok-response` + `:get-route` into one entry. Free args: `:path` (URL), `:title`, `:body`, `:head`, `:scripts`. For GET + POST on the same path, use `:html-page-handler` on the GET side of a method-map merge."
    :parent :get-route
-   :args {:path {:as :path :type :text
-                 :description "URL path the route is mounted at (e.g. `\"/about\"`)."}
-          :handler :html-page-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}}
+   :bind {[:items :item-1 :value :handler] [:ref :app.page/html-page-handler]}
+   :configure {[:path] {:type :text, :description "URL path the route is mounted at (e.g. `\"/about\"`)."}}}
 
   ;; Stylesheet twins — serve a graph-authored CSS body as text/css.
   ;; The CSS lives in the graph (a `:custom-stylesheet` const or a
@@ -68,8 +65,9 @@
    :lambda-params []
    :description "Ring handler serving a CSS stylesheet — `:css-ok-response` over the `:css` free arg. Use as the `:handler` of a route, or take `:stylesheet-route` for the one-liner."
    :parent :css-ok-response
-   :args {:body {:as :css :type [:union :null :text]
-                 :description "The stylesheet body — typically a `:custom-stylesheet` ref."}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :css {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:project [:css]]}
+   :configure {[:body] {:description "The stylesheet body — typically a `:custom-stylesheet` ref."}}}
 
   ;; --- fragments — the tenant-side analogue of the editor's
   ;; /partials/* (docs/PARTIALS.md): a route that returns a rendered
@@ -82,8 +80,9 @@
    :description "Render a hiccup FRAGMENT (no page shell) to an HTML string. Free arg: `:fragment`."
    :parent :render-hiccup
    :return-type :text
-   :args {:hiccup {:as :fragment :type :hiccup-node
-                   :description "The fragment's hiccup tree."}}}
+   :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}, :fragment {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description nil, :required false}}
+   :bind {:hiccup [:project [:fragment]]}
+   :configure {[:hiccup] {:type :web.html/hiccup-node, :description "The fragment's hiccup tree."}}}
 
   ;; A fragment that READS the request (query params via
   ;; `:query-param`, a POSTed form via `:parse-form-body`) declares
@@ -105,28 +104,31 @@
    :lambda-params []
    :description "Ring handler returning a rendered hiccup fragment as text/html — the server side of an `hx-get` / `hx-post` swap. Free arg: `:fragment` (the hiccup). A request-reading fragment declares a handler CHILD with `:lambda-params [:request]` — see the comment above this fn-def."
    :parent :html-ok-response
-   :args {:body :html-fragment-rendered}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.page/html-fragment-rendered]}
+   :public-names {[:body :fragment] :fragment}}
 
   {:name :fragment-route
    :description "GET-route template serving a hiccup fragment as text/html — pair with `:hx-get-attrs` (web.htmx) on the requesting element. Free args: `:path`, `:fragment`. A request-reading fragment takes its own `:html-fragment-handler` child instead (see there)."
    :parent :get-route
-   :args {:path {:as :path :type :text
-                 :description "URL path the fragment is mounted at (e.g. `\"/fragments/stats\"`)."}
-          :handler :html-fragment-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {[:items :item-1 :value :handler] [:ref :app.page/html-fragment-handler]}
+   :configure {[:path] {:type :text, :description "URL path the fragment is mounted at (e.g. `\"/fragments/stats\"`)."}}}
 
   {:name :fragment-post-route
    :description "POST-route template serving a hiccup fragment as text/html — the target of an `:hx-post-attrs` form/button. Free args: `:path`, `:fragment`. To read the submitted fields, take a `:html-fragment-handler` child with `:lambda-params [:request]` + `:parse-form-body` (see there)."
    :parent :post-route
-   :args {:path {:as :path :type :text
-                 :description "URL path the fragment is mounted at."}
-          :handler :html-fragment-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}}
+   :bind {[:items :item-1 :value :handler] [:ref :app.page/html-fragment-handler]}
+   :configure {[:path] {:type :text, :description "URL path the fragment is mounted at."}}}
 
   ;; --- with-htmx — PHILOSOPHY's long-named head helper, now real:
   ;; append the locally-served htmx bundle to a page's :head list.
   {:name :with-htmx
    :description "Append the local htmx `<script>` (`/assets/htmx.min.js`, vendored — no CDN) to a page's `:head` list. Bind a page's `:head` to this when any element carries `hx-*` attrs (see web.htmx). Free arg: `:head` (the list to extend — e.g. `:graphden-page-head`)."
    :parent :with-cdn-script
-   :args {:url :_htmx-js-url}}
+   :input {:url {:type :text, :description "Script `src` URL — used by `:_cdn-script-attrs` to build the `<script src=…>` attrs map.", :required true}, :coll {:type :any, :description "Collection to add to. Nil treated as empty (becomes a vector).", :required true}, :item {:type :any, :description "Item to add.", :required true}, :head {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description nil, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:url [:ref :app.editor/_htmx-js-url], [:url :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:default]], [:url :coll :item-1 :then :string :default] [:project [:default]]}}
 
   ;; --- SSE fragments — the PUSH half (web.htmx pulls, web.sse
   ;; pushes). The fragment fn is re-rendered server-side on an
@@ -150,11 +152,9 @@
    :lambda-params [:request]
    :description "Ring handler opening an SSE stream that pushes the rendered `:fragment` whenever it changes — `:fragment` is a 0-arg fn-def returning hiccup, CALLED afresh on every tick. Declare a CHILD binding `:fragment` (+ optional `:interval-ms`, default 2000 / `:max-lifetime-ms`, default 5 min / `:wake-on-writes`, default false) with `:lambda-params [:request]`, and mount it with `:get-route` — see the comment above this fn-def. Pair with `:sse-connect-attrs` client-side."
    :parent :sse-stream
-   :args {:request {:as :request}
-          :render :_sse-fragment-rendered
-          :interval-ms :_sse-interval-defaulted
-          :max-lifetime-ms :_sse-lifetime-defaulted
-          :wake-on-writes :_sse-wake-defaulted}}
+   :input {:request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description "The incoming ring request — carries the httpkit async channel the stream opens on.", :required true}, :render {:type [:fn {} :text :any :unknown], :description "0-arg fragment renderer — typically an `:html-fragment-rendered`-shaped fn-def; re-executed per tick as a fresh logical execution.", :required true}, :interval-ms {:type :int, :description "Re-render period in ms; the impl clamps to >= 1000 (an :int rather than :positive-int slot — the graph-side default flows through :coalesce, which the checker can only prove to :int).", :required true}, :max-lifetime-ms {:type :int, :description "Stream lifetime in ms; the impl clamps to <= 30 min, then the stream closes and the client reconnects.", :required true}, :wake-on-writes {:type :bool, :description "When true (and the deployment wires a NOTIFY listener), any graph/data write schedules one debounced extra tick — a change reaches the client in well under a second and `:interval-ms` degrades to the keepalive ceiling. Spurious wakes cost one render (only CHANGED fragments push).", :required true}}
+   :bind {:max-lifetime-ms [:ref :app.page/_sse-lifetime-defaulted], :interval-ms [:ref :app.page/_sse-interval-defaulted], :wake-on-writes [:ref :app.page/_sse-wake-defaulted], :render [:ref :app.page/_sse-fragment-rendered]}
+   :configure {[:request] {}}}
 
   ;; Optional-with-default frees — a bound default would CONSUME the
   ;; arg, so each free stays open and `:coalesce` supplies the
@@ -164,36 +164,36 @@
   ;; ("bindings cannot widen :required true back to false").
   {:name :_sse-interval-opt
    :parent :first
-   :args {:coll [{:as :interval-ms :required false
-                  :type [:union :null :positive-int]
-                  :description "Re-render period in ms (server clamps to >= 1000). Omit for 2000."}]}}
+   :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :interval-ms {:type :any, :description nil, :required false}}
+   :bind {:coll [:list-builder {:tail :append-only, :items [[:project [:interval-ms] {:description "Re-render period in ms (server clamps to >= 1000). Omit for 2000.", :required false}]]}]}}
 
   {:name :_sse-interval-defaulted
    :parent :coalesce
-   :args {:value :_sse-interval-opt
-          :default {:value 2000}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:value 2000], :value [:ref :app.page/_sse-interval-opt]}
+   :public-names {[:value :interval-ms] :interval-ms}}
 
   {:name :_sse-lifetime-opt
    :parent :first
-   :args {:coll [{:as :max-lifetime-ms :required false
-                  :type [:union :null :positive-int]
-                  :description "Stream lifetime in ms (server clamps to <= 30 min; the client reconnects after). Omit for 5 min."}]}}
+   :input {:max-lifetime-ms {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+   :bind {:coll [:list-builder {:tail :append-only, :items [[:project [:max-lifetime-ms] {:description "Stream lifetime in ms (server clamps to <= 30 min; the client reconnects after). Omit for 5 min.", :required false}]]}]}}
 
   {:name :_sse-lifetime-defaulted
    :parent :coalesce
-   :args {:value :_sse-lifetime-opt
-          :default {:value 300000}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:value 300000], :value [:ref :app.page/_sse-lifetime-opt]}
+   :public-names {[:value :max-lifetime-ms] :max-lifetime-ms}}
 
   {:name :_sse-wake-opt
    :parent :first
-   :args {:coll [{:as :wake-on-writes :required false
-                  :type [:union :null :bool]
-                  :description "true = event-driven: a write on the graphden_events bus triggers a debounced extra tick, `:interval-ms` becomes the keepalive ceiling. Omit for interval-only."}]}}
+   :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :wake-on-writes {:type :any, :description nil, :required false}}
+   :bind {:coll [:list-builder {:tail :append-only, :items [[:project [:wake-on-writes] {:description "true = event-driven: a write on the graphden_events bus triggers a debounced extra tick, `:interval-ms` becomes the keepalive ceiling. Omit for interval-only.", :required false}]]}]}}
 
   {:name :_sse-wake-defaulted
    :parent :coalesce
-   :args {:value :_sse-wake-opt
-          :default {:value false}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:value false], :value [:ref :app.page/_sse-wake-opt]}
+   :public-names {[:value :wake-on-writes] :wake-on-writes}}
 
   ;; The 0-arg renderer the stream re-executes — `:render-hiccup`
   ;; over the free `:fragment`. Named (not inline) so the `[:fn {} …]`
@@ -210,9 +210,9 @@
   ;; logical execution" means.
   {:name :_sse-fragment-rendered
    :parent :render-hiccup
-   :args {:hiccup {:parent :call-noargs
-                   :args {:func {:as :fragment :type [:fn {} :hiccup-node]
-                                 :description "The fragment fn — a 0-arg fn-def returning hiccup, called afresh on every tick."}}}}}
+   :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}
+   :bind {:hiccup [:ref :app.page/_anon-1505e7fbb8ba33e4]}
+   :public-names {[:hiccup :fragment] :fragment}}
 
   ;; NOT `:with-cdn-script` over `:with-htmx`: the chained ref's
   ;; propagated free is ALSO named `:head` and gets shadowed by the
@@ -220,19 +220,21 @@
   ;; two ready tags keeps the free open.
   {:name :_htmx-sse-both-tags
    :parent :list
-   :args {:items [:htmx-script-tag :htmx-sse-script-tag]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.editor/htmx-script-tag] [:ref :app.editor/htmx-sse-script-tag]]}]}
+   :public-names {[:items :item-0 :attrs :value :coll :item-1 :then :string :default] :default, [:items :item-0 :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:items :item-0 :attrs :value :coll :item-1 :then :string :default]], [:items :item-1 :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:items :item-0 :attrs :value :coll :item-1 :then :string :default]], [:items :item-1 :attrs :value :coll :item-1 :then :string :default] [:project [:items :item-0 :attrs :value :coll :item-1 :then :string :default]]}}
 
   {:name :with-htmx-sse
    :description "Append BOTH htmx and its SSE extension `<script>` tags (locally served, no CDN) to a page's `:head` list — the head for pages using `:sse-connect-attrs`. Free arg: `:head`."
    :parent :concat
-   :args {:colls [{:as :head :type [:list :hiccup-node]
-                   :description "Existing head-elements list — e.g. `:graphden-page-head`."}
-                  :_htmx-sse-both-tags]}
+   :input {:head {:type :sequence, :description nil, :required false}, :colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}}
+   :bind {:colls [:list-builder {:tail :append-only, :items [[:project [:head] {:description "Existing head-elements list — e.g. `:graphden-page-head`."}] [:ref :app.page/_htmx-sse-both-tags]]}]}
+   :public-names {[:colls :item-1 :items :item-0 :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:colls :item-1 :items :item-0 :attrs :value :coll :item-1 :then :string :default]], [:colls :item-1 :items :item-0 :attrs :value :coll :item-1 :then :string :default] :default, [:colls :item-1 :items :item-1 :attrs :value :coll :item-1 :then :string :default] [:project [:colls :item-1 :items :item-0 :attrs :value :coll :item-1 :then :string :default]], [:colls :item-1 :items :item-1 :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:colls :item-1 :items :item-0 :attrs :value :coll :item-1 :then :string :default]]}
    :return-type [:list :hiccup-node]}
 
   {:name :stylesheet-route
    :description "GET-route template serving a graph-authored stylesheet as `text/css`. Free args: `:path` (e.g. `\"/styles.css\"`), `:css` (the stylesheet body). Reference it from a page with `[:link {:rel \"stylesheet\" :href <path>}]` in `:head`."
    :parent :get-route
-   :args {:path {:as :path :type :text
-                 :description "URL path the stylesheet is mounted at (e.g. `\"/styles.css\"`)."}
-          :handler :stylesheet-handler}}]}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}}
+   :bind {[:items :item-1 :value :handler] [:ref :app.page/stylesheet-handler]}
+   :configure {[:path] {:type :text, :description "URL path the stylesheet is mounted at (e.g. `\"/styles.css\"`)."}}}]}

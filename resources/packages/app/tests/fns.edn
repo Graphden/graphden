@@ -13,14 +13,122 @@
 ;; `:list-fn-versions`, `:usage-fn-stats`, `:type-diagnostics-list`,
 ;; `:build-value-form` (`:build-form` declares :db) and the handlers.
 
-{:namespace "app.tests"
+{:private-fns [{:name :_anon-24cb5f88e052dbc6, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "<script>document.addEventListener('DOMContentLoaded', function () { bindActionDispatch(document.body); });</script></body>"], :string [:ref :app.tests/_anon-0201470353f4c141]}}
+   {:name :_anon-eaa82029a609e732, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :app.editor/item-fn-href, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:parts :item-1 :item] [:value {:other 1}]}}
+   {:name :_anon-1ff2e9139d186cc3, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.tests/_anon-2d645c507e249b2d], :substring [:value "<polyline"]}}
+   {:name :_anon-bf4e59b230eda534, :input {:type-expr {:type [:union :keyword :null :text [:list :any] [:map :keyword :any]], :required false, :default nil}, :step {:type [:fn {:self [:fn {:arg :any} :any :any :unknown], :input :any} :any :any :unknown], :description "Step fn. Receives `:input` (the current iteration's value) and `:self` (a 1-arg callable that re-enters the step with a new input). MUST have a base case that does NOT invoke `:self`.", :required true}, :input {:type :any, :description "Initial value passed to the first invocation of `:step`.", :required true}}, :parent :app.forms/resolve-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type-expr [:value [:union :int :text]]}, :configure {[:input :type-expr] {:type [:list :keyword]}}}
+   {:name :_anon-fd241e4bf2d06319, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :app.editor/item-fn-href, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:parts :item-1 :item] [:value {:fn-name "foo"}]}}
+   {:name :_anon-e9e0d014a8460a23, :input {:map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}, :parent :core.collections/get-in, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.tests/_anon-add6b2593fb297ab], :default [:value nil], :path [:list-builder {:tail :append-only, :items [[:value :fields] [:value 0] [:value :form] [:value :kind]]}]}}
+   {:name :_anon-815c6109c0b40e96, :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}, :title {:type :any, :description "Document `<title>` text.", :required false}, :body {:type :any, :description nil, :required false}, :head {:type :any, :description "Extra `<head>` hiccup elements appended after the base meta tags.", :required false}, :scripts {:type :any, :description "Sequence of `<script>` hiccup elements appended at the end of `<body>`.", :required false}}, :parent :app.page/html-page-route, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:path [:value "/about"], [:items :item-1 :value :handler :body :scripts] [:project [:scripts]], [:items :item-1 :value :handler :body :title] [:project [:title]], :scripts [:value []], :title [:value "T"], :head [:value []], [:items :item-1 :value :handler :body :body] [:project [:body]], :body [:value [:p "hi"]], [:items :item-1 :value :handler :body :head] [:project [:head]]}, :shared-order [:title :body :head :scripts]}
+   {:name :_anon-a8ddced0047cca02, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}, :parent :core.collections/first, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.tests/_anon-815c6109c0b40e96]}}
+   {:name :_anon-fa42e7e190012f44, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :m {:type :any, :description nil, :required false}}, :parent :app.branches/stringify-uuids, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:m [:ref :app.tests/_anon-5612d76ef9fe478b], [:test :m] [:project [:m]], [:then :m] [:project [:m]]}, :alias-sources {:m {:path [:test :m], :shared true}}}
+   {:name :_anon-ac683b1820aabfc4, :input {:fragment {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description nil, :required false}, :hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}, :parent :app.page/html-fragment-rendered, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:fragment [:value [:p {:class "x"} "hi"]]}}
+   {:name :_anon-d07e447d272f98ab, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value 2], :coll [:ref :app.editor/graphden-bootstrap-script], :default [:value nil]}}
+   {:name :_anon-62b24d38bc240fbe, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :rows {:type [:union :null [:list [:map :keyword :any]]], :description nil, :required false, :default nil}}, :parent :app.execution/_usage-pct-rows, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:rows [:value [{:day "a", :runs 3} {:day "b", :runs 1} {:day "c", :runs 0}]]}}
+   {:name :_anon-15a07cec1b862119, :input {:step {:type [:fn {:self [:fn {:arg :any} :any :any :unknown], :input :any} :any :any :unknown], :description "Step fn. Receives `:input` (the current iteration's value) and `:self` (a 1-arg callable that re-enters the step with a new input). MUST have a base case that does NOT invoke `:self`.", :required true}, :type-expr {:type [:union :keyword :null :text [:list :any] [:map :keyword :any]], :required false, :default nil}, :input {:type :any, :description "Initial value passed to the first invocation of `:step`.", :required true}}, :parent :app.forms/resolve-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type-expr [:value [:list :text]]}, :configure {[:input :type-expr] {:type [:list :keyword]}}}
+   {:name :_anon-add6b2593fb297ab, :input {:type-expr {:type [:union :keyword :null :text [:list :any] [:map :keyword :any]], :required false, :default nil}, :step {:type [:fn {:self [:fn {:arg :any} :any :any :unknown], :input :any} :any :any :unknown], :description "Step fn. Receives `:input` (the current iteration's value) and `:self` (a 1-arg callable that re-enters the step with a new input). MUST have a base case that does NOT invoke `:self`.", :required true}, :input {:type :any, :description "Initial value passed to the first invocation of `:step`.", :required true}}, :parent :app.forms/resolve-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type-expr [:value {:a :int}]}, :configure {[:input :type-expr] {:type {:a :keyword}}}}
+   {:name :_anon-259bf714c1410b95, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :$lexical-ce6cab6d-08e2-5a21-acd5-39f95f0f9b36 {:type :any, :required false}}, :parent :core.collections/assoc-empty, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:$lexical-ce6cab6d-08e2-5a21-acd5-39f95f0f9b36]], :$lexical-ce6cab6d-08e2-5a21-acd5-39f95f0f9b36 [:ref :app.tests/_t-uuid-str], :key [:value :id]}}
+   {:name :_anon-c55415b3f667493f, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}, :parent :core.collections/first, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.tests/_anon-f59fe652e7ccb68d]}}
+   {:name :_anon-8ebfc92d07b59c32, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}}, :parent :app.lookups/fn-id-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:request [:ref :app.tests/_t-request-fn-id]}}
+   {:name :_anon-a0fb57780458abf3, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :rows {:type [:union :null [:list [:map :keyword :any]]], :description nil, :required false, :default nil}}, :parent :app.execution/_usage-pct-rows, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:rows [:value []]}}
+   {:name :_anon-5612d76ef9fe478b, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc-empty, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :id], :value [:ref :app.tests/_anon-057eedb2ff2e8f85]}}
+   {:name :_anon-ad847ed8253e1230, :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}, :fragment {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description nil, :required false}}, :parent :app.page/html-fragment-rendered, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:fragment [:value [:span "a<b"]]}}
+   {:name :_anon-433d4dd4d11fbe73, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :type], :coll [:ref :app.tests/_anon-ef3c9b6e949c0f55]}}
+   {:name :_anon-b1730a865c7d0036, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :app.forms/value-form-record, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value 1] [:value 2] [:value 3] [:value 4]]}]}}
+   {:name :_anon-1429232b70cf3c6f, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "2 rows"], :string [:ref :app.tests/_anon-8a286421e3c9bc43]}}
+   {:name :_anon-057eedb2ff2e8f85, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.tests/_t-uuid-str]}}
+   {:name :_anon-a72a6ad52114498f, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.tests/_anon-8ebfc92d07b59c32]}}
+   {:name :_private-b631d8d1-58ee-3262-b0be-2ebcaf9b31b8, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.tests/_private-763918a1-a4d9-3b5e-9b4c-5fd62a44867a], :default [:value ""]}}
+   {:name :_anon-e253867097417db0, :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}, :fragment {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description nil, :required false}}, :parent :app.page/fragment-route, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:fragment [:value [:p "x"]], :path [:value "/f"], [:items :item-1 :value :handler :body :fragment] [:project [:fragment]]}}
+   {:name :_anon-8a286421e3c9bc43, :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}, :parent :app.tests/_private-e3cf3a6f-78a3-3f87-8695-6d408d90be74, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:hiccup :value :value] [:value [{:a 1} {:a 2}]]}}
+   {:name :_anon-9e4e994990c789ec, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :Content-Type], :coll [:ref :app.tests/_anon-1e90f1958e5e0e2a]}}
+   {:name :_anon-32f39fa8f2e85bcd, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :app.branches/create-branch-record, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value "b"] [:value "main"] [:value true] [:value "open"] [:value false]]}]}}
+   {:name :_anon-398e16f256a6c2e0, :input {:nums {:type [:list :numeric], :description "The numeric series to plot, in order.", :required true}, :width {:type [:refine :int [:> 0]], :description "Viewport width in SVG user units.", :required true}, :height {:type [:refine :int [:> 0]], :description "Viewport height in SVG user units.", :required true}}, :parent :app.reprs/svg-polyline-points, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:width [:value 100], :height [:value 50], :nums [:list-builder {:tail :append-only, :items [[:value 0] [:value 10]]}]}}
+   {:name :_anon-7f61b7cb9c27f7e0, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :app.editor/item-fn-name, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:item [:value {:other 1}]}}
+   {:name :_anon-06d102662ef14372, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.tests/_anon-f39702ad85ef6c00]}}
+   {:name :_anon-69ca7cb45ce328c7, :input {:body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :value {:type :any, :description nil, :required true}, :fn-id {:type :any, :description nil, :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}}, :parent :app.reprs/render-value-repr, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:value "plain"], :fn-id [:ref :app.tests/_anon-f61351d80111fdde]}}
+   {:name :_anon-1326f4401d6e7e2b, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.tests/_anon-b6929b17d447fa64]}}
+   {:name :_anon-865143fd605fc80e, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}, :parent :core.collections/first, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.tests/_anon-32a32d257c231c24]}}
+   {:name :_anon-9f3def3013b7be53, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:value {}], :default [:value nil], :key [:value :x]}}
+   {:name :_anon-3979458d22ef0b3d, :input {:nums {:type [:list :numeric], :description "The numeric series to plot, in order.", :required true}, :width {:type [:refine :int [:> 0]], :description "Viewport width in SVG user units.", :required true}, :height {:type [:refine :int [:> 0]], :description "Viewport height in SVG user units.", :required true}}, :parent :app.reprs/svg-polyline-points, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:width [:value 10], :height [:value 10], :nums [:list-builder {:tail :append-only, :items []}]}}
+   {:name :_anon-031065bf7067e2f2, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}}, :parent :app.lookups/fn-id-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:request [:ref :app.tests/_t-request-no-fn-id]}}
+   {:name :_anon-75cb653c9e4f5bed, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}}, :parent :app.lookups/fn-id-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:request [:ref :app.tests/_t-request-bad-fn-id]}}
+   {:name :_anon-a01445b48fa08a19, :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}, :parent :app.tests/_private-e3cf3a6f-78a3-3f87-8695-6d408d90be74, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:hiccup :value :value] [:value [{:a 1, :b 2}]]}}
+   {:name :_anon-f5a21842084eb3b0, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :rows {:type [:union :null [:list [:map :keyword :any]]], :description nil, :required false, :default nil}}, :parent :app.execution/_usage-pct-rows, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:rows [:value [{:runs 0}]]}}
+   {:name :_anon-0a6776a5b178248c, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.tests/_anon-15a07cec1b862119], :default [:value nil], :key [:value :kind]}}
+   {:name :_anon-f59fe652e7ccb68d, :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :css {:type [:union :null :text], :description nil, :required false}}, :parent :app.page/stylesheet-route, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:path [:value "/s.css"], :css [:value "a{}"], [:items :item-1 :value :handler :css] [:project [:css]]}}
+   {:name :_anon-4417ce5652428333, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "<title>T</title><link href=\"/s.css\" rel=\"stylesheet\" /></head>"], :string [:ref :app.tests/_anon-91ee0c43efbce3eb]}}
+   {:name :_anon-b6d01ef30b4c2b2f, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "3 values"], :string [:ref :app.tests/_anon-910ce08c69ab897c]}}
+   {:name :_anon-3cc3866c5d9786bb, :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}, :title {:type :any, :description "Document `<title>` text.", :required false, :default nil}, :head {:type :any, :description "Extra `<head>` hiccup elements appended after the base meta tags.", :required false, :default nil}, :body {:type :any, :description nil, :required false, :default nil}, :scripts {:type :any, :description "Sequence of `<script>` hiccup elements appended at the end of `<body>`.", :required false, :default nil}}, :parent :app.page/html-page-rendered, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:scripts [:value []], :title [:value "T"], :head [:value []], :body [:value [:p "hi"]]}}
+   {:name :_private-e3cf3a6f-78a3-3f87-8695-6d408d90be74, :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}, :parent :web.html/render-hiccup, :description "Test helper — the registered repr of `:value` (no producing fn), rendered to HTML; `\"\"` when no repr applies.", :bind {:hiccup [:ref :app.tests/_private-b631d8d1-58ee-3262-b0be-2ebcaf9b31b8]}}
+   {:name :_anon-1e90f1958e5e0e2a, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :headers], :coll [:ref :app.tests/_t-fragment-response], :default [:value nil]}}
+   {:name :_anon-243069fdaf9ab49e, :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}, :title {:type :any, :description "Document `<title>` text.", :required false, :default nil}, :head {:type :any, :description "Extra `<head>` hiccup elements appended after the base meta tags.", :required false, :default nil}, :body {:type :any, :description nil, :required false, :default nil}, :scripts {:type :any, :description "Sequence of `<script>` hiccup elements appended at the end of `<body>`.", :required false, :default nil}}, :parent :app.page/html-page-rendered, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:head [:value []], :body [:value [:p "<b>&"]], :title [:value "T"], :scripts [:value []]}}
+   {:name :_anon-0bfb84ed44cda9c3, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.tests/_anon-75f0b5211caad5ae]}}
+   {:name :_anon-32a32d257c231c24, :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}, :fragment {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description nil, :required false}}, :parent :app.page/fragment-route, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:fragment [:value [:p "x"]], :path [:value "/f"], [:items :item-1 :value :handler :body :fragment] [:project [:fragment]]}}
+   {:name :_anon-f9fe43f4f0797132, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.tests/_anon-6f133dc7342d74e6], :default [:value []], :key [:value :fields]}}
+   {:name :_anon-695d43ee0c2eaa7c, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}}, :parent :app.lookups/fn-id-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:request [:ref :app.tests/_t-request-fn-id]}}
+   {:name :_anon-6f133dc7342d74e6, :input {:type-expr {:type [:union :keyword :null :text [:list :any] [:map :keyword :any]], :required false, :default nil}, :step {:type [:fn {:self [:fn {:arg :any} :any :any :unknown], :input :any} :any :any :unknown], :description "Step fn. Receives `:input` (the current iteration's value) and `:self` (a 1-arg callable that re-enters the step with a new input). MUST have a base case that does NOT invoke `:self`.", :required true}, :input {:type :any, :description "Initial value passed to the first invocation of `:step`.", :required true}}, :parent :app.forms/resolve-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type-expr [:value {:a :int, :b :text}]}, :configure {[:input :type-expr] {:type {:a :keyword, :b :keyword}}}}
+   {:name :_anon-c9e187579a839dff, :input {:nums {:type [:list :numeric], :description "The numeric series to plot, in order.", :required true}, :width {:type [:refine :int [:> 0]], :description "Viewport width in SVG user units.", :required true}, :height {:type [:refine :int [:> 0]], :description "Viewport height in SVG user units.", :required true}}, :parent :app.reprs/svg-polyline-points, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:width [:value 10], :height [:value 10], :nums [:list-builder {:tail :append-only, :items [[:value 7]]}]}}
+   {:name :_anon-9b8c2c381a0b1e14, :input {:nums {:type [:list :numeric], :description "The numeric series to plot, in order.", :required true}, :width {:type [:refine :int [:> 0]], :description "Viewport width in SVG user units.", :required true}, :height {:type [:refine :int [:> 0]], :description "Viewport height in SVG user units.", :required true}}, :parent :app.reprs/svg-polyline-points, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:height [:value 100], :width [:value 200], :nums [:list-builder {:tail :append-only, :items [[:value 0] [:value 5] [:value 10]]}]}}
+   {:name :_anon-f4ca60b84a5af0d0, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :body], :coll [:ref :app.tests/_t-fragment-response]}}
+   {:name :_anon-2d645c507e249b2d, :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}, :parent :app.tests/_private-e3cf3a6f-78a3-3f87-8695-6d408d90be74, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:hiccup :value :value] [:value [1 2 3]]}}
+   {:name :_anon-c1f174d26a7a1051, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.tests/_anon-75cb653c9e4f5bed]}}
+   {:name :_anon-367bd92d8a69373c, :input {:step {:type [:fn {:self [:fn {:arg :any} :any :any :unknown], :input :any} :any :any :unknown], :description "Step fn. Receives `:input` (the current iteration's value) and `:self` (a 1-arg callable that re-enters the step with a new input). MUST have a base case that does NOT invoke `:self`.", :required true}, :type-expr {:type [:union :keyword :null :text [:list :any] [:map :keyword :any]], :required false, :default nil}, :input {:type :any, :description "Initial value passed to the first invocation of `:step`.", :required true}}, :parent :app.forms/resolve-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type-expr [:value {:a :int, :b :text}]}, :configure {[:input :type-expr] {:type {:a :keyword, :b :keyword}}}}
+   {:name :_anon-f61351d80111fdde, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:value {}], :key [:value :x], :default [:value nil]}}
+   {:name :_anon-17e0c1b9b504aac8, :input {:coll {:type [:union :null [:list a]], :description "List to take the rest of.", :required true}}, :parent :core.collections/rest, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.tests/_anon-e253867097417db0]}}
+   {:name :_anon-ec6f1e743c19fa7d, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :records {:type [:union :null [:list [:map :keyword :any]]], :description nil, :required false, :default nil}, :columns {:type [:union :null [:list :keyword]], :description nil, :required false, :default nil}}, :parent :app.reprs/tabulate-records, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:records [:list-builder {:tail :append-only, :items []}], :columns [:list-builder {:tail :append-only, :items [[:value :a]]}]}}
+   {:name :_anon-7b17f80b0bd4aad5, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :records {:type [:union :null [:list [:map :keyword :any]]], :description nil, :required false, :default nil}, :columns {:type [:union :null [:list :keyword]], :description nil, :required false, :default nil}}, :parent :app.reprs/tabulate-records, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:records [:value [{:a {:k 1}}]], :columns [:list-builder {:tail :append-only, :items [[:value :a]]}]}}
+   {:name :_anon-650160464f041184, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.tests/_anon-69ca7cb45ce328c7]}}
+   {:name :_anon-2f975b727580c70b, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :rows {:type [:union :null [:list [:map :keyword :any]]], :required false, :default nil}, :present-rows {:type [:list [:map :keyword :any]], :required true}}, :parent :app.execution/_failure-counts-sorted, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:rows [:value [{:fn-id #uuid "00000000-0000-0000-0000-000000000001", :fn-name "first", :namespace-id nil} {:fn-id #uuid "00000000-0000-0000-0000-000000000002", :fn-name nil, :namespace-id nil} {:fn-id #uuid "00000000-0000-0000-0000-000000000001", :fn-name "first", :namespace-id nil}]]}}
+   {:name :_anon-3b3503155659e547, :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}, :title {:type :any, :description "Document `<title>` text.", :required false, :default nil}, :head {:type :any, :description "Extra `<head>` hiccup elements appended after the base meta tags.", :required false, :default nil}, :body {:type :any, :description nil, :required false, :default nil}, :scripts {:type :any, :description "Sequence of `<script>` hiccup elements appended at the end of `<body>`.", :required false, :default nil}}, :parent :app.page/html-page-rendered, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:body [:value [:p "hi"]], :scripts [:value [[:script {} "x()"]]], :head [:value []], :title [:value "T"]}}
+   {:name :_anon-b6929b17d447fa64, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :branches], :default [:value []], :coll [:ref :app.tests/_anon-486ac475d73f0274]}}
+   {:name :_anon-c94b1709895d8195, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.tests/_anon-031065bf7067e2f2]}}
+   {:name :_anon-e857ca509ed29c49, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "<p>hi</p><script>x()</script></body>"], :string [:ref :app.tests/_anon-3b3503155659e547]}}
+   {:name :_anon-37bd5062fed427fa, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}, :parent :core.collections/first, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.tests/_anon-39181d64192f05b8]}}
+   {:name :_anon-91ee0c43efbce3eb, :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}, :title {:type :any, :description "Document `<title>` text.", :required false, :default nil}, :head {:type :any, :description "Extra `<head>` hiccup elements appended after the base meta tags.", :required false, :default nil}, :body {:type :any, :description nil, :required false, :default nil}, :scripts {:type :any, :description "Sequence of `<script>` hiccup elements appended at the end of `<body>`.", :required false, :default nil}}, :parent :app.page/html-page-rendered, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:body [:value [:p "hi"]], :title [:value "T"], :head [:value [[:link {:rel "stylesheet", :href "/s.css"}]]], :scripts [:value []]}}
+   {:name :_anon-766ba0cb059d70ff, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.tests/_anon-abc030f5dc3417d4], :default [:value ""]}}
+   {:name :_anon-e8326fd0e55d6247, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:ref :app.tests/_anon-979cba10eea536f0], :key [:value :kind]}}
+   {:name :_anon-4f5393616e5067dd, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :app.editor/item-fn-name, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:item [:value {:fn-name "foo"}]}}
+   {:name :_anon-22f0a543c2f7fe6a, :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}, :fragment {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description nil, :required false}}, :parent :app.page/html-fragment-rendered, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:fragment [:value [:ul [:li "a"] [:li "b"]]]}}
+   {:name :_anon-81f175d5dc738ecd, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:value {}], :default [:value nil], :key [:value :x]}}
+   {:name :_anon-abc030f5dc3417d4, :input {:value {:type :any, :description nil, :required true}, :body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :fn-id {:type :any, :description nil, :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}}, :parent :app.reprs/render-value-repr, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:fn-id [:ref :app.tests/_anon-9f3def3013b7be53]}, :configure {[:value] {}}}
+   {:name :_anon-55ec323ef01a808b, :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :fragment {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description nil, :required false}}, :parent :app.page/fragment-post-route, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:fragment [:value [:p "x"]], :path [:value "/f"], [:items :item-1 :value :handler :body :fragment] [:project [:fragment]]}}
+   {:name :_anon-ef3c9b6e949c0f55, :input {:step {:type [:fn {:self [:fn {:arg :any} :any :any :unknown], :input :any} :any :any :unknown], :description "Step fn. Receives `:input` (the current iteration's value) and `:self` (a 1-arg callable that re-enters the step with a new input). MUST have a base case that does NOT invoke `:self`.", :required true}, :type-expr {:type [:union :keyword :null :text [:list :any] [:map :keyword :any]], :required false, :default nil}, :input {:type :any, :description "Initial value passed to the first invocation of `:step`.", :required true}}, :parent :app.forms/resolve-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type-expr [:value :int]}, :configure {[:input :type-expr] {:type :keyword}}}
+   {:name :_anon-6164bd180516f0c8, :input {:map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}, :parent :core.collections/get-in, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :map [:ref :app.tests/_anon-ba47d76f367cc295], :path [:list-builder {:tail :append-only, :items [[:value :element] [:value :type]]}]}}
+   {:name :_anon-36a639c6d8ca9662, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :kind], :coll [:ref :app.tests/_anon-367bd92d8a69373c]}}
+   {:name :_anon-910ce08c69ab897c, :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}, :parent :app.tests/_private-e3cf3a6f-78a3-3f87-8695-6d408d90be74, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:hiccup :value :value] [:value [1 2 3]]}}
+   {:name :_anon-ad97878f86541588, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.tests/_anon-f9fe43f4f0797132]}}
+   {:name :_anon-b375047ea2fdea94, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :app.execution/execute-parsed-record, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value 1] [:value "f"] [:value {:x 1}] [:value 500] [:value true] [:value false] [:value false]]}]}}
+   {:name :_anon-a8ddaa4c49301d70, :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}, :parent :core.collections/list, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.editor/graphden-bootstrap-script]]}]}}
+   {:name :_anon-f39702ad85ef6c00, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}, :parent :core.collections/first, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.tests/_anon-17e0c1b9b504aac8]}}
+   {:name :_anon-77d99f1c4131654c, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :status], :coll [:ref :app.tests/_t-fragment-response]}}
+   {:name :_anon-9a2b0adf5b007a37, :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}, :parent :app.tests/_private-e3cf3a6f-78a3-3f87-8695-6d408d90be74, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:hiccup :value :value] [:value [{:a 1} {:a 2}]]}}
+   {:name :_anon-1309da1203f05492, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :records {:type [:union :null [:list [:map :keyword :any]]], :description nil, :required false, :default nil}, :columns {:type [:union :null [:list :keyword]], :description nil, :required false, :default nil}}, :parent :app.reprs/tabulate-records, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:records [:value [{:a 1, :b "x"} {:a 2}]], :columns [:list-builder {:tail :append-only, :items [[:value :a] [:value :b]]}]}}
+   {:name :_anon-b3e4b0106fdee81f, :input {:nums {:type [:list :numeric], :description "The numeric series to plot, in order.", :required true}, :width {:type [:refine :int [:> 0]], :description "Viewport width in SVG user units.", :required true}, :height {:type [:refine :int [:> 0]], :description "Viewport height in SVG user units.", :required true}}, :parent :app.reprs/svg-polyline-points, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:height [:value 10], :width [:value 10], :nums [:list-builder {:tail :append-only, :items [[:value 3] [:value 3] [:value 3]]}]}}
+   {:name :_anon-fc645fe57f061b34, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "<p>&lt;b&gt;&amp;</p>"], :string [:ref :app.tests/_anon-243069fdaf9ab49e]}}
+   {:name :_anon-dce0454197343705, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :uuid], :value [:ref :app.tests/_anon-695d43ee0c2eaa7c]}}
+   {:name :_anon-8f2a28d88bb1c5ac, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :m {:type :any, :description nil, :required false}}, :parent :app.branches/stringify-uuids, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:m [:value {:n 1, :id "a", :ok true}], [:test :m] [:project [:m]], [:then :m] [:project [:m]]}, :alias-sources {:m {:path [:test :m], :shared true}}}
+   {:name :_anon-486ac475d73f0274, :input {:type-expr {:type [:union :keyword :null :text [:list :any] [:map :keyword :any]], :required false, :default nil}, :step {:type [:fn {:self [:fn {:arg :any} :any :any :unknown], :input :any} :any :any :unknown], :description "Step fn. Receives `:input` (the current iteration's value) and `:self` (a 1-arg callable that re-enters the step with a new input). MUST have a base case that does NOT invoke `:self`.", :required true}, :input {:type :any, :description "Initial value passed to the first invocation of `:step`.", :required true}}, :parent :app.forms/resolve-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type-expr [:value [:union :int :text]]}, :configure {[:input :type-expr] {:type [:list :keyword]}}}
+   {:name :_anon-75f0b5211caad5ae, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :m {:type :any, :description nil, :required false}}, :parent :app.branches/stringify-uuids, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:m [:ref :app.tests/_anon-81f175d5dc738ecd], [:test :m] [:project [:m]], [:then :m] [:project [:m]]}, :alias-sources {:m {:path [:test :m], :shared true}}}
+   {:name :_anon-0e82393934433503, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:ref :app.tests/_anon-bf4e59b230eda534], :key [:value :kind]}}
+   {:name :_anon-979cba10eea536f0, :input {:type-expr {:type [:union :keyword :null :text [:list :any] [:map :keyword :any]], :required false, :default nil}, :step {:type [:fn {:self [:fn {:arg :any} :any :any :unknown], :input :any} :any :any :unknown], :description "Step fn. Receives `:input` (the current iteration's value) and `:self` (a 1-arg callable that re-enters the step with a new input). MUST have a base case that does NOT invoke `:self`.", :required true}, :input {:type :any, :description "Initial value passed to the first invocation of `:step`.", :required true}}, :parent :app.forms/resolve-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type-expr [:value :int]}, :configure {[:input :type-expr] {:type :keyword}}}
+   {:name :_anon-b74d3cd621474952, :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}, :parent :core.collections/list, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.tests/_anon-a0fb57780458abf3] [:ref :app.tests/_anon-f5a21842084eb3b0]]}]}}
+   {:name :_anon-ba47d76f367cc295, :input {:step {:type [:fn {:self [:fn {:arg :any} :any :any :unknown], :input :any} :any :any :unknown], :description "Step fn. Receives `:input` (the current iteration's value) and `:self` (a 1-arg callable that re-enters the step with a new input). MUST have a base case that does NOT invoke `:self`.", :required true}, :type-expr {:type [:union :keyword :null :text [:list :any] [:map :keyword :any]], :required false, :default nil}, :input {:type :any, :description "Initial value passed to the first invocation of `:step`.", :required true}}, :parent :app.forms/resolve-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type-expr [:value [:list :text]]}, :configure {[:input :type-expr] {:type [:list :keyword]}}}
+   {:name :_anon-0201470353f4c141, :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}, :title {:type :any, :description "Document `<title>` text.", :required false, :default nil}, :head {:type :any, :description "Extra `<head>` hiccup elements appended after the base meta tags.", :required false, :default nil}, :body {:type :any, :description nil, :required false, :default nil}, :scripts {:type :any, :description "Sequence of `<script>` hiccup elements appended at the end of `<body>`.", :required false, :default nil}}, :parent :app.page/html-page-rendered, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:scripts [:ref :app.tests/_anon-a8ddaa4c49301d70], :head [:value []], :title [:value "T"], :body [:value [:p "hi"]]}}
+   {:name :_anon-c965230b561f6a9d, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "<table"], :string [:ref :app.tests/_anon-9a2b0adf5b007a37]}}
+   {:name :_private-763918a1-a4d9-3b5e-9b4c-5fd62a44867a, :input {:value {:type :any, :description nil, :required true}, :body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :fn-id {:type :any, :description nil, :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}}, :parent :app.reprs/_private-d58aa561-da44-306a-8be1-e2b003cd7a07, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:fn-id [:ref :app.tests/_anon-9f3def3013b7be53]}, :configure {[:value] {}}}
+   {:name :_anon-a59d8ac0b6255578, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "<th>a</th><th>b</th>"], :string [:ref :app.tests/_anon-a01445b48fa08a19]}}
+   {:name :_anon-39181d64192f05b8, :input {:coll {:type [:union :null [:list a]], :description "List to take the rest of.", :required true}}, :parent :core.collections/rest, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.tests/_anon-55ec323ef01a808b]}}
+   {:name :_anon-891829874a3b0e47, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.tests/_anon-37bd5062fed427fa]}}]
+ :input-format 2 :namespace "app.tests"
  :description "Platform self-tests for app: fn-id-param, svg-polyline-points / tabulate-records / render-value-repr, resolve-form + the zipmap records, stringify-uuids, item-fn-name / item-fn-href, graphden-bootstrap-script, and the app.page render / fragment / route templates."
  :fns
  [;; --- helpers -------------------------------------------------------
   {:name :_t-uuid-str
    :description "Test fixture — a well-formed uuid string."
    :parent :const
-   :args {:value "0e5ad02b-2b5f-4f8e-8e6c-0f5f8f0a1c11"}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value "0e5ad02b-2b5f-4f8e-8e6c-0f5f8f0a1c11"]}}
 
   ;; `:fn-id-param`'s `:request` slot is the whole `:ring-request-shape`
   ;; record, so a fixture must carry every field — a one-key map built with
@@ -30,394 +138,386 @@
   {:name :_t-request-fn-id
    :description "Full Ring request whose query string names a well-formed fn-id."
    :parent :const
-   :args {:value {:request-method :get :uri "/api/x"
-                  :query-string "fn-id=0e5ad02b-2b5f-4f8e-8e6c-0f5f8f0a1c11"
-                  :headers {} :body "" :async-channel nil}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:uri "/api/x", :body "", :headers {}, :query-string "fn-id=0e5ad02b-2b5f-4f8e-8e6c-0f5f8f0a1c11", :async-channel nil, :request-method :get}]}}
 
   {:name :_t-request-no-fn-id
    :description "Full Ring request whose query string carries no `fn-id`."
    :parent :const
-   :args {:value {:request-method :get :uri "/api/x" :query-string "other=1"
-                  :headers {} :body "" :async-channel nil}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:uri "/api/x", :body "", :headers {}, :query-string "other=1", :async-channel nil, :request-method :get}]}}
 
   {:name :_t-request-bad-fn-id
    :description "Full Ring request whose `fn-id` is not a uuid."
    :parent :const
-   :args {:value {:request-method :get :uri "/api/x" :query-string "fn-id=not-a-uuid"
-                  :headers {} :body "" :async-channel nil}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:uri "/api/x", :body "", :headers {}, :query-string "fn-id=not-a-uuid", :async-channel nil, :request-method :get}]}}
 
   {:name :_t-rendered-repr
    :description "Test helper — the registered repr of `:value` (no producing fn), rendered to HTML; `\"\"` when no repr applies."
    :parent :render-hiccup
-   :args {:hiccup {:parent :coalesce
-                   :args {:value {:parent :render-value-repr :args {:value {:as :value} :fn-id {:parent :get :args {:coll {:value {}} :key {:value :x} :default nil}}}}
-                          :default {:value ""}}}}}
+   :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}
+   :bind {:hiccup [:ref :app.tests/_private-b631d8d1-58ee-3262-b0be-2ebcaf9b31b8], [:hiccup :value :value] [:value nil]}}
 
   {:name :_t-fragment-handler
    :description "Subject: a concrete `:html-fragment-handler` for one `<p>`."
    :lambda-params []
    :parent :html-fragment-handler
-   :args {:fragment {:value [:p "frag"]}}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :fragment {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description nil, :required false}}
+   :bind {:fragment [:value [:p "frag"]], [:body :fragment] [:project [:fragment]]}}
 
   {:name :_t-fragment-response
    :parent :call-noargs
-   :args {:func :_t-fragment-handler}}
+   :input {:func {:type [:fn {} a :any :unknown], :description "Fn-graph wrapped as a 0-arg callable. Captured args resolve from the calling fn's binding-chain at wrap time.", :required true}}
+   :bind {:func [:ref :app.tests/_t-fragment-handler]}}
 
   ;; --- app.lookups: fn-id-param ---------------------------------------
   {:name :fn-id-param-parses-the-fn-id-query-param
    :description "`?fn-id=<uuid>` is read off the request and parsed; its string form round-trips."
    :parent :assert-eq
-   :args {:actual {:parent :to-str :args {:value {:parent :fn-id-param :args {:request :_t-request-fn-id}}}}
-          :expected :_t-uuid-str}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:ref :app.tests/_t-uuid-str], :actual [:ref :app.tests/_anon-a72a6ad52114498f]}}
 
   {:name :fn-id-param-yields-a-uuid-not-a-string
    :description "The param is parsed into a real uuid value."
    :parent :assert
-   :args {:value {:parent :is-a? :args {:value {:parent :fn-id-param :args {:request :_t-request-fn-id}} :type {:value :uuid}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.tests/_anon-dce0454197343705]}}
 
   {:name :fn-id-param-is-nil-when-absent
    :description "A request without `fn-id` yields nil, not an error."
    :parent :assert
-   :args {:value {:parent :nil? :args {:value {:parent :fn-id-param :args {:request :_t-request-no-fn-id}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.tests/_anon-c94b1709895d8195]}}
 
   {:name :fn-id-param-is-nil-when-malformed
    :description "Garbage in `fn-id` is swallowed to nil (`parse-uuid` never throws)."
    :parent :assert
-   :args {:value {:parent :nil? :args {:value {:parent :fn-id-param :args {:request :_t-request-bad-fn-id}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.tests/_anon-c1f174d26a7a1051]}}
 
   ;; --- app.reprs: svg-polyline-points ----------------------------------
   {:name :svg-polyline-points-stretches-min-max-to-the-viewport
    :description "The series' min lands on the bottom edge, its max on the top, x spread evenly across the width."
    :parent :assert-eq
-   :args {:actual {:parent :svg-polyline-points :args {:nums [0 5 10] :width 200 :height 100}}
-          :expected "0.0,100.0 100.0,50.0 200.0,0.0"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-9b8c2c381a0b1e14], :expected [:value "0.0,100.0 100.0,50.0 200.0,0.0"]}}
 
   {:name :svg-polyline-points-y-grows-downward
    :description "SVG y is inverted: the smaller value sits at y=height."
    :parent :assert-eq
-   :args {:actual {:parent :svg-polyline-points :args {:nums [0 10] :width 100 :height 50}}
-          :expected "0.0,50.0 100.0,0.0"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "0.0,50.0 100.0,0.0"], :actual [:ref :app.tests/_anon-398e16f256a6c2e0]}}
 
   {:name :svg-polyline-points-empty-series-is-empty
    :description "No points → empty `points` string."
    :parent :assert-eq
-   :args {:actual {:parent :svg-polyline-points :args {:nums [] :width 10 :height 10}}
-          :expected ""}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value ""], :actual [:ref :app.tests/_anon-3979458d22ef0b3d]}}
 
   {:name :svg-polyline-points-single-point-is-empty
    :description "A single value cannot make a line → empty string."
    :parent :assert-eq
-   :args {:actual {:parent :svg-polyline-points :args {:nums [7] :width 10 :height 10}}
-          :expected ""}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value ""], :actual [:ref :app.tests/_anon-c9e187579a839dff]}}
 
   {:name :svg-polyline-points-flat-series-sits-on-the-baseline
    :description "A constant series (min = max) draws along y=height instead of dividing by zero."
    :parent :assert-eq
-   :args {:actual {:parent :svg-polyline-points :args {:nums [3 3 3] :width 10 :height 10}}
-          :expected "0.0,10.0 5.0,10.0 10.0,10.0"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "0.0,10.0 5.0,10.0 10.0,10.0"], :actual [:ref :app.tests/_anon-b3e4b0106fdee81f]}}
 
   ;; --- app.reprs: tabulate-records --------------------------------------
   {:name :tabulate-records-projects-columns-in-order
    :description "Each record becomes one row of display strings in column order; a missing key is an empty cell."
    :parent :assert-eq
-   :args {:actual {:parent :tabulate-records :args {:records {:value [{:a 1 :b "x"} {:a 2}]} :columns [{:value :a} {:value :b}]}}
-          :expected [["1" "x"] ["2" ""]]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-1309da1203f05492], :expected [:value [["1" "x"] ["2" ""]]]}}
 
   {:name :tabulate-records-renders-structured-cells-as-json
    :description "A map-valued cell renders as its JSON text."
    :parent :assert-eq
-   :args {:actual {:parent :tabulate-records :args {:records {:value [{:a {:k 1}}]} :columns [{:value :a}]}}
-          :expected [["{\"k\":1}"]]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-7b17f80b0bd4aad5], :expected [:value [["{\"k\":1}"]]]}}
 
   {:name :tabulate-records-no-records-no-rows
    :description "An empty record list tabulates to no rows."
    :parent :assert-eq
-   :args {:actual {:parent :tabulate-records :args {:records [] :columns [{:value :a}]}}
-          :expected []}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-ec6f1e743c19fa7d], :expected [:value []]}}
 
   ;; --- app.reprs: render-value-repr (registry dispatch) -----------------
   {:name :render-value-repr-numeric-list-is-a-sparkline
    :description "A numeric series dispatches to the sparkline repr — the rendered HTML carries the polyline."
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string {:parent :_t-rendered-repr :args {:value [1 2 3]}} :substring "<polyline"}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.tests/_anon-1ff2e9139d186cc3]}}
 
   {:name :render-value-repr-sparkline-counts-the-values
    :description "The sparkline caption states how many values were plotted."
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string {:parent :_t-rendered-repr :args {:value [1 2 3]}} :substring "3 values"}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.tests/_anon-b6d01ef30b4c2b2f]}}
 
   {:name :render-value-repr-record-list-is-a-table
    :description "A list of keyword-keyed records dispatches to the table repr."
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string {:parent :_t-rendered-repr :args {:value {:value [{:a 1} {:a 2}]}}} :substring "<table"}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.tests/_anon-c965230b561f6a9d]}}
 
   {:name :render-value-repr-record-table-counts-rows
    :description "The table caption reports the row count."
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string {:parent :_t-rendered-repr :args {:value {:value [{:a 1} {:a 2}]}}} :substring "2 rows"}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.tests/_anon-1429232b70cf3c6f]}}
 
   {:name :render-value-repr-plain-string-has-no-repr
    :description "A bare string matches no registry row → nil (the caller falls back to shape rendering)."
    :parent :assert
-   :args {:value {:parent :nil? :args {:value {:parent :render-value-repr :args {:value "plain" :fn-id {:parent :get :args {:coll {:value {}} :key {:value :x} :default nil}}}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.tests/_anon-650160464f041184]}}
 
   ;; --- app.forms: resolve-form + value-form-record ------------------------
   {:name :resolve-form-classifies-an-atomic-type-as-leaf
    :description "`:int` is a leaf descriptor."
    :parent :assert-eq
-   :args {:actual {:parent :get :args {:coll {:parent :resolve-form :args {:type-expr {:value :int}}} :key {:value :kind} :default nil}}
-          :expected {:value :leaf}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value :leaf], :actual [:ref :app.tests/_anon-e8326fd0e55d6247]}}
 
   {:name :resolve-form-keeps-the-leaf-type
    :description "The leaf descriptor carries the type it classified."
    :parent :assert-eq
-   :args {:actual {:parent :get :args {:coll {:parent :resolve-form :args {:type-expr {:value :int}}} :key {:value :type} :default nil}}
-          :expected {:value :int}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-433d4dd4d11fbe73], :expected [:value :int]}}
 
   {:name :resolve-form-classifies-a-list-type-as-list
    :description "`[:list :text]` is a `:list` descriptor."
    :parent :assert-eq
-   :args {:actual {:parent :get :args {:coll {:parent :resolve-form :args {:type-expr {:value [:list :text]}}} :key {:value :kind} :default nil}}
-          :expected {:value :list}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-0a6776a5b178248c], :expected [:value :list]}}
 
   {:name :resolve-form-list-descriptor-nests-the-element-form
    :description "The list descriptor carries its element's descriptor under `:element` — a `:text` leaf here."
    :parent :assert-eq
-   :args {:actual {:parent :get-in :args {:map {:parent :resolve-form :args {:type-expr {:value [:list :text]}}} :path [{:value :element} {:value :type}] :default nil}}
-          :expected {:value :text}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value :text], :actual [:ref :app.tests/_anon-6164bd180516f0c8]}}
 
   {:name :resolve-form-classifies-a-union-with-one-branch-per-member
    :description "`[:union :int :text]` is a `:union` descriptor with two branches."
    :parent :assert-eq
-   :args {:actual {:parent :count :args {:coll {:parent :get :args {:coll {:parent :resolve-form :args {:type-expr {:value [:union :int :text]}}} :key {:value :branches} :default []}}}}
-          :expected 2}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value 2], :actual [:ref :app.tests/_anon-1326f4401d6e7e2b]}}
 
   {:name :resolve-form-union-kind
    :description "The union descriptor's kind is `:union`."
    :parent :assert-eq
-   :args {:actual {:parent :get :args {:coll {:parent :resolve-form :args {:type-expr {:value [:union :int :text]}}} :key {:value :kind} :default nil}}
-          :expected {:value :union}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value :union], :actual [:ref :app.tests/_anon-0e82393934433503]}}
 
   {:name :resolve-form-classifies-a-record-with-its-fields
    :description "A record type becomes a `:record` descriptor with one entry per field."
    :parent :assert-eq
-   :args {:actual {:parent :count :args {:coll {:parent :get :args {:coll {:parent :resolve-form :args {:type-expr {:value {:a :int :b :text}}}} :key {:value :fields} :default []}}}}
-          :expected 2}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-ad97878f86541588], :expected [:value 2]}}
 
   {:name :resolve-form-record-kind
    :description "The record descriptor's kind is `:record`."
    :parent :assert-eq
-   :args {:actual {:parent :get :args {:coll {:parent :resolve-form :args {:type-expr {:value {:a :int :b :text}}}} :key {:value :kind} :default nil}}
-          :expected {:value :record}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-36a639c6d8ca9662], :expected [:value :record]}}
 
   {:name :resolve-form-record-fields-carry-leaf-forms
    :description "Each record field nests its own descriptor — the `:int` field's is a leaf."
    :parent :assert-eq
-   :args {:actual {:parent :get-in :args {:map {:parent :resolve-form :args {:type-expr {:value {:a :int}}}} :path [{:value :fields} 0 {:value :form} {:value :kind}] :default nil}}
-          :expected {:value :leaf}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-e9e0d014a8460a23], :expected [:value :leaf]}}
 
   {:name :value-form-record-zips-the-four-ids
    :description "`:vals` land under `:binding-id :fn-id :slot-id :item-id` in that order."
    :parent :assert-eq
-   :args {:actual {:parent :value-form-record :args {:vals [1 2 3 4]}}
-          :expected {:value {:binding-id 1 :fn-id 2 :slot-id 3 :item-id 4}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-b1730a865c7d0036], :expected [:value {:fn-id 2, :item-id 4, :slot-id 3, :binding-id 1}]}}
 
   ;; --- app.branches: pure shapes -------------------------------------------
   {:name :stringify-uuids-passes-scalars-through
    :description "Strings, numbers and booleans are untouched."
    :parent :assert-eq
-   :args {:actual {:parent :stringify-uuids :args {:m {:value {:id "a" :n 1 :ok true}}}}
-          :expected {:value {:id "a" :n 1 :ok true}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-8f2a28d88bb1c5ac], :expected [:value {:n 1, :id "a", :ok true}]}}
 
   {:name :stringify-uuids-stringifies-uuid-values
    :description "A uuid value becomes its string form (so the map is JSON-encodable)."
    :parent :assert-eq
-   :args {:actual {:parent :stringify-uuids :args {:m {:parent :assoc-empty :args {:key {:value :id} :value {:parent :parse-uuid :args {:string :_t-uuid-str}}}}}}
-          :expected {:parent :assoc-empty :args {:key {:value :id} :value :_t-uuid-str}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-fa42e7e190012f44], :expected [:ref :app.tests/_anon-259bf714c1410b95]}}
 
   {:name :stringify-uuids-nil-in-nil-out
    :description "`nil` is passed through, not turned into `{}`."
    :parent :assert
-   :args {:value {:parent :nil? :args {:value {:parent :stringify-uuids :args {:m {:parent :get :args {:coll {:value {}} :key {:value :x} :default nil}}}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.tests/_anon-0bfb84ed44cda9c3]}}
 
   {:name :create-branch-record-zips-the-five-fields
    :description "`:vals` land under `:branch-name :base-ref :forbid-invalid? :write-policy :require-merge?` in that order."
    :parent :assert-eq
-   :args {:actual {:parent :create-branch-record :args {:vals ["b" "main" true "open" false]}}
-          :expected {:value {:branch-name "b" :base-ref "main" :forbid-invalid? true :write-policy "open" :require-merge? false}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-32f39fa8f2e85bcd], :expected [:value {:base-ref "main", :branch-name "b", :write-policy "open", :require-merge? false, :forbid-invalid? true}]}}
 
   ;; --- app.execution: execute-parsed-record ----------------------------------
   {:name :execute-parsed-record-zips-the-seven-fields
    :description "`:vals` land under `:fn-id :fn-name :args :timeout-ms :persist? :trace? :capture-values?` in that order."
    :parent :assert-eq
-   :args {:actual {:parent :execute-parsed-record :args {:vals [1 "f" {:value {:x 1}} 500 true false false]}}
-          :expected {:value {:fn-id 1 :fn-name "f" :args {:x 1} :timeout-ms 500 :persist? true :trace? false :capture-values? false}}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-b375047ea2fdea94], :expected [:value {:args {:x 1}, :fn-id 1, :trace? false, :fn-name "f", :persist? true, :timeout-ms 500, :capture-values? false}]}}
 
   ;; --- app.editor-panels: item accessors --------------------------------------
   {:name :item-fn-name-reads-the-row-fn-name
    :description "`:item-fn-name` is the row's `:fn-name`."
    :parent :assert-eq
-   :args {:actual {:parent :item-fn-name :args {:item {:value {:fn-name "foo"}}}}
-          :expected "foo"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "foo"], :actual [:ref :app.tests/_anon-4f5393616e5067dd]}}
 
   {:name :item-fn-name-falls-back-to-question-mark
    :description "A row without `:fn-name` reads as `?`."
    :parent :assert-eq
-   :args {:actual {:parent :item-fn-name :args {:item {:value {:other 1}}}}
-          :expected "?"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-7f61b7cb9c27f7e0], :expected [:value "?"]}}
 
   {:name :item-fn-href-is-the-hash-navigation
    :description "`:item-fn-href` is `#<fn-name>`."
    :parent :assert-eq
-   :args {:actual {:parent :item-fn-href :args {:item {:value {:fn-name "foo"}}}}
-          :expected "#foo"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-fd241e4bf2d06319], :expected [:value "#foo"]}}
 
   {:name :item-fn-href-unknown-row-is-hash-question
    :description "The fallback name flows into the href too."
    :parent :assert-eq
-   :args {:actual {:parent :item-fn-href :args {:item {:value {:other 1}}}}
-          :expected "#?"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "#?"], :actual [:ref :app.tests/_anon-eaa82029a609e732]}}
 
   ;; --- app.editor: bootstrap script ---------------------------------------------
   {:name :graphden-bootstrap-script-body-wires-bind-action-dispatch
    :description "The inline bootstrap's script body calls `bindActionDispatch(document.body)` on DOMContentLoaded."
    :parent :assert-eq
-   :args {:actual {:parent :get :args {:coll :graphden-bootstrap-script :key 2 :default nil}}
-          :expected "document.addEventListener('DOMContentLoaded', function () { bindActionDispatch(document.body); });"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-d07e447d272f98ab], :expected [:value "document.addEventListener('DOMContentLoaded', function () { bindActionDispatch(document.body); });"]}}
 
   {:name :graphden-bootstrap-script-renders-verbatim-inside-a-page
    :description "Bound as a page's `:scripts`, the bootstrap body is emitted raw (quotes NOT html-escaped) just before `</body>`."
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string {:parent :html-page-rendered :args {:title "T" :body {:value [:p "hi"]} :head {:value []} :scripts {:parent :list :args {:items [:graphden-bootstrap-script]}}}}
-                                                :substring "<script>document.addEventListener('DOMContentLoaded', function () { bindActionDispatch(document.body); });</script></body>"}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.tests/_anon-24cb5f88e052dbc6]}}
 
   ;; --- app.page: rendered pages / fragments / handlers ------------------------------
   {:name :html-page-rendered-emits-the-full-document
    :description "Title and body land inside the standard `<html lang>` / charset / viewport shell."
    :parent :assert-eq
-   :args {:actual {:parent :html-page-rendered :args {:title "T" :body {:value [:p "hi"]} :head {:value []} :scripts {:value []}}}
-          :expected "<html lang=\"en\"><head><meta charset=\"utf-8\" /><meta content=\"width=device-width, initial-scale=1\" name=\"viewport\" /><title>T</title></head><body><p>hi</p></body></html>"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "<html lang=\"en\"><head><meta charset=\"utf-8\" /><meta content=\"width=device-width, initial-scale=1\" name=\"viewport\" /><title>T</title></head><body><p>hi</p></body></html>"], :actual [:ref :app.tests/_anon-3cc3866c5d9786bb]}}
 
   {:name :html-page-rendered-appends-head-elements-after-the-title
    :description "Extra `:head` nodes render inside `<head>`, after the base meta + title."
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string {:parent :html-page-rendered :args {:title "T" :body {:value [:p "hi"]} :head {:value [[:link {:rel "stylesheet" :href "/s.css"}]]} :scripts {:value []}}}
-                                                :substring "<title>T</title><link href=\"/s.css\" rel=\"stylesheet\" /></head>"}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.tests/_anon-4417ce5652428333]}}
 
   {:name :html-page-rendered-appends-scripts-at-the-end-of-body
    :description "`:scripts` render after the body content, just before `</body>`."
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string {:parent :html-page-rendered :args {:title "T" :body {:value [:p "hi"]} :head {:value []} :scripts {:value [[:script {} "x()"]]}}}
-                                                :substring "<p>hi</p><script>x()</script></body>"}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.tests/_anon-e857ca509ed29c49]}}
 
   {:name :html-fragment-rendered-has-no-page-shell
    :description "A fragment renders to just its element — no `<html>`/`<body>`."
    :parent :assert-eq
-   :args {:actual {:parent :html-fragment-rendered :args {:fragment {:value [:p {:class "x"} "hi"]}}}
-          :expected "<p class=\"x\">hi</p>"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "<p class=\"x\">hi</p>"], :actual [:ref :app.tests/_anon-ac683b1820aabfc4]}}
 
   {:name :html-fragment-rendered-renders-nested-children
    :description "Nested hiccup renders depth-first in order."
    :parent :assert-eq
-   :args {:actual {:parent :html-fragment-rendered :args {:fragment {:value [:ul [:li "a"] [:li "b"]]}}}
-          :expected "<ul><li>a</li><li>b</li></ul>"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-22f0a543c2f7fe6a], :expected [:value "<ul><li>a</li><li>b</li></ul>"]}}
 
   {:name :html-fragment-handler-answers-200
    :description "Calling the fragment handler yields a 200 Ring response."
    :parent :assert-eq
-   :args {:actual {:parent :get :args {:coll :_t-fragment-response :key {:value :status} :default nil}}
-          :expected 200}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-77d99f1c4131654c], :expected [:value 200]}}
 
   {:name :html-fragment-handler-serves-text-html
    :description "The fragment response is `text/html; charset=utf-8` (the header key is the keyword the JSONB round-trip leaves — the Ring adapter stringifies it)."
    :parent :assert-eq
-   :args {:actual {:parent :get :args {:coll {:parent :get :args {:coll :_t-fragment-response :key {:value :headers} :default nil}} :key {:value :Content-Type} :default nil}}
-          :expected "text/html; charset=utf-8"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-9e4e994990c789ec], :expected [:value "text/html; charset=utf-8"]}}
 
   {:name :html-page-rendered-escapes-text-content
    :description "Text children are HTML-escaped — markup in data cannot inject elements."
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string {:parent :html-page-rendered :args {:title "T" :body {:value [:p "<b>&"]} :head {:value []} :scripts {:value []}}}
-                                                :substring "<p>&lt;b&gt;&amp;</p>"}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.tests/_anon-fc645fe57f061b34]}}
 
   {:name :html-fragment-rendered-escapes-text-content
    :description "Fragment text children are HTML-escaped too."
    :parent :assert-eq
-   :args {:actual {:parent :html-fragment-rendered :args {:fragment {:value [:span "a<b"]}}}
-          :expected "<span>a&lt;b</span>"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "<span>a&lt;b</span>"], :actual [:ref :app.tests/_anon-ad847ed8253e1230]}}
 
   {:name :render-value-repr-record-table-has-a-header-per-column
    :description "The record table's header row names each column key."
    :parent :assert
-   :args {:value {:parent :str-contains? :args {:string {:parent :_t-rendered-repr :args {:value {:value [{:a 1 :b 2}]}}} :substring "<th>a</th><th>b</th>"}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.tests/_anon-a59d8ac0b6255578]}}
 
   {:name :html-fragment-handler-body-is-the-rendered-fragment
    :description "The fragment handler answers 200 with the bare fragment HTML."
    :parent :assert-eq
-   :args {:actual {:parent :get :args {:coll :_t-fragment-response :key {:value :body} :default nil}}
-          :expected "<p>frag</p>"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "<p>frag</p>"], :actual [:ref :app.tests/_anon-f4ca60b84a5af0d0]}}
 
   {:name :fragment-route-mounts-at-its-path
    :description "`:fragment-route` is a route whose 0th item is the bound path."
    :parent :assert-eq
-   :args {:actual {:parent :first :args {:coll {:parent :fragment-route :args {:path "/f" :fragment {:value [:p "x"]}}}}}
-          :expected "/f"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "/f"], :actual [:ref :app.tests/_anon-865143fd605fc80e]}}
 
   {:name :fragment-route-is-a-get-route
    :description "`:fragment-route` fixes the method to GET."
    :parent :assert-eq
-   :args {:actual {:parent :keys :args {:map {:parent :first :args {:coll {:parent :rest :args {:coll {:parent :fragment-route :args {:path "/f" :fragment {:value [:p "x"]}}}}}}}}}
-          :expected ["get"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value ["get"]], :actual [:ref :app.tests/_anon-06d102662ef14372]}}
 
   {:name :fragment-post-route-is-a-post-route
    :description "`:fragment-post-route` fixes the method to POST."
    :parent :assert-eq
-   :args {:actual {:parent :keys :args {:map {:parent :first :args {:coll {:parent :rest :args {:coll {:parent :fragment-post-route :args {:path "/f" :fragment {:value [:p "x"]}}}}}}}}}
-          :expected ["post"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value ["post"]], :actual [:ref :app.tests/_anon-891829874a3b0e47]}}
 
   {:name :html-page-route-is-a-get-route-at-its-path
    :description "`:html-page-route` mounts a GET route at `:path`."
    :parent :assert-eq
-   :args {:actual {:parent :first :args {:coll {:parent :html-page-route :args {:path "/about" :title "T" :body {:value [:p "hi"]} :head {:value []} :scripts {:value []}}}}}
-          :expected "/about"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "/about"], :actual [:ref :app.tests/_anon-a8ddced0047cca02]}}
 
   {:name :usage-pct-rows-scale-against-busiest-row
    :description "The graph computes bounded CSS bar percentages once per cohort, preserving row order and other fields."
    :parent :assert-eq
-   :args {:actual {:parent :_usage-pct-rows
-                   :args {:rows {:value [{:runs 3 :day "a"}
-                                         {:runs 1 :day "b"}
-                                         {:runs 0 :day "c"}]}}}
-          :expected {:value [{:runs 3 :day "a" :runs-pct 100}
-                             {:runs 1 :day "b" :runs-pct 33}
-                             {:runs 0 :day "c" :runs-pct 0}]}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-62b24d38bc240fbe], :expected [:value [{:day "a", :runs 3, :runs-pct 100} {:day "b", :runs 1, :runs-pct 33} {:day "c", :runs 0, :runs-pct 0}]]}}
 
   {:name :usage-pct-rows-handle-empty-and-zero-cohorts
    :parent :assert-eq
-   :args {:actual {:parent :list
-                   :args {:items [{:parent :_usage-pct-rows :args {:rows {:value []}}}
-                                  {:parent :_usage-pct-rows
-                                   :args {:rows {:value [{:runs 0}]}}}]}}
-          :expected {:value [[] [{:runs 0 :runs-pct 0}]]}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-b74d3cd621474952], :expected [:value [[] [{:runs 0, :runs-pct 0}]]]}}
 
   {:name :failure-counts-group-and-sort-safe-facts
    :description "The failed-runs lens counts only safe scoped fn facts, keeps first-seen tie order and supplies a fallback name."
    :parent :assert-eq
-   :args {:actual {:parent :_failure-counts-sorted
-                   :args {:rows {:value [{:fn-id #uuid "00000000-0000-0000-0000-000000000001"
-                                          :fn-name "first" :namespace-id nil}
-                                         {:fn-id #uuid "00000000-0000-0000-0000-000000000002"
-                                          :fn-name nil :namespace-id nil}
-                                         {:fn-id #uuid "00000000-0000-0000-0000-000000000001"
-                                          :fn-name "first" :namespace-id nil}]}}}
-          :expected {:value [{:fn-id #uuid "00000000-0000-0000-0000-000000000001"
-                              :fn-name "first" :namespace-id nil :count 2}
-                             {:fn-id #uuid "00000000-0000-0000-0000-000000000002"
-                              :fn-name "00000000-0000-0000-0000-000000000002"
-                              :namespace-id nil :count 1}]}}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.tests/_anon-2f975b727580c70b], :expected [:value [{:count 2, :fn-id #uuid "00000000-0000-0000-0000-000000000001", :fn-name "first", :namespace-id nil} {:count 1, :fn-id #uuid "00000000-0000-0000-0000-000000000002", :fn-name "00000000-0000-0000-0000-000000000002", :namespace-id nil}]]}}
 
   {:name :stylesheet-route-is-a-get-route-at-its-path
    :description "`:stylesheet-route` mounts a GET route at `:path`."
    :parent :assert-eq
-   :args {:actual {:parent :first :args {:coll {:parent :stylesheet-route :args {:path "/s.css" :css "a{}"}}}}
-          :expected "/s.css"}}]}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "/s.css"], :actual [:ref :app.tests/_anon-c55415b3f667493f]}}]}

@@ -1,4 +1,23 @@
-{:namespace "app.ui-publish"
+{:private-fns [{:name :_anon-6223aae644a06f8c, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:then [:value " / your organization"], :else [:value ""], :test [:ref :app.ui-publish/_tenancy]}, :public-names {[:test :coll :inputs] :inputs}}
+   {:name :_anon-b5480e5225df9bb4, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_name-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :for]]}]}, :public-names {[:vals :item-0 :parts :item-0 :test :a :coll :inputs] :inputs}}
+   {:name :_anon-9db7c1a1f13a5a65, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value "button"] [:ref :app.ui-publish/_go-class] [:ref :app.ui-publish/_go-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :type] [:value :class] [:value :id]]}]}, :public-names {[:vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:vals :item-1 :test :a :coll :inputs]], [:vals :item-1 :test :a :coll :inputs] :inputs}}
+   {:name :_anon-4deeea1c40616906, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Save "] [:ref :app.ui-publish/_label]]}]}, :public-names {[:parts :item-1 :test :a :coll :inputs] :inputs}}
+   {:name :_anon-de60b93f1f0a4de8, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value "packages-publish-input"] [:ref :app.ui-publish/_category-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :class] [:value :id]]}]}, :public-names {[:vals :item-1 :parts :item-0 :test :a :coll :inputs] :inputs}}
+   {:name :_anon-4aa0961b8b5b5a44, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value "checkbox"] [:ref :app.ui-publish/_public-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :type] [:value :id]]}]}, :public-names {[:vals :item-1 :parts :item-0 :test :a :coll :inputs] :inputs}}
+   {:name :_anon-e5d2f485f2714bc2, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :for]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_desc-id]]}]}, :public-names {[:vals :item-0 :parts :item-0 :test :a :coll :inputs] :inputs}}
+   {:name :_anon-a3316b15e7b76b81, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value "text"] [:value "packages-publish-input"] [:ref :app.ui-publish/_version-id] [:value "1.0.0"]]}], :keys [:list-builder {:tail :append-only, :items [[:value :type] [:value :class] [:value :id] [:value :placeholder]]}]}, :public-names {[:vals :item-2 :parts :item-0 :test :a :coll :inputs] :inputs}}
+   {:name :_anon-10efedd570d23ea6, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_tags-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :for]]}]}, :public-names {[:vals :item-0 :parts :item-0 :test :a :coll :inputs] :inputs}}
+   {:name :_anon-cf7472b37081328d, :input {:input {:type {:inputs {:kind :text, :tenancy :bool, :namespace :text}}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:input]], :key [:value :inputs]}, :configure {[:coll] {:type :app.ui-publish/_publish-envelope}}}
+   {:name :_anon-b32c18299309bc88, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :class] [:value :id] [:value :rows] [:value :maxlength]]}], :vals [:list-builder {:tail :append-only, :items [[:value "packages-publish-input"] [:ref :app.ui-publish/_desc-id] [:value 2] [:value 2000]]}]}, :public-names {[:vals :item-1 :parts :item-0 :test :a :coll :inputs] :inputs}}
+   {:name :_anon-a6bea15a9b23ef78, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :id] [:value :class] [:value :aria-live]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_result-id] [:value "gd-nspub-result"] [:value "polite"]]}]}, :public-names {[:vals :item-0 :parts :item-0 :test :a :coll :inputs] :inputs}}
+   {:name :_anon-69a9dff5d947bf8f, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :for]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_version-id]]}]}, :public-names {[:vals :item-0 :parts :item-0 :test :a :coll :inputs] :inputs}}
+   {:name :_anon-5244ac8b5b6be661, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "my-"] [:ref :app.ui-publish/_anon-b1b6cf548ba2f3c4]]}]}, :public-names {[:parts :item-1 :test :a :coll :inputs] :inputs}}
+   {:name :_anon-b4615d22f7965ede, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_sub-class]]}], :keys [:list-builder {:tail :append-only, :items [[:value :class]]}]}, :public-names {[:vals :item-0 :test :a :coll :inputs] :inputs}}
+   {:name :_anon-b1b6cf548ba2f3c4, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:else [:value "theme"], :test [:ref :app.ui-publish/_keymap?], :then [:value "keyboard-layout"]}, :public-names {[:test :a :coll :inputs] :inputs}}
+   {:name :_anon-276188b8bd520b2f, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_category-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :for]]}]}, :public-names {[:vals :item-0 :parts :item-0 :test :a :coll :inputs] :inputs}}
+   {:name :_anon-cf0f3a83a14f7239, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :type] [:value :class] [:value :id] [:value :placeholder]]}], :vals [:list-builder {:tail :append-only, :items [[:value "text"] [:value "packages-publish-input"] [:ref :app.ui-publish/_name-id] [:ref :app.ui-publish/_name-placeholder]]}]}, :public-names {[:vals :item-3 :else :parts :item-1 :test :a :coll :inputs] [:project [:vals :item-3 :test :a :coll :inputs]], [:vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:vals :item-3 :test :a :coll :inputs]], [:vals :item-3 :test :a :coll :inputs] :inputs}}
+   {:name :_anon-69903501c8089647, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value "text"] [:value "packages-publish-input"] [:ref :app.ui-publish/_tags-id] [:value "comma, separated, tags"]]}], :keys [:list-builder {:tail :append-only, :items [[:value :type] [:value :class] [:value :id] [:value :placeholder]]}]}, :public-names {[:vals :item-2 :parts :item-0 :test :a :coll :inputs] :inputs}}]
+ :input-format 2 :namespace "app.ui-publish"
  :description "Pure publish form presentation for namespace, theme and keymap; writes and authorization stay in the host."
  :fns
  [{:name :_publish-inputs :type {:kind :text :tenancy :bool :namespace :text}}
@@ -6,136 +25,206 @@
   {:name :_publish-result :type {:tree :web.html/hiccup-node}}
   {:name :_publish-callable :fn-type [{:input :_publish-envelope} :_publish-result]}
   {:name :publish-root-component :type {:view :_publish-callable}}
-  {:name :_publish-inputs-value :parent :const :args {:value {:as :inputs :type :_publish-inputs}}}
-  {:name :_kind :parent :get :args {:coll :_publish-inputs-value :key {:value :kind} :default "fns"}}
-  {:name :_tenancy :parent :get :args {:coll :_publish-inputs-value :key {:value :tenancy} :default false}}
-  {:name :_namespace :parent :get :args {:coll :_publish-inputs-value :key {:value :namespace} :default ""}}
-  {:name :_ns? :parent :equal? :args {:a :_kind :b "fns"}}
-  {:name :_keymap? :parent :equal? :args {:a :_kind :b "keymap"}}
-  {:name :_label :parent :if :args {:test :_keymap? :then "keyboard layout" :else "theme"}}
+  {:name :_publish-inputs-value :parent :const :input {:inputs {:type {:kind :text, :tenancy :bool, :namespace :text}, :description nil, :required false}, :value {:type :any, :description "Value to return as-is.", :required true}}
+                                               :bind {:value [:project [:inputs]]}
+                                               :configure {[:value] {:type :app.ui-publish/_publish-inputs}}}
+  {:name :_kind :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                             :bind {:coll [:ref :app.ui-publish/_publish-inputs-value], :default [:value "fns"], :key [:value :kind]}
+                             :public-names {[:coll :inputs] :inputs}}
+  {:name :_tenancy :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                :bind {:coll [:ref :app.ui-publish/_publish-inputs-value], :key [:value :tenancy], :default [:value false]}
+                                :public-names {[:coll :inputs] :inputs}}
+  {:name :_namespace :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                                  :bind {:coll [:ref :app.ui-publish/_publish-inputs-value], :key [:value :namespace], :default [:value ""]}
+                                  :public-names {[:coll :inputs] :inputs}}
+  {:name :_ns? :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                               :bind {:a [:ref :app.ui-publish/_kind], :b [:value "fns"]}
+                               :public-names {[:a :coll :inputs] :inputs}}
+  {:name :_keymap? :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                   :bind {:a [:ref :app.ui-publish/_kind], :b [:value "keymap"]}
+                                   :public-names {[:a :coll :inputs] :inputs}}
+  {:name :_label :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                             :bind {:test [:ref :app.ui-publish/_keymap?], :else [:value "theme"], :then [:value "keyboard layout"]}
+                             :public-names {[:test :a :coll :inputs] :inputs}}
   {:name :_title-text :parent :if
-   :args {:test :_ns? :then "Publish namespace"
-          :else {:parent :str :args {:parts ["Save " :_label]}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-publish/_anon-4deeea1c40616906], :test [:ref :app.ui-publish/_ns?], :then [:value "Publish namespace"]}
+   :public-names {[:else :parts :item-1 :test :a :coll :inputs] [:project [:test :a :coll :inputs]], [:test :a :coll :inputs] :inputs}}
   {:name :_title :parent :hiccup
-   :args {:tag "h5" :attrs {:value {:id "gd-mkpub-title"}} :children [:_title-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "h5"], :attrs [:value {:id "gd-mkpub-title"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_title-text]]}]}
+   :public-names {[:children :item-0 :test :a :coll :inputs] :inputs, [:children :item-0 :else :parts :item-1 :test :a :coll :inputs] [:project [:children :item-0 :test :a :coll :inputs]]}}
   {:name :_market-sub :parent :str
-   :args {:parts ["A saved " :_label " is a versioned package in the registry. Keep it private to yourself"
-                  {:parent :if :args {:test :_tenancy :then " / your organization" :else ""}}
-                  ", or tick Public to list it in the marketplace for everyone."]}}
-  {:name :_sub-text :parent :if :args {:test :_ns? :then :_namespace :else :_market-sub}}
-  {:name :_sub-tag :parent :if :args {:test :_ns? :then "div" :else "p"}}
-  {:name :_sub-class :parent :if :args {:test :_ns? :then "gd-nspub-sub" :else "gd-mkpub-sub"}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "A saved "] [:ref :app.ui-publish/_label] [:value " is a versioned package in the registry. Keep it private to yourself"] [:ref :app.ui-publish/_anon-6223aae644a06f8c] [:value ", or tick Public to list it in the marketplace for everyone."]]}]}
+   :public-names {[:parts :item-3 :test :coll :inputs] :inputs, [:parts :item-1 :test :a :coll :inputs] [:project [:parts :item-3 :test :coll :inputs]]}}
+  {:name :_sub-text :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                :bind {:test [:ref :app.ui-publish/_ns?], :else [:ref :app.ui-publish/_market-sub], :then [:ref :app.ui-publish/_namespace]}
+                                :public-names {[:else :parts :item-3 :test :coll :inputs] [:project [:then :coll :inputs]], [:then :coll :inputs] :inputs, [:test :a :coll :inputs] [:project [:then :coll :inputs]], [:else :parts :item-1 :test :a :coll :inputs] [:project [:then :coll :inputs]]}}
+  {:name :_sub-tag :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                               :bind {:test [:ref :app.ui-publish/_ns?], :then [:value "div"], :else [:value "p"]}
+                               :public-names {[:test :a :coll :inputs] :inputs}}
+  {:name :_sub-class :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                 :bind {:else [:value "gd-mkpub-sub"], :then [:value "gd-nspub-sub"], :test [:ref :app.ui-publish/_ns?]}
+                                 :public-names {[:test :a :coll :inputs] :inputs}}
   {:name :_sub :parent :hiccup
-   :args {:tag :_sub-tag :attrs {:parent :zipmap
-                                 :args {:keys [{:value :class}] :vals [:_sub-class]}}
-          :children [:_sub-text]}}
-  {:name :_prefix :parent :if :args {:test :_ns? :then "gd-nspub-" :else "gd-mkpub-"}}
-  {:name :_name-id :parent :str :args {:parts [:_prefix "name"]}}
-  {:name :_version-id :parent :str :args {:parts [:_prefix "version"]}}
-  {:name :_desc-id :parent :str :args {:parts [:_prefix "desc"]}}
-  {:name :_category-id :parent :str :args {:parts [:_prefix "category"]}}
-  {:name :_tags-id :parent :str :args {:parts [:_prefix "tags"]}}
-  {:name :_public-id :parent :str :args {:parts [:_prefix "public"]}}
-  {:name :_go-id :parent :str :args {:parts [:_prefix "go"]}}
-  {:name :_result-id :parent :str :args {:parts [:_prefix "result"]}}
-  {:name :_name-label :parent :if :args {:test :_ns? :then "Package name" :else "Name"}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:ref :app.ui-publish/_sub-tag], :attrs [:ref :app.ui-publish/_anon-b4615d22f7965ede], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_sub-text]]}]}
+   :public-names {[:children :item-0 :else :parts :item-1 :test :a :coll :inputs] [:project [:children :item-0 :then :coll :inputs]], [:children :item-0 :else :parts :item-3 :test :coll :inputs] [:project [:children :item-0 :then :coll :inputs]], [:attrs :vals :item-0 :test :a :coll :inputs] [:project [:children :item-0 :then :coll :inputs]], [:children :item-0 :then :coll :inputs] :inputs, [:tag :test :a :coll :inputs] [:project [:children :item-0 :then :coll :inputs]], [:children :item-0 :test :a :coll :inputs] [:project [:children :item-0 :then :coll :inputs]]}}
+  {:name :_prefix :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                              :bind {:then [:value "gd-nspub-"], :else [:value "gd-mkpub-"], :test [:ref :app.ui-publish/_ns?]}
+                              :public-names {[:test :a :coll :inputs] :inputs}}
+  {:name :_name-id :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_prefix] [:value "name"]]}]}
+                                :public-names {[:parts :item-0 :test :a :coll :inputs] :inputs}}
+  {:name :_version-id :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_prefix] [:value "version"]]}]}
+                                   :public-names {[:parts :item-0 :test :a :coll :inputs] :inputs}}
+  {:name :_desc-id :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_prefix] [:value "desc"]]}]}
+                                :public-names {[:parts :item-0 :test :a :coll :inputs] :inputs}}
+  {:name :_category-id :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                    :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_prefix] [:value "category"]]}]}
+                                    :public-names {[:parts :item-0 :test :a :coll :inputs] :inputs}}
+  {:name :_tags-id :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_prefix] [:value "tags"]]}]}
+                                :public-names {[:parts :item-0 :test :a :coll :inputs] :inputs}}
+  {:name :_public-id :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                  :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_prefix] [:value "public"]]}]}
+                                  :public-names {[:parts :item-0 :test :a :coll :inputs] :inputs}}
+  {:name :_go-id :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                              :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_prefix] [:value "go"]]}]}
+                              :public-names {[:parts :item-0 :test :a :coll :inputs] :inputs}}
+  {:name :_result-id :parent :str :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                  :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_prefix] [:value "result"]]}]}
+                                  :public-names {[:parts :item-0 :test :a :coll :inputs] :inputs}}
+  {:name :_name-label :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                  :bind {:else [:value "Name"], :test [:ref :app.ui-publish/_ns?], :then [:value "Package name"]}
+                                  :public-names {[:test :a :coll :inputs] :inputs}}
   {:name :_name-placeholder :parent :if
-   :args {:test :_ns? :then ""
-          :else {:parent :str :args {:parts ["my-" {:parent :if :args {:test :_keymap? :then "keyboard-layout" :else "theme"}}]}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value ""], :else [:ref :app.ui-publish/_anon-5244ac8b5b6be661], :test [:ref :app.ui-publish/_ns?]}
+   :public-names {[:else :parts :item-1 :test :a :coll :inputs] [:project [:test :a :coll :inputs]], [:test :a :coll :inputs] :inputs}}
   {:name :_name-control :parent :hiccup
-   :args {:tag "input" :attrs {:parent :zipmap
-                               :args {:keys [{:value :type} {:value :class} {:value :id} {:value :placeholder}]
-                                      :vals ["text" "packages-publish-input" :_name-id :_name-placeholder]}}
-          :children []}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "input"], :attrs [:ref :app.ui-publish/_anon-cf0f3a83a14f7239], :children [:list-builder {:tail :append-only, :items []}]}
+   :public-names {[:attrs :vals :item-3 :test :a :coll :inputs] :inputs, [:attrs :vals :item-3 :else :parts :item-1 :test :a :coll :inputs] [:project [:attrs :vals :item-3 :test :a :coll :inputs]], [:attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:attrs :vals :item-3 :test :a :coll :inputs]]}}
   {:name :_name-caption :parent :hiccup
-   :args {:tag "label" :attrs {:parent :zipmap :args {:keys [{:value :for}] :vals [:_name-id]}}
-          :children [:_name-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-publish/_anon-b5480e5225df9bb4], :tag [:value "label"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_name-label]]}]}
+   :public-names {[:attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-0 :test :a :coll :inputs]], [:children :item-0 :test :a :coll :inputs] :inputs}}
   {:name :_name-row :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-nspub-field"}} :children [:_name-caption :_name-control]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "gd-nspub-field"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_name-caption] [:ref :app.ui-publish/_name-control]]}]}
+   :public-names {[:children :item-1 :attrs :vals :item-3 :else :parts :item-1 :test :a :coll :inputs] [:project [:children :item-0 :children :item-0 :test :a :coll :inputs]], [:children :item-1 :attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-0 :children :item-0 :test :a :coll :inputs]], [:children :item-1 :attrs :vals :item-3 :test :a :coll :inputs] [:project [:children :item-0 :children :item-0 :test :a :coll :inputs]], [:children :item-0 :children :item-0 :test :a :coll :inputs] :inputs, [:children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-0 :children :item-0 :test :a :coll :inputs]]}}
   {:name :_version-control :parent :hiccup
-   :args {:tag "input" :attrs {:parent :zipmap
-                               :args {:keys [{:value :type} {:value :class} {:value :id} {:value :placeholder}]
-                                      :vals ["text" "packages-publish-input" :_version-id "1.0.0"]}}
-          :children []}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-publish/_anon-a3316b15e7b76b81], :tag [:value "input"], :children [:list-builder {:tail :append-only, :items []}]}
+   :public-names {[:attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] :inputs}}
   {:name :_version-caption :parent :hiccup
-   :args {:tag "label" :attrs {:parent :zipmap :args {:keys [{:value :for}] :vals [:_version-id]}}
-          :children ["Version"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-publish/_anon-69a9dff5d947bf8f], :tag [:value "label"], :children [:list-builder {:tail :append-only, :items [[:value "Version"]]}]}
+   :public-names {[:attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] :inputs}}
   {:name :_version-row :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-nspub-field"}} :children [:_version-caption :_version-control]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "gd-nspub-field"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_version-caption] [:ref :app.ui-publish/_version-control]]}]}
+   :public-names {[:children :item-1 :attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs]], [:children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] :inputs}}
   {:name :_desc-control :parent :hiccup
-   :args {:tag "textarea" :attrs {:parent :zipmap
-                                  :args {:keys [{:value :class} {:value :id} {:value :rows} {:value :maxlength}]
-                                         :vals ["packages-publish-input" :_desc-id 2 2000]}}
-          :children []}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-publish/_anon-b32c18299309bc88], :tag [:value "textarea"], :children [:list-builder {:tail :append-only, :items []}]}
+   :public-names {[:attrs :vals :item-1 :parts :item-0 :test :a :coll :inputs] :inputs}}
   {:name :_desc-caption :parent :hiccup
-   :args {:tag "label" :attrs {:parent :zipmap :args {:keys [{:value :for}] :vals [:_desc-id]}}
-          :children ["Description"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "label"], :attrs [:ref :app.ui-publish/_anon-e5d2f485f2714bc2], :children [:list-builder {:tail :append-only, :items [[:value "Description"]]}]}
+   :public-names {[:attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] :inputs}}
   {:name :_desc-row :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-nspub-field"}} :children [:_desc-caption :_desc-control]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "gd-nspub-field"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_desc-caption] [:ref :app.ui-publish/_desc-control]]}]}
+   :public-names {[:children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] :inputs, [:children :item-1 :attrs :vals :item-1 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs]]}}
   {:name :_category-empty :parent :hiccup
-   :args {:tag "option" :attrs {:value {:value ""}} :children ["— none —"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "option"], :attrs [:value {:value ""}], :children [:list-builder {:tail :append-only, :items [[:value "— none —"]]}]}}
   {:name :_category-control :parent :hiccup
-   :args {:tag "select" :attrs {:parent :zipmap
-                                :args {:keys [{:value :class} {:value :id}]
-                                       :vals ["packages-publish-input" :_category-id]}}
-          :children [:_category-empty]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-publish/_anon-de60b93f1f0a4de8], :tag [:value "select"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_category-empty]]}]}
+   :public-names {[:attrs :vals :item-1 :parts :item-0 :test :a :coll :inputs] :inputs}}
   {:name :_category-caption :parent :hiccup
-   :args {:tag "label" :attrs {:parent :zipmap :args {:keys [{:value :for}] :vals [:_category-id]}}
-          :children ["Category"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-publish/_anon-276188b8bd520b2f], :tag [:value "label"], :children [:list-builder {:tail :append-only, :items [[:value "Category"]]}]}
+   :public-names {[:attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] :inputs}}
   {:name :_category-row :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-nspub-field"}} :children [:_category-caption :_category-control]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "gd-nspub-field"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_category-caption] [:ref :app.ui-publish/_category-control]]}]}
+   :public-names {[:children :item-1 :attrs :vals :item-1 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs]], [:children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] :inputs}}
   {:name :_tags-control :parent :hiccup
-   :args {:tag "input" :attrs {:parent :zipmap
-                               :args {:keys [{:value :type} {:value :class} {:value :id} {:value :placeholder}]
-                                      :vals ["text" "packages-publish-input" :_tags-id "comma, separated, tags"]}}
-          :children []}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "input"], :attrs [:ref :app.ui-publish/_anon-69903501c8089647], :children [:list-builder {:tail :append-only, :items []}]}
+   :public-names {[:attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] :inputs}}
   {:name :_tags-caption :parent :hiccup
-   :args {:tag "label" :attrs {:parent :zipmap :args {:keys [{:value :for}] :vals [:_tags-id]}}
-          :children ["Tags"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-publish/_anon-10efedd570d23ea6], :tag [:value "label"], :children [:list-builder {:tail :append-only, :items [[:value "Tags"]]}]}
+   :public-names {[:attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] :inputs}}
   {:name :_tags-row :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-nspub-field"}} :children [:_tags-caption :_tags-control]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-nspub-field"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_tags-caption] [:ref :app.ui-publish/_tags-control]]}]}
+   :public-names {[:children :item-1 :attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs]], [:children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] :inputs}}
   {:name :_public-control :parent :hiccup
-   :args {:tag "input" :attrs {:parent :zipmap
-                               :args {:keys [{:value :type} {:value :id}]
-                                      :vals ["checkbox" :_public-id]}}
-          :children []}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "input"], :attrs [:ref :app.ui-publish/_anon-4aa0961b8b5b5a44], :children [:list-builder {:tail :append-only, :items []}]}
+   :public-names {[:attrs :vals :item-1 :parts :item-0 :test :a :coll :inputs] :inputs}}
   {:name :_public-label-text :parent :if
-   :args {:test :_ns? :then " Public — visible outside your organization"
-          :else " Public — list it in the marketplace"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value " Public — list it in the marketplace"], :test [:ref :app.ui-publish/_ns?], :then [:value " Public — visible outside your organization"]}
+   :public-names {[:test :a :coll :inputs] :inputs}}
   {:name :_public-label :parent :hiccup
-   :args {:tag "label" :attrs {:value {:class "gd-nspub-public"}}
-          :children [:_public-control :_public-label-text]}}
-  {:name :_show-public? :parent :if :args {:test :_ns? :then :_tenancy :else true}}
-  {:name :_maybe-public :parent :if :args {:test :_show-public? :then :_public-label :else nil}}
-  {:name :_go-label :parent :if :args {:test :_ns? :then "Publish" :else "Save"}}
-  {:name :_go-class :parent :if :args {:test :_ns? :then "packages-install-btn" :else "packages-install-btn gd-mkpub-go"}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "label"], :attrs [:value {:class "gd-nspub-public"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_public-control] [:ref :app.ui-publish/_public-label-text]]}]}
+   :public-names {[:children :item-0 :attrs :vals :item-1 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-1 :test :a :coll :inputs]], [:children :item-1 :test :a :coll :inputs] :inputs}}
+  {:name :_show-public? :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                    :bind {:else [:value true], :then [:ref :app.ui-publish/_tenancy], :test [:ref :app.ui-publish/_ns?]}
+                                    :public-names {[:then :coll :inputs] :inputs, [:test :a :coll :inputs] [:project [:then :coll :inputs]]}}
+  {:name :_maybe-public :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                    :bind {:else [:value nil], :then [:ref :app.ui-publish/_public-label], :test [:ref :app.ui-publish/_show-public?]}
+                                    :public-names {[:test :test :a :coll :inputs] [:project [:test :then :coll :inputs]], [:test :then :coll :inputs] :inputs, [:then :children :item-0 :attrs :vals :item-1 :parts :item-0 :test :a :coll :inputs] [:project [:test :then :coll :inputs]], [:then :children :item-1 :test :a :coll :inputs] [:project [:test :then :coll :inputs]]}}
+  {:name :_go-label :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                :bind {:test [:ref :app.ui-publish/_ns?], :then [:value "Publish"], :else [:value "Save"]}
+                                :public-names {[:test :a :coll :inputs] :inputs}}
+  {:name :_go-class :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                :bind {:test [:ref :app.ui-publish/_ns?], :then [:value "packages-install-btn"], :else [:value "packages-install-btn gd-mkpub-go"]}
+                                :public-names {[:test :a :coll :inputs] :inputs}}
   {:name :_go :parent :hiccup
-   :args {:tag "button" :attrs {:parent :zipmap
-                                :args {:keys [{:value :type} {:value :class} {:value :id}]
-                                       :vals ["button" :_go-class :_go-id]}}
-          :children [:_go-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "button"], :attrs [:ref :app.ui-publish/_anon-9db7c1a1f13a5a65], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_go-label]]}]}
+   :public-names {[:attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-0 :test :a :coll :inputs]], [:attrs :vals :item-1 :test :a :coll :inputs] [:project [:children :item-0 :test :a :coll :inputs]], [:children :item-0 :test :a :coll :inputs] :inputs}}
   {:name :_cancel :parent :hiccup
-   :args {:tag "button" :attrs {:value {:type "button" :class "gd-set-btn" :id "gd-mkpub-cancel"}}
-          :children ["Cancel"]}}
-  {:name :_maybe-cancel :parent :if :args {:test :_ns? :then nil :else :_cancel}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:id "gd-mkpub-cancel", :type "button", :class "gd-set-btn"}], :tag [:value "button"], :children [:list-builder {:tail :append-only, :items [[:value "Cancel"]]}]}}
+  {:name :_maybe-cancel :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+                                    :bind {:else [:ref :app.ui-publish/_cancel], :test [:ref :app.ui-publish/_ns?], :then [:value nil]}
+                                    :public-names {[:test :a :coll :inputs] :inputs}}
   {:name :_actions :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-nspub-actions"}} :children [:_maybe-cancel :_go]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "gd-nspub-actions"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_maybe-cancel] [:ref :app.ui-publish/_go]]}]}
+   :public-names {[:children :item-0 :test :a :coll :inputs] :inputs, [:children :item-1 :children :item-0 :test :a :coll :inputs] [:project [:children :item-0 :test :a :coll :inputs]], [:children :item-1 :attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-0 :test :a :coll :inputs]], [:children :item-1 :attrs :vals :item-1 :test :a :coll :inputs] [:project [:children :item-0 :test :a :coll :inputs]]}}
   {:name :_result :parent :hiccup
-   :args {:tag "div" :attrs {:parent :zipmap
-                             :args {:keys [{:value :id} {:value :class} {:value :aria-live}]
-                                    :vals [:_result-id "gd-nspub-result" "polite"]}}
-          :children []}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:ref :app.ui-publish/_anon-a6bea15a9b23ef78], :children [:list-builder {:tail :append-only, :items []}]}
+   :public-names {[:attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] :inputs}}
   {:name :_tree :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-publish-form"}}
-          :children [:_title :_sub :_name-row :_version-row :_desc-row :_category-row :_tags-row
-                     :_maybe-public :_actions :_result]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-publish-form"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_title] [:ref :app.ui-publish/_sub] [:ref :app.ui-publish/_name-row] [:ref :app.ui-publish/_version-row] [:ref :app.ui-publish/_desc-row] [:ref :app.ui-publish/_category-row] [:ref :app.ui-publish/_tags-row] [:ref :app.ui-publish/_maybe-public] [:ref :app.ui-publish/_actions] [:ref :app.ui-publish/_result]]}]}
+   :public-names {[:children :item-8 :children :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-7 :test :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-5 :children :item-1 :attrs :vals :item-1 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-1 :children :item-0 :else :parts :item-1 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-4 :children :item-1 :attrs :vals :item-1 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-1 :children :item-0 :else :parts :item-3 :test :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-8 :children :item-1 :children :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-1 :tag :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-9 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-2 :children :item-1 :attrs :vals :item-3 :else :parts :item-1 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-7 :then :children :item-1 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-3 :children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-4 :children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-2 :children :item-0 :children :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-1 :children :item-0 :then :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-1 :attrs :vals :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-0 :children :item-0 :else :parts :item-1 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-2 :children :item-1 :attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-7 :then :children :item-0 :attrs :vals :item-1 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-0 :children :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-8 :children :item-1 :attrs :vals :item-1 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-6 :children :item-1 :attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-6 :children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-8 :children :item-1 :attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-5 :children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-2 :children :item-1 :attrs :vals :item-3 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-7 :test :then :coll :inputs] :inputs, [:children :item-2 :children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-3 :children :item-1 :attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]], [:children :item-1 :children :item-0 :test :a :coll :inputs] [:project [:children :item-7 :test :then :coll :inputs]]}}
   {:name :publish-form-view :parent :zipmap :return-type :_publish-result
-   :args {:keys [{:value :tree}] :vals [:_tree]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :inputs {:type {:kind :text, :tenancy :bool, :namespace :text}, :required false}}
+   :bind {[:vals :item-0 :children :item-0 :children :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-1 :children :item-0 :then :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-8 :children :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-2 :children :item-1 :attrs :vals :item-3 :else :parts :item-1 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-1 :attrs :vals :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-4 :children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-1 :children :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-6 :children :item-1 :attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-3 :children :item-1 :attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :children :item-0 :else :parts :item-1 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-7 :then :children :item-1 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-8 :children :item-1 :children :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-6 :children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] [:project [:inputs]], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-publish/_tree]]}], [:vals :item-0 :children :item-1 :children :item-0 :else :parts :item-1 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-5 :children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-1 :children :item-0 :else :parts :item-3 :test :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-2 :children :item-0 :children :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-7 :then :children :item-0 :attrs :vals :item-1 :parts :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-4 :children :item-1 :attrs :vals :item-1 :parts :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-2 :children :item-1 :attrs :vals :item-3 :test :a :coll :inputs] [:project [:inputs]], :keys [:list-builder {:tail :append-only, :items [[:value :tree]]}], [:vals :item-0 :children :item-3 :children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-2 :children :item-1 :attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-1 :tag :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-2 :children :item-0 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-5 :children :item-1 :attrs :vals :item-1 :parts :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-9 :attrs :vals :item-0 :parts :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-7 :test :then :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-8 :children :item-1 :attrs :vals :item-2 :parts :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-7 :test :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-8 :children :item-1 :attrs :vals :item-1 :test :a :coll :inputs] [:project [:inputs]]}}
   {:name :root-view :parent :publish-form-view :lambda-params [:input] :return-type :_publish-result
-   :args {:inputs {:parent :get
-                   :args {:coll {:as :input :type :_publish-envelope} :key {:value :inputs}}}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :inputs {:type {:kind :text, :tenancy :bool, :namespace :text}, :required false}, :$lexical-f11c914f-051a-5fd2-81e4-e24b4f7eda1c {:type {:kind :text, :tenancy :bool, :namespace :text}, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :input {:type {:inputs {:kind :text, :tenancy :bool, :namespace :text}}, :description nil, :required false}}
+   :bind {:$lexical-f11c914f-051a-5fd2-81e4-e24b4f7eda1c [:ref :app.ui-publish/_anon-cf7472b37081328d], :inputs [:project [:$lexical-f11c914f-051a-5fd2-81e4-e24b4f7eda1c]], [:$lexical-f11c914f-051a-5fd2-81e4-e24b4f7eda1c :input] [:project [:input]], [:$lexical-f11c914f-051a-5fd2-81e4-e24b4f7eda1c :default] [:project [:default]]}}
   {:name :_view-assoc :parent :assoc-fn
-   :args {:value {:as :value :type :_publish-callable}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {}
+   :configure {[:value] {:type :app.ui-publish/_publish-callable}}}
   {:name :publish-form-component :parent :_view-assoc
    :return-type :publish-root-component
-   :args {:map {} :key {:value :view} :value {:ref :root-view}}}]}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-publish/root-view], :map [:value {}], :key [:value :view]}}]}

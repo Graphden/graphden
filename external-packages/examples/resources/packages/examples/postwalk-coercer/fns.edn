@@ -2,7 +2,16 @@
 ;; pattern. Each example pins one layer of the eventual full chain so
 ;; an integration test can isolate which step regresses.
 
-{:namespace "examples.postwalk-coercer"
+{:private-fns [{:name :_anon-b7becd82b4a489b8, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :map]}}
+   {:name :_anon-c0251376c572977e, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :value {:type :sequence, :description nil, :required false}}, :parent :core.collections/vec, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:value]]}}
+   {:name :_anon-38f8316dd61570c5, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :text]}}
+   {:name :_anon-11ac3a4d5e930371, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :value {:type :any, :description nil, :required false}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:then [:ref :examples.postwalk-coercer/_anon-85eb53a04cf199e5], :test [:ref :examples.postwalk-coercer/_anon-38f8316dd61570c5], :else [:project [:value]]}}
+   {:name :_anon-75bb86f0c9c582b3, :input {:value {:type :any, :description "Keyword, string, or nil.", :required true}}, :parent :core.strings/name, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:value] {}}}
+   {:name :_anon-4171ce356d447882, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :keyword]}}
+   {:name :_anon-fdd1f4601ef3d104, :input {:m {:type :any, :description "Map whose keys to transform. Nil treated as empty.", :required true}, :value {:type :any, :description nil, :required false}, :f {:type [:fn {:value v} w :any :unknown], :description "Callable receiving each key under the convention name `:value`, returning the new key. If two old keys map to the same new key, the latter overrides.", :required true}}, :parent :core.collections/update-keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:f [:ref :examples.postwalk-coercer/_anon-11ac3a4d5e930371], :m [:project [:value]], [:f :test :value] [:project [:f :value]], [:f :then :value] [:project [:f :value]]}}
+   {:name :_anon-85eb53a04cf199e5, :input {:value {:type [:union :null :text], :description nil, :required false}, :string {:type [:union :null :text], :description "String to convert (nil-safe).", :required true}}, :parent :core.strings/str-to-keyword, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:value]]}}
+   {:name :_anon-9ec5e6709ca71185, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :sequence]}}]
+ :input-format 2 :namespace "examples.postwalk-coercer"
  :description "Step-by-step bisection of `:postwalk + :cond + inline-anon` patterns. Used by the decomp work on `:ring-router`."
  :fns
  [;; Step 1 — `:postwalk + :const` identity. If this passes, the
@@ -10,13 +19,14 @@
   {:name :ex-pw-identity
    :description "Postwalk with `:const` callback — should return :data unchanged."
    :parent :postwalk
-   :args {:coll {:as :data}
-          :f :const}}
+   :input {:f {:type [:fn {:value v} v :any :unknown], :description "Callable receiving each form under the convention name `:value`, returning the replacement. Same input/output type because postwalk preserves shape; specialise via `:if` on `:map?` / `:vector?` / etc. inside.", :required true}, :data {:type :any, :description nil, :required false}, :coll {:type :any, :description "Root form to walk — map, vector, sequence, scalar.", :required true}}
+   :bind {:coll [:project [:data]], :f [:ref :core.logic/const]}}
 
   ;; Calls postwalk-identity with a known map literal.
   {:name :ex-pw-identity-call
    :parent :ex-pw-identity
-   :args {:data {:value {:a 1 :b "two"}}}}
+   :input {:data {:type :any, :description nil, :required false}, :f {:type [:fn {:value v} v :any :unknown], :description "Callable receiving each form under the convention name `:value`, returning the replacement. Same input/output type because postwalk preserves shape; specialise via `:if` on `:map?` / `:vector?` / etc. inside.", :required true}, :coll {:type :any, :description "Root form to walk — map, vector, sequence, scalar.", :required true}}
+   :bind {:data [:value {:a 1, :b "two"}]}}
 
 
   ;; Step 2 — `:postwalk + :cond` with passthrough-only clauses.
@@ -25,17 +35,19 @@
   {:name :_ex-pw-cond-passthrough
    :description "Single-clause :cond `[true {:as :value}]` — identity via cond."
    :parent :cond
-   :args {:clauses [true {:as :value}]}}
+   :input {:value {:type :any, :description nil, :required false}, :clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:value true] [:project [:value]]]}]}}
 
   {:name :ex-pw-cond-identity
    :description "Postwalk with `:cond`-based identity callback."
    :parent :postwalk
-   :args {:coll {:as :data}
-          :f :_ex-pw-cond-passthrough}}
+   :input {:f {:type [:fn {:value v} v :any :unknown], :description "Callable receiving each form under the convention name `:value`, returning the replacement. Same input/output type because postwalk preserves shape; specialise via `:if` on `:map?` / `:vector?` / etc. inside.", :required true}, :data {:type :any, :description nil, :required false}, :coll {:type :any, :description "Root form to walk — map, vector, sequence, scalar.", :required true}}
+   :bind {:coll [:project [:data]], :f [:ref :examples.postwalk-coercer/_ex-pw-cond-passthrough]}}
 
   {:name :ex-pw-cond-identity-call
    :parent :ex-pw-cond-identity
-   :args {:data {:value {:a 1 :b "two"}}}}
+   :input {:data {:type :any, :description nil, :required false}, :f {:type [:fn {:value v} v :any :unknown], :description "Callable receiving each form under the convention name `:value`, returning the replacement. Same input/output type because postwalk preserves shape; specialise via `:if` on `:map?` / `:vector?` / etc. inside.", :required true}, :coll {:type :any, :description "Root form to walk — map, vector, sequence, scalar.", :required true}}
+   :bind {:data [:value {:a 1, :b "two"}]}}
 
 
   ;; Step 3 — `:cond` with `:is-a?` test + transform branch +
@@ -44,20 +56,19 @@
   {:name :_ex-pw-kw-to-str-coercer
    :description "Cond with keyword? guard — turns keywords into strings, else passthrough."
    :parent :cond
-   :args {:clauses [{:parent :is-a? :args {:type {:value :keyword}}}
-                    {:parent :name :args {:value {:as :value}}}
-                    true
-                    {:as :value}]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}, :value {:type :any, :description nil, :required false}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :examples.postwalk-coercer/_anon-4171ce356d447882] [:ref :examples.postwalk-coercer/_anon-75bb86f0c9c582b3] [:value true] [:project [:value]]]}], [:clauses :item-0 :value] [:project [:value]], [:clauses :item-1 :value] [:project [:value]]}}
 
   {:name :ex-pw-kw-to-str
    :description "Postwalk with keyword-to-string coercer."
    :parent :postwalk
-   :args {:coll {:as :data}
-          :f :_ex-pw-kw-to-str-coercer}}
+   :input {:data {:type :any, :description nil, :required false}, :f {:type [:fn {:value v} v :any :unknown], :description "Callable receiving each form under the convention name `:value`, returning the replacement. Same input/output type because postwalk preserves shape; specialise via `:if` on `:map?` / `:vector?` / etc. inside.", :required true}, :coll {:type :any, :description "Root form to walk — map, vector, sequence, scalar.", :required true}}
+   :bind {:coll [:project [:data]], :f [:ref :examples.postwalk-coercer/_ex-pw-kw-to-str-coercer]}}
 
   {:name :ex-pw-kw-to-str-call
    :parent :ex-pw-kw-to-str
-   :args {:data {:value [:foo "bar" :baz]}}}
+   :input {:data {:type :any, :description nil, :required false}, :f {:type [:fn {:value v} v :any :unknown], :description "Callable receiving each form under the convention name `:value`, returning the replacement. Same input/output type because postwalk preserves shape; specialise via `:if` on `:map?` / `:vector?` / etc. inside.", :required true}, :coll {:type :any, :description "Root form to walk — map, vector, sequence, scalar.", :required true}}
+   :bind {:data [:value [:foo "bar" :baz]]}}
 
 
   ;; Step 4 — FULL ring-router decomp pattern, but standalone. If
@@ -66,32 +77,22 @@
   {:name :_ex-pw-router-coercer
    :description "Full ring-router-style postwalk coercer: maps get string-key→keyword coercion, non-vector sequences get vec'd, scalars pass through."
    :parent :cond
-   :args {:clauses [{:parent :is-a? :args {:type {:value :map}}}
-                    {:parent :update-keys
-                     :args {:m {:as :value}
-                            :f {:parent :if
-                                :args {:test {:parent :is-a? :args {:type {:value :text}}}
-                                       :then {:parent :str-to-keyword
-                                              :args {:string {:as :value}}}
-                                       :else {:as :value}}}}}
-                    {:parent :is-a? :args {:type {:value :sequence}}}
-                    {:parent :vec :args {:coll {:as :value}}}
-                    true
-                    {:as :value}]}}
+   :input {:value {:type :any, :description nil, :required false}, :clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :examples.postwalk-coercer/_anon-b7becd82b4a489b8] [:ref :examples.postwalk-coercer/_anon-fdd1f4601ef3d104] [:ref :examples.postwalk-coercer/_anon-9ec5e6709ca71185] [:ref :examples.postwalk-coercer/_anon-c0251376c572977e] [:value true] [:project [:value]]]}]}}
 
   {:name :ex-pw-router-style
    :description "Postwalk with the full ring-router-style coercer."
    :parent :postwalk
-   :args {:coll {:as :data}
-          :f :_ex-pw-router-coercer}}
+   :input {:f {:type [:fn {:value v} v :any :unknown], :description "Callable receiving each form under the convention name `:value`, returning the replacement. Same input/output type because postwalk preserves shape; specialise via `:if` on `:map?` / `:vector?` / etc. inside.", :required true}, :data {:type :any, :description nil, :required false}, :coll {:type :any, :description "Root form to walk — map, vector, sequence, scalar.", :required true}}
+   :bind {:coll [:project [:data]], :f [:ref :examples.postwalk-coercer/_ex-pw-router-coercer], [:f :clauses :item-2 :value] [:project [:f :value]], [:f :clauses :item-0 :value] [:project [:f :value]], [:f :clauses :item-3 :value] [:project [:f :value]], [:f :clauses :item-1 :value] [:project [:f :value]]}}
 
   ;; Mini reitit-shaped route fixture — string keys on the inner map,
   ;; lazy-seq from `:list` at the outer level. Mimics what `:filter`
   ;; produces in the real :ring-router chain.
   {:name :ex-pw-router-call
    :parent :ex-pw-router-style
-   :args {:data {:value [["/health" {"get" {"handler" "noop"}}]
-                         ["/version" {"get" {"handler" "version-handler"}}]]}}}
+   :input {:f {:type [:fn {:value v} v :any :unknown], :description "Callable receiving each form under the convention name `:value`, returning the replacement. Same input/output type because postwalk preserves shape; specialise via `:if` on `:map?` / `:vector?` / etc. inside.", :required true}, :data {:type :any, :description nil, :required false}, :coll {:type :any, :description "Root form to walk — map, vector, sequence, scalar.", :required true}}
+   :bind {:data [:value [["/health" {"get" {"handler" "noop"}}] ["/version" {"get" {"handler" "version-handler"}}]]]}}
 
 
   ;; Step 5 — Same coercer but input is a `:filter` result (lazy-seq),
@@ -100,16 +101,14 @@
   {:name :_ex-pw-router-filtered-data
    :description "Lazy-seq input — `:filter :some?` over a literal vector. Mimics what `:_router-non-nil-routes` does in the real chain."
    :parent :filter
-   :args {:pred :some?
-          :coll {:value [["/health" {"get" {"handler" "noop"}}]
-                         ["/version" {"get" {"handler" "version-handler"}}]
-                         nil]}}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:pred [:ref :core.logic/some?], :coll [:value [["/health" {"get" {"handler" "noop"}}] ["/version" {"get" {"handler" "version-handler"}}] nil]]}}
 
   {:name :ex-pw-router-via-filter
    :description "Full router-coerce of a `:filter`-produced lazy-seq."
    :parent :postwalk
-   :args {:coll :_ex-pw-router-filtered-data
-          :f :_ex-pw-router-coercer}}
+   :input {:f {:type [:fn {:value v} v :any :unknown], :description "Callable receiving each form under the convention name `:value`, returning the replacement. Same input/output type because postwalk preserves shape; specialise via `:if` on `:map?` / `:vector?` / etc. inside.", :required true}, :coll {:type :any, :description "Root form to walk — map, vector, sequence, scalar.", :required true}}
+   :bind {:f [:ref :examples.postwalk-coercer/_ex-pw-router-coercer], :coll [:ref :examples.postwalk-coercer/_ex-pw-router-filtered-data], [:f :clauses :item-0 :value] [:project [:f :value]], [:f :clauses :item-1 :value] [:project [:f :value]], [:f :clauses :item-3 :value] [:project [:f :value]], [:f :clauses :item-2 :value] [:project [:f :value]]}}
 
 
   ;; Step 6 — Exercise the ACTUAL `:ring-router` decomp through the
@@ -119,5 +118,5 @@
   {:name :ex-via-ring-router-direct
    :description "Direct `:ring-router` invocation, passing a literal route vector. Verifies the production decomp end-to-end."
    :parent :ring-router
-   :args {:routes {:value [["/health" {"get" {"handler" "noop"}}]
-                           ["/version" {"get" {"handler" "version-handler"}}]]}}}]}
+   :input {:routes {:type :sequence, :description "Already-shaped reitit route data — list of `[path method-data]` entries; nested values follow reitit's vector + keyword-key convention.", :required true}}
+   :bind {:routes [:value [["/health" {"get" {"handler" "noop"}}] ["/version" {"get" {"handler" "version-handler"}}]]]}}]}

@@ -7,7 +7,7 @@
 ;; these as TEMPLATES — concrete leaves in `app.routes` drop the suffix.
 
 
-{:namespace "app.routes.method"
+{:input-format 2 :namespace "app.routes.method"
  :description "HTTP-method route templates — `get-route`/`post-route`/… and their `*-with-middleware` doubles. Each fixes the method on top of the generic `:route` / `:route-with-middleware` template; concrete routes in `app.routes` use these as parents."
  :fns
  [;; --- Plain method routes (free: path, handler) ---
@@ -15,12 +15,14 @@
   {:name :get-route
    :description "Method template for `GET` routes. Caller supplies `:path` and `:handler`."
    :parent :route
-   :args {:method "get"}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:method [:value "get"]}}
 
   {:name :post-route
    :description "Method template for `POST` routes. Caller supplies `:path` and `:handler`."
    :parent :route
-   :args {:method "post"}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}}
+   :bind {:method [:value "post"]}}
 
   ;; --- Method routes that carry their own middleware list ---
   ;; Free args: path, handler, middleware.
@@ -28,19 +30,23 @@
   {:name :get-route-with-middleware
    :description "Method template for `GET` routes that carry their own middleware list. Free args: `:path`, `:handler`, `:middleware`."
    :parent :route-with-middleware
-   :args {:method "get"}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:method [:value "get"]}}
 
   {:name :post-route-with-middleware
    :description "Method template for `POST` routes that carry their own middleware list. Free args: `:path`, `:handler`, `:middleware`."
    :parent :route-with-middleware
-   :args {:method "post"}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:method [:value "post"]}}
 
   {:name :put-route-with-middleware
    :description "Method template for `PUT` routes that carry their own middleware list. Free args: `:path`, `:handler`, `:middleware`."
    :parent :route-with-middleware
-   :args {:method "put"}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:method [:value "put"]}}
 
   {:name :delete-route-with-middleware
    :description "Method template for `DELETE` routes that carry their own middleware list. Free args: `:path`, `:handler`, `:middleware`."
    :parent :route-with-middleware
-   :args {:method "delete"}}]}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:method [:value "delete"]}}]}

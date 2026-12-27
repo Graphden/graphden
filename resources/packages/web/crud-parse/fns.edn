@@ -2,7 +2,173 @@
 ;; module layout and why the ids are unchanged.
 
 
-{:namespace "web.crud"
+{:private-fns [{:name :_anon-9ee852ee37cec48c, :input {:v {:type :text, :description "Form value — UUID string or type-row fn name.", :required true}}, :parent :web.crud/resolve-type-fn-id, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:v [:ref :web.crud/_parse-fn-form-element-fn-id-raw]}, :public-names {[:v :form-data] :form-data}}
+   {:name :_anon-1cec4a55ca0b05a3, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-4fc39d87bb09246e]]}], :keys [:list-builder {:tail :append-only, :items [[:value :terminal]]}]}, :public-names {[:vals :item-0 :b :form-data] :form-data}}
+   {:name :_anon-90ca14800b7b1fd5, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :web.crud/_parse-fn-form-effects-raw], :b [:value "[]"]}, :public-names {[:a :value :form-data] :form-data}}
+   {:name :_anon-05d6db262d7a7a9a, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :required], :default [:value nil], :coll [:project [:form-data]]}}
+   {:name :_anon-3876304596b80d74, :input {:raw {:type [:union :null :text], :description "Raw JSON-encoded constraint string from the form.", :required true}, :base-ref {:type [:union :null :text], :description "Refinement base type name or id, absent on structural type rows.", :required false}}, :parent :web.crud/parse-constraint, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:raw [:ref :web.crud/_anon-75bb4120c5ffa4c8], :base-ref [:ref :web.crud/_anon-6578ecbb6c4bee0c]}}
+   {:name :_anon-f1d220a8ceff9c80, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:form-data]], :key [:value :terminal]}}
+   {:name :_anon-c66acc1e79590b35, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :return-type], :coll [:project [:form-data]]}}
+   {:name :_anon-a049d7df3db8d1e4, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_parse-fn-form-effects-parsed]]}], :keys [:list-builder {:tail :append-only, :items [[:value :expects-effects]]}]}}
+   {:name :_anon-0d34590318c9b4f9, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-b3f48283fc9779e0]}, :public-names {[:value :string :form-data] :form-data}}
+   {:name :_anon-e7323ff79a9269fe, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-ac1a1fcf524ab4e4]]}], :keys [:list-builder {:tail :append-only, :items [[:value :enabled?]]}]}, :public-names {[:vals :item-0 :b :form-data] :form-data}}
+   {:name :_anon-b68ce063530fde37, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :namespace-id], :coll [:project [:form-data]]}}
+   {:name :_anon-424eafde712ba152, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-33a360066a2f3f37]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-774c5ebcf7777e24, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:value "application/json"], :string [:ref :web.crud/_request-content-type]}, :public-names {[:string :request] :request}}
+   {:name :_anon-f8e2cdf4f2ce418e, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :literal], :coll [:project [:form-data]]}}
+   {:name :_anon-99a62581be2cd5fa, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :cardinality]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-c6943d39eb7b5432]]}]}, :public-names {[:vals :item-0 :string :form-data] :form-data}}
+   {:name :_anon-90d9851371b97d0c, :input {:string {:type [:union :null :text], :description "String to test (nil-safe).", :required false}}, :parent :core.strings/blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_parse-fn-form-namespace-id-raw]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-ee081eafb6458901, :input {:string {:type [:union :null :text], :description nil, :required false, :default nil}, :value {:type :any, :description "Value to validate; never included in error data.", :required true}, :type {:type :any, :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return.", :required true}}, :parent :web.crud/form-decode, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_request-body]}, :public-names {[:string :request] :request}, :configure {[:string] {:type :core.refinements/nullable-text}}}
+   {:name :_anon-df804d4e27a1f579, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-0009a6870c7b8ed6]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-e0c5846a54ca2764, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-521796bb7e6e5265]]}]}, :public-names {[:vals :item-0 :string :form-data] :form-data}}
+   {:name :_anon-98305453f4dcb723, :input {:m {:type :any, :description "Map whose values to transform. Nil treated as empty.", :required true}, :f {:type [:fn {:value v} w :any :unknown], :description "Callable receiving each value under the convention name `:value` (alpha-equivalent for 1-arg callees), returning the new one.", :required true}}, :parent :core.collections/update-vals, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:m [:ref :web.crud/_form-decoded], :f [:ref :web.crud/_form-decoded-value]}, :public-names {[:m :string] :string}}
+   {:name :_anon-49a2adf3447bb946, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :type-override-fn-id], :default [:value nil], :coll [:project [:form-data]]}}
+   {:name :_anon-322226d99899191e, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :return-type], :coll [:project [:form-data]], :default [:value nil]}}
+   {:name :_anon-75bb4120c5ffa4c8, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:form-data]], :key [:value :constraint]}}
+   {:name :_anon-b9f7afd120fadea7, :input {:string {:type [:union :null :text], :description "String to test (nil-safe).", :required false}}, :parent :core.strings/blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_parse-fn-form-parent-ids-raw]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-c51933c0c242b94f, :input {:value {:type :any, :description "Value to test.", :required true}, :coll {:type :jsonb, :description nil, :required false}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :map], :value [:project [:coll]]}, :configure {[:value] {:type :core.refinements/nullable-jsonb}}}
+   {:name :_anon-7470d18f4ff0348b, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_parse-form-parent-id-raw]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-3ecb3e8b4d1e198e, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :default [:value nil], :key [:value :list-closed]}}
+   {:name :_anon-70173f903518fdc2, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :value], :coll [:project [:form-data]]}}
+   {:name :_anon-06c5c3e88d2051c2, :input {:string {:type [:union :null :text], :description "String to test (nil-safe).", :required false}}, :parent :core.strings/blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_parse-fn-form-lambda-params-raw]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-571d806628aa8b1f, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :ref-fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-14b583c4e3d566f8]]}]}, :public-names {[:vals :item-0 :string :form-data] :form-data}}
+   {:name :_anon-f137b8f8b8b3106c, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :required]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_parse-bnd-form-required-coerced]]}]}, :public-names {[:vals :item-0 :test :value :string :form-data] [:project [:vals :item-0 :then :b :form-data]], [:vals :item-0 :then :b :form-data] :form-data}}
+   {:name :_anon-ec4f0f644ec64f2a, :input {:string {:type :text, :description "String to split.", :required true}, :separator {:type :text, :description "Regex pattern that delimits parts.", :required true}, :limit {:type [:union :int :null], :description "Maximum number of parts. Non-positive / nil → no limit (default).", :required false}}, :parent :core.strings/str-split, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:limit [:value nil], :string [:ref :web.crud/_parse-fn-form-parent-ids-raw], :separator [:value ","]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-df4604ce0823242c, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_parse-fn-form-parent-ids-coerced]]}], :keys [:list-builder {:tail :append-only, :items [[:value :parent-ids]]}]}, :public-names {[:vals :item-0 :else :coll :coll :coll :string :form-data] [:project [:vals :item-0 :test :string :form-data]], [:vals :item-0 :test :string :form-data] :form-data}}
+   {:name :_anon-c5f32bd89f080d5b, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :ref-fn-id], :coll [:project [:form-data]]}}
+   {:name :_anon-432795ae9600654b, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:ref :web.crud/_anon-3ecb3e8b4d1e198e], :a [:value "true"]}, :public-names {[:b :form-data] :form-data}}
+   {:name :_anon-298e6ef1b1bd59b1, :input {:value {:type :sequence, :description nil, :required false}, :coll {:type :sequence, :description "List to take the last of.", :required true}}, :parent :core.collections/last, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:value]]}}
+   {:name :_anon-d477b2769bc46d37, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :branch-id], :default [:value nil], :coll [:project [:form-data]]}}
+   {:name :_anon-ccb4a8815d005c2a, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :key [:value :enabled?]}}
+   {:name :_anon-807b35891c1342b2, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-d477b2769bc46d37]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-36220b19681a0ee9, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :key [:value :branch-local], :default [:value nil]}}
+   {:name :_anon-4236472115b40138, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :fn-id], :default [:value nil], :coll [:project [:form-data]]}}
+   {:name :_anon-25c8436a9de4e181, :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}, :parent :core.logic/or, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-06c5c3e88d2051c2] [:ref :web.crud/_anon-7ed17c8cdb7e07cd]]}]}, :public-names {[:values :item-0 :string :form-data] :form-data, [:values :item-1 :a :form-data] [:project [:values :item-0 :string :form-data]]}}
+   {:name :_anon-85ddd5a23739d380, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "true"], :a [:ref :web.crud/_anon-36220b19681a0ee9]}, :public-names {[:a :form-data] :form-data}}
+   {:name :_anon-4fa980608a07470b, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}, :parent :core.collections/vec, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-1b7aa798da5fe392]}, :public-names {[:coll :coll :coll :string :form-data] :form-data}}
+   {:name :_anon-93a80c80d2741d91, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :branch-local], :coll [:project [:form-data]]}}
+   {:name :_anon-dd4f192b8215d137, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:value "true"], :b [:ref :web.crud/_anon-7fde92e63ca0ba2d]}, :public-names {[:b :form-data] :form-data}}
+   {:name :_anon-90fcf517537630ed, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :key [:value :slot-id]}}
+   {:name :_anon-dbd93119c100d173, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-16149ef3739b7319]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-33a360066a2f3f37, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:form-data]], :key [:value :create-id]}}
+   {:name :_anon-2e7a21180acba70c, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :literal]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-dd4f192b8215d137]]}]}, :public-names {[:vals :item-0 :b :form-data] :form-data}}
+   {:name :_anon-7fde92e63ca0ba2d, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:form-data]], :key [:value :literal]}}
+   {:name :_anon-9bd451b9c986fac2, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:form-data]], :key [:value :expects-effects]}}
+   {:name :_anon-a4313252b541b887, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-006a263bbfb737d0]}, :public-names {[:value :form-data] :form-data}}
+   {:name :_anon-77cb1c225d12e0a0, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :required], :coll [:project [:form-data]]}}
+   {:name :_anon-bbb130b0e5856cdf, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-1ef99cca8149f2b0]]}], :keys [:list-builder {:tail :append-only, :items [[:value :pool-size]]}]}, :public-names {[:vals :item-0 :s :form-data] :form-data}}
+   {:name :_anon-ac39889356685efc, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-49a2adf3447bb946]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-79604e9307081618, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-a75afdf2e41a32aa]]}], :keys [:list-builder {:tail :append-only, :items [[:value :slot-id]]}]}, :public-names {[:vals :item-0 :string :form-data] :form-data}}
+   {:name :_anon-ab91815b93830593, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-1f2d5e93ac826aed]]}], :keys [:list-builder {:tail :append-only, :items [[:value :return-type-fn-id]]}]}, :public-names {[:vals :item-0 :v :form-data] :form-data}}
+   {:name :_anon-3627bbe88cc2de47, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :base-fn-id], :coll [:project [:form-data]]}}
+   {:name :_anon-b66e903a5aa4b670, :input {:string {:type [:union :null :text], :description "String to convert (nil-safe).", :required true}}, :parent :core.strings/str-to-keyword, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-dc2d61efb0b0a5cd]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-84f5507a8f0a3378, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-85ddd5a23739d380]]}], :keys [:list-builder {:tail :append-only, :items [[:value :branch-local?]]}]}, :public-names {[:vals :item-0 :a :form-data] :form-data}}
+   {:name :_anon-d9c5e75f67dc4865, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :name], :coll [:ref :web.crud/parse-json-body]}}
+   {:name :_anon-1b7aa798da5fe392, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_parse-fn-form-pid-trimmed], :func [:ref :web.crud/_parse-fn-form-pid-parse-uuid]}, :public-names {[:coll :coll :string :form-data] :form-data}}
+   {:name :_anon-d01848c9143f05a3, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-a4313252b541b887]]}], :keys [:list-builder {:tail :append-only, :items [[:value :name]]}]}, :public-names {[:vals :item-0 :value :form-data] :form-data}}
+   {:name :_anon-b570c1d3ef12da03, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-b66e903a5aa4b670]]}], :keys [:list-builder {:tail :append-only, :items [[:value :restart-policy]]}]}, :public-names {[:vals :item-0 :string :form-data] :form-data}}
+   {:name :_anon-7225c43204aa017a, :input {:v {:type :text, :description "Form value — UUID string or type-row fn name.", :required true}}, :parent :web.crud/resolve-type-fn-id, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:v [:ref :web.crud/_parse-fn-form-base-fn-id-raw]}, :public-names {[:v :form-data] :form-data}}
+   {:name :_anon-5acdfc9707ca9f16, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:form-data]], :key [:value :list-append]}}
+   {:name :_anon-d3fd30e927e6a9aa, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :vector]}, :configure {[:value] {}}}
+   {:name :_anon-1ef99cca8149f2b0, :input {:s {:type :text, :description "Text containing the integer literal, e.g. \"8081\".", :required true}}, :parent :core.system/parse-int, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:s [:ref :web.crud/_anon-ee26b9805386e2b5]}, :public-names {[:s :form-data] :form-data}}
+   {:name :_anon-ac7305997f6b75ae, :input {:string {:type [:union :null :text], :description "String to test (nil-safe).", :required false}}, :parent :core.strings/blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_parse-bnd-form-required-raw]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-0009a6870c7b8ed6, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :binding-id], :coll [:project [:form-data]]}}
+   {:name :_anon-a4fef9d98ab6ed02, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :lambda-params]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_parse-fn-form-lambda-params-parsed]]}]}}
+   {:name :_anon-1c2ca1cecb471b91, :input {:string {:type :text, :description "String to split.", :required true}, :separator {:type :text, :description "Regex pattern that delimits parts.", :required true}, :limit {:type [:union :int :null], :description "Maximum number of parts. Non-positive / nil → no limit (default).", :required false}}, :parent :core.strings/str-split, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:limit [:value nil], :separator [:value ","], :string [:ref :web.crud/_parse-fn-form-lambda-params-raw]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-ff5c9f077898c5d2, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :list-append], :coll [:project [:form-data]]}}
+   {:name :_anon-c128d7d1347577f5, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-ac7305997f6b75ae]}, :public-names {[:value :string :form-data] :form-data}}
+   {:name :_anon-dd4f145bc7184dd7, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-1c2ca1cecb471b91], :func [:ref :web.crud/_parse-fn-form-pid-trim-item]}, :public-names {[:coll :string :form-data] :form-data}}
+   {:name :_anon-855712fc1a7a8a98, :input {:string {:type :text, :description "Source string.", :required true}, :item {:type :text, :description nil, :required false}, :start {:type :int, :description "Inclusive start index.", :required true}, :end {:type :int, :description "Exclusive end index. Defaults to string length.", :required false}}, :parent :core.strings/subs, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:item]], :start [:value 1]}}
+   {:name :_anon-3276919706be8601, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :key [:value :list-closed]}}
+   {:name :_anon-6455c85d53958134, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_parse-fn-form-lambda-params-items], :func [:ref :web.crud/_parse-fn-form-effects-strip-colon]}}
+   {:name :_anon-84a33c4f277a823d, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-0a226110066991aa]]}], :keys [:list-builder {:tail :append-only, :items [[:value :list-append]]}]}, :public-names {[:vals :item-0 :b :form-data] :form-data}}
+   {:name :_anon-0a226110066991aa, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:value "true"], :b [:ref :web.crud/_anon-5acdfc9707ca9f16]}, :public-names {[:b :form-data] :form-data}}
+   {:name :_anon-170ad00b2856b3cd, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :key [:value :name]}}
+   {:name :_anon-77355a397fef3464, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :id], :coll [:project [:item]]}}
+   {:name :_anon-662d5caf14ad4068, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :key [:value :position]}}
+   {:name :_anon-006a263bbfb737d0, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :name], :coll [:project [:form-data]], :default [:value nil]}}
+   {:name :_anon-29a6289b38c6e9e3, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :binding-id], :coll [:project [:form-data]]}}
+   {:name :_anon-a75afdf2e41a32aa, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-bd5cf3a09487c242]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-42be12e7ea72f193, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :list-closed]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-432795ae9600654b]]}]}, :public-names {[:vals :item-0 :b :form-data] :form-data}}
+   {:name :_anon-1efab53efeb29371, :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}, :parent :core.logic/or, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-b9590f7fa653225b] [:ref :web.crud/_anon-eeb9c881ae702c03]]}]}, :public-names {[:values :item-0 :string :value :form-data] :form-data, [:values :item-1 :a :value :form-data] [:project [:values :item-0 :string :value :form-data]]}}
+   {:name :_anon-0e4f1dc67bbef142, :input {:string {:type [:union :null :text], :description "String to test (nil-safe).", :required false}}, :parent :core.strings/blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_parse-form-value-raw]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-6578ecbb6c4bee0c, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :base-fn-id], :coll [:project [:form-data]], :default [:value nil]}}
+   {:name :_anon-2c8957682a805b07, :input {:coll {:type :jsonb, :description nil, :required false}, :value {:type :any, :description "Value to validate; never included in error data.", :required true}, :type {:type :any, :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return.", :required true}}, :parent :core.logic/ensure-type, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value [:map :any :any]], :value [:project [:coll]]}, :configure {[:value] {:type :core.refinements/nullable-jsonb}}}
+   {:name :_anon-4540df3c403fcd1c, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:value "true"], :b [:ref :web.crud/_parse-bnd-form-required-raw]}, :public-names {[:b :form-data] :form-data}}
+   {:name :_anon-a78ab8695d7c8aab, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :required]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-5ab34c3da95bdb57]]}]}, :public-names {[:vals :item-0 :b :form-data] :form-data}}
+   {:name :_anon-1f2d5e93ac826aed, :input {:v {:type :text, :description "Form value — UUID string or type-row fn name.", :required true}}, :parent :web.crud/resolve-type-fn-id, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:v [:ref :web.crud/_anon-322226d99899191e]}, :public-names {[:v :form-data] :form-data}}
+   {:name :_anon-f4ac4a3a8ed0ea24, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_form-decoded], :type [:value :map]}, :public-names {[:value :string] :string}}
+   {:name :_anon-96620d4cf8bc4fd6, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :key [:value :type-fn-id]}}
+   {:name :_anon-d6ac59a3de4a3ba3, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :key [:value :create-id]}}
+   {:name :_anon-d9b79176adbb887b, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}, :parent :core.collections/vec, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-6455c85d53958134]}}
+   {:name :_anon-14b583c4e3d566f8, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-97422957bb3b6cfe]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-5ab34c3da95bdb57, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:value "true"], :b [:ref :web.crud/_anon-05d6db262d7a7a9a]}, :public-names {[:b :form-data] :form-data}}
+   {:name :_anon-b3f48283fc9779e0, :input {:string {:type [:union :null :text], :description "String to test (nil-safe).", :required false}}, :parent :core.strings/blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_parse-fn-form-element-fn-id-raw]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-7a3b01ce149baacd, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :expects-effects], :coll [:project [:form-data]]}}
+   {:name :_anon-f4d063cdfe1b213f, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :key [:value :cardinality]}}
+   {:name :_anon-973f4516537b1b99, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_request-content-type], :substring [:value "application/x-www-form-urlencoded"]}, :public-names {[:string :request] :request}}
+   {:name :_anon-ad2e18545dbdc6c7, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :key [:value :branch-id]}}
+   {:name :_anon-934002ec4c991932, :input {:string {:type :text, :description "JSON text to parse.", :required true}, :keywordize {:type :bool, :description "When true, convert string keys to keywords.", :required false}}, :parent :core.system/parse-json, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keywordize [:value true], :string [:ref :web.crud/_parse-form-value-raw]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-4330ba1b791668a9, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-2ed52fc87ec6e059]]}], :keys [:list-builder {:tail :append-only, :items [[:value :description]]}]}, :public-names {[:vals :item-0 :form-data] :form-data}}
+   {:name :_anon-ee26b9805386e2b5, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :pool-size], :coll [:project [:form-data]], :default [:value nil]}}
+   {:name :_anon-516d1e96b1f54f17, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :namespace-id]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_parse-fn-form-namespace-id-coerced]]}]}, :public-names {[:vals :item-0 :then :string :form-data] :form-data, [:vals :item-0 :test :value :string :form-data] [:project [:vals :item-0 :then :string :form-data]]}}
+   {:name :_anon-bc5afb357c2abb70, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_request-body]}, :public-names {[:value :request] :request}}
+   {:name :_anon-9615f9eea512e379, :input {:item {:type [:union :null :text], :description nil, :required false}, :string {:type [:union :null :text], :description "String to test (nil → returns false).", :required true}, :prefix {:type :text, :description "Required leading substring.", :required true}}, :parent :core.strings/str-starts-with?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:item]], :prefix [:value ":"]}}
+   {:name :_anon-2e148bd4657148b1, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :key [:value :enabled?], :default [:value nil]}}
+   {:name :_anon-caf203f687989043, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-0e4f1dc67bbef142]}, :public-names {[:value :string :form-data] :form-data}}
+   {:name :_anon-ffb4774c0781eb62, :input {:string {:type [:union :null :text], :description "String to test (nil-safe).", :required false}}, :parent :core.strings/blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_parse-form-parent-id-raw]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-03d0cf921dc614d9, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :element-fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_parse-fn-form-element-fn-id-coerced]]}]}, :public-names {[:vals :item-0 :test :value :string :form-data] [:project [:vals :item-0 :then :v :form-data]], [:vals :item-0 :then :v :form-data] :form-data}}
+   {:name :_anon-7d69340c5ed2009c, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :constraint]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-3876304596b80d74]]}]}}
+   {:name :_anon-7a8864169b7a3a76, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :parent-ids], :coll [:project [:form-data]]}}
+   {:name :_anon-a83dad2eb23a83ee, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :element-fn-id], :coll [:project [:form-data]]}}
+   {:name :_anon-759273f36700d42e, :input {:string {:type [:union :null :text], :description "String to test (nil-safe).", :required false}}, :parent :core.strings/blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_parse-fn-form-base-fn-id-raw]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-2ed52fc87ec6e059, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :default [:value nil], :key [:value :description]}}
+   {:name :_anon-903ee78195dc0133, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-df804d4e27a1f579]]}], :keys [:list-builder {:tail :append-only, :items [[:value :binding-id]]}]}, :public-names {[:vals :item-0 :string :form-data] :form-data}}
+   {:name :_anon-97422957bb3b6cfe, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :ref-fn-id], :coll [:project [:form-data]]}}
+   {:name :_anon-2befb3ee69bf24fc, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_parse-fn-form-namespace-id-raw]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-b9590f7fa653225b, :input {:string {:type [:union :null :text], :description "String to test (nil-safe).", :required false}}, :parent :core.strings/blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_parse-fn-form-effects-raw]}, :public-names {[:string :value :form-data] :form-data}}
+   {:name :_anon-b625f5fc662b1886, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}, :parent :core.collections/vec, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-20e0e4fc0e80d35b]}}
+   {:name :_anon-f14d8044038236c6, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :type-override-fn-id], :coll [:project [:form-data]]}}
+   {:name :_anon-33167b7a787a0c56, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :web.crud/_parse-fn-form-lambda-params-raw], :b [:value "[]"]}, :public-names {[:a :form-data] :form-data}}
+   {:name :_anon-20e0e4fc0e80d35b, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :web.crud/_parse-fn-form-effects-strip-colon], :coll [:ref :web.crud/_parse-fn-form-effects-non-blank]}}
+   {:name :_anon-462a0cd89fef3503, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :key [:value :fn-id]}}
+   {:name :_anon-7ed17c8cdb7e07cd, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :web.crud/_parse-fn-form-lambda-params-raw], :b [:value "null"]}, :public-names {[:a :form-data] :form-data}}
+   {:name :_anon-415fd2c4aed6f796, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :type-override-fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-ac39889356685efc]]}]}, :public-names {[:vals :item-0 :string :form-data] :form-data}}
+   {:name :_anon-8a9b59416aac0dda, :input {:string {:type :text, :description "JSON text to parse.", :required true}, :keywordize {:type :bool, :description "When true, convert string keys to keywords.", :required false}}, :parent :core.system/parse-json, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keywordize [:value true], :string [:ref :web.crud/_request-body]}, :public-names {[:string :request] :request}, :configure {[:string] {:type :text}}}
+   {:name :_anon-0f00e31d8c5a072a, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-759273f36700d42e]}, :public-names {[:value :string :form-data] :form-data}}
+   {:name :_anon-1a861ace17fc4ab3, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]], :key [:value :name], :default [:value nil]}}
+   {:name :_anon-33a1a360cdd032c1, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :id]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-f976bacdd3764a23]]}]}, :public-names {[:vals :item-0 :value :string :form-data] :form-data}}
+   {:name :_anon-d83d76dce4190934, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-2c8957682a805b07]}, :public-names {[:coll :coll] :coll}, :configure {[:key] {:type :keyword}}}
+   {:name :_anon-659ca559fc37b135, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :position]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-ed9c53fe3594ba4a]]}]}, :public-names {[:vals :item-0 :s :form-data] :form-data}}
+   {:name :_anon-4fc39d87bb09246e, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:value "true"], :b [:ref :web.crud/_anon-f1d220a8ceff9c80]}, :public-names {[:b :form-data] :form-data}}
+   {:name :_anon-9dd96cae5b54b68e, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-7470d18f4ff0348b]]}], :keys [:list-builder {:tail :append-only, :items [[:value :parent-id]]}]}, :public-names {[:vals :item-0 :string :form-data] :form-data}}
+   {:name :_anon-ac1a1fcf524ab4e4, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:ref :web.crud/_anon-2e148bd4657148b1], :a [:value "true"]}, :public-names {[:b :form-data] :form-data}}
+   {:name :_anon-7a652cdb731e17ee, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :restart-policy], :coll [:project [:form-data]]}}
+   {:name :_anon-fe45d466cae7c540, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-90d9851371b97d0c]}, :public-names {[:value :string :form-data] :form-data}}
+   {:name :_anon-52f33f60ad0ca35a, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :default [:value nil], :key [:value :cardinality]}}
+   {:name :_anon-5128aa672d74858f, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :constraint], :coll [:project [:form-data]]}}
+   {:name :_anon-ed9c53fe3594ba4a, :input {:s {:type :text, :description "Text containing the integer literal, e.g. \"8081\".", :required true}}, :parent :core.system/parse-int, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:s [:ref :web.crud/_anon-dfff4e7fde0baad9]}, :public-names {[:s :form-data] :form-data}}
+   {:name :_anon-c6943d39eb7b5432, :input {:string {:type [:union :null :text], :description "String to convert (nil-safe).", :required true}}, :parent :core.strings/str-to-keyword, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-52f33f60ad0ca35a]}, :public-names {[:string :form-data] :form-data}}
+   {:name :_anon-84c252125ec9990b, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :value]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_parse-form-value-parsed]]}]}, :public-names {[:vals :item-0 :test :value :string :form-data] [:project [:vals :item-0 :then :string :form-data]], [:vals :item-0 :then :string :form-data] :form-data}}
+   {:name :_anon-1db92ae871178606, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-ffb4774c0781eb62]}, :public-names {[:value :string :form-data] :form-data}}
+   {:name :_anon-dfff4e7fde0baad9, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :position], :coll [:project [:form-data]], :default [:value nil]}}
+   {:name :_anon-eeb9c881ae702c03, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :web.crud/_parse-fn-form-effects-raw], :b [:value "null"]}, :public-names {[:a :value :form-data] :form-data}}
+   {:name :_anon-8325e5e2d4e9f85d, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :lambda-params], :coll [:project [:form-data]]}}
+   {:name :_anon-521a5c263a5fe4aa, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_parse-fn-form-base-fn-id-coerced]]}], :keys [:list-builder {:tail :append-only, :items [[:value :base-fn-id]]}]}, :public-names {[:vals :item-0 :then :v :form-data] :form-data, [:vals :item-0 :test :value :string :form-data] [:project [:vals :item-0 :then :v :form-data]]}}
+   {:name :_anon-dc2d61efb0b0a5cd, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :restart-policy], :default [:value nil], :coll [:project [:form-data]]}}
+   {:name :_anon-226fb6bbf86361dd, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :terminal], :coll [:project [:form-data]]}}
+   {:name :_anon-b0d203ac11f989ef, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-807b35891c1342b2]]}], :keys [:list-builder {:tail :append-only, :items [[:value :branch-id]]}]}, :public-names {[:vals :item-0 :string :form-data] :form-data}}
+   {:name :_anon-18048c51779fdf62, :input {:string {:type :text, :description "String to split.", :required true}, :separator {:type :text, :description "Regex pattern that delimits parts.", :required true}, :limit {:type [:union :int :null], :description "Maximum number of parts. Non-positive / nil → no limit (default).", :required false}}, :parent :core.strings/str-split, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:limit [:value nil], :separator [:value ","], :string [:ref :web.crud/_parse-fn-form-effects-raw]}, :public-names {[:string :value :form-data] :form-data}}
+   {:name :_anon-f976bacdd3764a23, :input {:value {:type :any, :description "Maybe-nil value the caller has audited as unreachable-nil.", :required true}}, :parent :core.logic/assert-some, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-424eafde712ba152]}, :public-names {[:value :string :form-data] :form-data}}
+   {:name :_anon-ea1a3301a765a131, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:form-data]], :key [:value :description]}}
+   {:name :_anon-16149ef3739b7319, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :type-fn-id], :coll [:project [:form-data]], :default [:value nil]}}
+   {:name :_anon-a07085fc1c9a00b5, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-dbd93119c100d173]]}], :keys [:list-builder {:tail :append-only, :items [[:value :type-fn-id]]}]}, :public-names {[:vals :item-0 :string :form-data] :form-data}}
+   {:name :_anon-06be81282874ffe8, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:else [:value {}], :then [:ref :web.crud/_anon-98305453f4dcb723], :test [:ref :web.crud/_anon-f4ac4a3a8ed0ea24]}, :public-names {[:then :m :string] [:project [:test :value :string]], [:test :value :string] :string}}
+   {:name :_anon-5f5d66ed09418be5, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_request-body]}, :public-names {[:value :request] :request}}
+   {:name :_anon-e0524e153d98767f, :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :pool-size], :coll [:project [:form-data]]}}
+   {:name :_anon-bd5cf3a09487c242, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :slot-id], :coll [:project [:form-data]]}}
+   {:name :_anon-521796bb7e6e5265, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-4236472115b40138]}, :public-names {[:string :form-data] :form-data}}]
+ :input-format 2 :namespace "web.crud"
  :description "Request-body parsing, form and JSON, and the per-entity `parse-*-from-form` fragment merges."
  :fns
  [;; --- :parse-form-body / :parse-json-body.
@@ -13,61 +179,53 @@
 
   {:name :_request-body
    :parent :get
-   :args {:coll {:as :request} :key {:value :body} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :request {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :body], :coll [:project [:request]]}}
 
   {:name :_request-content-type
    :parent :get-in
-   :args {:map {:as :request}
-          :path [{:value :headers} {:value "content-type"}]
-          :default ""}}
+   :input {:request {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}
+   :bind {:default [:value ""], :map [:project [:request]], :path [:list-builder {:tail :append-only, :items [[:value :headers] [:value "content-type"]]}]}}
 
   ;; --- :parse-form-body — `application/x-www-form-urlencoded`.
 
   {:name :_form-body?
    :parent :and
-   :args {:values [{:parent :some? :args {:value :_request-body}}
-                   {:parent :str-contains?
-                    :args {:string :_request-content-type
-                           :substring {:value "application/x-www-form-urlencoded"}}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-bc5afb357c2abb70] [:ref :web.crud/_anon-973f4516537b1b99]]}]}}
 
   {:name :_form-decode-raw
    :description "Ring form codec; preserves its raw string and repeated-key vector results for graph normalization."
-   :args {:string {:type :nullable-text :description "Raw form-encoded body; nil reads as empty."}}
+   :input {:string {:type :nullable-text :description "Raw form-encoded body; nil reads as empty."}}
    :return-type :any
    :effects #{}}
 
   {:name :_form-decoded
    :parent :_form-decode-raw
-   :args {:string {:as :string :type :nullable-text}}}
+   :input {:string {:type [:union :null :text], :description "Raw form-encoded body; nil reads as empty.", :required true}}
+   :bind {}
+   :configure {[:string] {:type :core.refinements/nullable-text}}}
 
   {:name :_form-decoded-value
    :parent :if
    :lambda-params [:value]
-   :args {:test {:parent :is-a?
-                 :args {:value {:as :value} :type {:value :vector}}}
-          :then {:parent :last :args {:coll {:as :value}}}
-          :else {:as :value}}}
+   :input {:value {:type :any, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-d3fd30e927e6a9aa], :then [:ref :web.crud/_anon-298e6ef1b1bd59b1], :else [:project [:value]], [:then :value] [:project [:value]], [:test :value] [:project [:value]]}
+   :configure {[:value] {:type :any}, [:then :value] {:type :sequence}}}
 
   {:name :form-decode
    :description "Decode a form body to one text value per string key. Graph policy collapses repeated keys to their last value and returns {} for a bare string."
    :parent :ensure-type
-   :args {:string {:type :nullable-text}
-          :value {:parent :if
-                  :args {:test {:parent :is-a?
-                                :args {:value :_form-decoded :type {:value :map}}}
-                         :then {:parent :update-vals
-                                :args {:m :_form-decoded :f :_form-decoded-value}}
-                         :else {:value {}}}}
-          :type {:value [:map :text :text]}}
+   :input {:string {:type [:union :null :text], :description nil, :required false, :default nil}, :value {:type :any, :description "Value to validate; never included in error data.", :required true}, :type {:type :any, :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-06be81282874ffe8], :type [:value [:map :text :text]], [:value :then :m :string] [:project [:string]], [:value :test :value :string] [:project [:string]]}
+   :alias-sources {:string {:path [:value :test :value :string], :type :core.refinements/nullable-text, :via :membership}}
    :return-type :text-map}
 
   {:name :parse-form-body
    :description "Parse an `application/x-www-form-urlencoded` request body into a `{key value}` map. Empty map when body is missing OR content-type doesn't match."
    :parent :if
-   :args {:test :_form-body?
-          :then {:parent :form-decode
-                 :args {:string :_request-body}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-ee081eafb6458901], :else [:value {}], :test [:ref :web.crud/_form-body?]}}
 
   ;; --- :parse-form-body-kw — same, but KEYWORD-keyed. Handlers that
   ;; read fields with keyword keys (`:get {:key {:value :field}}`) MUST
@@ -79,43 +237,35 @@
   {:name :_form-body-kw-callback
    :description "HOF callback — `:str-to-keyword` of the `:value` HOF-iteration key."
    :parent :str-to-keyword
-   :args {:string {:as :value :type :text}}}
+   :input {:string {:type [:union :null :text], :description "String to convert (nil-safe).", :required true}, :value {:type :text, :description nil, :required false}}
+   :bind {:string [:project [:value]]}
+   :configure {[:string] {:type :text}}}
 
   {:name :parse-form-body-kw
    :description "Parse an `application/x-www-form-urlencoded` request body into a `{keyword value}` map. Empty map when body missing or content-type doesn't match. Keyword-keyed variant of `:parse-form-body`."
    :parent :update-keys
-   :args {:m :parse-form-body
-          :f :_form-body-kw-callback}}
+   :input {:m {:type :any, :description "Map whose keys to transform. Nil treated as empty.", :required true}, :f {:type [:fn {:value v} w :any :unknown], :description "Callable receiving each key under the convention name `:value`, returning the new key. If two old keys map to the same new key, the latter overrides.", :required true}}
+   :bind {:m [:ref :web.crud/parse-form-body], :f [:ref :web.crud/_form-body-kw-callback]}}
 
   ;; --- :parse-json-body — `application/json`. nil when missing or
   ;; content-type doesn't match.
 
   {:name :_json-body?
    :parent :and
-   :args {:values [{:parent :some? :args {:value :_request-body}}
-                   {:parent :str-contains?
-                    :args {:string :_request-content-type
-                           :substring {:value "application/json"}}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-5f5d66ed09418be5] [:ref :web.crud/_anon-774c5ebcf7777e24]]}]}}
 
   {:name :parse-json-body
    :description "Parse a JSON request body into a Clojure value (keywordizing string keys). nil when body is missing OR content-type doesn't match."
    :parent :if
-   :args {:test :_json-body?
-          :then {:parent :parse-json
-                 :args {:string :_request-body :keywordize {:value true}}}
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}}
+   :bind {:then [:ref :web.crud/_anon-8a9b59416aac0dda], :else [:value nil], :test [:ref :web.crud/_json-body?], [:then :string :request] [:project [:request]], [:test :values :item-1 :string :request] [:project [:request]], [:test :values :item-0 :value :request] [:project [:request]]}}
 
   {:name :json-object-has-key?
    :description "Check whether a JSON object contains a keyword key, including a key whose value is null."
    :parent :if
-   :args {:test {:parent :is-a?
-                 :args {:value {:as :coll :type :nullable-jsonb} :type {:value :map}}}
-          :then {:parent :contains?
-                 :args {:coll {:parent :ensure-type
-                               :args {:value {:as :coll :type :nullable-jsonb}
-                                      :type {:value [:map :any :any]}}}
-                        :key {:as :key :type :keyword}}}
-          :else false}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-d83d76dce4190934], :test [:ref :web.crud/_anon-c51933c0c242b94f], :else [:value false]}
    :return-type :bool}
 
   ;; The body fields every JSON-driven write handler reads, defined ONCE
@@ -124,27 +274,28 @@
   {:name :json-body-name
    :description "Nil-safe `(str (:name body))` of the request's JSON body. Free arg: `:request`."
    :parent :to-str
-   :args {:value {:parent :get :args {:coll :parse-json-body :key {:value :name} :default nil}}}}
+   :input {:value {:type :any, :description "Value to stringify.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-d9c5e75f67dc4865]}}
 
   {:name :row-id-name-pair
    :description "HOF callback per fn-row — `[(:id row) (:name row)]`, so `:into {}` over a row seq folds into an `{id → name}` index."
    :parent :vec
-   :args {:coll [{:parent :get :args {:coll {:as :item} :key {:value :id} :default nil}}
-                 {:parent :get :args {:coll {:as :item} :key {:value :name} :default nil}}]}}
+   :input {:coll {:type [:list a], :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-77355a397fef3464] [:ref :web.crud/_anon-1a861ace17fc4ab3]]}]}}
 
   ;; Form data parsing helpers. The UUID/name resolver and constraint
   ;; codec below are separate candidates for the final L boundary audit;
   ;; graph recursion (`:fix`) already exists and is not an exemption.
   {:name :resolve-type-fn-id
    :description "Resolve a type-row reference (UUID string OR fn name) to its fn-id. nil on blank input; throws `:crud/unknown-type-ref` when a name doesn't match."
-   :args {:v {:type :text :description "Form value — UUID string or type-row fn name."}}
+   :input {:v {:type :text :description "Form value — UUID string or type-row fn name."}}
    :return-type :nullable-uuid
    :effects #{:db}}
 
   {:name :parse-constraint
    :description "Decode a JSON constraint with its optional refinement base: operator/type names become keywords, text operands stay strings, keyword operands become keywords."
-   :args {:raw {:type :nullable-text :description "Raw JSON-encoded constraint string from the form."}
-          :base-ref {:type :nullable-text :required false :value nil
+   :input {:raw {:type :nullable-text :description "Raw JSON-encoded constraint string from the form."}
+          :base-ref {:type :nullable-text :required false :default nil
                      :description "Refinement base type name or id, absent on structural type rows."}}
    :return-type :nullable-jsonb
    :effects #{:db}}
@@ -167,228 +318,146 @@
 
   {:name :_form-name-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :name}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :name}]
-                        :vals [{:parent :to-str
-                                :args {:value {:parent :get
-                                               :args {:coll {:as :form-data}
-                                                      :key {:value :name}
-                                                      :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-170ad00b2856b3cd], :then [:ref :web.crud/_anon-d01848c9143f05a3], :else [:value {}]}}
 
   {:name :_parse-fn-form-namespace-id-raw
    :parent :get
-   :args {:coll {:as :form-data} :key {:value :namespace-id} :default nil}}
+   :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:project [:form-data]], :key [:value :namespace-id]}}
 
   {:name :_parse-fn-form-namespace-id-coerced
    :parent :if
-   :args {:test {:parent :not
-                 :args {:value {:parent :blank?
-                                :args {:string :_parse-fn-form-namespace-id-raw}}}}
-          :then {:parent :parse-uuid
-                 :args {:string :_parse-fn-form-namespace-id-raw}}
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-fe45d466cae7c540], :else [:value nil], :then [:ref :web.crud/_anon-2befb3ee69bf24fc]}
+   :public-names {[:then :string :form-data] :form-data, [:test :value :string :form-data] [:project [:then :string :form-data]]}}
 
   {:name :_parse-fn-form-namespace-id-fragment
    :description "Empty-as-clear — `:namespace-id` is present in result when form has key (so nil clears the column on update)."
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :namespace-id}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :namespace-id}]
-                        :vals [:_parse-fn-form-namespace-id-coerced]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-516d1e96b1f54f17], :else [:value {}], :test [:ref :web.crud/_anon-b68ce063530fde37]}}
 
   {:name :_form-description-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :description}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :description}]
-                        :vals [{:parent :get
-                                :args {:coll {:as :form-data}
-                                       :key {:value :description}
-                                       :default nil}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-4330ba1b791668a9], :test [:ref :web.crud/_anon-ea1a3301a765a131], :else [:value {}]}}
 
   {:name :_parse-fn-form-return-type-fragment
    :description "`:return-type` form field → `:return-type-fn-id` storage column via `:resolve-type-fn-id`."
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :return-type}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :return-type-fn-id}]
-                        :vals [{:parent :resolve-type-fn-id
-                                :args {:v {:parent :get
-                                           :args {:coll {:as :form-data}
-                                                  :key {:value :return-type}
-                                                  :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-c66acc1e79590b35], :then [:ref :web.crud/_anon-ab91815b93830593], :else [:value {}]}}
 
   ;; --- parent-ids: comma-sep UUID list, empty → [].
   {:name :_parse-fn-form-parent-ids-raw
    :parent :get
-   :args {:coll {:as :form-data} :key {:value :parent-ids} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :parent-ids], :coll [:project [:form-data]]}}
 
   {:name :_parse-fn-form-pid-trim-item
    :description "Per-item trim — HOF callback for the parent-ids CSV split."
    :parent :str-trim
-   :args {:string {:as :item}}}
+   :input {:string {:type :text, :description "String to trim.", :required true}, :item {:type :text, :description nil, :required false}}
+   :bind {:string [:project [:item]]}}
 
   {:name :_parse-fn-form-pid-trimmed
    :parent :map
-   :args {:func :_parse-fn-form-pid-trim-item
-          :coll {:parent :str-split
-                 :args {:string :_parse-fn-form-parent-ids-raw
-                        :separator {:value ","}
-                        :limit nil}}}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :web.crud/_anon-ec4f0f644ec64f2a], :func [:ref :web.crud/_parse-fn-form-pid-trim-item]}
+   :public-names {[:coll :string :form-data] :form-data}}
 
   {:name :_parse-fn-form-pid-parse-uuid
    :description "Per-item UUID parse — HOF callback."
    :parent :parse-uuid
-   :args {:string {:as :item}}}
+   :input {:item {:type :any, :description nil, :required false}, :string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}
+   :bind {:string [:project [:item]]}}
 
   {:name :_parse-fn-form-parent-ids-coerced
    :description "Parsed parent-ids vec — `[]` on blank input; otherwise the parsed UUID list."
    :parent :if
-   :args {:test {:parent :blank?
-                 :args {:string :_parse-fn-form-parent-ids-raw}}
-          :then {:value []}
-          :else {:parent :vec
-                 :args {:coll {:parent :map
-                               :args {:func :_parse-fn-form-pid-parse-uuid
-                                      :coll :_parse-fn-form-pid-trimmed}}}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value []], :test [:ref :web.crud/_anon-b9f7afd120fadea7], :else [:ref :web.crud/_anon-4fa980608a07470b]}
+   :public-names {[:else :coll :coll :coll :string :form-data] [:project [:test :string :form-data]], [:test :string :form-data] :form-data}}
 
   {:name :_parse-fn-form-parent-ids-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :parent-ids}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :parent-ids}]
-                        :vals [:_parse-fn-form-parent-ids-coerced]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-df4604ce0823242c], :test [:ref :web.crud/_anon-7a8864169b7a3a76], :else [:value {}]}}
 
   {:name :_parse-fn-form-base-fn-id-raw
    :parent :get
-   :args {:coll {:as :form-data} :key {:value :base-fn-id} :default nil}}
+   :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :base-fn-id], :coll [:project [:form-data]]}}
 
   {:name :_parse-fn-form-base-fn-id-coerced
    :parent :if
-   :args {:test {:parent :not
-                 :args {:value {:parent :blank?
-                                :args {:string :_parse-fn-form-base-fn-id-raw}}}}
-          :then {:parent :resolve-type-fn-id
-                 :args {:v :_parse-fn-form-base-fn-id-raw}}
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-0f00e31d8c5a072a], :else [:value nil], :then [:ref :web.crud/_anon-7225c43204aa017a]}
+   :public-names {[:then :v :form-data] :form-data, [:test :value :string :form-data] [:project [:then :v :form-data]]}}
 
   {:name :_parse-fn-form-base-fn-id-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :base-fn-id}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :base-fn-id}]
-                        :vals [:_parse-fn-form-base-fn-id-coerced]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-521a5c263a5fe4aa], :test [:ref :web.crud/_anon-3627bbe88cc2de47], :else [:value {}]}}
 
   {:name :_parse-fn-form-element-fn-id-raw
    :parent :get
-   :args {:coll {:as :form-data} :key {:value :element-fn-id} :default nil}}
+   :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :element-fn-id], :coll [:project [:form-data]], :default [:value nil]}}
 
   {:name :_parse-fn-form-element-fn-id-coerced
    :parent :if
-   :args {:test {:parent :not
-                 :args {:value {:parent :blank?
-                                :args {:string :_parse-fn-form-element-fn-id-raw}}}}
-          :then {:parent :resolve-type-fn-id
-                 :args {:v :_parse-fn-form-element-fn-id-raw}}
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value nil], :then [:ref :web.crud/_anon-9ee852ee37cec48c], :test [:ref :web.crud/_anon-0d34590318c9b4f9]}
+   :public-names {[:test :value :string :form-data] [:project [:then :v :form-data]], [:then :v :form-data] :form-data}}
 
   {:name :_parse-fn-form-element-fn-id-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :element-fn-id}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :element-fn-id}]
-                        :vals [:_parse-fn-form-element-fn-id-coerced]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-a83dad2eb23a83ee], :else [:value {}], :then [:ref :web.crud/_anon-03d0cf921dc614d9]}}
 
   ;; --- expects-effects: comma-sep + literal "null"/"[]" handling.
   {:name :_parse-fn-form-effects-raw
    :parent :to-str
-   :args {:value {:parent :get
-                  :args {:coll {:as :form-data}
-                         :key {:value :expects-effects}
-                         :default nil}}}}
+   :input {:value {:type :any, :description "Value to stringify.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-9bd451b9c986fac2]}
+   :public-names {[:value :form-data] :form-data}}
 
   {:name :_parse-fn-form-effects-strip-colon
    :description "Per-item leading-colon strip — `:foo` → `foo`. HOF callback."
    :parent :if
-   :args {:test {:parent :str-starts-with?
-                 :args {:string {:as :item} :prefix {:value ":"}}}
-          :then {:parent :subs
-                 :args {:string {:as :item} :start {:value 1}}}
-          :else {:as :item}}}
+   :input {:item {:type :any, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-855712fc1a7a8a98], :test [:ref :web.crud/_anon-9615f9eea512e379], :else [:project [:item]], [:test :item] [:project [:item]], [:then :item] [:project [:item]]}}
 
   {:name :_parse-fn-form-effects-trimmed-items
    :parent :map
-   :args {:func :_parse-fn-form-pid-trim-item
-          :coll {:parent :str-split
-                 :args {:string :_parse-fn-form-effects-raw
-                        :separator {:value ","}
-                        :limit nil}}}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:ref :web.crud/_parse-fn-form-pid-trim-item], :coll [:ref :web.crud/_anon-18048c51779fdf62]}
+   :public-names {[:coll :string :value :form-data] :form-data}}
 
   {:name :_parse-fn-form-effects-non-blank
    :parent :filter
-   :args {:pred :non-blank?
-          :coll :_parse-fn-form-effects-trimmed-items}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:pred [:ref :core.strings/non-blank?], :coll [:ref :web.crud/_parse-fn-form-effects-trimmed-items]}
+   :public-names {[:coll :coll :string :value :form-data] :form-data}}
 
   {:name :_parse-fn-form-effects-parsed
    :description "Parsed effects vec — `nil` on blank/`\"null\"`, `[]` on literal `\"[]\"`, otherwise the CSV-derived vec with leading-colons stripped."
    :parent :cond
-   :args {:clauses [{:parent :or
-                     :args {:values [{:parent :blank?
-                                      :args {:string :_parse-fn-form-effects-raw}}
-                                     {:parent :equal?
-                                      :args {:a :_parse-fn-form-effects-raw
-                                             :b {:value "null"}}}]}}
-                    {:value nil}
-                    {:parent :equal?
-                     :args {:a :_parse-fn-form-effects-raw :b {:value "[]"}}}
-                    {:value []}
-                    {:value true}
-                    {:parent :vec
-                     :args {:coll {:parent :map
-                                   :args {:func :_parse-fn-form-effects-strip-colon
-                                          :coll :_parse-fn-form-effects-non-blank}}}}]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-1efab53efeb29371] [:value nil] [:ref :web.crud/_anon-90ca14800b7b1fd5] [:value []] [:value true] [:ref :web.crud/_anon-b625f5fc662b1886]]}]}}
 
   {:name :_parse-fn-form-expects-effects-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :expects-effects}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :expects-effects}]
-                        :vals [:_parse-fn-form-effects-parsed]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-7a3b01ce149baacd], :else [:value {}], :then [:ref :web.crud/_anon-a049d7df3db8d1e4]}}
 
   {:name :_parse-fn-form-constraint-fragment
    :description "Decode a constraint using the submitted refinement base to preserve literal value types."
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :constraint}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :constraint}]
-                        :vals [{:parent :parse-constraint
-                                :args {:raw {:parent :get
-                                             :args {:coll {:as :form-data}
-                                                    :key {:value :constraint}
-                                                    :default nil}}
-                                       :base-ref {:parent :get
-                                                  :args {:coll {:as :form-data}
-                                                         :key {:value :base-fn-id}
-                                                         :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-5128aa672d74858f], :else [:value {}], :then [:ref :web.crud/_anon-7d69340c5ed2009c]}}
 
   ;; --- `:lambda-params` — the callable's call-site parameters, authored
   ;; from the card's λ chip (editor-edit-modes-fn.js). Same three-state
@@ -400,46 +469,26 @@
 
   {:name :_parse-fn-form-lambda-params-raw
    :parent :get
-   :args {:coll {:as :form-data} :key {:value :lambda-params} :default nil}}
+   :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:form-data]], :key [:value :lambda-params], :default [:value nil]}}
 
   {:name :_parse-fn-form-lambda-params-items
    :parent :filter
-   :args {:pred :non-blank?
-          :coll {:parent :map
-                 :args {:func :_parse-fn-form-pid-trim-item
-                        :coll {:parent :str-split
-                               :args {:string :_parse-fn-form-lambda-params-raw
-                                      :separator {:value ","}
-                                      :limit nil}}}}}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :web.crud/_anon-dd4f145bc7184dd7], :pred [:ref :core.strings/non-blank?]}
+   :public-names {[:coll :coll :string :form-data] :form-data}}
 
   {:name :_parse-fn-form-lambda-params-parsed
    :description "Parsed lambda-params vec — `nil` on blank/`\"null\"` (derived), `[]` on literal `\"[]\"` (everything captured), otherwise the CSV-derived ordered vec of arg names with leading colons stripped."
    :parent :cond
-   :args {:clauses [{:parent :or
-                     :args {:values [{:parent :blank?
-                                      :args {:string :_parse-fn-form-lambda-params-raw}}
-                                     {:parent :equal?
-                                      :args {:a :_parse-fn-form-lambda-params-raw
-                                             :b {:value "null"}}}]}}
-                    {:value nil}
-                    {:parent :equal?
-                     :args {:a :_parse-fn-form-lambda-params-raw :b {:value "[]"}}}
-                    {:value []}
-                    {:value true}
-                    {:parent :vec
-                     :args {:coll {:parent :map
-                                   :args {:func :_parse-fn-form-effects-strip-colon
-                                          :coll :_parse-fn-form-lambda-params-items}}}}]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-25c8436a9de4e181] [:value nil] [:ref :web.crud/_anon-33167b7a787a0c56] [:value []] [:value true] [:ref :web.crud/_anon-d9b79176adbb887b]]}]}}
 
   {:name :_parse-fn-form-lambda-params-fragment
    :description "`{:lambda-params <vec-or-nil>}` when the form carries the field (nil CLEARS the declaration — the compile derives again); `{}` when absent."
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :lambda-params}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :lambda-params}]
-                        :vals [:_parse-fn-form-lambda-params-parsed]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-8325e5e2d4e9f85d], :then [:ref :web.crud/_anon-a4fef9d98ab6ed02], :else [:value {}]}}
 
   ;; --- `:branch-local?` — the identity-level "versions never merge"
   ;; flag, authored from the card's 📍 strip. `"true"` / `"false"`;
@@ -449,36 +498,15 @@
   {:name :_parse-fn-form-branch-local-fragment
    :description "`{:branch-local? bool}` when the form carries `branch-local`; `{}` when absent."
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :branch-local}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :branch-local?}]
-                        :vals [{:parent :equal?
-                                :args {:a {:parent :get
-                                           :args {:coll {:as :form-data}
-                                                  :key {:value :branch-local}
-                                                  :default nil}}
-                                       :b {:value "true"}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-84f5507a8f0a3378], :else [:value {}], :test [:ref :web.crud/_anon-93a80c80d2741d91]}}
 
   {:name :parse-fn-from-form
    :description "Extract a fn entity's field map from a parsed form-data map. 12 fields: name + parent-id + namespace-id + description + return-type → return-type-fn-id + parent-ids (CSV-of-UUIDs) + base-fn-id + element-fn-id + expects-effects (CSV-of-bare-names with `null`/`[]` literals) + constraint (JSON + recursive keyword-restore) + lambda-params (same three-state CSV as expects-effects) + branch-local (`true`/`false` → `:branch-local?`)."
    :parent :merge
-   :args {:maps [{:value {}}
-                 :_form-name-fragment
-                 :_parse-form-parent-id-fragment
-                 :_parse-fn-form-namespace-id-fragment
-                 :_form-description-fragment
-                 :_parse-fn-form-return-type-fragment
-                 :_parse-fn-form-parent-ids-fragment
-                 :_parse-fn-form-base-fn-id-fragment
-                 :_parse-fn-form-element-fn-id-fragment
-                 :_parse-fn-form-expects-effects-fragment
-                 :_parse-fn-form-constraint-fragment
-                 :_parse-fn-form-lambda-params-fragment
-                 :_parse-fn-form-branch-local-fragment]
-          :form-data {:type :_form-data-shape
-                      :description "Parsed application/x-www-form-urlencoded form-data map (`{field-name field-value}`). Each per-field fragment looks up its key here."}}}
+   :input {:form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description "Parsed application/x-www-form-urlencoded form-data map (`{field-name field-value}`). Each per-field fragment looks up its key here.", :required false, :default nil}, :maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {[:maps :item-9 :then :vals :item-0 :clauses :item-0 :values :item-1 :a :value :form-data] [:project [:form-data]], [:maps :item-9 :then :vals :item-0 :clauses :item-0 :values :item-0 :string :value :form-data] [:project [:form-data]], [:maps :item-9 :then :vals :item-0 :clauses :item-5 :coll :coll :coll :coll :string :value :form-data] [:project [:form-data]], [:maps :item-11 :then :vals :item-0 :clauses :item-0 :values :item-0 :string :form-data] [:project [:form-data]], [:maps :item-9 :then :vals :item-0 :clauses :item-2 :a :value :form-data] [:project [:form-data]], [:maps :item-12 :then :vals :item-0 :a :form-data] [:project [:form-data]], [:maps :item-1 :test :form-data] [:project [:form-data]], [:maps :item-4 :then :vals :item-0 :form-data] [:project [:form-data]], [:maps :item-5 :then :vals :item-0 :v :form-data] [:project [:form-data]], [:maps :item-12 :test :form-data] [:project [:form-data]], [:maps :item-8 :test :form-data] [:project [:form-data]], [:maps :item-7 :test :form-data] [:project [:form-data]], [:maps :item-8 :then :vals :item-0 :test :value :string :form-data] [:project [:form-data]], [:maps :item-11 :test :form-data] [:project [:form-data]], [:maps :item-6 :test :form-data] [:project [:form-data]], [:maps :item-7 :then :vals :item-0 :test :value :string :form-data] [:project [:form-data]], [:maps :item-10 :test :form-data] [:project [:form-data]], [:maps :item-11 :then :vals :item-0 :clauses :item-2 :a :form-data] [:project [:form-data]], [:maps :item-7 :then :vals :item-0 :then :v :form-data] [:project [:form-data]], [:maps :item-5 :test :form-data] [:project [:form-data]], [:maps :item-1 :then :vals :item-0 :value :form-data] [:project [:form-data]], [:maps :item-3 :test :form-data] [:project [:form-data]], [:maps :item-6 :then :vals :item-0 :test :string :form-data] [:project [:form-data]], [:maps :item-3 :then :vals :item-0 :test :value :string :form-data] [:project [:form-data]], :maps [:list-builder {:tail :append-only, :items [[:value {}] [:ref :web.crud/_form-name-fragment] [:ref :web.crud/_parse-form-parent-id-fragment] [:ref :web.crud/_parse-fn-form-namespace-id-fragment] [:ref :web.crud/_form-description-fragment] [:ref :web.crud/_parse-fn-form-return-type-fragment] [:ref :web.crud/_parse-fn-form-parent-ids-fragment] [:ref :web.crud/_parse-fn-form-base-fn-id-fragment] [:ref :web.crud/_parse-fn-form-element-fn-id-fragment] [:ref :web.crud/_parse-fn-form-expects-effects-fragment] [:ref :web.crud/_parse-fn-form-constraint-fragment] [:ref :web.crud/_parse-fn-form-lambda-params-fragment] [:ref :web.crud/_parse-fn-form-branch-local-fragment]]}], [:maps :item-11 :then :vals :item-0 :clauses :item-5 :coll :coll :coll :coll :string :form-data] [:project [:form-data]], [:maps :item-2 :then :vals :item-0 :string :form-data] [:project [:form-data]], [:maps :item-10 :then :vals :item-0 :raw :form-data] [:project [:form-data]], [:maps :item-9 :test :form-data] [:project [:form-data]], [:maps :item-4 :test :form-data] [:project [:form-data]], [:maps :item-2 :test :value :string :form-data] [:project [:form-data]], [:maps :item-6 :then :vals :item-0 :else :coll :coll :coll :string :form-data] [:project [:form-data]], [:maps :item-10 :then :vals :item-0 :base-ref :form-data] [:project [:form-data]], [:maps :item-11 :then :vals :item-0 :clauses :item-0 :values :item-1 :a :form-data] [:project [:form-data]], [:maps :item-3 :then :vals :item-0 :then :string :form-data] [:project [:form-data]], [:maps :item-8 :then :vals :item-0 :then :v :form-data] [:project [:form-data]]}
+   :alias-sources {:form-data {:path [:maps :item-1 :test :form-data], :type :web.crud/_form-data-shape}}}
 
   ;; --- :parse-ns-from-form — graph composition via :merge of per-field
   ;; fragments — each fragment is `{:if :contains? then {field val}
@@ -488,29 +516,22 @@
 
   {:name :_parse-form-parent-id-raw
    :parent :get
-   :args {:coll {:as :form-data} :key {:value :parent-id} :default nil}}
+   :input {:form-data {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:project [:form-data]], :key [:value :parent-id]}}
 
   {:name :_parse-form-parent-id-fragment
    :description "`{:parent-id <uuid>}` when form-data's `:parent-id` is non-blank; else `{}` — shared by the fn and ns parsers. Empty-as-clear is OUT of band — the create/update path interprets a missing key as 'no change'."
    :parent :if
-   :args {:test {:parent :not
-                 :args {:value {:parent :blank?
-                                :args {:string :_parse-form-parent-id-raw}}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :parent-id}]
-                        :vals [{:parent :parse-uuid
-                                :args {:string :_parse-form-parent-id-raw}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-1db92ae871178606], :then [:ref :web.crud/_anon-9dd96cae5b54b68e], :else [:value {}]}
+   :public-names {[:test :value :string :form-data] :form-data, [:then :vals :item-0 :string :form-data] [:project [:test :value :string :form-data]]}}
 
   {:name :parse-ns-from-form
    :description "Extract a namespace entity's field map from a parsed form-data map. `:name` (string) is required; `:parent-id` and `:description` are optional. The form is the body of `POST /api/entities/ns` from the editor's `+` menu."
    :parent :merge
-   :args {:maps [{:value {}}
-                 :_form-name-fragment
-                 :_parse-form-parent-id-fragment
-                 :_form-description-fragment]
-          :form-data {:type :_form-data-shape
-                      :description "Parsed form-data map; each per-field fragment looks up its key here."}}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}, :form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description "Parsed form-data map; each per-field fragment looks up its key here.", :required false, :default nil}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:value {}] [:ref :web.crud/_form-name-fragment] [:ref :web.crud/_parse-form-parent-id-fragment] [:ref :web.crud/_form-description-fragment]]}], [:maps :item-2 :then :vals :item-0 :string :form-data] [:project [:form-data]], [:maps :item-1 :test :form-data] [:project [:form-data]], [:maps :item-3 :then :vals :item-0 :form-data] [:project [:form-data]], [:maps :item-2 :test :value :string :form-data] [:project [:form-data]], [:maps :item-3 :test :form-data] [:project [:form-data]], [:maps :item-1 :then :vals :item-0 :value :form-data] [:project [:form-data]]}
+   :alias-sources {:form-data {:path [:maps :item-1 :test :form-data], :type :web.crud/_form-data-shape}}}
 
   ;; --- :parse-slot-from-form. Same per-field-fragment
   ;; pattern. 4 fields: `:name` (str), `:type-fn-id` (uuid via
@@ -519,46 +540,28 @@
 
   {:name :_parse-slot-form-type-fn-id-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :type-fn-id}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :type-fn-id}]
-                        :vals [{:parent :parse-uuid
-                                :args {:string {:parent :get
-                                                :args {:coll {:as :form-data}
-                                                       :key {:value :type-fn-id}
-                                                       :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-96620d4cf8bc4fd6], :else [:value {}], :then [:ref :web.crud/_anon-a07085fc1c9a00b5]}}
 
   {:name :_parse-form-required-fragment
    :description "`{:required …}` when form-data carries `:required`, else `{}` — `:then` is the coercion each form applies."
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :required}}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-77cb1c225d12e0a0], :else [:value {}]}
+   :public-names {[:test :form-data] :form-data}}
 
   {:name :_parse-slot-form-required-fragment
    :description "`{:required (= \"true\" v)}` when form-data contains `:required`."
    :parent :_parse-form-required-fragment
-   :args {:then {:parent :zipmap
-                 :args {:keys [{:value :required}]
-                        :vals [{:parent :equal?
-                                :args {:a {:value "true"}
-                                       :b {:parent :get
-                                           :args {:coll {:as :form-data}
-                                                  :key {:value :required}
-                                                  :default nil}}}}]}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-a78ab8695d7c8aab]}}
 
   {:name :parse-slot-from-form
    :description "Extract a slot entity's field map from a parsed form-data map. `:name` (string) is required on create; `:type-fn-id` (UUID), `:description`, `:required` are optional."
    :parent :merge
-   :args {:maps [{:value {}}
-                 :_form-name-fragment
-                 :_parse-slot-form-type-fn-id-fragment
-                 :_form-description-fragment
-                 :_parse-slot-form-required-fragment]
-          :form-data {:type :_form-data-shape
-                      :description "Parsed form-data map; each per-field fragment looks up its key here."}}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}, :form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description "Parsed form-data map; each per-field fragment looks up its key here.", :required false, :default nil}}
+   :bind {[:maps :item-1 :test :form-data] [:project [:form-data]], [:maps :item-3 :then :vals :item-0 :form-data] [:project [:form-data]], [:maps :item-1 :then :vals :item-0 :value :form-data] [:project [:form-data]], [:maps :item-3 :test :form-data] [:project [:form-data]], :maps [:list-builder {:tail :append-only, :items [[:value {}] [:ref :web.crud/_form-name-fragment] [:ref :web.crud/_parse-slot-form-type-fn-id-fragment] [:ref :web.crud/_form-description-fragment] [:ref :web.crud/_parse-slot-form-required-fragment]]}], [:maps :item-4 :then :vals :item-0 :b :form-data] [:project [:form-data]], [:maps :item-2 :then :vals :item-0 :string :form-data] [:project [:form-data]], [:maps :item-2 :test :form-data] [:project [:form-data]], [:maps :item-4 :test :form-data] [:project [:form-data]]}
+   :alias-sources {:form-data {:path [:maps :item-1 :test :form-data], :type :web.crud/_form-data-shape}}}
 
   ;; --- :parse-fn-slot-from-form. Same per-field-fragment
   ;; pattern as `:parse-ns-from-form`. 3 fields: `:fn-id`, `:slot-id`
@@ -566,40 +569,21 @@
 
   {:name :_form-fn-id-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :fn-id}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :fn-id}]
-                        :vals [{:parent :parse-uuid
-                                :args {:string {:parent :get
-                                                :args {:coll {:as :form-data}
-                                                       :key {:value :fn-id}
-                                                       :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-e0c5846a54ca2764], :else [:value {}], :test [:ref :web.crud/_anon-462a0cd89fef3503]}}
 
   {:name :_parse-form-position-fragment
    :description "`{:position (parse-int …)}` when form-data contains `:position`; else `{}`. `:parse-int` (Long/parseLong) throws NumberFormatException on non-numeric input — same semantics as `Integer/parseInt`; downstream catches reach the parse-error guard."
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :position}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :position}]
-                        :vals [{:parent :parse-int
-                                :args {:s {:parent :get
-                                           :args {:coll {:as :form-data}
-                                                  :key {:value :position}
-                                                  :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-659ca559fc37b135], :else [:value {}], :test [:ref :web.crud/_anon-662d5caf14ad4068]}}
 
   {:name :parse-fn-slot-from-form
    :description "Extract a fn-slot junction's field map. `:fn-id` and `:slot-id` (UUIDs) are required; `:position` (int) is optional and defaults to 0."
    :parent :merge
-   :args {:maps [{:value {}}
-                 :_form-fn-id-fragment
-                 :_parse-form-slot-id-fragment
-                 :_parse-form-position-fragment]
-          :form-data {:type :_form-data-shape
-                      :description "Parsed form-data map; each per-field fragment looks up its key here."}}}
+   :input {:form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description "Parsed form-data map; each per-field fragment looks up its key here.", :required false, :default nil}, :maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:value {}] [:ref :web.crud/_form-fn-id-fragment] [:ref :web.crud/_parse-form-slot-id-fragment] [:ref :web.crud/_parse-form-position-fragment]]}], [:maps :item-2 :test :form-data] [:project [:form-data]], [:maps :item-3 :test :form-data] [:project [:form-data]], [:maps :item-2 :then :vals :item-0 :string :form-data] [:project [:form-data]], [:maps :item-1 :test :form-data] [:project [:form-data]], [:maps :item-1 :then :vals :item-0 :string :form-data] [:project [:form-data]], [:maps :item-3 :then :vals :item-0 :s :form-data] [:project [:form-data]]}
+   :alias-sources {:form-data {:path [:maps :item-1 :test :form-data], :type :web.crud/_form-data-shape}}}
 
   ;; --- :parse-binding-from-form. Same per-field-fragment
   ;; pattern; 11 fields. Coercions: `:parse-uuid` for *-id fields,
@@ -610,133 +594,69 @@
 
   {:name :_parse-form-slot-id-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :slot-id}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :slot-id}]
-                        :vals [{:parent :parse-uuid
-                                :args {:string {:parent :get
-                                                :args {:coll {:as :form-data}
-                                                       :key {:value :slot-id}
-                                                       :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-79604e9307081618], :test [:ref :web.crud/_anon-90fcf517537630ed], :else [:value {}]}}
 
   {:name :_parse-form-value-raw
    :parent :get
-   :args {:coll {:as :form-data} :key {:value :value} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :value], :default [:value nil], :coll [:project [:form-data]]}}
 
   {:name :_parse-form-value-parsed
    :description "JSON-parse when non-blank; nil otherwise. Empty-as-clear."
    :parent :if
-   :args {:test {:parent :not
-                 :args {:value {:parent :blank?
-                                :args {:string :_parse-form-value-raw}}}}
-          :then {:parent :parse-json
-                 :args {:string :_parse-form-value-raw
-                        :keywordize {:value true}}}
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-934002ec4c991932], :test [:ref :web.crud/_anon-caf203f687989043], :else [:value nil]}
+   :public-names {[:test :value :string :form-data] [:project [:then :string :form-data]], [:then :string :form-data] :form-data}}
 
   {:name :_parse-form-value-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :value}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :value}]
-                        :vals [:_parse-form-value-parsed]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-70173f903518fdc2], :else [:value {}], :then [:ref :web.crud/_anon-84c252125ec9990b]}}
 
   {:name :_parse-bnd-form-type-override-fn-id-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :type-override-fn-id}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :type-override-fn-id}]
-                        :vals [{:parent :parse-uuid
-                                :args {:string {:parent :get
-                                                :args {:coll {:as :form-data}
-                                                       :key {:value :type-override-fn-id}
-                                                       :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-415fd2c4aed6f796], :else [:value {}], :test [:ref :web.crud/_anon-f14d8044038236c6]}}
 
   {:name :_parse-bnd-form-list-append-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :list-append}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :list-append}]
-                        :vals [{:parent :equal?
-                                :args {:a {:value "true"}
-                                       :b {:parent :get
-                                           :args {:coll {:as :form-data}
-                                                  :key {:value :list-append}
-                                                  :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-ff5c9f077898c5d2], :else [:value {}], :then [:ref :web.crud/_anon-84a33c4f277a823d]}}
 
   {:name :_parse-bnd-form-list-closed-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :list-closed}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :list-closed}]
-                        :vals [{:parent :equal?
-                                :args {:a {:value "true"}
-                                       :b {:parent :get
-                                           :args {:coll {:as :form-data}
-                                                  :key {:value :list-closed}
-                                                  :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value {}], :then [:ref :web.crud/_anon-42be12e7ea72f193], :test [:ref :web.crud/_anon-3276919706be8601]}}
 
   {:name :_parse-bnd-form-terminal-fragment
    :description "`{:terminal (= \"true\" raw)}` when form-data carries `:terminal` — the explicit seal (§4.3, `validation/terminal-rej`): descendants may not bind this slot. Anything but \"true\" (\"\", \"false\") lifts it; the editor's seal popover writes both."
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :terminal}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :terminal}]
-                        :vals [{:parent :equal?
-                                :args {:a {:value "true"}
-                                       :b {:parent :get
-                                           :args {:coll {:as :form-data}
-                                                  :key {:value :terminal}
-                                                  :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-226fb6bbf86361dd], :else [:value {}], :then [:ref :web.crud/_anon-1cec4a55ca0b05a3]}}
   {:name :_parse-bnd-form-required-raw
    :parent :get
-   :args {:coll {:as :form-data} :key {:value :required} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :form-data {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :required], :default [:value nil], :coll [:project [:form-data]]}}
 
   {:name :_parse-bnd-form-required-coerced
    :description "`(= \"true\" v)` when non-blank; nil clears the column."
    :parent :if
-   :args {:test {:parent :not
-                 :args {:value {:parent :blank?
-                                :args {:string :_parse-bnd-form-required-raw}}}}
-          :then {:parent :equal?
-                 :args {:a {:value "true"}
-                        :b :_parse-bnd-form-required-raw}}
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-c128d7d1347577f5], :else [:value nil], :then [:ref :web.crud/_anon-4540df3c403fcd1c]}
+   :public-names {[:then :b :form-data] :form-data, [:test :value :string :form-data] [:project [:then :b :form-data]]}}
 
   {:name :_parse-bnd-form-required-fragment
    :parent :_parse-form-required-fragment
-   :args {:then {:parent :zipmap
-                 :args {:keys [{:value :required}]
-                        :vals [:_parse-bnd-form-required-coerced]}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-f137b8f8b8b3106c]}}
 
   {:name :parse-binding-from-form
    :description "Extract a binding entity's field map. `:fn-id` and `:slot-id` (UUIDs) identify the slot being bound. Optional fields: `:value` (JSON literal), `:ref-fn-id` (UUID), `:rename-to` (string), `:type-override-fn-id` (UUID), `:description`, `:list-append`/`:list-closed`/`:terminal` (bool). Empty form values clear the corresponding column. (`:override-kind` is retired — an unknown-field write rejects at storage.)"
    :parent :merge
-   :args {:maps [{:value {}}
-                 :_form-fn-id-fragment
-                 :_parse-form-slot-id-fragment
-                 :_parse-form-value-fragment
-                 :_parse-form-ref-fn-id-fragment
-                 :_parse-bnd-form-type-override-fn-id-fragment
-                 :_form-description-fragment
-                 :_parse-bnd-form-list-append-fragment
-                 :_parse-bnd-form-list-closed-fragment
-                 :_parse-bnd-form-terminal-fragment
-                 :_parse-bnd-form-required-fragment]
-          :form-data {:type :_form-data-shape
-                      :description "Parsed form-data map; each per-field fragment looks up its key here."}}}
+   :input {:form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description "Parsed form-data map; each per-field fragment looks up its key here.", :required false, :default nil}, :maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {[:maps :item-5 :then :vals :item-0 :string :form-data] [:project [:form-data]], [:maps :item-4 :then :vals :item-0 :string :form-data] [:project [:form-data]], [:maps :item-10 :then :vals :item-0 :then :b :form-data] [:project [:form-data]], [:maps :item-1 :test :form-data] [:project [:form-data]], [:maps :item-8 :test :form-data] [:project [:form-data]], [:maps :item-7 :test :form-data] [:project [:form-data]], [:maps :item-10 :then :vals :item-0 :test :value :string :form-data] [:project [:form-data]], [:maps :item-6 :test :form-data] [:project [:form-data]], [:maps :item-10 :test :form-data] [:project [:form-data]], [:maps :item-9 :then :vals :item-0 :b :form-data] [:project [:form-data]], [:maps :item-5 :test :form-data] [:project [:form-data]], [:maps :item-3 :test :form-data] [:project [:form-data]], [:maps :item-3 :then :vals :item-0 :test :value :string :form-data] [:project [:form-data]], :maps [:list-builder {:tail :append-only, :items [[:value {}] [:ref :web.crud/_form-fn-id-fragment] [:ref :web.crud/_parse-form-slot-id-fragment] [:ref :web.crud/_parse-form-value-fragment] [:ref :web.crud/_parse-form-ref-fn-id-fragment] [:ref :web.crud/_parse-bnd-form-type-override-fn-id-fragment] [:ref :web.crud/_form-description-fragment] [:ref :web.crud/_parse-bnd-form-list-append-fragment] [:ref :web.crud/_parse-bnd-form-list-closed-fragment] [:ref :web.crud/_parse-bnd-form-terminal-fragment] [:ref :web.crud/_parse-bnd-form-required-fragment]]}], [:maps :item-6 :then :vals :item-0 :form-data] [:project [:form-data]], [:maps :item-2 :then :vals :item-0 :string :form-data] [:project [:form-data]], [:maps :item-7 :then :vals :item-0 :b :form-data] [:project [:form-data]], [:maps :item-2 :test :form-data] [:project [:form-data]], [:maps :item-9 :test :form-data] [:project [:form-data]], [:maps :item-4 :test :form-data] [:project [:form-data]], [:maps :item-3 :then :vals :item-0 :then :string :form-data] [:project [:form-data]], [:maps :item-1 :then :vals :item-0 :string :form-data] [:project [:form-data]], [:maps :item-8 :then :vals :item-0 :b :form-data] [:project [:form-data]]}
+   :alias-sources {:form-data {:path [:maps :item-1 :test :form-data], :type :web.crud/_form-data-shape}}}
 
   ;; --- :parse-binding-list-item-from-form. Same pattern.
   ;; 5 fields: `:binding-id` + `:ref-fn-id` (UUIDs), `:position` (int),
@@ -745,56 +665,26 @@
 
   {:name :_parse-bli-form-binding-id-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :binding-id}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :binding-id}]
-                        :vals [{:parent :parse-uuid
-                                :args {:string {:parent :get
-                                                :args {:coll {:as :form-data}
-                                                       :key {:value :binding-id}
-                                                       :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-29a6289b38c6e9e3], :then [:ref :web.crud/_anon-903ee78195dc0133], :else [:value {}]}}
 
   {:name :_parse-form-ref-fn-id-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :ref-fn-id}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :ref-fn-id}]
-                        :vals [{:parent :parse-uuid
-                                :args {:string {:parent :get
-                                                :args {:coll {:as :form-data}
-                                                       :key {:value :ref-fn-id}
-                                                       :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-c5f32bd89f080d5b], :else [:value {}], :then [:ref :web.crud/_anon-571d806628aa8b1f]}}
 
   {:name :_parse-bli-form-literal-fragment
    :description "`{:literal (= \"true\" raw)}` when form-data contains `:literal`; else `{}`. The `:equal?` check encodes `(= \"true\" value)` — anything else (\"false\", \"1\", missing) reads as false."
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :literal}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :literal}]
-                        :vals [{:parent :equal?
-                                :args {:a {:value "true"}
-                                       :b {:parent :get
-                                           :args {:coll {:as :form-data}
-                                                  :key {:value :literal}
-                                                  :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-2e7a21180acba70c], :test [:ref :web.crud/_anon-f8e2cdf4f2ce418e], :else [:value {}]}}
 
   {:name :parse-binding-list-item-from-form
    :description "Extract a binding-list-item field map. `:binding-id` (UUID) and `:position` (int) are required for create. The item carries either a `:value` (JSON literal) or a `:ref-fn-id` (UUID), plus an optional `:literal` boolean (true marks a keyword literal)."
    :parent :merge
-   :args {:maps [{:value {}}
-                 :_parse-bli-form-binding-id-fragment
-                 :_parse-form-position-fragment
-                 :_parse-form-value-fragment
-                 :_parse-form-ref-fn-id-fragment
-                 :_parse-bli-form-literal-fragment]
-          :form-data {:type :_form-data-shape
-                      :description "Parsed form-data map; each per-field fragment looks up its key here."}}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}, :form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description "Parsed form-data map; each per-field fragment looks up its key here.", :required false, :default nil}}
+   :bind {[:maps :item-4 :then :vals :item-0 :string :form-data] [:project [:form-data]], [:maps :item-1 :test :form-data] [:project [:form-data]], [:maps :item-5 :test :form-data] [:project [:form-data]], [:maps :item-3 :test :form-data] [:project [:form-data]], [:maps :item-3 :then :vals :item-0 :test :value :string :form-data] [:project [:form-data]], :maps [:list-builder {:tail :append-only, :items [[:value {}] [:ref :web.crud/_parse-bli-form-binding-id-fragment] [:ref :web.crud/_parse-form-position-fragment] [:ref :web.crud/_parse-form-value-fragment] [:ref :web.crud/_parse-form-ref-fn-id-fragment] [:ref :web.crud/_parse-bli-form-literal-fragment]]}], [:maps :item-2 :test :form-data] [:project [:form-data]], [:maps :item-4 :test :form-data] [:project [:form-data]], [:maps :item-5 :then :vals :item-0 :b :form-data] [:project [:form-data]], [:maps :item-3 :then :vals :item-0 :then :string :form-data] [:project [:form-data]], [:maps :item-1 :then :vals :item-0 :string :form-data] [:project [:form-data]], [:maps :item-2 :then :vals :item-0 :s :form-data] [:project [:form-data]]}
+   :alias-sources {:form-data {:path [:maps :item-1 :test :form-data], :type :web.crud/_form-data-shape}}}
 
   ;; --- :parse-service-from-form. Same fragment-merge shape as the
   ;; other parsers. 5 fields:
@@ -817,103 +707,48 @@
 
   {:name :_parse-svc-form-enabled-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :enabled?}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :enabled?}]
-                        :vals [{:parent :equal?
-                                :args {:a {:value "true"}
-                                       :b {:parent :get
-                                           :args {:coll {:as :form-data}
-                                                  :key {:value :enabled?}
-                                                  :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value {}], :test [:ref :web.crud/_anon-ccb4a8815d005c2a], :then [:ref :web.crud/_anon-e7323ff79a9269fe]}}
 
   {:name :_parse-svc-form-restart-policy-fragment
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :restart-policy}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :restart-policy}]
-                        :vals [{:parent :str-to-keyword
-                                :args {:string {:parent :get
-                                                :args {:coll {:as :form-data}
-                                                       :key {:value :restart-policy}
-                                                       :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-7a652cdb731e17ee], :else [:value {}], :then [:ref :web.crud/_anon-b570c1d3ef12da03]}}
 
   {:name :_parse-svc-form-cardinality-fragment
    :description "Optional `:cardinality` form-field — `:singleton` (advisory-lock-gated, one pod cluster-wide), `:per-pod` (every pod runs its own copy; what an `:http-server` listener needs), or `:pool` (up to `:pool-size` pods, coordinated by N advisory-lock slots). Absent ⇒ the column stays nil, which the reconciler reads as `:singleton`. Same `:str-to-keyword` coercion as `:restart-policy`."
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :cardinality}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :cardinality}]
-                        :vals [{:parent :str-to-keyword
-                                :args {:string {:parent :get
-                                                :args {:coll {:as :form-data}
-                                                       :key {:value :cardinality}
-                                                       :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value {}], :then [:ref :web.crud/_anon-99a62581be2cd5fa], :test [:ref :web.crud/_anon-f4d063cdfe1b213f]}}
 
   {:name :_parse-svc-form-pool-size-fragment
    :description "Optional `:pool-size` form-field (int) — how many pods a `:pool` service runs on. Parsed via `:parse-int`; ignored by the reconciler for non-`:pool` cardinalities. Absent / blank ⇒ the column stays nil (a `:pool` row with nil size degrades to a singleton)."
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :pool-size}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :pool-size}]
-                        :vals [{:parent :parse-int
-                                :args {:s {:parent :get
-                                           :args {:coll {:as :form-data}
-                                                  :key {:value :pool-size}
-                                                  :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-bbb130b0e5856cdf], :else [:value {}], :test [:ref :web.crud/_anon-e0524e153d98767f]}}
 
   {:name :_parse-svc-form-branch-id-fragment
    :description "Optional `:branch-id` form-field. When the admin picks a branch in the editor's service popover, the value lands here as a UUID string; `:parse-uuid` collapses empty / malformed input to nil so the row falls back to the no-branch-id behavior in the reconciler."
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :branch-id}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :branch-id}]
-                        :vals [{:parent :parse-uuid
-                                :args {:string {:parent :get
-                                                :args {:coll {:as :form-data}
-                                                       :key {:value :branch-id}
-                                                       :default nil}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-ad2e18545dbdc6c7], :else [:value {}], :then [:ref :web.crud/_anon-b0d203ac11f989ef]}}
 
   {:name :_parse-svc-form-create-id-fragment
    :description "Optional create-only service UUID. Presence with invalid text is an error, never a request for a random identity."
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll {:as :form-data} :key {:value :create-id}}}
-          :then {:parent :zipmap
-                 :args {:keys [{:value :id}]
-                        :vals [{:parent :assert-some
-                                :args {:value {:parent :parse-uuid
-                                               :args {:string {:parent :get
-                                                               :args {:coll {:as :form-data}
-                                                                      :key {:value :create-id}
-                                                                      :default nil}}}}}}]}}
-          :else {:value {}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value {}], :then [:ref :web.crud/_anon-33a1a360cdd032c1], :test [:ref :web.crud/_anon-d6ac59a3de4a3ba3]}}
 
   {:name :parse-service-create-from-form
    :description "Create-only service form parsing: ordinary service fields plus optional create-id, mapped to the inserted UUID. Updates use parse-service-from-form and cannot retarget identity."
    :parent :merge
-   :args {:maps [:parse-service-from-form :_parse-svc-form-create-id-fragment]
-          :form-data {:type :_form-data-shape}}}
+   :input {:form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description nil, :required false, :default nil}, :maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :web.crud/parse-service-from-form] [:ref :web.crud/_parse-svc-form-create-id-fragment]]}], [:maps :item-1 :test :form-data] [:project [:form-data]], [:maps :item-0 :form-data] [:project [:form-data]], [:maps :item-1 :then :vals :item-0 :value :string :form-data] [:project [:form-data]]}
+   :alias-sources {:form-data {:path [:maps :item-0 :form-data], :type :web.crud/_form-data-shape}}}
 
   {:name :parse-service-from-form
    :description "Extract a `:service` entity's field map. `:fn-id` (UUID) names the fn the supervisor must run; `:enabled?` (bool, encoded `\"true\"`/`\"false\"` in form-data) toggles reconciliation; `:restart-policy` (`:always` / `:on-failure` / `:never`) selects the supervisor strategy; `:cardinality` (`:singleton` / `:per-pod` / `:pool`, optional) says how many pods run it at once; `:pool-size` (int, optional) is the pod count for `:pool`; `:branch-id` (UUID, optional) scopes the run to a specific branch's ExecutionContext. Empty form values clear the corresponding column."
    :parent :merge
-   :args {:maps [{:value {}}
-                 :_form-fn-id-fragment
-                 :_parse-svc-form-enabled-fragment
-                 :_parse-svc-form-restart-policy-fragment
-                 :_parse-svc-form-cardinality-fragment
-                 :_parse-svc-form-pool-size-fragment
-                 :_parse-svc-form-branch-id-fragment]
-          :form-data {:type :_form-data-shape
-                      :description "Parsed form-data map; each per-field fragment looks up its key here."}}}]}
+   :input {:form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description "Parsed form-data map; each per-field fragment looks up its key here.", :required false, :default nil}, :maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {[:maps :item-4 :then :vals :item-0 :string :form-data] [:project [:form-data]], [:maps :item-6 :then :vals :item-0 :string :form-data] [:project [:form-data]], [:maps :item-3 :then :vals :item-0 :string :form-data] [:project [:form-data]], [:maps :item-1 :test :form-data] [:project [:form-data]], [:maps :item-2 :then :vals :item-0 :b :form-data] [:project [:form-data]], [:maps :item-5 :then :vals :item-0 :s :form-data] [:project [:form-data]], [:maps :item-6 :test :form-data] [:project [:form-data]], [:maps :item-5 :test :form-data] [:project [:form-data]], [:maps :item-3 :test :form-data] [:project [:form-data]], :maps [:list-builder {:tail :append-only, :items [[:value {}] [:ref :web.crud/_form-fn-id-fragment] [:ref :web.crud/_parse-svc-form-enabled-fragment] [:ref :web.crud/_parse-svc-form-restart-policy-fragment] [:ref :web.crud/_parse-svc-form-cardinality-fragment] [:ref :web.crud/_parse-svc-form-pool-size-fragment] [:ref :web.crud/_parse-svc-form-branch-id-fragment]]}], [:maps :item-2 :test :form-data] [:project [:form-data]], [:maps :item-4 :test :form-data] [:project [:form-data]], [:maps :item-1 :then :vals :item-0 :string :form-data] [:project [:form-data]]}
+   :alias-sources {:form-data {:path [:maps :item-1 :test :form-data], :type :web.crud/_form-data-shape}}}]}

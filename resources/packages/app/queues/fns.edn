@@ -8,188 +8,228 @@
 ;; bounded list for the dead letters — so the panel costs the same on a
 ;; queue of a million rows as on ten (`:queue-stats`, `:queue-dead-letters`).
 
-{:namespace "app.queues"
+{:private-fns [{:name :_anon-e3f3e87e18491b5d, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value ""], :value [:ref :app.queues/_anon-277d18488264a3d4]}, :public-names {[:value :item] :item}}
+   {:name :_anon-af2e6cc1ec96ba79, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "/partials/queues/delete?message-id="] [:ref :app.queues/_pq-dead-id-str]]}]}, :public-names {[:parts :item-1 :value :item] :item}}
+   {:name :_anon-277d18488264a3d4, :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]], :key [:value :error], :default [:value nil]}}
+   {:name :_anon-ba7d7648fd5353bc, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "/partials/queues/requeue?message-id="] [:ref :app.queues/_pq-dead-id-str]]}]}, :public-names {[:parts :item-1 :value :item] :item}}
+   {:name :_anon-890e7ccef756ce88, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.queues/_anon-8c9cb41bed55f684], [:string :request] [:project [:request]]}}
+   {:name :_anon-fbeb10b4e278a4bb, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:tag [:value "tbody"], :attrs [:value {}], :children [:list-builder {:tail :append-only, :items [[:ref :app.queues/_pq-queue-trs]]}]}}
+   {:name :_anon-6012999791a7889b, :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :id {:type :uuid, :description "Entity UUID to delete.", :required true}}, :parent :web.crud/delete-entity, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:id [:ref :app.queues/_pq-param-id], :entity-type [:value "queue-message"]}}
+   {:name :_anon-ab7a4b63c28a4d2b, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :id], :default [:value nil], :coll [:project [:item]]}}
+   {:name :_anon-0165bb01556b8168, :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}, :parent :core.system/to-json-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:data [:ref :app.queues/_pq-message-state]}}
+   {:name :_anon-aaa3aacf74c0d830, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:attrs [:value {}], :tag [:value "tbody"], :children [:list-builder {:tail :append-only, :items [[:ref :app.queues/_pq-dead-trs]]}]}}
+   {:name :_anon-531468bda4267d86, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:tag [:value "td"], :attrs [:value {:class "gd-queues-name"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.queues/_pq-queue-of]]}]}, :public-names {[:children :item-0 :item] :item}}
+   {:name :_anon-a60fb73a3dc1280f, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.queues/_pq-dead]}}
+   {:name :_anon-77e887c1c4ec8709, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :app.queues/_pq-stat-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:value :key] [:value :dead]}, :public-names {[:value :item] :item}}
+   {:name :_anon-328b69126bd07aef, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:tag [:value "td"], :attrs [:value {:class "gd-queues-error"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.queues/_pq-dead-error-str]]}]}, :public-names {[:children :item-0 :value :value :item] :item}}
+   {:name :_anon-153bb045fd0c6449, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:attrs [:value {}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.queues/_pq-summary-table] [:value [:div {:class "gd-queues-subtitle"} "Dead letters"]] [:ref :app.queues/_pq-dead-block]]}]}}
+   {:name :_anon-52baee20e928bfe2, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:tag [:value "td"], :attrs [:value {}], :children [:list-builder {:tail :append-only, :items [[:ref :app.queues/_pq-dead-attempts-str]]}]}, :public-names {[:children :item-0 :value :item] :item}}
+   {:name :_anon-f78cbdfe0d65f698, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.queues/_pq-stats]}}
+   {:name :_anon-c1dfea48f9dd7ff2, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :app.queues/_pq-stat-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:value :key] [:value :pending]}, :public-names {[:value :item] :item}}
+   {:name :_anon-34779187ec4d32db, :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :attempts], :default [:value nil], :coll [:project [:item]]}}
+   {:name :_anon-27ccd356a28cea9d, :input {:message-id {:type :uuid, :description nil, :required true}}, :parent :storage.queue/queue-requeue, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:message-id [:ref :app.queues/_pq-param-id]}}
+   {:name :_anon-8c9cb41bed55f684, :input {:request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}, :value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}, :param-name {:type :text, :description nil, :required true}}, :parent :web.crud/query-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:param-name [:value "message-id"]}}
+   {:name :_anon-540e4475b3614a97, :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :id {:type :uuid, :description "Entity UUID.", :required true}}, :parent :web.crud/get-entity, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:entity-type [:value "queue-message"], :id [:ref :app.queues/_pq-param-id]}}
+   {:name :_anon-177796ae33ffe367, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :app.queues/_pq-stat-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:value :key] [:value :in-flight]}, :public-names {[:value :item] :item}}
+   {:name :_anon-8a57b2840329c06e, :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value 0], :coll [:project [:item]]}, :configure {[:key] {}}}
+   {:name :_anon-342102838ae59031, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:attrs [:value {:class "gd-queues-actions"}], :tag [:value "td"], :children [:list-builder {:tail :append-only, :items [[:ref :app.queues/_pq-requeue-btn] [:ref :app.queues/_pq-delete-btn]]}]}, :public-names {[:children :item-0 :attrs :value :parts :item-1 :value :item] :item, [:children :item-1 :attrs :value :parts :item-1 :value :item] [:project [:children :item-0 :attrs :value :parts :item-1 :value :item]]}}]
+ :input-format 2 :namespace "app.queues"
  :description "Operate → Queues: per-queue counts and the dead letters (requeue / delete), as a server-rendered partial."
  :fns
- [{:name :_pq-stats
+ [{:input {}
+   :bind {}
+   :name :_pq-stats
    :description "One row per queue with its pending / in-flight / dead counts — one aggregate query, org-scoped (`:queue-stats`)."
    :parent :queue-stats}
 
   {:name :_pq-dead
    :description "The dead letters the panel lists — the newest 200, org-scoped (`:queue-dead-letters`)."
    :parent :queue-dead-letters
-   :args {:limit 200}}
+   :input {:limit {:type [:refine :int [:> 0]], :description "How many, newest first.", :required true}}
+   :bind {:limit [:value 200]}}
 
   {:name :_pq-queue-of
-   :parent :get :args {:coll {:as :item} :key {:value :queue} :default nil}}
+   :parent :get :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:coll [:project [:item]], :key [:value :queue], :default [:value nil]}}
 
   ;; --- one summary row per queue (`item` = the stats row) ---
   {:name :_pq-stat-str
    :description "A count column as text — `:key` names which."
    :parent :to-str
-   :args {:value {:parent :get :args {:coll {:as :item} :key {:as :key} :default 0}}}}
+   :input {:value {:type :any, :description "Value to stringify.", :required true}}
+   :bind {:value [:ref :app.queues/_anon-8a57b2840329c06e]}
+   :public-names {[:value :item] :item, [:value :key] :key}}
 
   {:name :_pq-td-name
    :parent :hiccup
-   :args {:tag {:value "td"} :attrs {:value {:class "gd-queues-name"}} :children [:_pq-queue-of]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-queues-name"}], :tag [:value "td"], :children [:list-builder {:tail :append-only, :items [[:ref :app.queues/_pq-queue-of]]}]}
+   :public-names {[:children :item-0 :item] :item}}
 
   {:name :_pq-td-pending
    :parent :hiccup
-   :args {:tag {:value "td"} :attrs {:value {}} :children [{:parent :_pq-stat-str :args {:key {:value :pending}}}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "td"], :attrs [:value {}], :children [:list-builder {:tail :append-only, :items [[:ref :app.queues/_anon-c1dfea48f9dd7ff2]]}]}
+   :public-names {[:children :item-0 :value :item] :item}}
 
   {:name :_pq-td-in-flight
    :parent :hiccup
-   :args {:tag {:value "td"} :attrs {:value {}} :children [{:parent :_pq-stat-str :args {:key {:value :in-flight}}}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "td"], :attrs [:value {}], :children [:list-builder {:tail :append-only, :items [[:ref :app.queues/_anon-177796ae33ffe367]]}]}
+   :public-names {[:children :item-0 :value :item] :item}}
 
   {:name :_pq-td-dead
    :parent :hiccup
-   :args {:tag {:value "td"} :attrs {:value {}} :children [{:parent :_pq-stat-str :args {:key {:value :dead}}}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "td"], :attrs [:value {}], :children [:list-builder {:tail :append-only, :items [[:ref :app.queues/_anon-77e887c1c4ec8709]]}]}
+   :public-names {[:children :item-0 :value :item] :item}}
 
   {:name :_pq-queue-tr
    :parent :hiccup
-   :args {:tag {:value "tr"} :attrs {:value {}}
-          :children [:_pq-td-name :_pq-td-pending :_pq-td-in-flight :_pq-td-dead]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "tr"], :attrs [:value {}], :children [:list-builder {:tail :append-only, :items [[:ref :app.queues/_pq-td-name] [:ref :app.queues/_pq-td-pending] [:ref :app.queues/_pq-td-in-flight] [:ref :app.queues/_pq-td-dead]]}]}}
 
   {:name :_pq-queue-trs
-   :parent :map :args {:func :_pq-queue-tr :coll :_pq-stats}}
+   :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+                :bind {:coll [:ref :app.queues/_pq-stats], :func [:ref :app.queues/_pq-queue-tr]}}
 
   {:name :_pq-summary-table
    :parent :hiccup
-   :args {:tag {:value "table"} :attrs {:value {:class "gd-queues-table"}}
-          :children [{:value [:thead [:tr [:th "Queue"] [:th "Pending"] [:th "In flight"] [:th "Dead"]]]}
-                     {:parent :hiccup :args {:tag {:value "tbody"} :attrs {:value {}} :children [:_pq-queue-trs]}}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "table"], :attrs [:value {:class "gd-queues-table"}], :children [:list-builder {:tail :append-only, :items [[:value [:thead [:tr [:th "Queue"] [:th "Pending"] [:th "In flight"] [:th "Dead"]]]] [:ref :app.queues/_anon-fbeb10b4e278a4bb]]}]}}
 
   ;; --- one row per dead letter (`item` = the message row) ---
   {:name :_pq-dead-id-str
    :parent :to-str
-   :args {:value {:parent :get :args {:coll {:as :item} :key {:value :id} :default nil}}}}
+   :input {:value {:type :any, :description "Value to stringify.", :required true}}
+   :bind {:value [:ref :app.queues/_anon-ab7a4b63c28a4d2b]}
+   :public-names {[:value :item] :item}}
 
   {:name :_pq-dead-attempts-str
    :parent :to-str
-   :args {:value {:parent :get :args {:coll {:as :item} :key {:value :attempts} :default nil}}}}
+   :input {:value {:type :any, :description "Value to stringify.", :required true}}
+   :bind {:value [:ref :app.queues/_anon-34779187ec4d32db]}
+   :public-names {[:value :item] :item}}
 
   {:name :_pq-dead-error-str
    :parent :to-str
-   :args {:value {:parent :coalesce
-                  :args {:value {:parent :get :args {:coll {:as :item} :key {:value :error} :default nil}}
-                         :default {:value ""}}}}}
+   :input {:value {:type :any, :description "Value to stringify.", :required true}}
+   :bind {:value [:ref :app.queues/_anon-e3f3e87e18491b5d]}
+   :public-names {[:value :value :item] :item}}
 
   {:name :_pq-action-attrs
    :description "The htmx attributes every dead-letter button shares: act, then swap the refreshed panel in place."
    :parent :const
    ;; Wrapped in `{:value …}`: a bare map with a `:type` key reads as an
    ;; arg spec at load time.
-   :args {:value {:value {:type "button"
-                          :class "gd-queues-btn"
-                          :hx-target "closest .gd-queues-panel"
-                          :hx-swap "outerHTML"}}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:type "button", :class "gd-queues-btn", :hx-swap "outerHTML", :hx-target "closest .gd-queues-panel"}]}}
 
   {:name :_pq-requeue-attrs
    :parent :assoc
-   :args {:map :_pq-action-attrs
-          :key {:value :hx-post}
-          :value {:parent :str :args {:parts ["/partials/queues/requeue?message-id=" :_pq-dead-id-str]}}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :app.queues/_pq-action-attrs], :key [:value :hx-post], :value [:ref :app.queues/_anon-ba7d7648fd5353bc]}
+   :public-names {[:value :parts :item-1 :value :item] :item}}
 
   {:name :_pq-delete-attrs
    :parent :assoc
-   :args {:map :_pq-action-attrs
-          :key {:value :hx-post}
-          :value {:parent :str :args {:parts ["/partials/queues/delete?message-id=" :_pq-dead-id-str]}}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :app.queues/_pq-action-attrs], :key [:value :hx-post], :value [:ref :app.queues/_anon-af2e6cc1ec96ba79]}
+   :public-names {[:value :parts :item-1 :value :item] :item}}
 
   {:name :_pq-requeue-btn
    :parent :hiccup
-   :args {:tag {:value "button"} :attrs :_pq-requeue-attrs :children {:value ["Requeue"]}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "button"], :children [:value ["Requeue"]], :attrs [:ref :app.queues/_pq-requeue-attrs]}
+   :public-names {[:attrs :value :parts :item-1 :value :item] :item}}
 
   {:name :_pq-delete-btn
    :parent :hiccup
-   :args {:tag {:value "button"} :attrs :_pq-delete-attrs :children {:value ["Delete"]}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.queues/_pq-delete-attrs], :tag [:value "button"], :children [:value ["Delete"]]}
+   :public-names {[:attrs :value :parts :item-1 :value :item] :item}}
 
   {:name :_pq-dead-tr
    :parent :hiccup
-   :args {:tag {:value "tr"} :attrs {:value {:class "gd-queues-dead-row"}}
-          :children [{:parent :hiccup :args {:tag {:value "td"} :attrs {:value {:class "gd-queues-name"}} :children [:_pq-queue-of]}}
-                     {:parent :hiccup :args {:tag {:value "td"} :attrs {:value {}} :children [:_pq-dead-attempts-str]}}
-                     {:parent :hiccup :args {:tag {:value "td"} :attrs {:value {:class "gd-queues-error"}} :children [:_pq-dead-error-str]}}
-                     {:parent :hiccup :args {:tag {:value "td"} :attrs {:value {:class "gd-queues-actions"}} :children [:_pq-requeue-btn :_pq-delete-btn]}}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-queues-dead-row"}], :tag [:value "tr"], :children [:list-builder {:tail :append-only, :items [[:ref :app.queues/_anon-531468bda4267d86] [:ref :app.queues/_anon-52baee20e928bfe2] [:ref :app.queues/_anon-328b69126bd07aef] [:ref :app.queues/_anon-342102838ae59031]]}]}}
 
   {:name :_pq-dead-trs
-   :parent :map :args {:func :_pq-dead-tr :coll :_pq-dead}}
+   :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+                :bind {:coll [:ref :app.queues/_pq-dead], :func [:ref :app.queues/_pq-dead-tr]}}
 
   {:name :_pq-dead-table
    :parent :hiccup
-   :args {:tag {:value "table"} :attrs {:value {:class "gd-queues-table"}}
-          :children [{:value [:thead [:tr [:th "Queue"] [:th "Attempts"] [:th "Error"] [:th ""]]]}
-                     {:parent :hiccup :args {:tag {:value "tbody"} :attrs {:value {}} :children [:_pq-dead-trs]}}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-queues-table"}], :tag [:value "table"], :children [:list-builder {:tail :append-only, :items [[:value [:thead [:tr [:th "Queue"] [:th "Attempts"] [:th "Error"] [:th ""]]]] [:ref :app.queues/_anon-aaa3aacf74c0d830]]}]}}
 
   {:name :_pq-dead-block
    :parent :if
-   :args {:test {:parent :empty? :args {:coll :_pq-dead}}
-          :then {:value [:div {:class "gd-queues-empty"} "No dead letters."]}
-          :else :_pq-dead-table}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.queues/_pq-dead-table], :then [:value [:div {:class "gd-queues-empty"} "No dead letters."]], :test [:ref :app.queues/_anon-a60fb73a3dc1280f]}}
 
   {:name :_pq-body
    :parent :if
-   :args {:test {:parent :empty? :args {:coll :_pq-stats}}
-          :then {:value [:div {:class "gd-queues-empty"} "No messages — nothing has been published yet."]}
-          :else {:parent :hiccup
-                 :args {:tag {:value "div"} :attrs {:value {}}
-                        :children [:_pq-summary-table
-                                   {:value [:div {:class "gd-queues-subtitle"} "Dead letters"]}
-                                   :_pq-dead-block]}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value [:div {:class "gd-queues-empty"} "No messages — nothing has been published yet."]], :test [:ref :app.queues/_anon-f78cbdfe0d65f698], :else [:ref :app.queues/_anon-153bb045fd0c6449]}}
 
   {:name :_pq-root
    :parent :hiccup
-   :args {:tag {:value "div"} :attrs {:value {:class "gd-queues-panel"}}
-          :children [:_pq-body]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "gd-queues-panel"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.queues/_pq-body]]}]}}
 
   {:name :_pq-html
    :parent :render-hiccup
-   :args {:hiccup :_pq-root}}
+   :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}
+   :bind {:hiccup [:ref :app.queues/_pq-root]}}
 
   {:name :_partial-queues-panel-handler
    :lambda-params []
    :description "Ring handler for GET /partials/queues-panel — the queues panel as text/html."
    :parent :html-ok-response
-   :args {:body :_pq-html}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.queues/_pq-html]}}
 
   ;; --- the two actions: act on `?message-id=`, answer with the panel ---
   {:name :_pq-param-id
    :description "`?message-id=` as a uuid — required, so a malformed id is a 500 rather than a silent no-op."
    :parent :assert-some
    :return-type :uuid
-   :args {:value {:parent :parse-uuid
-                  :args {:string {:parent :query-param :args {:param-name {:value "message-id"}}}}}}}
+   :input {:value {:type :any, :description "Maybe-nil value the caller has audited as unreachable-nil.", :required true}}
+   :bind {:value [:ref :app.queues/_anon-890e7ccef756ce88]}}
 
   {:name :_pq-message-state
    :description "State of one visible message UUID, without its payload or queue contents. Absent or invisible identity returns an empty map."
    :parent :select-keys
-   :args {:m {:parent :get-entity
-              :args {:entity-type "queue-message" :id :_pq-param-id}}
-          :ks [{:value :id} {:value :state} {:value :attempts}]}}
+   :input {:m {:type :any, :description "Source map. Nil treated as empty.", :required true}, :ks {:type [:list :keyword], :description "Keys to keep — keyword each (records in graphden are keyword-keyed). Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:m [:ref :app.queues/_anon-540e4475b3614a97], :ks [:list-builder {:tail :append-only, :items [[:value :id] [:value :state] [:value :attempts]]}]}}
 
   {:name :_partial-queue-message-handler
    :lambda-params [:request]
    :parent :json-ok-response
-   :args {:body {:parent :to-json-string :args {:data :_pq-message-state}}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.queues/_anon-0165bb01556b8168]}}
 
   {:name :_pq-requeue-then-html
    :parent :do
-   :args {:steps [{:parent :queue-requeue :args {:message-id :_pq-param-id}}
-                  :_pq-html]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :app.queues/_anon-27ccd356a28cea9d] [:ref :app.queues/_pq-html]]}]}}
 
   {:name :_partial-queues-requeue-handler
    :lambda-params [:request]
    :description "Ring handler for POST /partials/queues/requeue?message-id=X — put a dead letter back on its queue, answer with the refreshed panel."
    :parent :html-ok-response
-   :args {:body :_pq-requeue-then-html}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.queues/_pq-requeue-then-html]}}
 
   {:name :_pq-delete-then-html
    :parent :do
-   :args {:steps [{:parent :delete-entity :args {:entity-type "queue-message" :id :_pq-param-id}}
-                  :_pq-html]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :app.queues/_anon-6012999791a7889b] [:ref :app.queues/_pq-html]]}]}}
 
   {:name :_partial-queues-delete-handler
    :lambda-params [:request]
    :description "Ring handler for POST /partials/queues/delete?message-id=X — drop a dead letter, answer with the refreshed panel."
    :parent :html-ok-response
-   :args {:body :_pq-delete-then-html}}]}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.queues/_pq-delete-then-html]}}]}

@@ -1,19 +1,25 @@
-{:namespace "app.ui-theme-template"
+{:input-format 2 :namespace "app.ui-theme-template"
  :description "An ordinary theme graph. Fork this namespace to edit your own colors and select theme in Appearance."
  :fns
  [{:name :theme-accent-color :parent :core.refinements/color-const
-   :return-type :core.refinements/color :args {:value "#2563eb"}}
+   :return-type :core.refinements/color :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+                                        :bind {:value [:value "#2563eb"]}}
   {:name :theme-canvas-color :parent :core.refinements/color-const
-   :return-type :core.refinements/color :args {:value "#f8fafc"}}
-  {:name :theme-mode :parent :core.logic/const :return-type :text :args {:value "light"}}
-  {:name :theme-fonts :parent :core.logic/const :return-type :core.refinements/text-map :args {:value {:value {}}}}
-  {:name :theme-scale :parent :core.logic/const :return-type :core.refinements/non-negative-int :args {:value 100}}
+   :return-type :core.refinements/color :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+                                        :bind {:value [:value "#f8fafc"]}}
+  {:name :theme-mode :parent :core.logic/const :return-type :text :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+                                                                  :bind {:value [:value "light"]}}
+  {:name :theme-fonts :parent :core.logic/const :return-type :core.refinements/text-map :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+                                                                                        :bind {:value [:value {}]}}
+  {:name :theme-scale :parent :core.logic/const :return-type :core.refinements/non-negative-int :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+                                                                                                :bind {:value [:value 100]}}
   {:name :theme-tokens :parent :core.collections/zipmap :return-type :core.refinements/text-map
-   :args {:keys ["--gd-flow" "--bg"] :vals [:theme-accent-color :theme-canvas-color]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-theme-template/theme-accent-color] [:ref :app.ui-theme-template/theme-canvas-color]]}], :keys [:list-builder {:tail :append-only, :items [[:value "--gd-flow"] [:value "--bg"]]}]}}
   {:name :theme-output
    :type {:mode :text :tokens :core.refinements/text-map :fonts :core.refinements/text-map
           :scale :core.refinements/non-negative-int}}
   {:name :theme :parent :core.collections/zipmap
    :return-type :theme-output
-   :args {:keys [{:value :mode} {:value :tokens} {:value :fonts} {:value :scale}]
-          :vals [:theme-mode :theme-tokens :theme-fonts :theme-scale]}}]}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :mode] [:value :tokens] [:value :fonts] [:value :scale]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-theme-template/theme-mode] [:ref :app.ui-theme-template/theme-tokens] [:ref :app.ui-theme-template/theme-fonts] [:ref :app.ui-theme-template/theme-scale]]}]}}]}

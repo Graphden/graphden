@@ -12,43 +12,45 @@
 ;; value. The `compile-packages` test asserts exactly that.
 
 
-{:namespace "examples.laziness"
+{:input-format 2 :namespace "examples.laziness"
  :description "Short-circuit evaluation — `:cond`/`:and`/`:or`/`:case` never run an un-taken branch. Each example hides a `:throw` in the branch that must not be reached."
  :fns
  [;; --- :cond — a falsy clause's RESULT is never forced ---------------
   {:name :ex-lazy-cond
    :description "`:cond` over two flat clauses `[false <throw> true \"safe\"]`. Clause 0's test is `false`, so its result `:_lazy-boom` (a throw) must never be forced; clause 1's `true` test matches and yields `\"safe\"`."
    :parent :cond
-   :args {:clauses [{:value false} :_lazy-boom
-                    {:value true}  {:value "safe"}]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:value false] [:ref :examples.laziness/_lazy-boom] [:value true] [:value "safe"]]}]}}
 
   ;; --- :and — stops at the first falsy value -------------------------
   {:name :ex-lazy-and
    :description "`:and` of `[false <throw>]`. `every?` short-circuits on the first falsy element, so `:_lazy-boom` is never realised; result is `false`."
    :parent :and
-   :args {:values [{:value false} :_lazy-boom]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:value false] [:ref :examples.laziness/_lazy-boom]]}]}}
 
   ;; --- :or — stops at the first truthy value -------------------------
   {:name :ex-lazy-or
    :description "`:or` of `[true <throw>]`. `some` short-circuits on the first truthy element, so `:_lazy-boom` is never realised; result is `true`."
    :parent :or
-   :args {:values [{:value true} :_lazy-boom]}}
+   :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:value true] [:ref :examples.laziness/_lazy-boom]]}]}}
 
   ;; --- :case — the default is forced only on a miss ------------------
   {:name :ex-lazy-case
    :description "`:case` dispatch where `:value` matches a clause, so the `:default` (`:_lazy-boom`, a throw) is never forced; result is `\"matched\"`."
    :parent :case
-   :args {:value {:value :a}
-          :clauses {:value {:a "matched"}}
-          :default :_lazy-boom}}
+   :input {:value {:type :any, :description "Value to look up in the clauses map.", :required true}, :clauses {:type :jsonb, :description "Map of `{match-value result}` — the dispatch table. Pass either a literal map or a fn-ref that returns one.", :required true}, :default {:type :any, :description "Fallback returned when `value` isn't a key in `:clauses`. Same type as the clause results. Defaults to nil.", :required false}}
+   :bind {:value [:value :a], :clauses [:value {:a "matched"}], :default [:ref :examples.laziness/_lazy-boom]}}
 
   ;; --- The shared "evaluating me is a bug" branch ---------------------
   {:name :_lazy-boom
    :description "If anything forces this, executor laziness is broken — it raises `examples/laziness-violated`."
    :parent :throw
-   :args {:exception :_lazy-boom-error}}
+   :input {:exception {:type :any, :description "Exception to raise (typically built via `:ex-info`).", :required true}}
+   :bind {:exception [:ref :examples.laziness/_lazy-boom-error]}}
 
   {:name :_lazy-boom-error
    :parent :ex-info
-   :args {:message {:value "lazy short-circuit violated — an un-taken branch was evaluated"}
-          :data {"type" "examples/laziness-violated"}}}]}
+   :input {:message {:type :text, :description "Human-readable error message.", :required true}, :data {:type :jsonb, :description "Structured `:data` payload attached to the exception.", :required true}}
+   :bind {:data [:value {"type" "examples/laziness-violated"}], :message [:value "lazy short-circuit violated — an un-taken branch was evaluated"]}}]}

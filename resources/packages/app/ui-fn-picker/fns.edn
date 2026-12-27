@@ -1,4 +1,5 @@
-{:namespace "app.ui-fn-picker"
+{:private-fns [{:name :_anon-7069f3c0f376be80, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :input {:type {:model [:map :keyword :any]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :model], :coll [:project [:input]]}, :configure {[:coll] {:type :app.ui-fn-picker/_root-view-input}}}]
+ :input-format 2 :namespace "app.ui-fn-picker"
  :fns
  [{:name :_root-view-input :type {:model :keyword-map}}
   {:name :_root-view-result :type {:tree :hiccup-node :styles [:list {:selector :text :declarations :text-map}]}}
@@ -6,260 +7,445 @@
   {:name :root-component :type {:view :app.ui-fn-picker/_root-view-callable}}
   {:name :root-view :parent :picker-view :lambda-params [:input]
    :return-type :app.ui-fn-picker/_root-view-result
-   :args {:model {:parent :get :args {:coll {:as :input :type :app.ui-fn-picker/_root-view-input} :key {:value :model}}}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :model {:type :any, :description nil, :required false}}
+   :bind {:model [:ref :app.ui-fn-picker/_anon-7069f3c0f376be80]}
+   :public-names {[:model :default] :default, [:model :input] :input}}
   {:name :_root-view-assoc :parent :assoc-fn
-   :args {:value {:as :value :type :app.ui-fn-picker/_root-view-callable}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {}
+   :configure {[:value] {:type :app.ui-fn-picker/_root-view-callable}}}
   {:name :picker-component :parent :_root-view-assoc :return-type :app.ui-fn-picker/root-component
-   :args {:map {} :key {:value :view} :value {:ref :root-view}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-fn-picker/root-view], :map [:value {}], :key [:value :view]}}
   {:name :_picker-none :parent :const
-   :args {:value nil}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value nil]}}
   {:name :_picker-row-key :parent :get
-   :args {:coll {:as :row} :key {:value :key} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :row {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :coll [:project [:row]], :key [:value :key]}}
   {:name :_picker-row-qualified-name :parent :get
-   :args {:coll {:as :row} :key {:value :qualified-name} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :row {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :qualified-name], :coll [:project [:row]], :default [:value ""]}}
   {:name :_picker-row-option-id :parent :get
-   :args {:coll {:as :row} :key {:value :option-id} :default ""}}
+   :input {:row {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:row]], :default [:value ""], :key [:value :option-id]}}
   {:name :_picker-row-label :parent :get
-   :args {:coll {:as :row} :key {:value :label} :default ""}}
+   :input {:row {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:row]], :key [:value :label], :default [:value ""]}}
   {:name :_picker-row-compatible :parent :get
-   :args {:coll {:as :row} :key {:value :compatible} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :row {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:row]], :key [:value :compatible], :default [:value nil]}}
   {:name :_picker-row-active :parent :get
-   :args {:coll {:as :row} :key {:value :active} :default false}}
+   :input {:row {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :active], :coll [:project [:row]], :default [:value false]}}
   {:name :_picker-row-fit :parent :get
-   :args {:coll {:as :row} :key {:value :fit} :default "exact"}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :row {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:row]], :key [:value :fit], :default [:value "exact"]}}
   {:name :_picker-row-fit-label :parent :get
-   :args {:coll {:as :row} :key {:value :fit-label} :default ""}}
+   :input {:row {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:row]], :key [:value :fit-label], :default [:value ""]}}
   {:name :_picker-row-fit-title :parent :get
-   :args {:coll {:as :row} :key {:value :fit-title} :default ""}}
+   :input {:row {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :fit-title], :default [:value ""], :coll [:project [:row]]}}
   {:name :_picker-row-kind :parent :get
-   :args {:coll {:as :row} :key {:value :kind} :default ""}}
+   :input {:row {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :kind], :default [:value ""], :coll [:project [:row]]}}
   {:name :_picker-row-return-label :parent :get
-   :args {:coll {:as :row} :key {:value :return-label} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :row {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :return-label], :coll [:project [:row]], :default [:value ""]}}
   {:name :_picker-row-effects :parent :get
-   :args {:coll {:as :row} :key {:value :effects} :default {:value []}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :row {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :effects], :default [:value []], :coll [:project [:row]]}}
   {:name :_picker-row-unknown :parent :equal?
-   :args {:a :_picker-row-compatible :b nil}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-fn-picker/_picker-row-compatible], :b [:value nil]}
+   :public-names {[:a :row] :row}}
   {:name :_picker-row-verdict-class :parent :if
-   :args {:test :_picker-row-compatible :then "fn-picker-row-ok" :else "fn-picker-row-no"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value "fn-picker-row-no"], :then [:value "fn-picker-row-ok"], :test [:ref :app.ui-fn-picker/_picker-row-compatible]}
+   :public-names {[:test :row] :row}}
   {:name :_picker-row-verdict-text :parent :if
-   :args {:test :_picker-row-compatible :then "✓" :else "✗"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value "✗"], :test [:ref :app.ui-fn-picker/_picker-row-compatible], :then [:value "✓"]}
+   :public-names {[:test :row] :row}}
   {:name :_picker-row-verdict-attrs :parent :zipmap
-   :args {:keys [{:value :class} {:value :aria-hidden}] :vals [:_picker-row-verdict-class "true"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :class] [:value :aria-hidden]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-row-verdict-class] [:value "true"]]}]}
+   :public-names {[:vals :item-0 :test :row] :row}}
   {:name :_picker-row-verdict-node :parent :hiccup
-   :args {:tag "span" :attrs :_picker-row-verdict-attrs :children [:_picker-row-verdict-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:ref :app.ui-fn-picker/_picker-row-verdict-attrs], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-row-verdict-text]]}]}
+   :public-names {[:attrs :vals :item-0 :test :row] [:project [:children :item-0 :test :row]], [:children :item-0 :test :row] :row}}
   {:name :_picker-row-verdict :parent :if
-   :args {:test :_picker-row-unknown :then :_picker-none :else :_picker-row-verdict-node}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-fn-picker/_picker-row-unknown], :else [:ref :app.ui-fn-picker/_picker-row-verdict-node], :then [:ref :app.ui-fn-picker/_picker-none]}
+   :public-names {[:test :a :row] :row, [:else :attrs :vals :item-0 :test :row] [:project [:test :a :row]], [:else :children :item-0 :test :row] [:project [:test :a :row]]}}
   {:name :_picker-row-neutral-class :parent :if
-   :args {:test :_picker-row-active :then "fn-picker-row fn-picker-row-active" :else "fn-picker-row"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value "fn-picker-row"], :test [:ref :app.ui-fn-picker/_picker-row-active], :then [:value "fn-picker-row fn-picker-row-active"]}
+   :public-names {[:test :row] :row}}
   {:name :_picker-row-compatible-class :parent :if
-   :args {:test :_picker-row-active :then "fn-picker-row fn-picker-row-compat fn-picker-row-active" :else "fn-picker-row fn-picker-row-compat"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-fn-picker/_picker-row-active], :then [:value "fn-picker-row fn-picker-row-compat fn-picker-row-active"], :else [:value "fn-picker-row fn-picker-row-compat"]}
+   :public-names {[:test :row] :row}}
   {:name :_picker-row-incompatible-class :parent :if
-   :args {:test :_picker-row-active :then "fn-picker-row fn-picker-row-incompat fn-picker-row-active" :else "fn-picker-row fn-picker-row-incompat"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-fn-picker/_picker-row-active], :then [:value "fn-picker-row fn-picker-row-incompat fn-picker-row-active"], :else [:value "fn-picker-row fn-picker-row-incompat"]}
+   :public-names {[:test :row] :row}}
   {:name :_picker-row-known-class :parent :if
-   :args {:test :_picker-row-compatible :then :_picker-row-compatible-class :else :_picker-row-incompatible-class}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-fn-picker/_picker-row-compatible], :else [:ref :app.ui-fn-picker/_picker-row-incompatible-class], :then [:ref :app.ui-fn-picker/_picker-row-compatible-class]}}
   {:name :_picker-row-class :parent :if
-   :args {:test :_picker-row-unknown :then :_picker-row-neutral-class :else :_picker-row-known-class}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-fn-picker/_picker-row-neutral-class], :test [:ref :app.ui-fn-picker/_picker-row-unknown], :else [:ref :app.ui-fn-picker/_picker-row-known-class]}}
   {:name :_picker-row-selected :parent :if
-   :args {:test :_picker-row-active :then "true" :else "false"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "true"], :else [:value "false"], :test [:ref :app.ui-fn-picker/_picker-row-active]}
+   :public-names {[:test :row] :row}}
   {:name :_picker-row-mismatch-title :parent :if
-   :args {:test :_picker-row-compatible :then "" :else "Not a subtype of the expected type — click to see why (and pick anyway)"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-fn-picker/_picker-row-compatible], :then [:value ""], :else [:value "Not a subtype of the expected type — click to see why (and pick anyway)"]}
+   :public-names {[:test :row] :row}}
   {:name :_picker-row-default-title :parent :if
-   :args {:test :_picker-row-unknown :then "" :else :_picker-row-mismatch-title}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-fn-picker/_picker-row-unknown], :then [:value ""], :else [:ref :app.ui-fn-picker/_picker-row-mismatch-title]}
+   :public-names {[:test :a :row] [:project [:else :test :row]], [:else :test :row] :row}}
   {:name :_picker-row-title :parent :get
-   :args {:coll {:as :row} :key {:value :title} :default :_picker-row-default-title}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :row {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:row]], :key [:value :title], :default [:ref :app.ui-fn-picker/_picker-row-default-title]}}
   {:name :_picker-row-disabled-value :parent :get
-   :args {:coll {:as :row} :key {:value :disabled} :default false}}
+   :input {:row {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :disabled], :coll [:project [:row]], :default [:value false]}}
   {:name :_picker-row-disabled :parent :if
-   :args {:test :_picker-row-disabled-value :then "true" :else "false"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value "false"], :test [:ref :app.ui-fn-picker/_picker-row-disabled-value], :then [:value "true"]}
+   :public-names {[:test :row] :row}}
   {:name :_picker-row-attrs :parent :zipmap
-   :args {:keys [{:value :key} {:value :id} {:value :class} {:value :role} {:value :aria-selected} {:value :aria-disabled} {:value :data-picker-key} {:value :data-fn-name} {:value :title}] :vals [:_picker-row-key :_picker-row-option-id :_picker-row-class "option" :_picker-row-selected :_picker-row-disabled :_picker-row-key :_picker-row-qualified-name :_picker-row-title]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :key] [:value :id] [:value :class] [:value :role] [:value :aria-selected] [:value :aria-disabled] [:value :data-picker-key] [:value :data-fn-name] [:value :title]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-row-key] [:ref :app.ui-fn-picker/_picker-row-option-id] [:ref :app.ui-fn-picker/_picker-row-class] [:value "option"] [:ref :app.ui-fn-picker/_picker-row-selected] [:ref :app.ui-fn-picker/_picker-row-disabled] [:ref :app.ui-fn-picker/_picker-row-key] [:ref :app.ui-fn-picker/_picker-row-qualified-name] [:ref :app.ui-fn-picker/_picker-row-title]]}]}}
   {:name :_picker-row-label-node :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "fn-picker-row-main"}} :children [:_picker-row-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "fn-picker-row-main"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-row-label]]}]}
+   :public-names {[:children :item-0 :row] :row}}
   {:name :picker-fit-classes :parent :zipmap
-   :args {:keys ["captures" "ignores"] :vals ["fn-picker-row-fit fn-picker-fit-captures" "fn-picker-row-fit fn-picker-fit-ignores"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "captures"] [:value "ignores"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "fn-picker-row-fit fn-picker-fit-captures"] [:value "fn-picker-row-fit fn-picker-fit-ignores"]]}]}}
   {:name :_picker-row-fit-class :parent :get
-   :args {:coll :picker-fit-classes :key :_picker-row-fit :default "fn-picker-row-fit"}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:ref :app.ui-fn-picker/_picker-row-fit], :coll [:ref :app.ui-fn-picker/picker-fit-classes], :default [:value "fn-picker-row-fit"]}
+   :public-names {[:key :row] :row}}
   {:name :_picker-row-fit-attrs :parent :zipmap
-   :args {:keys [{:value :class} {:value :title}] :vals [:_picker-row-fit-class :_picker-row-fit-title]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-row-fit-class] [:ref :app.ui-fn-picker/_picker-row-fit-title]]}], :keys [:list-builder {:tail :append-only, :items [[:value :class] [:value :title]]}]}}
   {:name :_picker-row-fit-node :parent :hiccup
-   :args {:tag "span" :attrs :_picker-row-fit-attrs :children [:_picker-row-fit-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-fn-picker/_picker-row-fit-attrs], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-row-fit-label]]}]}}
   {:name :_picker-row-fit-exact :parent :equal?
-   :args {:a :_picker-row-fit :b "exact"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "exact"], :a [:ref :app.ui-fn-picker/_picker-row-fit]}
+   :public-names {[:a :row] :row}}
   {:name :_picker-row-fit-known :parent :if
-   :args {:test :_picker-row-fit-exact :then :_picker-none :else :_picker-row-fit-node}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-fn-picker/_picker-row-fit-exact], :else [:ref :app.ui-fn-picker/_picker-row-fit-node], :then [:ref :app.ui-fn-picker/_picker-none]}}
   {:name :_picker-row-fit-compatible :parent :if
-   :args {:test :_picker-row-compatible :then :_picker-row-fit-known :else :_picker-none}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-fn-picker/_picker-row-compatible], :else [:ref :app.ui-fn-picker/_picker-none], :then [:ref :app.ui-fn-picker/_picker-row-fit-known]}}
   {:name :_picker-row-fit-chip :parent :if
-   :args {:test :_picker-row-unknown :then :_picker-none :else :_picker-row-fit-compatible}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-fn-picker/_picker-none], :test [:ref :app.ui-fn-picker/_picker-row-unknown], :else [:ref :app.ui-fn-picker/_picker-row-fit-compatible]}}
   {:name :picker-kind-classes :parent :zipmap
-   :args {:keys ["refinement" "record" "union" "variant" "list" "fn-type" "base-fn" "primitive"] :vals ["fn-picker-row-kind fn-picker-row-kind-refinement" "fn-picker-row-kind fn-picker-row-kind-record" "fn-picker-row-kind fn-picker-row-kind-union" "fn-picker-row-kind fn-picker-row-kind-variant" "fn-picker-row-kind fn-picker-row-kind-list" "fn-picker-row-kind fn-picker-row-kind-fn-type" "fn-picker-row-kind fn-picker-row-kind-base-fn" "fn-picker-row-kind fn-picker-row-kind-primitive"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "refinement"] [:value "record"] [:value "union"] [:value "variant"] [:value "list"] [:value "fn-type"] [:value "base-fn"] [:value "primitive"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "fn-picker-row-kind fn-picker-row-kind-refinement"] [:value "fn-picker-row-kind fn-picker-row-kind-record"] [:value "fn-picker-row-kind fn-picker-row-kind-union"] [:value "fn-picker-row-kind fn-picker-row-kind-variant"] [:value "fn-picker-row-kind fn-picker-row-kind-list"] [:value "fn-picker-row-kind fn-picker-row-kind-fn-type"] [:value "fn-picker-row-kind fn-picker-row-kind-base-fn"] [:value "fn-picker-row-kind fn-picker-row-kind-primitive"]]}]}}
   {:name :_picker-row-kind-class :parent :get
-   :args {:coll :picker-kind-classes :key :_picker-row-kind :default "fn-picker-row-kind"}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-fn-picker/picker-kind-classes], :key [:ref :app.ui-fn-picker/_picker-row-kind], :default [:value "fn-picker-row-kind"]}
+   :public-names {[:key :row] :row}}
   {:name :_picker-row-kind-attrs :parent :zipmap
-   :args {:keys [{:value :class} {:value :title}] :vals [:_picker-row-kind-class "Function kind"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-row-kind-class] [:value "Function kind"]]}], :keys [:list-builder {:tail :append-only, :items [[:value :class] [:value :title]]}]}
+   :public-names {[:vals :item-0 :key :row] :row}}
   {:name :_picker-row-kind-node :parent :hiccup
-   :args {:tag "span" :attrs :_picker-row-kind-attrs :children [:_picker-row-kind]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:ref :app.ui-fn-picker/_picker-row-kind-attrs], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-row-kind]]}]}
+   :public-names {[:children :item-0 :row] :row, [:attrs :vals :item-0 :key :row] [:project [:children :item-0 :row]]}}
   {:name :_picker-row-kind-empty :parent :equal?
-   :args {:a :_picker-row-kind :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-fn-picker/_picker-row-kind], :b [:value ""]}
+   :public-names {[:a :row] :row}}
   {:name :_picker-row-kind-chip :parent :if
-   :args {:test :_picker-row-kind-empty :then :_picker-none :else :_picker-row-kind-node}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-fn-picker/_picker-row-kind-node], :then [:ref :app.ui-fn-picker/_picker-none], :test [:ref :app.ui-fn-picker/_picker-row-kind-empty]}
+   :public-names {[:test :a :row] :row, [:else :children :item-0 :row] [:project [:test :a :row]], [:else :attrs :vals :item-0 :key :row] [:project [:test :a :row]]}}
   {:name :_picker-effect-code :parent :get
-   :args {:coll {:as :effect} :key {:value :code} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :effect {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:effect]], :key [:value :code], :default [:value ""]}}
   {:name :_picker-effect-label :parent :get
-   :args {:coll {:as :effect} :key {:value :label} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :effect {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:effect]], :default [:value ""], :key [:value :label]}}
   {:name :picker-effect-classes :parent :zipmap
-   :args {:keys ["db" "env" "io" "network" "time" "misc" "random" "process" "raw-sql"] :vals ["effects-chip effects-chip-db" "effects-chip effects-chip-env" "effects-chip effects-chip-io" "effects-chip effects-chip-network" "effects-chip effects-chip-time" "effects-chip effects-chip-misc" "effects-chip effects-chip-random" "effects-chip effects-chip-process" "effects-chip effects-chip-raw-sql"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "db"] [:value "env"] [:value "io"] [:value "network"] [:value "time"] [:value "misc"] [:value "random"] [:value "process"] [:value "raw-sql"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "effects-chip effects-chip-db"] [:value "effects-chip effects-chip-env"] [:value "effects-chip effects-chip-io"] [:value "effects-chip effects-chip-network"] [:value "effects-chip effects-chip-time"] [:value "effects-chip effects-chip-misc"] [:value "effects-chip effects-chip-random"] [:value "effects-chip effects-chip-process"] [:value "effects-chip effects-chip-raw-sql"]]}]}}
   {:name :_picker-effect-class :parent :get
-   :args {:coll :picker-effect-classes :key :_picker-effect-code :default "effects-chip"}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value "effects-chip"], :coll [:ref :app.ui-fn-picker/picker-effect-classes], :key [:ref :app.ui-fn-picker/_picker-effect-code]}
+   :public-names {[:key :effect] :effect}}
   {:name :_picker-effect-attrs :parent :zipmap
-   :args {:keys [{:value :key} {:value :class}] :vals [:_picker-effect-code :_picker-effect-class]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-effect-code] [:ref :app.ui-fn-picker/_picker-effect-class]]}], :keys [:list-builder {:tail :append-only, :items [[:value :key] [:value :class]]}]}
+   :public-names {[:vals :item-0 :effect] :effect, [:vals :item-1 :key :effect] [:project [:vals :item-0 :effect]]}}
   {:name :picker-effect :parent :hiccup :lambda-params [:effect]
-   :args {:tag "span" :attrs :_picker-effect-attrs :children [:_picker-effect-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:ref :app.ui-fn-picker/_picker-effect-attrs], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-effect-label]]}]}}
   {:name :_picker-row-effect-nodes :parent :map
-   :args {:func :picker-effect :coll :_picker-row-effects}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-fn-picker/_picker-row-effects], :func [:ref :app.ui-fn-picker/picker-effect]}
+   :public-names {[:coll :row] :row}}
   {:name :_picker-row-effect-count :parent :count
-   :args {:coll :_picker-row-effects}}
+   :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+   :bind {:coll [:ref :app.ui-fn-picker/_picker-row-effects]}
+   :public-names {[:coll :row] :row}}
   {:name :_picker-row-effects-empty :parent :equal?
-   :args {:a :_picker-row-effect-count :b 0}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value 0], :a [:ref :app.ui-fn-picker/_picker-row-effect-count]}
+   :public-names {[:a :coll :row] :row}}
   {:name :_picker-row-effects-node :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "fn-picker-row-effects"}} :children :_picker-row-effect-nodes}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :children [:ref :app.ui-fn-picker/_picker-row-effect-nodes], :attrs [:value {:class "fn-picker-row-effects"}]}
+   :public-names {[:children :coll :row] :row}}
   {:name :_picker-row-effects-chip :parent :if
-   :args {:test :_picker-row-effects-empty :then :_picker-none :else :_picker-row-effects-node}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-fn-picker/_picker-row-effects-node], :then [:ref :app.ui-fn-picker/_picker-none], :test [:ref :app.ui-fn-picker/_picker-row-effects-empty]}
+   :public-names {[:else :children :coll :row] :row, [:test :a :coll :row] [:project [:else :children :coll :row]]}}
   {:name :_picker-row-return-node :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "fn-picker-row-rt"}} :children ["→ " :_picker-row-return-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "fn-picker-row-rt"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:value "→ "] [:ref :app.ui-fn-picker/_picker-row-return-label]]}]}
+   :public-names {[:children :item-1 :row] :row}}
   {:name :_picker-row-return-empty :parent :equal?
-   :args {:a :_picker-row-return-label :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-fn-picker/_picker-row-return-label], :b [:value ""]}
+   :public-names {[:a :row] :row}}
   {:name :_picker-row-return-chip :parent :if
-   :args {:test :_picker-row-return-empty :then :_picker-none :else :_picker-row-return-node}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-fn-picker/_picker-none], :test [:ref :app.ui-fn-picker/_picker-row-return-empty], :else [:ref :app.ui-fn-picker/_picker-row-return-node]}
+   :public-names {[:test :a :row] :row, [:else :children :item-1 :row] [:project [:test :a :row]]}}
   {:name :picker-row :parent :hiccup :lambda-params [:row]
-   :args {:tag "div" :attrs :_picker-row-attrs :children [:_picker-row-verdict :_picker-row-label-node :_picker-row-fit-chip :_picker-row-kind-chip :_picker-row-effects-chip :_picker-row-return-chip]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-fn-picker/_picker-row-attrs], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-row-verdict] [:ref :app.ui-fn-picker/_picker-row-label-node] [:ref :app.ui-fn-picker/_picker-row-fit-chip] [:ref :app.ui-fn-picker/_picker-row-kind-chip] [:ref :app.ui-fn-picker/_picker-row-effects-chip] [:ref :app.ui-fn-picker/_picker-row-return-chip]]}]}}
   {:name :picker-active-background :parent :const :return-type :text
-   :args {:value "color-mix(in srgb, var(--fg) 12%, transparent)"}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value "color-mix(in srgb, var(--fg) 12%, transparent)"]}}
   {:name :_picker-active-declarations :parent :zipmap :return-type :text-map
-   :args {:keys ["background-color"] :vals [:picker-active-background]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "background-color"]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/picker-active-background]]}]}}
   {:name :_picker-active-rule :parent :zipmap
-   :args {:keys [{:value :selector} {:value :declarations}] :vals ["& .fn-picker-row-active" :_picker-active-declarations]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .fn-picker-row-active"] [:ref :app.ui-fn-picker/_picker-active-declarations]]}]}}
   {:name :picker-styles :parent :list
-   :args {:items [:_picker-active-rule]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-active-rule]]}]}}
   {:name :_picker-section-key :parent :get
-   :args {:coll {:as :section} :key {:value :key} :default ""}}
+   :input {:section {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:section]], :key [:value :key], :default [:value ""]}}
   {:name :_picker-section-header-key :parent :get
-   :args {:coll {:as :section} :key {:value :header-key} :default ""}}
+   :input {:section {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:section]], :key [:value :header-key], :default [:value ""]}}
   {:name :_picker-section-option-id :parent :get
-   :args {:coll {:as :section} :key {:value :option-id} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :section {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:section]], :default [:value ""], :key [:value :option-id]}}
   {:name :_picker-section-kind :parent :get
-   :args {:coll {:as :section} :key {:value :kind} :default "group"}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :section {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value "group"], :coll [:project [:section]], :key [:value :kind]}}
   {:name :_picker-section-label :parent :get
-   :args {:coll {:as :section} :key {:value :label} :default ""}}
+   :input {:section {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:section]], :key [:value :label], :default [:value ""]}}
   {:name :_picker-section-count :parent :get
-   :args {:coll {:as :section} :key {:value :count} :default 0}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :section {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:section]], :key [:value :count], :default [:value 0]}}
   {:name :_picker-section-other-count :parent :get
-   :args {:coll {:as :section} :key {:value :other-count} :default 0}}
+   :input {:section {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value 0], :key [:value :other-count], :coll [:project [:section]]}}
   {:name :_picker-section-foldable :parent :get
-   :args {:coll {:as :section} :key {:value :foldable} :default false}}
+   :input {:section {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :key [:value :foldable], :coll [:project [:section]]}}
   {:name :_picker-section-open :parent :get
-   :args {:coll {:as :section} :key {:value :open} :default true}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :section {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value true], :coll [:project [:section]], :key [:value :open]}}
   {:name :_picker-section-active :parent :get
-   :args {:coll {:as :section} :key {:value :active} :default false}}
+   :input {:section {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :coll [:project [:section]], :key [:value :active]}}
   {:name :_picker-section-truncated :parent :get
-   :args {:coll {:as :section} :key {:value :truncated} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :section {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :key [:value :truncated], :coll [:project [:section]]}}
   {:name :_picker-section-show-header :parent :get
-   :args {:coll {:as :section} :key {:value :show-header} :default true}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :section {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:section]], :default [:value true], :key [:value :show-header]}}
   {:name :_picker-section-rows :parent :get
-   :args {:coll {:as :section} :key {:value :rows} :default {:value []}}}
+   :input {:section {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:section]], :key [:value :rows], :default [:value []]}}
   {:name :_picker-section-exact :parent :equal?
-   :args {:a :_picker-section-kind :b "exact"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "exact"], :a [:ref :app.ui-fn-picker/_picker-section-kind]}
+   :public-names {[:a :section] :section}}
   {:name :_picker-section-group-class :parent :if
-   :args {:test :_picker-section-open :then "fn-picker-group" :else "fn-picker-group fn-picker-group-folded"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-fn-picker/_picker-section-open], :then [:value "fn-picker-group"], :else [:value "fn-picker-group fn-picker-group-folded"]}
+   :public-names {[:test :section] :section}}
   {:name :_picker-section-class :parent :if
-   :args {:test :_picker-section-exact :then "fn-picker-exact" :else :_picker-section-group-class}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "fn-picker-exact"], :test [:ref :app.ui-fn-picker/_picker-section-exact], :else [:ref :app.ui-fn-picker/_picker-section-group-class]}}
   {:name :_picker-section-attrs :parent :zipmap
-   :args {:keys [{:value :key} {:value :class}] :vals [:_picker-section-key :_picker-section-class]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-section-key] [:ref :app.ui-fn-picker/_picker-section-class]]}], :keys [:list-builder {:tail :append-only, :items [[:value :key] [:value :class]]}]}}
   {:name :_picker-header-toggle-class :parent :if
-   :args {:test :_picker-section-active :then "fn-picker-ns-header fn-picker-ns-toggle fn-picker-row-active" :else "fn-picker-ns-header fn-picker-ns-toggle"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-fn-picker/_picker-section-active], :then [:value "fn-picker-ns-header fn-picker-ns-toggle fn-picker-row-active"], :else [:value "fn-picker-ns-header fn-picker-ns-toggle"]}
+   :public-names {[:test :section] :section}}
   {:name :_picker-header-selected :parent :if
-   :args {:test :_picker-section-active :then "true" :else "false"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value "false"], :then [:value "true"], :test [:ref :app.ui-fn-picker/_picker-section-active]}
+   :public-names {[:test :section] :section}}
   {:name :_picker-header-expanded :parent :if
-   :args {:test :_picker-section-open :then "true" :else "false"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-fn-picker/_picker-section-open], :then [:value "true"], :else [:value "false"]}
+   :public-names {[:test :section] :section}}
   {:name :_picker-header-toggle-attrs :parent :zipmap
-   :args {:keys [{:value :key} {:value :id} {:value :class} {:value :role} {:value :aria-selected} {:value :aria-expanded} {:value :data-picker-key}] :vals [:_picker-section-header-key :_picker-section-option-id :_picker-header-toggle-class "option" :_picker-header-selected :_picker-header-expanded :_picker-section-header-key]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :key] [:value :id] [:value :class] [:value :role] [:value :aria-selected] [:value :aria-expanded] [:value :data-picker-key]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-section-header-key] [:ref :app.ui-fn-picker/_picker-section-option-id] [:ref :app.ui-fn-picker/_picker-header-toggle-class] [:value "option"] [:ref :app.ui-fn-picker/_picker-header-selected] [:ref :app.ui-fn-picker/_picker-header-expanded] [:ref :app.ui-fn-picker/_picker-section-header-key]]}]}}
   {:name :_picker-header-readonly-attrs :parent :const
-   :args {:value {:class "fn-picker-ns-header"}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:class "fn-picker-ns-header"}]}}
   {:name :_picker-header-attrs :parent :if
-   :args {:test :_picker-section-foldable :then :_picker-header-toggle-attrs :else :_picker-header-readonly-attrs}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-fn-picker/_picker-header-toggle-attrs], :else [:ref :app.ui-fn-picker/_picker-header-readonly-attrs], :test [:ref :app.ui-fn-picker/_picker-section-foldable]}}
   {:name :_picker-header-arrow-text :parent :if
-   :args {:test :_picker-section-open :then "▼" :else "▶"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value "▶"], :then [:value "▼"], :test [:ref :app.ui-fn-picker/_picker-section-open]}
+   :public-names {[:test :section] :section}}
   {:name :_picker-header-arrow-node :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "fn-picker-disclosure-arrow"}} :children [:_picker-header-arrow-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "fn-picker-disclosure-arrow"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-header-arrow-text]]}]}
+   :public-names {[:children :item-0 :test :section] :section}}
   {:name :_picker-header-arrow :parent :if
-   :args {:test :_picker-section-foldable :then :_picker-header-arrow-node :else :_picker-none}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-fn-picker/_picker-none], :test [:ref :app.ui-fn-picker/_picker-section-foldable], :then [:ref :app.ui-fn-picker/_picker-header-arrow-node]}}
   {:name :_picker-section-root-label :parent :equal?
-   :args {:a :_picker-section-label :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value ""], :a [:ref :app.ui-fn-picker/_picker-section-label]}
+   :public-names {[:a :section] :section}}
   {:name :_picker-header-group-label :parent :if
-   :args {:test :_picker-section-root-label :then "(root)" :else :_picker-section-label}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-fn-picker/_picker-section-root-label], :else [:ref :app.ui-fn-picker/_picker-section-label], :then [:value "(root)"]}
+   :public-names {[:else :section] :section, [:test :a :section] [:project [:else :section]]}}
   {:name :_picker-header-label :parent :if
-   :args {:test :_picker-section-exact :then "Exact match" :else :_picker-header-group-label}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-fn-picker/_picker-header-group-label], :then [:value "Exact match"], :test [:ref :app.ui-fn-picker/_picker-section-exact]}}
   {:name :_picker-header-label-node :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "fn-picker-ns-name"}} :children [:_picker-header-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "fn-picker-ns-name"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-header-label]]}]}}
   {:name :_picker-header-other-text :parent :list
-   :args {:items [" · " :_picker-section-other-count " other"]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value " · "] [:ref :app.ui-fn-picker/_picker-section-other-count] [:value " other"]]}]}
+   :public-names {[:items :item-1 :section] :section}}
   {:name :_picker-header-no-other :parent :equal?
-   :args {:a :_picker-section-other-count :b 0}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value 0], :a [:ref :app.ui-fn-picker/_picker-section-other-count]}
+   :public-names {[:a :section] :section}}
   {:name :_picker-header-other :parent :if
-   :args {:test :_picker-header-no-other :then :_picker-none :else :_picker-header-other-text}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-fn-picker/_picker-header-no-other], :else [:ref :app.ui-fn-picker/_picker-header-other-text], :then [:ref :app.ui-fn-picker/_picker-none]}
+   :public-names {[:else :items :item-1 :section] [:project [:test :a :section]], [:test :a :section] :section}}
   {:name :_picker-header-count-node :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "fn-picker-ns-count"}} :children [" · " :_picker-section-count :_picker-header-other]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "fn-picker-ns-count"}], :children [:list-builder {:tail :append-only, :items [[:value " · "] [:ref :app.ui-fn-picker/_picker-section-count] [:ref :app.ui-fn-picker/_picker-header-other]]}]}}
   {:name :_picker-header-node :parent :hiccup
-   :args {:tag "div" :attrs :_picker-header-attrs :children [:_picker-header-arrow :_picker-header-label-node :_picker-header-count-node]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-fn-picker/_picker-header-attrs], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-header-arrow] [:ref :app.ui-fn-picker/_picker-header-label-node] [:ref :app.ui-fn-picker/_picker-header-count-node]]}]}}
   {:name :_picker-header :parent :if
-   :args {:test :_picker-section-show-header :then :_picker-header-node :else :_picker-none}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-fn-picker/_picker-none], :test [:ref :app.ui-fn-picker/_picker-section-show-header], :then [:ref :app.ui-fn-picker/_picker-header-node]}}
   {:name :_picker-section-row-nodes :parent :map
-   :args {:func :picker-row :coll :_picker-section-rows}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-fn-picker/_picker-section-rows], :func [:ref :app.ui-fn-picker/picker-row]}
+   :public-names {[:coll :section] :section}}
   {:name :_picker-section-visible-rows :parent :if
-   :args {:test :_picker-section-open :then :_picker-section-row-nodes :else :_picker-none}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-fn-picker/_picker-section-row-nodes], :test [:ref :app.ui-fn-picker/_picker-section-open], :else [:ref :app.ui-fn-picker/_picker-none]}}
   {:name :_picker-section-more-node :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "fn-picker-more"}} :children ["… more — type to narrow"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "fn-picker-more"}], :children [:list-builder {:tail :append-only, :items [[:value "… more — type to narrow"]]}]}}
   {:name :_picker-section-more-open :parent :if
-   :args {:test :_picker-section-truncated :then :_picker-section-more-node :else :_picker-none}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-fn-picker/_picker-none], :then [:ref :app.ui-fn-picker/_picker-section-more-node], :test [:ref :app.ui-fn-picker/_picker-section-truncated]}
+   :public-names {[:test :section] :section}}
   {:name :_picker-section-more :parent :if
-   :args {:test :_picker-section-open :then :_picker-section-more-open :else :_picker-none}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-fn-picker/_picker-none], :then [:ref :app.ui-fn-picker/_picker-section-more-open], :test [:ref :app.ui-fn-picker/_picker-section-open]}}
   {:name :picker-section :parent :hiccup :lambda-params [:section]
-   :args {:tag "div" :attrs :_picker-section-attrs :children [:_picker-header :_picker-section-visible-rows :_picker-section-more]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-fn-picker/_picker-section-attrs], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-header] [:ref :app.ui-fn-picker/_picker-section-visible-rows] [:ref :app.ui-fn-picker/_picker-section-more]]}]}}
   {:name :_picker-model-sections :parent :get
-   :args {:coll {:as :model} :key {:value :sections} :default {:value []}}}
+   :input {:model {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :sections], :default [:value []], :coll [:project [:model]]}}
   {:name :_picker-model-empty-kind :parent :get
-   :args {:coll {:as :model} :key {:value :empty-kind} :default "none"}}
+   :input {:model {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value "none"], :key [:value :empty-kind], :coll [:project [:model]]}}
   {:name :_picker-model-show-other-toggle :parent :get
-   :args {:coll {:as :model} :key {:value :show-other-toggle} :default false}}
+   :input {:model {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :show-other-toggle], :coll [:project [:model]], :default [:value false]}}
   {:name :_picker-model-show-other :parent :get
-   :args {:coll {:as :model} :key {:value :show-other} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :model {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :show-other], :default [:value false], :coll [:project [:model]]}}
   {:name :_picker-model-hidden-other :parent :get
-   :args {:coll {:as :model} :key {:value :hidden-other} :default 0}}
+   :input {:model {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :hidden-other], :default [:value 0], :coll [:project [:model]]}}
   {:name :_picker-section-nodes :parent :map
-   :args {:func :picker-section :coll :_picker-model-sections}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-fn-picker/_picker-model-sections], :func [:ref :app.ui-fn-picker/picker-section]}
+   :public-names {[:coll :model] :model}}
   {:name :picker-empty-labels :parent :zipmap
-   :args {:keys ["search" "compatible" "all"] :vals ["No fn is named like that" "No compatible fns yet" "No fns"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "search"] [:value "compatible"] [:value "all"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "No fn is named like that"] [:value "No compatible fns yet"] [:value "No fns"]]}]}}
   {:name :_picker-empty-text :parent :get
-   :args {:coll :picker-empty-labels :key :_picker-model-empty-kind :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-fn-picker/picker-empty-labels], :key [:ref :app.ui-fn-picker/_picker-model-empty-kind], :default [:value ""]}
+   :public-names {[:key :model] :model}}
   {:name :_picker-no-empty-state :parent :equal?
-   :args {:a :_picker-model-empty-kind :b "none"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "none"], :a [:ref :app.ui-fn-picker/_picker-model-empty-kind]}
+   :public-names {[:a :model] :model}}
   {:name :_picker-empty-node :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "fn-picker-empty"}} :children [:_picker-empty-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "fn-picker-empty"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-empty-text]]}]}
+   :public-names {[:children :item-0 :key :model] :model}}
   {:name :_picker-empty :parent :if
-   :args {:test :_picker-no-empty-state :then :_picker-none :else :_picker-empty-node}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-fn-picker/_picker-empty-node], :test [:ref :app.ui-fn-picker/_picker-no-empty-state], :then [:ref :app.ui-fn-picker/_picker-none]}
+   :public-names {[:test :a :model] :model, [:else :children :item-0 :key :model] [:project [:test :a :model]]}}
   {:name :_picker-other-pressed :parent :if
-   :args {:test :_picker-model-show-other :then "true" :else "false"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-fn-picker/_picker-model-show-other], :else [:value "false"], :then [:value "true"]}
+   :public-names {[:test :model] :model}}
   {:name :_picker-other-attrs :parent :zipmap
-   :args {:keys [{:value :type} {:value :class} {:value :aria-pressed} {:value :data-picker-toggle}] :vals ["button" "fn-picker-other-toggle" :_picker-other-pressed "other"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "button"] [:value "fn-picker-other-toggle"] [:ref :app.ui-fn-picker/_picker-other-pressed] [:value "other"]]}], :keys [:list-builder {:tail :append-only, :items [[:value :type] [:value :class] [:value :aria-pressed] [:value :data-picker-toggle]]}]}
+   :public-names {[:vals :item-2 :test :model] :model}}
   {:name :_picker-show-other-label :parent :list
-   :args {:items ["Show " :_picker-model-hidden-other " fns of other types"]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "Show "] [:ref :app.ui-fn-picker/_picker-model-hidden-other] [:value " fns of other types"]]}]}
+   :public-names {[:items :item-1 :model] :model}}
   {:name :_picker-other-label :parent :if
-   :args {:test :_picker-model-show-other :then "Hide fns of other types" :else :_picker-show-other-label}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-fn-picker/_picker-model-show-other], :else [:ref :app.ui-fn-picker/_picker-show-other-label], :then [:value "Hide fns of other types"]}}
   {:name :_picker-other-node :parent :hiccup
-   :args {:tag "button" :attrs :_picker-other-attrs :children [:_picker-other-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-fn-picker/_picker-other-attrs], :tag [:value "button"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-other-label]]}]}}
   {:name :_picker-other-toggle :parent :if
-   :args {:test :_picker-model-show-other-toggle :then :_picker-other-node :else :_picker-none}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-fn-picker/_picker-other-node], :test [:ref :app.ui-fn-picker/_picker-model-show-other-toggle], :else [:ref :app.ui-fn-picker/_picker-none]}}
   {:name :picker-list :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "fn-picker-results"}} :children [:_picker-empty :_picker-section-nodes :_picker-other-toggle]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "fn-picker-results"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/_picker-empty] [:ref :app.ui-fn-picker/_picker-section-nodes] [:ref :app.ui-fn-picker/_picker-other-toggle]]}]}}
   {:name :picker-view :parent :zipmap
-   :args {:keys [{:value :tree} {:value :styles}] :vals [:picker-list :picker-styles]}}]}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :model {:type :any, :description nil, :required false}}
+   :bind {[:vals :item-0 :children :item-0 :else :children :item-0 :key :model] [:project [:model]], [:vals :item-0 :children :item-2 :then :attrs :vals :item-2 :test :model] [:project [:model]], [:vals :item-0 :children :item-0 :test :a :model] [:project [:model]], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-fn-picker/picker-list] [:ref :app.ui-fn-picker/picker-styles]]}], [:vals :item-0 :children :item-2 :then :children :item-0 :test :model] [:project [:model]], [:vals :item-0 :children :item-2 :then :children :item-0 :else :items :item-1 :model] [:project [:model]], :keys [:list-builder {:tail :append-only, :items [[:value :tree] [:value :styles]]}], [:vals :item-0 :children :item-2 :test :model] [:project [:model]], [:vals :item-0 :children :item-1 :coll :model] [:project [:model]]}
+   :alias-sources {:model {:path [:vals :item-0 :children :item-0 :test :a :model], :shared true}}}]}

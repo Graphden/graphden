@@ -1,261 +1,381 @@
-{:namespace "app.ui-preview"
+{:private-fns [{:name :_anon-4e35b5abca5daeb8, :input {:request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}, :value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}, :param-name {:type :text, :description nil, :required true}}, :parent :web.crud/query-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:param-name [:value "initial"]}}
+   {:name :_anon-f17fd0844bda9b5f, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}, :param-name {:type :text, :description nil, :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :web.crud/query-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:param-name [:value "update"]}}
+   {:name :_anon-6dd084447a53f221, :input {:request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}, :value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :param-name {:type :text, :description nil, :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :web.crud/query-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:param-name [:value "view"]}}]
+ :input-format 2 :namespace "app.ui-preview"
  :fns
  [{:name :_menu-event :type {:kind :text :key :text :index :int}}
   {:name :_menu-state :type {:phase :text :active :int :selected :int}}
   ;; Ordinary named values: changing a shared color changes both consumers.
   {:name :accent-color :parent :const :return-type :text
-   :args {:value "#14b8a6"}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value "#14b8a6"]}}
   {:name :menu-accent-color :parent :const :return-type :text
-   :args {:value :selected-accent-color}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-preview/selected-accent-color]}
+   :public-names {[:value :else :test :a :state] [:project [:value :test :a :state]], [:value :test :a :state] :state}}
   {:name :button-accent-color :parent :const :return-type :text
-   :args {:value :selected-accent-color}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-preview/selected-accent-color]}
+   :public-names {[:value :test :a :state] :state, [:value :else :test :a :state] [:project [:value :test :a :state]]}}
   {:name :violet-color :parent :const :return-type :text
-   :args {:value "#a78bfa"}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value "#a78bfa"]}}
   {:name :amber-color :parent :const :return-type :text
-   :args {:value "#fbbf24"}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value "#fbbf24"]}}
   {:name :surface-color :parent :const :return-type :text
-   :args {:value "#171e20"}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value "#171e20"]}}
   {:name :text-color :parent :const :return-type :text
-   :args {:value "#eef6f5"}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value "#eef6f5"]}}
   {:name :theme-style :parent :zipmap
-   :args {:keys [{:value "--ui-accent"} {:value "--ui-button"}
-                 {:value "--ui-surface"} {:value "--ui-text"}]
-          :vals [:menu-accent-color :button-accent-color :surface-color :text-color]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "--ui-accent"] [:value "--ui-button"] [:value "--ui-surface"] [:value "--ui-text"]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-preview/menu-accent-color] [:ref :app.ui-preview/button-accent-color] [:ref :app.ui-preview/surface-color] [:ref :app.ui-preview/text-color]]}]}
+   :public-names {[:vals :item-1 :value :else :test :a :state] [:project [:vals :item-0 :value :test :a :state]], [:vals :item-0 :value :test :a :state] :state, [:vals :item-0 :value :else :test :a :state] [:project [:vals :item-0 :value :test :a :state]], [:vals :item-1 :value :test :a :state] [:project [:vals :item-0 :value :test :a :state]]}}
   {:name :menu-items :parent :const :return-type [:list :text]
-   :args {:value {:value ["Ocean" "Violet" "Amber"]}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value ["Ocean" "Violet" "Amber"]]}}
   {:name :menu-initial :parent :const :return-type :_menu-state
-   :args {:value {:value {:phase "closed" :active 0 :selected 0}}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:phase "closed", :active 0, :selected 0}]}}
 
   {:name :menu-phase :parent :get :return-type :text
-   :args {:coll {:as :state :type :_menu-state} :key {:value :phase} :default "closed"}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :state {:type {:phase :text, :active :int, :selected :int}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value "closed"], :key [:value :phase], :coll [:project [:state]]}
+   :configure {[:coll] {:type :app.ui-preview/_menu-state}}}
   {:name :menu-active-index :parent :get :return-type :int
-   :args {:coll {:as :state :type :_menu-state} :key {:value :active} :default 0}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :state {:type {:phase :text, :active :int, :selected :int}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value 0], :coll [:project [:state]], :key [:value :active]}
+   :configure {[:coll] {:type :app.ui-preview/_menu-state}}}
   {:name :menu-selected-index :parent :get :return-type :int
-   :args {:coll {:as :state :type :_menu-state} :key {:value :selected} :default 0}}
+   :input {:state {:type {:phase :text, :active :int, :selected :int}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value 0], :coll [:project [:state]], :key [:value :selected]}
+   :configure {[:coll] {:type :app.ui-preview/_menu-state}}}
   {:name :_theme-is-violet :parent :equal?
-   :args {:a :menu-selected-index :b 1}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-preview/menu-selected-index], :b [:value 1]}
+   :public-names {[:a :state] :state}}
   {:name :_theme-is-amber :parent :equal?
-   :args {:a :menu-selected-index :b 2}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value 2], :a [:ref :app.ui-preview/menu-selected-index]}
+   :public-names {[:a :state] :state}}
   {:name :_theme-default-accent :parent :if :return-type :text
-   :args {:test :_theme-is-amber :then :amber-color :else :accent-color}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-preview/_theme-is-amber], :else [:ref :app.ui-preview/accent-color], :then [:ref :app.ui-preview/amber-color]}
+   :public-names {[:test :a :state] :state}}
   {:name :selected-accent-color :parent :if :return-type :text
-   :args {:test :_theme-is-violet :then :violet-color :else :_theme-default-accent}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-preview/violet-color], :else [:ref :app.ui-preview/_theme-default-accent], :test [:ref :app.ui-preview/_theme-is-violet]}
+   :public-names {[:else :test :a :state] [:project [:test :a :state]], [:test :a :state] :state}}
   {:name :_menu-raw-event-kind :parent :get :return-type :text
-   :args {:coll {:as :event :type :_menu-event} :key {:value :kind} :default ""}}
+   :input {:event {:type {:kind :text, :key :text, :index :int}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:event]], :default [:value ""], :key [:value :kind]}
+   :configure {[:coll] {:type :app.ui-preview/_menu-event}}}
   {:name :_menu-event-key :parent :get :return-type :text
-   :args {:coll {:as :event :type :_menu-event} :key {:value :key} :default ""}}
+   :input {:event {:type {:kind :text, :key :text, :index :int}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :coll [:project [:event]], :key [:value :key]}
+   :configure {[:coll] {:type :app.ui-preview/_menu-event}}}
   {:name :_menu-key-map :parent :zipmap
-   :args {:keys ["ArrowUp" "ArrowDown" "Escape" "Enter" " "]
-          :vals ["up" "down" "escape" "select" "select"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "ArrowUp"] [:value "ArrowDown"] [:value "Escape"] [:value "Enter"] [:value " "]]}], :vals [:list-builder {:tail :append-only, :items [[:value "up"] [:value "down"] [:value "escape"] [:value "select"] [:value "select"]]}]}}
   {:name :_menu-key-kind :parent :get :return-type :text
-   :args {:coll :_menu-key-map :key :_menu-event-key :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :key [:ref :app.ui-preview/_menu-event-key], :coll [:ref :app.ui-preview/_menu-key-map]}
+   :public-names {[:key :event] :event}}
   {:name :_menu-is-key-event :parent :equal?
-   :args {:a :_menu-raw-event-kind :b "keydown"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "keydown"], :a [:ref :app.ui-preview/_menu-raw-event-kind]}
+   :public-names {[:a :event] :event}}
   {:name :menu-event-kind :parent :if :return-type :text
-   :args {:test :_menu-is-key-event :then :_menu-key-kind :else :_menu-raw-event-kind}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-preview/_menu-key-kind], :test [:ref :app.ui-preview/_menu-is-key-event], :else [:ref :app.ui-preview/_menu-raw-event-kind]}}
   {:name :menu-raw-event-index :parent :get :return-type :int
-   :args {:coll {:as :event :type :_menu-event} :key {:value :index} :default -1}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :event {:type {:kind :text, :key :text, :index :int}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value -1], :coll [:project [:event]], :key [:value :index]}
+   :configure {[:coll] {:type :app.ui-preview/_menu-event}}}
   {:name :_menu-index-absent :parent :equal?
-   :args {:a :menu-raw-event-index :b -1}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-preview/menu-raw-event-index], :b [:value -1]}
+   :public-names {[:a :event] :event}}
   {:name :menu-event-index :parent :if :return-type :int
-   :args {:test :_menu-index-absent :then :menu-active-index :else :menu-raw-event-index}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-preview/menu-active-index], :else [:ref :app.ui-preview/menu-raw-event-index], :test [:ref :app.ui-preview/_menu-index-absent]}
+   :public-names {[:then :state] :state, [:else :event] :event, [:test :a :event] [:project [:else :event]]}}
   {:name :_menu-is-open-event :parent :equal?
-   :args {:a :menu-event-kind :b "open"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "open"], :a [:ref :app.ui-preview/menu-event-kind]}}
   {:name :_menu-is-hover-event :parent :equal?
-   :args {:a :menu-event-kind :b "hover"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-preview/menu-event-kind], :b [:value "hover"]}}
   {:name :menu-is-up-event :parent :equal?
-   :args {:a :menu-event-kind :b "up"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-preview/menu-event-kind], :b [:value "up"]}}
   {:name :_menu-is-down-event :parent :equal?
-   :args {:a :menu-event-kind :b "down"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "down"], :a [:ref :app.ui-preview/menu-event-kind]}}
   {:name :_menu-is-select-event :parent :equal?
-   :args {:a :menu-event-kind :b "select"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-preview/menu-event-kind], :b [:value "select"]}}
   {:name :_menu-is-escape-event :parent :equal?
-   :args {:a :menu-event-kind :b "escape"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "escape"], :a [:ref :app.ui-preview/menu-event-kind]}}
   {:name :_menu-is-outside-event :parent :equal?
-   :args {:a :menu-event-kind :b "outside"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-preview/menu-event-kind], :b [:value "outside"]}}
   {:name :_menu-is-animation-event :parent :equal?
-   :args {:a :menu-event-kind :b "animation-finished"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-preview/menu-event-kind], :b [:value "animation-finished"]}}
   {:name :menu-is-closed :parent :equal?
-   :args {:a :menu-phase :b "closed"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-preview/menu-phase], :b [:value "closed"]}
+   :public-names {[:a :state] :state}}
   {:name :menu-is-closing :parent :equal?
-   :args {:a :menu-phase :b "closing"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "closing"], :a [:ref :app.ui-preview/menu-phase]}
+   :public-names {[:a :state] :state}}
 
   {:name :_menu-open-active :parent :assoc
-   :args {:map {:as :state :type :_menu-state} :key {:value :active} :value :menu-selected-index}}
+   :input {:state {:type {:phase :text, :active :int, :selected :int}, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-preview/menu-selected-index], :map [:project [:state]], :key [:value :active]}
+   :configure {[:map] {:type :app.ui-preview/_menu-state}}}
   {:name :menu-open :parent :assoc
-   :args {:map :_menu-open-active :key {:value :phase} :value "opening"}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :app.ui-preview/_menu-open-active], :key [:value :phase], :value [:value "opening"]}}
   {:name :_menu-close-phase :parent :assoc
-   :args {:map {:as :state :type :_menu-state} :key {:value :phase} :value "closing"}}
+   :input {:state {:type {:phase :text, :active :int, :selected :int}, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:project [:state]], :key [:value :phase], :value [:value "closing"]}
+   :configure {[:map] {:type :app.ui-preview/_menu-state}}}
   {:name :menu-close :parent :if
-   :args {:test :menu-is-closed :then {:as :state :type :_menu-state} :else :_menu-close-phase}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :state {:type {:phase :text, :active :int, :selected :int}, :description nil, :required false}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-preview/menu-is-closed], :then [:project [:state]], :else [:ref :app.ui-preview/_menu-close-phase]}
+   :configure {[:then] {:type :app.ui-preview/_menu-state}}}
   {:name :_menu-hover :parent :assoc
-   :args {:map {:as :state :type :_menu-state} :key {:value :active} :value :menu-event-index}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :state {:type {:phase :text, :active :int, :selected :int}, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:project [:state]], :value [:ref :app.ui-preview/menu-event-index], :key [:value :active]}
+   :configure {[:map] {:type :app.ui-preview/_menu-state}}}
   {:name :_menu-selection :parent :assoc
-   :args {:map {:as :state :type :_menu-state} :key {:value :selected} :value :menu-event-index}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :state {:type {:phase :text, :active :int, :selected :int}, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-preview/menu-event-index], :map [:project [:state]], :key [:value :selected]}
+   :configure {[:map] {:type :app.ui-preview/_menu-state}}}
   {:name :_menu-select-phase :parent :assoc
-   :args {:map :_menu-selection :key {:value :phase} :value "closing"}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :app.ui-preview/_menu-selection], :value [:value "closing"], :key [:value :phase]}}
   {:name :_menu-select :parent :if
-   :args {:test :menu-is-closed :then :menu-open :else :_menu-select-phase}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-preview/menu-is-closed], :else [:ref :app.ui-preview/_menu-select-phase], :then [:ref :app.ui-preview/menu-open]}}
   {:name :_menu-step-delta :parent :if :return-type :int
-   :args {:test :menu-is-up-event :then -1 :else 1}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-preview/menu-is-up-event], :then [:value -1], :else [:value 1]}}
   {:name :_menu-step-sum :parent :add
-   :args {:nums [:menu-active-index :_menu-step-delta]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers to add.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-preview/menu-active-index] [:ref :app.ui-preview/_menu-step-delta]]}]}}
   {:name :_menu-item-count :parent :count
-   :args {:coll :menu-items}}
+   :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+   :bind {:coll [:ref :app.ui-preview/menu-items]}}
   {:name :_menu-next-index :parent :mod
-   :args {:dividend :_menu-step-sum :divisor :_menu-item-count}}
+   :input {:dividend {:type :numeric, :description "Number being divided.", :required true}, :divisor {:type :numeric, :description "Non-zero divisor.", :required true}}
+   :bind {:dividend [:ref :app.ui-preview/_menu-step-sum], :divisor [:ref :app.ui-preview/_menu-item-count]}}
   {:name :_menu-step-active :parent :assoc
-   :args {:map {:as :state :type :_menu-state} :key {:value :active} :value :_menu-next-index}}
+   :input {:state {:type {:phase :text, :active :int, :selected :int}, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :active], :map [:project [:state]], :value [:ref :app.ui-preview/_menu-next-index]}
+   :configure {[:map] {:type :app.ui-preview/_menu-state}}}
   {:name :_menu-step-phase :parent :if :return-type :text
-   :args {:test :menu-is-closed :then "opening" :else :menu-phase}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-preview/menu-phase], :test [:ref :app.ui-preview/menu-is-closed], :then [:value "opening"]}
+   :public-names {[:test :a :state] [:project [:else :state]], [:else :state] :state}}
   {:name :_menu-step :parent :assoc
-   :args {:map :_menu-step-active :key {:value :phase} :value :_menu-step-phase}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :phase], :value [:ref :app.ui-preview/_menu-step-phase], :map [:ref :app.ui-preview/_menu-step-active]}}
   {:name :_menu-finished-phase :parent :if :return-type :text
-   :args {:test :menu-is-closing :then "closed" :else "open"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "closed"], :else [:value "open"], :test [:ref :app.ui-preview/menu-is-closing]}
+   :public-names {[:test :a :state] :state}}
   {:name :_menu-finished :parent :assoc
-   :args {:map {:as :state :type :_menu-state} :key {:value :phase} :value :_menu-finished-phase}}
+   :input {:state {:type {:phase :text, :active :int, :selected :int}, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:project [:state]], :value [:ref :app.ui-preview/_menu-finished-phase], :key [:value :phase]}
+   :configure {[:map] {:type :app.ui-preview/_menu-state}}}
 
   ;; Event decisions live here, not in browser event handlers.
   {:name :_menu-navigate :parent :if
-   :args {:test :menu-is-closed :then :menu-open :else :_menu-step}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-preview/menu-open], :test [:ref :app.ui-preview/menu-is-closed], :else [:ref :app.ui-preview/_menu-step]}}
   {:name :_menu-outside-update :parent :if
-   :args {:test :_menu-is-outside-event :then :menu-close :else {:as :state :type :_menu-state}}}
+   :input {:state {:type {:phase :text, :active :int, :selected :int}, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:project [:state]], :test [:ref :app.ui-preview/_menu-is-outside-event], :then [:ref :app.ui-preview/menu-close]}
+   :configure {[:else] {:type :app.ui-preview/_menu-state}}}
   {:name :_menu-escape-update :parent :if
-   :args {:test :_menu-is-escape-event :then :menu-close :else :_menu-outside-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-preview/_menu-outside-update], :test [:ref :app.ui-preview/_menu-is-escape-event], :then [:ref :app.ui-preview/menu-close]}}
   {:name :_menu-select-update :parent :if
-   :args {:test :_menu-is-select-event :then :_menu-select :else :_menu-escape-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-preview/_menu-select], :else [:ref :app.ui-preview/_menu-escape-update], :test [:ref :app.ui-preview/_menu-is-select-event]}}
   {:name :_menu-down-update :parent :if
-   :args {:test :_menu-is-down-event :then :_menu-navigate :else :_menu-select-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-preview/_menu-select-update], :then [:ref :app.ui-preview/_menu-navigate], :test [:ref :app.ui-preview/_menu-is-down-event]}}
   {:name :_menu-up-update :parent :if
-   :args {:test :menu-is-up-event :then :_menu-navigate :else :_menu-down-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-preview/_menu-navigate], :test [:ref :app.ui-preview/menu-is-up-event], :else [:ref :app.ui-preview/_menu-down-update]}}
   {:name :_menu-hover-update :parent :if
-   :args {:test :_menu-is-hover-event :then :_menu-hover :else :_menu-up-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-preview/_menu-up-update], :test [:ref :app.ui-preview/_menu-is-hover-event], :then [:ref :app.ui-preview/_menu-hover]}}
   {:name :_menu-interactive-update :parent :if
-   :args {:test :menu-is-closing :then {:as :state :type :_menu-state} :else :_menu-hover-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :state {:type {:phase :text, :active :int, :selected :int}, :description nil, :required false}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-preview/_menu-hover-update], :then [:project [:state]], :test [:ref :app.ui-preview/menu-is-closing]}
+   :configure {[:then] {:type :app.ui-preview/_menu-state}}}
   {:name :_menu-toggle :parent :if
-   :args {:test :menu-is-closed :then :menu-open :else :menu-close}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-preview/menu-open], :test [:ref :app.ui-preview/menu-is-closed], :else [:ref :app.ui-preview/menu-close]}}
   {:name :_menu-open-update :parent :if
-   :args {:test :_menu-is-open-event :then :_menu-toggle :else :_menu-interactive-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-preview/_menu-toggle], :test [:ref :app.ui-preview/_menu-is-open-event], :else [:ref :app.ui-preview/_menu-interactive-update]}}
   {:name :menu-update :parent :if
-   :args {:test :_menu-is-animation-event :then :_menu-finished :else :_menu-open-update}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-preview/_menu-is-animation-event], :then [:ref :app.ui-preview/_menu-finished], :else [:ref :app.ui-preview/_menu-open-update]}}
 
   {:name :_menu-selected-label :parent :get
-   :args {:coll :menu-items :key :menu-selected-index :default "Ocean"}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:ref :app.ui-preview/menu-selected-index], :default [:value "Ocean"], :coll [:ref :app.ui-preview/menu-items]}
+   :public-names {[:key :state] :state}}
   {:name :_menu-expanded :parent :if :return-type :bool
-   :args {:test :menu-is-closed :then false :else true}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-preview/menu-is-closed], :else [:value true], :then [:value false]}
+   :public-names {[:test :a :state] :state}}
   {:name :_menu-trigger-attrs :parent :zipmap
-   :args {:keys [{:value :type} {:value :class} {:value :data-event}
-                 {:value :aria-haspopup} {:value :aria-expanded}]
-          :vals [{:value "button"} {:value "ui-preview-trigger"}
-                 {:value "open"} {:value "menu"} :_menu-expanded]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "button"] [:value "ui-preview-trigger"] [:value "open"] [:value "menu"] [:ref :app.ui-preview/_menu-expanded]]}], :keys [:list-builder {:tail :append-only, :items [[:value :type] [:value :class] [:value :data-event] [:value :aria-haspopup] [:value :aria-expanded]]}]}
+   :public-names {[:vals :item-4 :test :a :state] :state}}
   {:name :_menu-trigger :parent :hiccup
-   :args {:tag "button" :attrs :_menu-trigger-attrs :children [:_menu-selected-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "button"], :attrs [:ref :app.ui-preview/_menu-trigger-attrs], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-preview/_menu-selected-label]]}]}}
   {:name :menu-choice-index :parent :const :return-type :int
-   :args {:value {:as :index :type :int}}}
+   :input {:index {:type :int, :description nil, :required false}, :value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:project [:index]]}
+   :configure {[:value] {:type :int}}}
   {:name :menu-choice-active :parent :equal?
-   :args {:a :menu-active-index :b :menu-choice-index}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:ref :app.ui-preview/menu-choice-index], :a [:ref :app.ui-preview/menu-active-index]}
+   :public-names {[:b :index] :index, [:a :state] :state}}
   {:name :_menu-choice-selected :parent :equal?
-   :args {:a :menu-selected-index :b :menu-choice-index}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:ref :app.ui-preview/menu-choice-index], :a [:ref :app.ui-preview/menu-selected-index]}
+   :public-names {[:b :index] :index, [:a :state] :state}}
   {:name :_menu-choice-class :parent :if :return-type :text
-   :args {:test :menu-choice-active :then "ui-preview-choice active" :else "ui-preview-choice"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value "ui-preview-choice"], :test [:ref :app.ui-preview/menu-choice-active], :then [:value "ui-preview-choice active"]}
+   :public-names {[:test :b :index] :index, [:test :a :state] :state}}
   {:name :_menu-choice-label :parent :get
-   :args {:coll :menu-items :key :menu-choice-index :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :coll [:ref :app.ui-preview/menu-items], :key [:ref :app.ui-preview/menu-choice-index]}
+   :public-names {[:key :index] :index}}
   {:name :_menu-choice-attrs :parent :zipmap
-   :args {:keys [{:value :type} {:value :class} {:value :role}
-                 {:value :data-event} {:value :data-index} {:value :aria-checked} {:value :data-active}
-                 {:value :disabled}]
-          :vals [{:value "button"} :_menu-choice-class {:value "menuitemradio"}
-                 {:value "select"} :menu-choice-index :_menu-choice-selected :menu-choice-active :menu-is-closing]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :type] [:value :class] [:value :role] [:value :data-event] [:value :data-index] [:value :aria-checked] [:value :data-active] [:value :disabled]]}], :vals [:list-builder {:tail :append-only, :items [[:value "button"] [:ref :app.ui-preview/_menu-choice-class] [:value "menuitemradio"] [:value "select"] [:ref :app.ui-preview/menu-choice-index] [:ref :app.ui-preview/_menu-choice-selected] [:ref :app.ui-preview/menu-choice-active] [:ref :app.ui-preview/menu-is-closing]]}]}}
   {:name :menu-choice :parent :hiccup
-   :args {:tag "button" :attrs :_menu-choice-attrs :children [:_menu-choice-label]}}
-  {:name :_menu-choice-first :parent :menu-choice :args {:index 0}}
-  {:name :_menu-choice-second :parent :menu-choice :args {:index 1}}
-  {:name :_menu-choice-third :parent :menu-choice :args {:index 2}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "button"], :attrs [:ref :app.ui-preview/_menu-choice-attrs], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-preview/_menu-choice-label]]}]}}
+  {:name :_menu-choice-first :parent :menu-choice :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}, :$lexical-1626e2d0-51fa-5248-8a97-4f2fae2a8183 {:type :int, :required false}}
+                                                  :bind {:$lexical-1626e2d0-51fa-5248-8a97-4f2fae2a8183 [:value 0], [:children :item-0 :key :index] [:project [:$lexical-1626e2d0-51fa-5248-8a97-4f2fae2a8183]], [:attrs :vals :item-5 :b :index] [:project [:$lexical-1626e2d0-51fa-5248-8a97-4f2fae2a8183]], [:attrs :vals :item-1 :test :b :index] [:project [:$lexical-1626e2d0-51fa-5248-8a97-4f2fae2a8183]], [:attrs :vals :item-6 :b :index] [:project [:$lexical-1626e2d0-51fa-5248-8a97-4f2fae2a8183]], [:attrs :vals :item-4 :index] [:project [:$lexical-1626e2d0-51fa-5248-8a97-4f2fae2a8183]]}}
+  {:name :_menu-choice-second :parent :menu-choice :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}, :$lexical-608a397e-8657-5232-9019-cc708617ad6c {:type :int, :required false}}
+                                                   :bind {:$lexical-608a397e-8657-5232-9019-cc708617ad6c [:value 1], [:attrs :vals :item-6 :b :index] [:project [:$lexical-608a397e-8657-5232-9019-cc708617ad6c]], [:attrs :vals :item-4 :index] [:project [:$lexical-608a397e-8657-5232-9019-cc708617ad6c]], [:children :item-0 :key :index] [:project [:$lexical-608a397e-8657-5232-9019-cc708617ad6c]], [:attrs :vals :item-1 :test :b :index] [:project [:$lexical-608a397e-8657-5232-9019-cc708617ad6c]], [:attrs :vals :item-5 :b :index] [:project [:$lexical-608a397e-8657-5232-9019-cc708617ad6c]]}}
+  {:name :_menu-choice-third :parent :menu-choice :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}, :$lexical-2c702013-e97c-5aaa-8de9-b4860ced08d6 {:type :int, :required false}}
+                                                  :bind {:$lexical-2c702013-e97c-5aaa-8de9-b4860ced08d6 [:value 2], [:attrs :vals :item-4 :index] [:project [:$lexical-2c702013-e97c-5aaa-8de9-b4860ced08d6]], [:attrs :vals :item-6 :b :index] [:project [:$lexical-2c702013-e97c-5aaa-8de9-b4860ced08d6]], [:children :item-0 :key :index] [:project [:$lexical-2c702013-e97c-5aaa-8de9-b4860ced08d6]], [:attrs :vals :item-1 :test :b :index] [:project [:$lexical-2c702013-e97c-5aaa-8de9-b4860ced08d6]], [:attrs :vals :item-5 :b :index] [:project [:$lexical-2c702013-e97c-5aaa-8de9-b4860ced08d6]]}}
   {:name :_menu-list-attrs :parent :zipmap
-   :args {:keys [{:value :class} {:value :role} {:value :hidden}]
-          :vals [{:value "ui-preview-list"} {:value "menu"} :menu-is-closed]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :class] [:value :role] [:value :hidden]]}], :vals [:list-builder {:tail :append-only, :items [[:value "ui-preview-list"] [:value "menu"] [:ref :app.ui-preview/menu-is-closed]]}]}
+   :public-names {[:vals :item-2 :a :state] :state}}
   {:name :_menu-list :parent :hiccup
-   :args {:tag "div" :attrs :_menu-list-attrs
-          :children [:_menu-choice-first :_menu-choice-second :_menu-choice-third]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-preview/_menu-list-attrs], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-preview/_menu-choice-first] [:ref :app.ui-preview/_menu-choice-second] [:ref :app.ui-preview/_menu-choice-third]]}]}}
   {:name :menu-animation-duration :parent :const :return-type :int
-   :args {:value 160}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value 160]}}
   {:name :_menu-root-attrs :parent :zipmap
-   :args {:keys [{:value :class} {:value :data-phase} {:value :style} {:value :data-duration}]
-          :vals [{:value "ui-preview-menu"} :menu-phase :theme-style :menu-animation-duration]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :class] [:value :data-phase] [:value :style] [:value :data-duration]]}], :vals [:list-builder {:tail :append-only, :items [[:value "ui-preview-menu"] [:ref :app.ui-preview/menu-phase] [:ref :app.ui-preview/theme-style] [:ref :app.ui-preview/menu-animation-duration]]}]}}
   {:name :menu-view :parent :hiccup
-   :args {:tag "div" :attrs :_menu-root-attrs :children [:_menu-trigger :_menu-list]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:ref :app.ui-preview/_menu-root-attrs], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-preview/_menu-trigger] [:ref :app.ui-preview/_menu-list]]}]}}
 
   ;; Local preview transport. These graphs are outside the browser subset.
   {:name :_ui-preview-export
    :return-type :jsonb
    :description "Export ordinary stored calls for the bounded browser backend. Self-hosted only; a repeatable database snapshot and matching checked inputs preserve visibility restrictions."
-   :args {:initial {:type :fn-ref} :update {:type :fn-ref} :view {:type :fn-ref}}
+   :input {:initial {:type :fn-ref} :update {:type :fn-ref} :view {:type :fn-ref}}
 
    :effects #{:db}}
-  {:name :browser-plan-export :parent :_ui-preview-export
+  {:input {:initial {:type :fn-ref, :description nil, :required true}, :update {:type :fn-ref, :description nil, :required true}, :view {:type :fn-ref, :description nil, :required true}}
+   :bind {}
+   :name :browser-plan-export :parent :_ui-preview-export
    :description "Export three ordinary graph entries for the bounded self-hosted browser preview."}
   {:name :_ui-preview-export-ids
    :return-type :jsonb
    :description "Export parsed entry UUID values. Reject missing or malformed identities before reading graph data."
-   :args {:initial {:type :nullable-uuid} :update {:type :nullable-uuid} :view {:type :nullable-uuid}}
+   :input {:initial {:type :nullable-uuid} :update {:type :nullable-uuid} :view {:type :nullable-uuid}}
    :effects #{:db}}
   {:name :_ui-preview-initial-id :parent :parse-uuid
-   :args {:string {:parent :query-param :args {:param-name "initial"}}}}
+   :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}}
+   :bind {:string [:ref :app.ui-preview/_anon-4e35b5abca5daeb8], [:string :request] [:project [:request]]}}
   {:name :_ui-preview-update-id :parent :parse-uuid
-   :args {:string {:parent :query-param :args {:param-name "update"}}}}
+   :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}}
+   :bind {:string [:ref :app.ui-preview/_anon-f17fd0844bda9b5f], [:string :request] [:project [:request]]}}
   {:name :_ui-preview-view-id :parent :parse-uuid
-   :args {:string {:parent :query-param :args {:param-name "view"}}}}
+   :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}}
+   :bind {:string [:ref :app.ui-preview/_anon-6dd084447a53f221], [:string :request] [:project [:request]]}}
   {:name :_ui-preview-plan :parent :_ui-preview-export-ids
-   :args {:initial :_ui-preview-initial-id :update :_ui-preview-update-id :view :_ui-preview-view-id}}
+   :input {:initial {:type [:union :null :uuid], :description nil, :required true}, :update {:type [:union :null :uuid], :description nil, :required true}, :view {:type [:union :null :uuid], :description nil, :required true}}
+   :bind {:view [:ref :app.ui-preview/_ui-preview-view-id], :update [:ref :app.ui-preview/_ui-preview-update-id], :initial [:ref :app.ui-preview/_ui-preview-initial-id]}}
   {:name :_ui-preview-exception :parent :ex-data
-   :args {:ex {:as :exception}}}
+   :input {:exception {:type :any, :description nil, :required false}, :ex {:type :any, :description "Throwable. nil-safe; non-ex-info exceptions also return nil.", :required true}}
+   :bind {:ex [:project [:exception]]}}
   {:name :_ui-preview-data :parent :try
-   :args {:body :_ui-preview-plan :on-throw :_ui-preview-exception}}
+   :input {:body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}}
+   :bind {:body [:ref :app.ui-preview/_ui-preview-plan], :on-throw [:ref :app.ui-preview/_ui-preview-exception]}}
   {:name :_ui-preview-reason :parent :get
-   :args {:coll :_ui-preview-data :key {:value :reason} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :reason], :coll [:ref :app.ui-preview/_ui-preview-data], :default [:value nil]}}
   {:name :_ui-preview-status :parent :if
-   :args {:test :_ui-preview-reason :then 422 :else 200}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-preview/_ui-preview-reason], :then [:value 422], :else [:value 200]}}
   {:name :_ui-preview-json :parent :to-json-string
-   :args {:data :_ui-preview-data}}
+   :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}
+   :bind {:data [:ref :app.ui-preview/_ui-preview-data]}}
   {:name :_ui-preview-plan-handler :parent :ring-response
-   :args {:status {:ref :_ui-preview-status :type :http-status} :body :_ui-preview-json
-          :headers {:value {"Content-Type" "application/json; charset=utf-8"
-                            "Cache-Control" "no-store"}}}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :status {:type [:refine :int [:and [:>= 100] [:<= 599]]], :description nil, :required false}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required false}}
+   :bind {[:status :test :coll :body :view :request] [:project [:request]], [:status :test :coll :body :initial :request] [:project [:request]], [:body :data :body :update :request] [:project [:request]], [:body :data :body :view :request] [:project [:request]], [:map :map :status] [:project [:status]], :status [:ref :app.ui-preview/_ui-preview-status], [:body :data :body :initial :request] [:project [:request]], [:map :headers] [:value {"Content-Type" "application/json; charset=utf-8", "Cache-Control" "no-store"}], [:status :test :coll :body :update :request] [:project [:request]], :body [:ref :app.ui-preview/_ui-preview-json]}
+   :configure {[:status] {:type :core.refinements/http-status}}
+   :shared-order [:status :request]
+   :lambda-params [:request]}
   {:name :ui-preview-plan-route :parent :get-auth-required
-   :args {:path "/ui-preview/plan" :handler :_ui-preview-plan-handler}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/ui-preview/plan"], [:items :item-1 :map :value :handler] [:ref :app.ui-preview/_ui-preview-plan-handler]}
    :expects-effects #{:db}}
   {:name :_ui-preview-runtime-source :parent :shipped-asset :return-type :js-source
-   :args {:path "packages/app/ui-preview/browser-runtime.js"}}
+   :input {:path {:type :text, :description "Classpath path of the asset, e.g. `packages/app/editor/editor-styles.css`.", :required true}}
+   :bind {:path [:value "packages/app/ui-preview/browser-runtime.js"]}}
   {:name :_ui-preview-adapter-source :parent :shipped-asset :return-type :js-source
-   :args {:path "packages/app/ui-preview/browser-adapter.js"}}
+   :input {:path {:type :text, :description "Classpath path of the asset, e.g. `packages/app/editor/editor-styles.css`.", :required true}}
+   :bind {:path [:value "packages/app/ui-preview/browser-adapter.js"]}}
   {:name :_ui-preview-style-source :parent :shipped-asset :return-type :css-source
-   :args {:path "packages/app/ui-preview/preview.css"}}
+   :input {:path {:type :text, :description "Classpath path of the asset, e.g. `packages/app/editor/editor-styles.css`.", :required true}}
+   :bind {:path [:value "packages/app/ui-preview/preview.css"]}}
   {:name :_ui-preview-runtime-script :parent :wrap-custom-script
-   :args {:body :_ui-preview-runtime-source}}
+   :input {:content {:type :any, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :body {:type :text, :description nil, :required false}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:content [:ref :app.ui-preview/_ui-preview-runtime-source]}}
   {:name :_ui-preview-adapter-script :parent :wrap-custom-script
-   :args {:body :_ui-preview-adapter-source}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :content {:type :any, :description nil, :required false}, :body {:type :text, :description nil, :required false}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:content [:ref :app.ui-preview/_ui-preview-adapter-source]}}
   {:name :_ui-preview-style :parent :wrap-custom-style
-   :args {:body :_ui-preview-style-source}}
+   :input {:content {:type :any, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :body {:type :text, :description nil, :required false}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:content [:ref :app.ui-preview/_ui-preview-style-source]}}
   {:name :_ui-preview-body :parent :const
-   :args {:value {:value ["main" {}
-                          ["h1" {} "Theme and menu graph"]
-                          ["p" {} "Both menus use the same graph and keep independent state. Arrow keys choose an item, Enter selects it, and Escape closes the menu."]
-                          ["nav" {}
-                           ["a" {:href "/#app.ui-preview.accent-color" :target "_blank" :data-ui-graph-function "accent-color"} "Shared color"]
-                           " · "
-                           ["a" {:href "/#app.ui-preview.menu-view" :target "_blank" :data-ui-graph-function "menu-view"} "Menu graph"]
-                           " · "
-                           ["a" {:href "/#app.ui-preview.menu-update" :target "_blank" :data-ui-graph-function "menu-update"} "Events and state"]]
-                          ["p" {} "Edit the graph in the editor, then reload it here."]
-                          ["button" {:id "ui-preview-reload" :type "button"} "Reload graph"]
-                          ["p" {:id "ui-preview-status" :role "status"} "Loading…"]
-                          ["section" {:class "ui-preview-mounts"}
-                           ["div" {:id "ui-preview-first"}]
-                           ["div" {:id "ui-preview-second"}]]]}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value ["main" {} ["h1" {} "Theme and menu graph"] ["p" {} "Both menus use the same graph and keep independent state. Arrow keys choose an item, Enter selects it, and Escape closes the menu."] ["nav" {} ["a" {:href "/#app.ui-preview.accent-color", :target "_blank", :data-ui-graph-function "accent-color"} "Shared color"] " · " ["a" {:href "/#app.ui-preview.menu-view", :target "_blank", :data-ui-graph-function "menu-view"} "Menu graph"] " · " ["a" {:href "/#app.ui-preview.menu-update", :target "_blank", :data-ui-graph-function "menu-update"} "Events and state"]] ["p" {} "Edit the graph in the editor, then reload it here."] ["button" {:id "ui-preview-reload", :type "button"} "Reload graph"] ["p" {:id "ui-preview-status", :role "status"} "Loading…"] ["section" {:class "ui-preview-mounts"} ["div" {:id "ui-preview-first"}] ["div" {:id "ui-preview-second"}]]]]}}
   {:name :_ui-preview-page-handler :parent :html-page-handler
-   :args {:title "Theme and menu graph — local prototype" :body :_ui-preview-body
-          :head [:_ui-preview-style]
-          :scripts [:_ui-preview-runtime-script :_ui-preview-adapter-script]}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {[:body :head] [:list-builder {:tail :append-only, :items [[:ref :app.ui-preview/_ui-preview-style]]}], [:body :scripts] [:list-builder {:tail :append-only, :items [[:ref :app.ui-preview/_ui-preview-runtime-script] [:ref :app.ui-preview/_ui-preview-adapter-script]]}], [:body :title] [:value "Theme and menu graph — local prototype"], [:body :body] [:ref :app.ui-preview/_ui-preview-body]}
+   :lambda-params []}
   {:name :ui-preview-page-route :parent :get-route
-   :args {:path "/ui-preview" :handler :_ui-preview-page-handler}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/ui-preview"], [:items :item-1 :value :handler] [:ref :app.ui-preview/_ui-preview-page-handler]}
    :expects-effects #{}}]}

@@ -25,7 +25,7 @@
 ;; doesn't behave as expected.
 
 
-{:namespace "examples.invoke-vs-call"
+{:input-format 2 :namespace "examples.invoke-vs-call"
  :description ":invoke (already-built Clojure callable) vs :call (fn-graph, will be hof-wrapped)."
  :fns
  [;; CALL: fn-graph as the callable. `:str-upper` has one free `:string`,
@@ -34,8 +34,8 @@
   {:name :ex-call-upper
    :description "`:call` with a fn-graph as the callable. `:str-upper` is hof-wrapped (its single free `:string` becomes the call-site arg) and invoked with `:arg`. Idiomatic shape for any one-arg fn-graph."
    :parent :call
-   :args {:func :str-upper
-          :arg "hello"}}
+   :input {:func {:type [:fn {:arg a} b :any :unknown], :description "Fn-graph to wrap into a callable. Single-arg slot; positional unify (the callee's leftover free-arg name is alpha-equivalent).", :required true}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:func [:ref :core.strings/str-upper], :arg [:value "hello"]}}
 
   ;; INVOKE: a fn-graph that PRODUCES a Clojure callable. `:comp` is a
   ;; base-fn that returns a composed Clojure fn — its OUTPUT is the
@@ -45,13 +45,14 @@
   {:name :ex-invoke-composed
    :description "`:invoke` with a fn-graph that COMPUTES a callable. `:comp` returns a Clojure fn; `:invoke` calls that fn with `:arg`. Use this shape when `:func` is something whose RESULT is the callable, not something that IS one. (`(comp)` of nothing is the identity fn, so `:arg` comes back unchanged.)"
    :parent :invoke
-   :args {:func :_ex-composed-fn
-          :arg "hello"}}
+   :input {:func {:type [:fn {:arg a} b :any :unknown], :description "Bound fn-graph whose `:return-type` is a fn-type — its evaluation produces a Clojure callable.", :required true}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:func [:ref :examples.invoke-vs-call/_ex-composed-fn], :arg [:value "hello"]}}
 
   {:name :_ex-composed-fn
    :description "Builds a Clojure callable via `:comp`. An empty parts list makes it the identity fn — the smallest fn-graph whose result IS a callable."
    :parent :comp
-   :args {:functions {:value []}}}
+   :input {:functions {:type :sequence, :description "Callables; rightmost is applied first. Each item may be a literal callable or a fn-ref.", :required true}}
+   :bind {:functions [:value []]}}
 
   ;; The realistic `:comp` use is a transducer pipeline — see
   ;; `:ex-pipeline-xf` in `examples.hof`. Its result is a callable too,

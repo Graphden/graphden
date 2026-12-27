@@ -9,26 +9,26 @@
 ;; keyword auto-resolution path.
 
 
-{:namespace "examples.literal-keyword-in-sequence"
+{:input-format 2 :namespace "examples.literal-keyword-in-sequence"
  :description "Using `{:value :kw}` to carry a keyword as data inside a sequence slot."
  :fns
  [;; A literal-only path — every item is a keyword, all carried as data.
   {:name :ex-literal-path
    :description "Pure literal path `[:user :name]` for `:get-in`. Both keywords are wrapped via `{:value …}` because a bare `:user` / `:name` would resolve as a fn-ref inside the sequence-typed `:path` slot."
    :parent :get-in
-   :args {:map {:value {:user {:name "Anna"}}}
-          :path [{:value :user}
-                 {:value :name}]}}
+   :input {:map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}
+   :bind {:map [:value {:user {:name "Anna"}}], :path [:list-builder {:tail :append-only, :items [[:value :user] [:value :name]]}]}}
 
   ;; Mixed: one literal keyword, one computed key.
   {:name :ex-dynamic-path
    :description "Path with one literal segment `:user` and one computed segment from the free arg `:field`. Demonstrates: a sequence slot accepts the fn-ref `:_ex-field-echo` (which exposes `:field` as a free arg) right alongside a `{:value :kw}` literal keyword."
    :parent :get-in
-   :args {:map {:value {:user {:name "Anna" :age 30}}}
-          :path [{:value :user}
-                 :_ex-field-echo]}}
+   :input {:map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}
+   :bind {:map [:value {:user {:age 30, :name "Anna"}}], :path [:list-builder {:tail :append-only, :items [[:value :user] [:ref :examples.literal-keyword-in-sequence/_ex-field-echo]]}]}
+   :public-names {[:path :item-1 :field] :field}}
 
   {:name :_ex-field-echo
    :description "Echo helper exposing the free arg `:field` for the dynamic-path example."
    :parent :const
-   :args {:value {:as :field}}}]}
+   :input {:field {:type :any, :description nil, :required false}, :value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:project [:field]]}}]}

@@ -3,7 +3,10 @@
 ;; the web.response module.)
 
 
-{:namespace "app.common"
+{:private-fns [{:name :_anon-fe289343b851a179, :input {:value {:type :any, :description "Value to test.", :required true}, :item {:type :any, :description nil, :required false}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:item]], :type [:value :map]}}
+   {:name :_anon-2ee19afc64c70603, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :name], :default [:value nil], :coll [:project [:item]]}}
+   {:name :_anon-289d467b1ee18656, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.common/_anon-2ee19afc64c70603]}, :public-names {[:value :item] :item}}]
+ :input-format 2 :namespace "app.common"
  :description "Shared application building blocks — route assembly + health status. (HTTP response matrix lives in web.response.)"
  :fns
  [;; =============================================================================
@@ -29,26 +32,28 @@
   {:name :assoc-handler
    :description "Build `{\"handler\" <handler-fn>}` — sets `:key=\"handler\"` and the value slot is `:fn`-typed via `:assoc-fn` so the bound fn-graph stays a Ring callable rather than being executed."
    :parents [:assoc-fn :assoc-empty]
-   :args {:key "handler"
-          :value {:as :handler}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :handler {:type [:fn {:arg b} c :any :unknown], :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value "handler"], :value [:project [:handler]]}}
 
   ;; Level 2: method-map (free: method, handler via pass-through from assoc-handler)
   ;; Renames key -> method (HTTP method) and value -> handler (the bound handler fn)
   {:name :method-map
    :description "Build the method-data map reitit consumes — `{<method> {\"handler\" <handler-fn>}}`. Free args: `:method` (HTTP verb string), `:handler` (Ring fn-graph)."
    :parent :assoc-empty
-   :args {:value {:as :handler :ref :assoc-handler}
-          :key {:as :method}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :method {:type :any, :description nil, :required false}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:project [:method]], :value [:ref :app.common/assoc-handler]}
+   :alias-order [:handler :method]
+   :public-names {[:value :handler] :handler}}
 
   ;; Level 3: route = [path, method-map] using :list
   ;; First item is the renamed free :path; second is the method-map.
   {:name :route
    :description "Generic reitit route — `[path method-data]`. Own pins: `:path`, `:method`, `:handler`. Method-specific shortcuts below bind `:method`. The items list is CLOSED: a route is exactly those two elements, so no descendant may append a third (the editor shows a lock where the tail would be)."
    :parent :list
-   :args {:items {:append [{:as :path} :method-map] :closed true}
-          :method {:type [:union :null :keyword :text]
-                   :required false
-                   :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …)."}}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}}
+   :bind {:items [:list-builder {:tail :closed, :items [[:project [:path]] [:ref :app.common/method-map]]}], [:items :item-1 :method] [:project [:method]]}
+   :alias-order [:method :path]
+   :alias-sources {:method {:path [:items :item-1 :method], :type :core.refinements/keyword-or-text}}}
 
   ;; Level 4: HTTP method shortcuts (`get-route`, `post-route`, …) live in
   ;; `app.routes.method`. They keep the `-route` suffix because bare
@@ -65,19 +70,18 @@
   ;; Add a "middleware" key to the method-map (route-level middleware).
   {:name :_method-map-with-middleware
    :parent :assoc
-   :args {:map :method-map
-          :key "middleware"
-          :value {:as :middleware}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :middleware {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:project [:middleware]], :key [:value "middleware"], :map [:ref :app.common/method-map]}
+   :public-names {[:map :value :handler] :handler, [:map :method] :method}}
 
   ;; Route carrying its own middleware list (free: path, handler, middleware).
   {:name :route-with-middleware
    :description "Reitit route that carries its own `:middleware` list — `[path {<method> {\"handler\" h \"middleware\" mw}}]`. Own pins: `:path`, `:method`, `:handler`, `:middleware`."
    :parent :list
-   :args {:items [{:as :path} :_method-map-with-middleware]
-          :method {:type :keyword-or-text
-                   :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts."}
-          :middleware {:type [:list :any]
-                       :description "Reitit middleware spec list — composed around the route handler."}}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:project [:path]] [:ref :app.common/_method-map-with-middleware]]}], [:items :item-1 :map :method] [:project [:method]], [:items :item-1 :middleware] [:project [:middleware]]}
+   :alias-order [:method :middleware :path]
+   :alias-sources {:method {:path [:items :item-1 :map :method], :type :core.refinements/keyword-or-text, :via :membership}, :middleware {:path [:items :item-1 :middleware], :type :sequence, :via :membership}}}
 
   ;; Method shortcuts (`get-route-with-middleware`, …) live in
   ;; `app.routes.method` next to their plain-method twins.
@@ -96,32 +100,32 @@
   {:name :assoc-status
    :description "Add a `\"status\" <status-string>` entry to a fresh map. Free arg: `:status`."
    :parent :assoc-empty
-   :args {:key "status"
-          :value {:as :status}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :status {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value "status"], :value [:project [:status]]}}
 
   ;; Renames value -> timestamp (the timestamp value being assoc'd)
   {:name :assoc-timestamp
    :description "Add a `\"timestamp\" <ts>` entry to a map. Free args: `:map`, `:timestamp`."
    :parent :assoc
-   :args {:key "timestamp"
-          :value {:as :timestamp}}}
+   :input {:timestamp {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:project [:timestamp]], :key [:value "timestamp"]}}
 
   {:name :health-status-base
    :description "Base health-status map — `{\"status\" \"healthy\"}`. Used as the seed for the timestamped `:health-status`."
    :parent :assoc-status
-   :args {:status "healthy"}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :status {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:status [:value "healthy"]}}
 
   {:name :health-status
    :description "Full health-status payload — `{\"status\" \"healthy\" \"timestamp\" <ms-since-epoch>}`. Bound under `/health` via the `:_health-handler`."
    :parent :assoc-timestamp
-   :args {:map :health-status-base
-          :timestamp :current-time-ms}}
+   :input {:timestamp {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:timestamp [:ref :core.system/current-time-ms], :map [:ref :app.common/health-status-base]}}
 
   ;; --- Payload shape guards shared by the registry import and the MCP
   ;; upsert — one definition of "a fn-def we can address".
   {:name :named-fn-def?
    :description "One fn-def of an upsert / import payload is a map carrying a `:name` — anonymous top-level defs cannot be addressed, so they are rejected before any write."
    :parent :and
-   :args {:values [{:parent :is-a? :args {:value {:as :item} :type {:value :map}}}
-                   {:parent :some?
-                    :args {:value {:parent :get :args {:coll {:as :item} :key {:value :name} :default nil}}}}]}}]}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.common/_anon-fe289343b851a179] [:ref :app.common/_anon-289d467b1ee18656]]}]}}]}

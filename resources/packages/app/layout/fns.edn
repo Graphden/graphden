@@ -12,7 +12,56 @@
 ;; Output: {nodes: [...], edges: [...], grid-pos: {...}, validation: {...}}
 
 
-{:namespace "app.layout"
+{:private-fns [{:name :_anon-439ccdcaee02a6c1, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :elements {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :ok], :coll [:project [:elements]], :default [:value nil]}}
+   {:name :_anon-afcc78e5d737800b, :input {:value {:type :any, :description nil, :required true}}, :parent :app.layout/_layout-value-class, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.layout/_layout-body-expansions]}, :public-names {[:value :coll :request] :request}}
+   {:name :_anon-66bceed54d6aa5fc, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.layout/_fn-slot-seal-facts], :pred [:ref :app.layout/_seal-present?]}, :public-names {[:coll :fn-id] :fn-id}}
+   {:name :_anon-68aa09d187b932c1, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}, :parent :core.collections/vec, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.layout/_anon-62e3332adf520db0]}}
+   {:name :_anon-97ada8005a380416, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:test [:ref :app.layout/_seal-sealed-by], :then [:ref :app.layout/_anon-7b2b98f1240959f0], :else [:value nil]}, :public-names {[:then :parts :item-1 :coll :item] [:project [:test :coll :item]], [:test :coll :item] :item}}
+   {:name :_anon-eaa32848fffd1f57, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :data], :map [:project [:item]], :value [:ref :app.layout/_anon-e34cf670b05d732f]}}
+   {:name :_anon-ddb95c8855750716, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :got], :map [:value {:type :execution-error/invalid-args}], :value [:ref :app.layout/_anon-9bbc83b98e49c549]}, :public-names {[:value :value :coll :request] :request}}
+   {:name :_anon-4260bf751cb107f0, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :text], :value [:ref :app.layout/_layout-body-root]}, :public-names {[:value :coll :request] :request}}
+   {:name :_anon-7b2b98f1240959f0, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "sealed in "] [:ref :app.layout/_seal-sealed-by]]}]}, :public-names {[:parts :item-1 :coll :item] :item}}
+   {:name :_anon-668150668d4421f9, :input {:elements {:type {:nodes [:list :jsonb], :edges [:list :jsonb]}, :description nil, :required true}, :graph {:type {:fns [:list :jsonb], :slots [:list :jsonb], :fn-slots [:list :jsonb], :bindings [:list :jsonb], :list-items [:list :jsonb], :args [:list :jsonb]}, :description nil, :required true}, :selector {:type [:fn {:dispatch {:registry [:list :any], :type-expr [:union :keyword :text [:list :any] [:map :keyword :any]]}} [:union :null :text] #{} :unknown], :description nil, :required true}}, :parent :app.layout/_layout-literal-previews, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:selector [:ref :app.forms/form-registry-selector]}}
+   {:name :_anon-62e3332adf520db0, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.layout/_anon-4e3746e7779ffebb], :func [:ref :app.layout/_layout-node-with-strip-facts]}}
+   {:name :_anon-4e7df88878dfad98, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :app.layout/_seal-entry], :coll [:ref :app.layout/_anon-66bceed54d6aa5fc]}, :public-names {[:coll :coll :fn-id] :fn-id}}
+   {:name :_anon-ec11a499e7247ead, :input {:ex {:type :any, :description "Throwable. nil-safe.", :required true}, :exception {:type :any, :description nil, :required false}}, :parent :core.system/throwable-message, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:ex [:project [:exception]]}}
+   {:name :_anon-378155e44433ad47, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :map], :value [:ref :app.layout/_layout-body-expansions]}, :public-names {[:value :coll :request] :request}}
+   {:name :_anon-21d49f84a5651316, :input {:value {:type :text, :description nil, :required true}}, :parent :app.layout/_layout-parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.layout/_layout-body-root]}, :public-names {[:value :coll :request] :request}, :configure {[:value] {:type :text}}}
+   {:name :_anon-88e17f446baa7f18, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.layout/_seal-note-parts], :pred [:ref :app.layout/_anon-f92cd8ff4a504ce9]}, :public-names {[:coll :items :item-1 :test :coll :item] [:project [:coll :items :item-0 :test :coll :item]], [:coll :items :item-1 :then :parts :item-1 :coll :item] [:project [:coll :items :item-0 :test :coll :item]], [:coll :items :item-2 :test :coll :item] [:project [:coll :items :item-0 :test :coll :item]], [:coll :items :item-0 :test :coll :item] :item, [:coll :items :item-2 :then :test :coll :item] [:project [:coll :items :item-0 :test :coll :item]], [:coll :items :item-2 :then :then :parts :item-1 :coll :item] [:project [:coll :items :item-0 :test :coll :item]], [:coll :items :item-0 :then :parts :item-1 :coll :item] [:project [:coll :items :item-0 :test :coll :item]]}}
+   {:name :_anon-3f883e6eb3a1ba32, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.layout/_seal-note], :map [:ref :app.layout/_seal-fields], :key [:value :note]}, :public-names {[:value :coll :coll :items :item-0 :then :parts :item-1 :coll :item] [:project [:map :item]], [:value :coll :coll :items :item-2 :then :then :parts :item-1 :coll :item] [:project [:map :item]], [:map :item] :item, [:value :coll :coll :items :item-0 :test :coll :item] [:project [:map :item]], [:value :coll :coll :items :item-2 :test :coll :item] [:project [:map :item]], [:value :coll :coll :items :item-2 :then :test :coll :item] [:project [:map :item]], [:value :coll :coll :items :item-1 :then :parts :item-1 :coll :item] [:project [:map :item]], [:value :coll :coll :items :item-1 :test :coll :item] [:project [:map :item]]}}
+   {:name :_anon-20e907ca4e1f39eb, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:else [:value nil], :test [:ref :app.layout/_seal-optional?], :then [:ref :app.layout/_anon-ce540645684cf164]}, :public-names {[:then :test :coll :item] [:project [:test :coll :item]], [:test :coll :item] :item, [:then :then :parts :item-1 :coll :item] [:project [:test :coll :item]]}}
+   {:name :_anon-9ecde6143a22072d, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.layout/_anon-4260bf751cb107f0]}, :public-names {[:value :value :coll :request] :request}}
+   {:name :_anon-70d16ee10d78c9fd, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]], :key [:value :data], :default [:value nil]}}
+   {:name :_anon-ad68def0930de6b4, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.layout/_parse-layout-exception-class], :b [:value "clojure.lang.ExceptionInfo"]}, :public-names {[:a :exception] :exception}}
+   {:name :_anon-6d2ad45912feb38a, :input {:expansions {:type :jsonb, :description nil, :required true}}, :parent :app.layout/_layout-parse-expansions, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:expansions [:ref :app.layout/_anon-402677e1c845d7e9]}, :public-names {[:expansions :value :coll :request] :request}}
+   {:name :_anon-d78fa83c373b8bb3, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "java.lang.IllegalArgumentException"], :a [:ref :app.layout/_parse-layout-exception-class]}, :public-names {[:a :exception] :exception}}
+   {:name :_anon-e34cf670b05d732f, :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :core.collections/merge, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :app.layout/_anon-70d16ee10d78c9fd] [:ref :app.layout/_layout-node-strip-facts]]}]}}
+   {:name :_anon-0a3527fa44c579df, :input {:m {:type :any, :description "Map to update (nil treated as empty).", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :v {:type :any, :description "Value to write at the path.", :required true}}, :parent :core.collections/assoc-in, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:v [:ref :app.layout/_layout-literal-preview-repr], :m [:ref :app.layout/_layout-literal-preview-node], :path [:list-builder {:tail :append-only, :items [[:value :data] [:value :literalRepr]]}]}}
+   {:name :_anon-39a739e360c58e14, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.layout/_layout-literal-preview-repr]}, :public-names {[:value :item] :item}}
+   {:name :_anon-7c2bf8a51ddf20e5, :input {:message {:type :text, :description "Human-readable error message.", :required true}, :data {:type :jsonb, :description "Structured `:data` payload attached to the exception.", :required true}}, :parent :core.system/ex-info, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:message] {}, [:data] {}}}
+   {:name :_anon-ef1aa2e8771893ad, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.layout/_anon-668150668d4421f9], :func [:ref :app.layout/_layout-attach-literal-preview]}, :public-names {[:coll :elements] :elements, [:coll :graph] :graph}}
+   {:name :_anon-792b2d3b6d61c7e7, :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}, :parent :core.logic/or, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.layout/_anon-5c3aacddc11d2e41] [:ref :app.layout/_anon-378155e44433ad47]]}]}, :public-names {[:values :item-0 :value :coll :request] :request, [:values :item-1 :value :coll :request] [:project [:values :item-0 :value :coll :request]]}}
+   {:name :_anon-81a6f9928111ad74, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.layout/_layout-node-strip-facts]}, :public-names {[:value :coll :graph] :graph, [:value :key :item] :item, [:value :coll :elements] :elements}}
+   {:name :_anon-402677e1c845d7e9, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value {}], :value [:ref :app.layout/_layout-body-expansions]}, :public-names {[:value :coll :request] :request}}
+   {:name :_anon-a4a7336e8083afdc, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}, :parent :core.collections/vec, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.layout/_anon-ef1aa2e8771893ad]}, :public-names {[:coll :coll :graph] :graph, [:coll :coll :elements] :elements}}
+   {:name :_anon-9bbc83b98e49c549, :input {:value {:type :any, :description nil, :required true}}, :parent :app.layout/_layout-value-class, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.layout/_layout-body-root]}, :public-names {[:value :coll :request] :request}}
+   {:name :_anon-6fcb8b3681842349, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :ok], :default [:value nil], :coll [:project [:parsed]]}}
+   {:name :_anon-d887058e886e6c36, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Invalid request: "] [:ref :app.layout/_anon-d2cef92a7d43a3c9]]}]}, :public-names {[:parts :item-1 :exception] :exception}}
+   {:name :_anon-53808ab139a599f1, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:else [:value nil], :then [:ref :app.layout/_anon-27a31c2c83ff8afd], :test [:ref :app.layout/_seal-list-closed-by]}, :public-names {[:then :parts :item-1 :coll :item] [:project [:test :coll :item]], [:test :coll :item] :item}}
+   {:name :_anon-ce540645684cf164, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:else [:value "optional"], :then [:ref :app.layout/_anon-484fb6f816ca1ae1], :test [:ref :app.layout/_seal-required-by]}, :public-names {[:then :parts :item-1 :coll :item] [:project [:test :coll :item]], [:test :coll :item] :item}}
+   {:name :_anon-5c3aacddc11d2e41, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.layout/_layout-body-expansions]}, :public-names {[:value :coll :request] :request}}
+   {:name :_anon-60d4352935ab4a11, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.layout/_layout-body-root]}, :public-names {[:value :coll :request] :request}}
+   {:name :_anon-ab38390f9a8e9c1e, :input {:map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :item {:type :any, :description nil, :required false}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}, :parent :core.collections/get-in, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:project [:item]], :default [:value nil], :path [:list-builder {:tail :append-only, :items [[:value :data] [:value :originalFnId]]}]}}
+   {:name :_anon-484fb6f816ca1ae1, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "required since "] [:ref :app.layout/_seal-required-by]]}]}, :public-names {[:parts :item-1 :coll :item] :item}}
+   {:name :_anon-4e3746e7779ffebb, :input {:elements {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :nodes], :coll [:project [:elements]], :default [:value []]}}
+   {:name :_anon-f92cd8ff4a504ce9, :input {:item {:type :any, :description nil, :required false}, :value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:item]]}}
+   {:name :_anon-c764fc3211c147c6, :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value 0], :coll [:project [:item]]}}
+   {:name :_anon-27a31c2c83ff8afd, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "list closed in "] [:ref :app.layout/_seal-list-closed-by]]}]}, :public-names {[:parts :item-1 :coll :item] :item}}
+   {:name :_anon-d2cef92a7d43a3c9, :input {:exception {:type :any, :description nil, :required false}, :ex {:type :any, :description "Throwable. nil-safe.", :required true}}, :parent :core.system/throwable-message, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:ex [:project [:exception]]}}
+   {:name :_anon-3ea7547a7d35b4d9, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "com.fasterxml.jackson.core.JsonParseException"], :a [:ref :app.layout/_parse-layout-exception-class]}, :public-names {[:a :exception] :exception}}
+   {:name :_anon-9f270083124f1f27, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.layout/_anon-792b2d3b6d61c7e7]}, :public-names {[:value :values :item-1 :value :coll :request] [:project [:value :values :item-0 :value :coll :request]], [:value :values :item-0 :value :coll :request] :request}}
+   {:name :_anon-bc639e4af15466ee, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :got], :map [:value {:type :execution-error/invalid-args}], :value [:ref :app.layout/_anon-afcc78e5d737800b]}, :public-names {[:value :value :coll :request] :request}}]
+ :input-format 2 :namespace "app.layout"
  :description "Graph-layout pass — turns raw fn/arg entities + per-call expansion specs into the {:nodes :edges :grid-pos :validation} graph-elements response."
  :fns
  [;; =============================================================================
@@ -58,241 +107,209 @@
 
   {:name :_load-graph-cached
    :description "Load every fn/slot/binding entity for layout, served from the per-context graph cache when warm. Context-aware (reads storage from `ctx`)."
-   :args {}
+   :input {}
    :return-type :_graph-snapshot-shape
    :effects #{:db}}
 
   {:name :_fn-branch-local-seed
    :description "`{:own bool :seed \"name\"}` when the fn or an ancestor is branch-local (the 📍 strip's fact), nil otherwise — read by the Inspector Overview's Merge row."
-   :args {:fn-id {:type :nullable-uuid :required false}}
+   :input {:fn-id {:type :nullable-uuid :required false}}
    :return-type :nullable-keyword-map
    :effects #{:db}}
 
   {:name :_fn-slot-seal-facts
    :description "Authorized effective slot identities and canonical inherited seal facts, without Inspector wording."
-   :args {:fn-id {:type :nullable-uuid :required false}}
+   :input {:fn-id {:type :nullable-uuid :required false}}
    :return-type [:list :any]
    :effects #{:db}}
 
   {:name :_seal-fields
    :parent :get
-   :args {:coll {:as :item} :key 1 :default {:value {}}}}
+   :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:item]], :key [:value 1], :default [:value {}]}}
 
   {:name :_seal-sealed-by
    :parent :get
-   :args {:coll :_seal-fields :key {:value :sealed-by} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :sealed-by], :default [:value nil], :coll [:ref :app.layout/_seal-fields]}
+   :public-names {[:coll :item] :item}}
   {:name :_seal-list-closed-by
    :parent :get
-   :args {:coll :_seal-fields :key {:value :list-closed-by} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.layout/_seal-fields], :key [:value :list-closed-by], :default [:value nil]}
+   :public-names {[:coll :item] :item}}
   {:name :_seal-required-by
    :parent :get
-   :args {:coll :_seal-fields :key {:value :required-by} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :required-by], :coll [:ref :app.layout/_seal-fields]}
+   :public-names {[:coll :item] :item}}
   {:name :_seal-optional?
    :parent :get
-   :args {:coll :_seal-fields :key {:value :optional?} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :optional?], :default [:value false], :coll [:ref :app.layout/_seal-fields]}
+   :public-names {[:coll :item] :item}}
 
   {:name :_seal-present?
    :parent :or
-   :args {:values [:_seal-optional? :_seal-sealed-by :_seal-list-closed-by :_seal-required-by]}}
+   :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.layout/_seal-optional?] [:ref :app.layout/_seal-sealed-by] [:ref :app.layout/_seal-list-closed-by] [:ref :app.layout/_seal-required-by]]}]}
+   :public-names {[:values :item-3 :coll :item] [:project [:values :item-0 :coll :item]], [:values :item-0 :coll :item] :item, [:values :item-1 :coll :item] [:project [:values :item-0 :coll :item]], [:values :item-2 :coll :item] [:project [:values :item-0 :coll :item]]}}
 
   {:name :_seal-note-parts
    :parent :list
-   :args {:items [{:parent :if
-                   :args {:test :_seal-sealed-by
-                          :then {:parent :str :args {:parts ["sealed in " :_seal-sealed-by]}}
-                          :else nil}}
-                  {:parent :if
-                   :args {:test :_seal-list-closed-by
-                          :then {:parent :str :args {:parts ["list closed in " :_seal-list-closed-by]}}
-                          :else nil}}
-                  {:parent :if
-                   :args {:test :_seal-optional?
-                          :then {:parent :if
-                                 :args {:test :_seal-required-by
-                                        :then {:parent :str :args {:parts ["required since " :_seal-required-by]}}
-                                        :else "optional"}}
-                          :else nil}}]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.layout/_anon-97ada8005a380416] [:ref :app.layout/_anon-53808ab139a599f1] [:ref :app.layout/_anon-20e907ca4e1f39eb]]}]}
+   :public-names {[:items :item-2 :test :coll :item] [:project [:items :item-0 :test :coll :item]], [:items :item-1 :test :coll :item] [:project [:items :item-0 :test :coll :item]], [:items :item-2 :then :then :parts :item-1 :coll :item] [:project [:items :item-0 :test :coll :item]], [:items :item-1 :then :parts :item-1 :coll :item] [:project [:items :item-0 :test :coll :item]], [:items :item-0 :then :parts :item-1 :coll :item] [:project [:items :item-0 :test :coll :item]], [:items :item-0 :test :coll :item] :item, [:items :item-2 :then :test :coll :item] [:project [:items :item-0 :test :coll :item]]}}
 
   {:name :_seal-note
    :parent :str-join
-   :args {:coll {:parent :filter
-                 :args {:pred {:parent :some? :args {:value {:as :item}}}
-                        :coll :_seal-note-parts}}
-          :separator " · "}}
+   :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}
+   :bind {:coll [:ref :app.layout/_anon-88e17f446baa7f18], :separator [:value " · "]}
+   :public-names {[:coll :coll :items :item-0 :test :coll :item] :item, [:coll :coll :items :item-2 :then :then :parts :item-1 :coll :item] [:project [:coll :coll :items :item-0 :test :coll :item]], [:coll :coll :items :item-1 :test :coll :item] [:project [:coll :coll :items :item-0 :test :coll :item]], [:coll :coll :items :item-0 :then :parts :item-1 :coll :item] [:project [:coll :coll :items :item-0 :test :coll :item]], [:coll :coll :items :item-2 :test :coll :item] [:project [:coll :coll :items :item-0 :test :coll :item]], [:coll :coll :items :item-2 :then :test :coll :item] [:project [:coll :coll :items :item-0 :test :coll :item]], [:coll :coll :items :item-1 :then :parts :item-1 :coll :item] [:project [:coll :coll :items :item-0 :test :coll :item]]}}
 
   {:name :_seal-entry
    :parent :list
-   :args {:items [{:parent :get :args {:coll {:as :item} :key 0 :default nil}}
-                  {:parent :assoc
-                   :args {:map :_seal-fields :key {:value :note} :value :_seal-note}}]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.layout/_anon-c764fc3211c147c6] [:ref :app.layout/_anon-3f883e6eb3a1ba32]]}]}}
 
   {:name :_fn-slot-seals
    :description "Inspector seals keyed by effective slot name. Authorized facts feed graph-visible filtering and ordered seal/list/required/optional wording."
    :parent :pairs->map
-   :args {:entries {:parent :map
-                    :args {:func :_seal-entry
-                           :coll {:parent :filter
-                                  :args {:pred :_seal-present? :coll :_fn-slot-seal-facts}}}}}
+   :input {:entries {:type :sequence, :description "Sequence of two-element pairs.", :required true}}
+   :bind {:entries [:ref :app.layout/_anon-4e7df88878dfad98]}
+   :public-names {[:entries :coll :coll :fn-id] :fn-id}
    :return-type :keyword-map}
 
   {:name :_layout-read-json-body
    :description "Canonical Ring JSON request-body decoder."
-   :args {:request {:type :ring-request-shape}}
+   :input {:request {:type :ring-request-shape}}
    :return-type :any}
   {:name :_layout-parse-expansions
    :description "Canonical expansion-spec codec with exact per-call-site string node ids."
-   :args {:expansions {:type [:map :keyword-or-text :any]}}
+   :input {:expansions {:type [:map :keyword-or-text :any]}}
    :return-type :text-keyed-map}
   {:name :_layout-parse-uuid
    :description "Strict UUID parsing; malformed input throws IllegalArgumentException."
-   :args {:value {:type :text}}
+   :input {:value {:type :text}}
    :return-type :uuid}
   {:name :_layout-value-class
    :description "Host value class name for request diagnostics."
-   :args {:value {:type :any}}
+   :input {:value {:type :any}}
    :return-type :text}
 
   {:name :_layout-body-root
    :parent :get
-   :args {:coll :_layout-read-json-body :key {:value :root-id} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.layout/_layout-read-json-body], :default [:value nil], :key [:value :root-id]}
+   :public-names {[:coll :request] :request}}
   {:name :_layout-body-expansions
    :parent :get
-   :args {:coll :_layout-read-json-body :key {:value :expansions} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.layout/_layout-read-json-body], :default [:value nil], :key [:value :expansions]}
+   :public-names {[:coll :request] :request}}
 
   {:name :_layout-request-error
    :parent :throw
-   :args {:exception {:parent :ex-info
-                      :args {:message {:as :message} :data {:as :data}}}}}
+   :input {:exception {:type :any, :description "Exception to raise (typically built via `:ex-info`).", :required true}}
+   :bind {:exception [:ref :app.layout/_anon-7c2bf8a51ddf20e5]}
+   :public-names {[:exception :data] :data, [:exception :message] :message}}
   {:name :_layout-missing-root-error
    :parent :_layout-request-error
-   :args {:message "Request body must contain 'root-id'"
-          :data {:value {:type :execution-error/invalid-args}}}}
+   :input {:exception {:type :any, :description "Exception to raise (typically built via `:ex-info`).", :required true}}
+   :bind {[:exception :message] [:value "Request body must contain 'root-id'"], [:exception :data] [:value {:type :execution-error/invalid-args}]}}
   {:name :_layout-root-type-error
    :parent :_layout-request-error
-   :args {:message "Request body 'root-id' must be a UUID string"
-          :data {:parent :assoc
-                 :args {:map {:value {:type :execution-error/invalid-args}}
-                        :key {:value :got}
-                        :value {:parent :_layout-value-class :args {:value :_layout-body-root}}}}}}
+   :input {:exception {:type :any, :description "Exception to raise (typically built via `:ex-info`).", :required true}, :data {:type :jsonb, :description "Structured `:data` payload attached to the exception.", :required true}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required true}}
+   :bind {:data [:ref :app.layout/_anon-ddb95c8855750716], [:data :value :value :coll :request] [:project [:request]], [:exception :data] [:project [:data]], [:exception :message] [:value "Request body 'root-id' must be a UUID string"]}
+   :shared-order [:data :request]}
   {:name :_layout-expansions-type-error
    :parent :_layout-request-error
-   :args {:message "Request body 'expansions' must be a map of node-id → spec"
-          :data {:parent :assoc
-                 :args {:map {:value {:type :execution-error/invalid-args}}
-                        :key {:value :got}
-                        :value {:parent :_layout-value-class :args {:value :_layout-body-expansions}}}}}}
+   :input {:exception {:type :any, :description "Exception to raise (typically built via `:ex-info`).", :required true}, :data {:type :jsonb, :description "Structured `:data` payload attached to the exception.", :required true}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required true}}
+   :bind {:data [:ref :app.layout/_anon-bc639e4af15466ee], [:exception :data] [:project [:data]], [:exception :message] [:value "Request body 'expansions' must be a map of node-id → spec"], [:data :value :value :coll :request] [:project [:request]]}
+   :shared-order [:data :request]}
 
   {:name :_layout-parsed-body
    :parent :zipmap
-   :args {:keys [:root-id :expansions]
-          :vals [{:parent :_layout-parse-uuid
-                  :args {:value {:ref :_layout-body-root :type :text}}}
-                 {:parent :_layout-parse-expansions
-                  :args {:expansions {:parent :coalesce
-                                      :args {:value :_layout-body-expansions :default {:value {}}}}}}]}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :root-id] [:value :expansions]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.layout/_anon-21d49f84a5651316] [:ref :app.layout/_anon-6d2ad45912feb38a]]}]}
+   :public-names {[:vals :item-0 :value :coll :request] :request, [:vals :item-1 :expansions :value :coll :request] [:project [:vals :item-0 :value :coll :request]]}
    :return-type :_parse-layout-request-shape}
 
   {:name :_parse-layout-body
    :description "Graph request policy: require a string root, accept nil/map expansions, then decode UUID and canonical expansion specs. Error class/message contracts remain unchanged."
    :parent :cond
-   :args {:clauses [{:parent :not :args {:value :_layout-body-root}}
-                    :_layout-missing-root-error
-                    {:parent :not
-                     :args {:value {:parent :is-a?
-                                    :args {:value :_layout-body-root :type {:value :text}}}}}
-                    :_layout-root-type-error
-                    {:parent :not
-                     :args {:value {:parent :or
-                                    :args {:values [{:parent :nil? :args {:value :_layout-body-expansions}}
-                                                    {:parent :is-a?
-                                                     :args {:value :_layout-body-expansions :type {:value :map}}}]}}}}
-                    :_layout-expansions-type-error
-                    true :_layout-parsed-body]}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :app.layout/_anon-60d4352935ab4a11] [:ref :app.layout/_layout-missing-root-error] [:ref :app.layout/_anon-9ecde6143a22072d] [:ref :app.layout/_layout-root-type-error] [:ref :app.layout/_anon-9f270083124f1f27] [:ref :app.layout/_layout-expansions-type-error] [:value true] [:ref :app.layout/_layout-parsed-body]]}]}
+   :public-names {[:clauses :item-5 :request] [:project [:clauses :item-3 :request]], [:clauses :item-4 :value :values :item-0 :value :coll :request] [:project [:clauses :item-3 :request]], [:clauses :item-0 :value :coll :request] [:project [:clauses :item-3 :request]], [:clauses :item-3 :request] :request, [:clauses :item-4 :value :values :item-1 :value :coll :request] [:project [:clauses :item-3 :request]], [:clauses :item-2 :value :value :coll :request] [:project [:clauses :item-3 :request]], [:clauses :item-7 :vals :item-0 :value :coll :request] [:project [:clauses :item-3 :request]], [:clauses :item-7 :vals :item-1 :expansions :value :coll :request] [:project [:clauses :item-3 :request]]}
    :return-type :_parse-layout-request-shape}
 
   {:name :_layout-build-apply
    :effects #{:db}
    :description "Single library call — build graph `{:nodes :edges}` from the graph snapshot + parsed request. Throws ExceptionInfo on `:execution-error/not-found`."
-   :args {:graph {:type :_graph-snapshot-shape}
+   :input {:graph {:type :_graph-snapshot-shape}
           :parsed {:type :_parse-layout-request-shape}}
    :return-type :_layout-elements-shape}
 
   {:name :_layout-place-apply
    :description "Single library call — grid-place `{:nodes :edges}` into the full layout response."
-   :args {:elements {:type :_layout-elements-shape}}
+   :input {:elements {:type :_layout-elements-shape}}
    :return-type :_layout-response-shape}
 
   {:name :_layout-literal-previews
    :description "Bounded canonical safe preview evaluation. Markers, secret references and invalid refinements cannot reach a repr; effect denial and sanitization stay native."
-   :args {:elements {:type :_layout-elements-shape}
+   :input {:elements {:type :_layout-elements-shape}
           :graph {:type :_graph-snapshot-shape}
           :selector {:type [:fn {:dispatch {:registry [:list :any] :type-expr :type-expression}} :nullable-text #{}]}}
    :return-type [:list {:node :keyword-map :repr [:union :null :hiccup-node]}]}
 
   {:name :_layout-literal-preview-node
    :parent :get
-   :args {:coll {:as :item} :key {:value :node} :default nil}}
+   :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:project [:item]], :key [:value :node]}}
   {:name :_layout-literal-preview-repr
    :parent :get
-   :args {:coll {:as :item} :key {:value :repr} :default nil}}
+   :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :repr], :coll [:project [:item]], :default [:value nil]}}
   {:name :_layout-attach-literal-preview
    :parent :if
-   :args {:test {:parent :some? :args {:value :_layout-literal-preview-repr}}
-          :then {:parent :assoc-in
-                 :args {:m :_layout-literal-preview-node :path [:data :literalRepr]
-                        :v :_layout-literal-preview-repr}}
-          :else :_layout-literal-preview-node}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.layout/_layout-literal-preview-node], :then [:ref :app.layout/_anon-0a3527fa44c579df], :test [:ref :app.layout/_anon-39a739e360c58e14]}}
 
   {:name :_layout-literal-reprs-attach
    :parent :assoc
-   :args {:map {:as :elements} :key {:value :nodes}
-          :value {:parent :vec
-                  :args {:coll {:parent :map
-                                :args {:func :_layout-attach-literal-preview
-                                       :coll {:parent :_layout-literal-previews :args {:selector :form-registry-selector}}}}}}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :elements {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:project [:elements]], :key [:value :nodes], :value [:ref :app.layout/_anon-a4a7336e8083afdc]}}
 
   {:name :_layout-literal-reprs-apply
    :description "Pass layout failures through; attach present safe literal previews in graph composition."
    :parent :if
-   :args {:test :_layout-place-failed? :then {:as :elements}
-          :else :_layout-literal-reprs-attach}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :elements {:type :any, :description nil, :required false}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.layout/_layout-literal-reprs-attach], :test [:ref :app.layout/_layout-place-failed?], :then [:project [:elements]]}
    :return-type :_layout-elements-shape}
 
   {:name :_layout-safe-strip-facts
    :description "Canonical authorized strip facts by visible fn id. Concealed chain names never leave this boundary."
-   :args {:elements {:type :_layout-elements-shape}
+   :input {:elements {:type :_layout-elements-shape}
           :graph {:type :_graph-snapshot-shape}}
    :return-type :text-keyed-map}
 
   {:name :_layout-node-strip-facts
    :parent :get
-   :args {:coll :_layout-safe-strip-facts
-          :key {:parent :get-in
-                :args {:map {:as :item} :path [:data :originalFnId] :default nil}}
-          :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.layout/_layout-safe-strip-facts], :key [:ref :app.layout/_anon-ab38390f9a8e9c1e], :default [:value nil]}
+   :public-names {[:coll :graph] :graph, [:coll :elements] :elements, [:key :item] :item}}
 
   {:name :_layout-node-with-strip-facts
    :parent :if
-   :args {:test {:parent :some? :args {:value :_layout-node-strip-facts}}
-          :then {:parent :assoc
-                 :args {:map {:as :item}
-                        :key {:value :data}
-                        :value {:parent :merge
-                                :args {:maps [{:parent :get
-                                               :args {:coll {:as :item} :key {:value :data} :default nil}}
-                                              :_layout-node-strip-facts]}}}}
-          :else {:as :item}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :item {:type :any, :description nil, :required false}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.layout/_anon-eaa32848fffd1f57], :else [:project [:item]], :test [:ref :app.layout/_anon-81a6f9928111ad74], [:then :value :maps :item-1 :key :item] [:project [:item]], [:then :item] [:project [:item]], [:then :value :maps :item-0 :item] [:project [:item]], [:test :value :key :item] [:project [:item]]}}
 
   {:name :_layout-strip-facts-apply
    :description "Attach authorized strip facts to node data while retaining all other layout fields."
    :parent :assoc
-   :args {:map {:as :elements :type :_layout-elements-shape}
-          :key {:value :nodes}
-          :value {:parent :vec
-                  :args {:coll {:parent :map
-                                :args {:func :_layout-node-with-strip-facts
-                                       :coll {:parent :get
-                                              :args {:coll {:as :elements} :key {:value :nodes} :default []}}}}}}}
+   :input {:elements {:type {:nodes [:list :jsonb], :edges [:list :jsonb]}, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.layout/_anon-68aa09d187b932c1], :map [:project [:elements]], :key [:value :nodes]}
+   :configure {[:map] {:type :app.layout/_layout-elements-shape}}
    :return-type :_layout-elements-shape}
 
   ;; =============================================================================
@@ -303,10 +320,9 @@
    :description "`{:ok false :error <exception.message>}` — the shape `:_layout-build-elements` and `:_parse-layout-request` use to surface ExceptionInfo / IllegalArgumentException messages. `:return-type` pinned to keep downstream `:if`/`:cond` unions a union of precise record shapes."
    :parent :zipmap
    :return-type :error-result-shape
-   :args {:keys [:ok :error]
-          :vals [false
-                 {:parent :throwable-message
-                  :args {:ex {:as :exception}}}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value false] [:ref :app.layout/_anon-ec11a499e7247ead]]}], :keys [:list-builder {:tail :append-only, :items [[:value :ok] [:value :error]]}]}
+   :public-names {[:vals :item-1 :exception] :exception}}
 
   ;; =============================================================================
   ;; FN-DEFS: :_parse-layout-request — :try with multi-class dispatch
@@ -316,52 +332,41 @@
    :description "Static err — JsonParseException leaks `Source: REDACTED` info if we surface .getMessage; replace with a generic message."
    :parent :const
    :return-type :error-result-shape
-   :args {:value {:ok false :error "Request body is not valid JSON"}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:ok false, :error "Request body is not valid JSON"}]}}
 
   {:name :_parse-layout-err-invalid-request
    :description "`{:ok false :error \"Invalid request: <msg>\"}` — IllegalArgumentException (typically from `UUID/fromString`) gets a prefix to disambiguate from server-side errors. `:return-type` pinned to keep the parent on-throw cond's union of precise record shapes."
    :parent :zipmap
    :return-type :error-result-shape
-   :args {:keys [:ok :error]
-          :vals [false
-                 {:parent :str
-                  :args {:parts ["Invalid request: "
-                                 {:parent :throwable-message
-                                  :args {:ex {:as :exception}}}]}}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value false] [:ref :app.layout/_anon-d887058e886e6c36]]}], :keys [:list-builder {:tail :append-only, :items [[:value :ok] [:value :error]]}]}
+   :public-names {[:vals :item-1 :parts :item-1 :exception] :exception}}
 
   {:name :_parse-layout-err-rethrow
    :description "Fallback — any exception class outside the three expected user-input classes is rethrown so it surfaces as a 500 / proper server error."
    :parent :throw
-   :args {:exception {:as :exception}}}
+   :input {:exception {:type :any, :description "Exception to raise (typically built via `:ex-info`).", :required true}}
+   :bind {}
+   :configure {[:exception] {}}}
 
   {:name :_parse-layout-exception-class
    :description "Look up the exception's class-name once so the `:cond` clauses can compare against literal class-name strings."
    :parent :throwable-class-name
-   :args {:ex {:as :exception}}}
+   :input {:ex {:type :any, :description "Throwable. nil-safe.", :required true}, :exception {:type :any, :description nil, :required false}}
+   :bind {:ex [:project [:exception]]}}
 
   {:name :_parse-layout-on-throw
    :description "1-arg handler — dispatch on the caught exception's class name to JsonParseException / ExceptionInfo / IllegalArgumentException err-shapes, else rethrow."
    :parent :cond
-   :args {:clauses [{:parent :equal?
-                     :args {:a :_parse-layout-exception-class
-                            :b {:value "com.fasterxml.jackson.core.JsonParseException"}}}
-                    :_parse-layout-err-bad-json
-                    {:parent :equal?
-                     :args {:a :_parse-layout-exception-class
-                            :b {:value "clojure.lang.ExceptionInfo"}}}
-                    :_layout-err-message
-                    {:parent :equal?
-                     :args {:a :_parse-layout-exception-class
-                            :b {:value "java.lang.IllegalArgumentException"}}}
-                    :_parse-layout-err-invalid-request
-                    {:value true}
-                    :_parse-layout-err-rethrow]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :app.layout/_anon-3ea7547a7d35b4d9] [:ref :app.layout/_parse-layout-err-bad-json] [:ref :app.layout/_anon-ad68def0930de6b4] [:ref :app.layout/_layout-err-message] [:ref :app.layout/_anon-d78fa83c373b8bb3] [:ref :app.layout/_parse-layout-err-invalid-request] [:value true] [:ref :app.layout/_parse-layout-err-rethrow]]}]}}
 
   {:name :_parse-layout-request
    :description "Parse the internal Ring request body into `{:root-id :expansions}` via graph validation and a `:try` around the decoding codecs. On JsonParseException / ExceptionInfo / IllegalArgumentException the on-throw handler returns `{:ok false :error}`; other exceptions propagate."
    :parent :try
-   :args {:body :_parse-layout-body
-          :on-throw :_parse-layout-on-throw}}
+   :input {:body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}}
+   :bind {:body [:ref :app.layout/_parse-layout-body], :on-throw [:ref :app.layout/_parse-layout-on-throw]}}
 
   ;; =============================================================================
   ;; FN-DEFS: :_layout-build-elements — :if pass-through + :try
@@ -370,24 +375,21 @@
   {:name :_layout-build-try
    :description "Run `:_layout-build-apply` and convert any ExceptionInfo into `:_layout-err-message`. Pure graph `:try`."
    :parent :try
-   :args {:body :_layout-build-apply
-          :on-throw :_layout-err-message}}
+   :input {:body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}}
+   :bind {:on-throw [:ref :app.layout/_layout-err-message], :body [:ref :app.layout/_layout-build-apply]}}
 
   {:name :_layout-build-elements
    :description "Stage A — pass an upstream `{:ok false}` parse result through, otherwise build graph `{:nodes :edges}`."
    :parent :if
-   :args {:test :_layout-build-parsed-failed?
-          :then {:as :parsed}
-          :else :_layout-build-try}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :parsed {:type :any, :description nil, :required false}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.layout/_layout-build-try], :then [:project [:parsed]], :test [:ref :app.layout/_layout-build-parsed-failed?]}}
 
   {:name :_layout-build-parsed-failed?
    :description "True iff `:parsed` is an upstream `{:ok false}` payload."
    :parent :equal?
-   :args {:a {:parent :get
-              :args {:coll {:as :parsed}
-                     :key {:value :ok}
-                     :default nil}}
-          :b {:value false}}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value false], :a [:ref :app.layout/_anon-6fcb8b3681842349]}
+   :public-names {[:a :parsed] :parsed}}
 
   ;; =============================================================================
   ;; FN-DEFS: :_layout-strip-facts — :if pass-through
@@ -396,15 +398,15 @@
   {:name :_layout-strip-facts
    :description "Stage A.5 — pass an upstream `{:ok false}` through, otherwise annotate fn-nodes with the strip facts. Shares the `{:ok false}` test with `:_layout-place` (same `:elements` free-arg name, values unify)."
    :parent :if
-   :args {:test :_layout-place-failed?
-          :then {:as :elements}
-          :else :_layout-strip-facts-apply}}
+   :input {:elements {:type :any, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:project [:elements]], :test [:ref :app.layout/_layout-place-failed?], :else [:ref :app.layout/_layout-strip-facts-apply]}}
 
   ;; build → strip-facts. `:graph` propagates by name into BOTH the
   ;; build stage and the annotate stage.
   {:name :_layout-elements-with-strips
    :parent :_layout-strip-facts
-   :args {:elements :_layout-build-elements}}
+   :input {:elements {:type :any, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:elements [:ref :app.layout/_layout-build-elements]}}
 
   ;; =============================================================================
   ;; FN-DEFS: :_layout-place — :if pass-through
@@ -413,18 +415,15 @@
   {:name :_layout-place
    :description "Stage B — pass an upstream `{:ok false}` from `:_layout-build-elements` through, otherwise grid-place the elements."
    :parent :if
-   :args {:test :_layout-place-failed?
-          :then {:as :elements}
-          :else :_layout-place-apply}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :elements {:type :any, :description nil, :required false}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:project [:elements]], :test [:ref :app.layout/_layout-place-failed?], :else [:ref :app.layout/_layout-place-apply]}}
 
   {:name :_layout-place-failed?
    :description "True iff `:elements` is an upstream `{:ok false}` payload."
    :parent :equal?
-   :args {:a {:parent :get
-              :args {:coll {:as :elements}
-                     :key {:value :ok}
-                     :default nil}}
-          :b {:value false}}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.layout/_anon-439ccdcaee02a6c1], :b [:value false]}
+   :public-names {[:a :elements] :elements}}
 
   ;; =============================================================================
   ;; FN-DEFS: layout pipeline composition
@@ -432,24 +431,26 @@
 
   {:name :_layout-elements-with-reprs
    :parent :_layout-literal-reprs-apply
-   :args {:elements :_layout-elements-with-strips}}
+   :input {:elements {:type :any, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:elements [:ref :app.layout/_layout-elements-with-strips]}}
 
   ;; build → strip-facts → place. Free args `graph` + `parsed`
   ;; propagate up from the inner stages.
   {:name :_compute-layout
    :description "Run the build → strip-facts → place layout pipeline for one parsed request. Composition of `:_layout-build-elements` → `:_layout-strip-facts` → `:_layout-place`. Owns `:graph` as an explicit free pin — value flows down to the build + annotate stages by name match."
    :parent :_layout-place
-   :args {:elements :_layout-elements-with-reprs
-          :graph {:type :_graph-snapshot-shape
-                  :description "Full entity graph snapshot — typically supplied by `:_load-graph-cached`."}}}
+   :input {:elements {:type :any, :description nil, :required false}, :graph {:type {:fns [:list :jsonb], :slots [:list :jsonb], :fn-slots [:list :jsonb], :bindings [:list :jsonb], :list-items [:list :jsonb], :args [:list :jsonb]}, :description "Full entity graph snapshot — typically supplied by `:_load-graph-cached`.", :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :parsed {:type [:union {:ok :bool, :error :text} {:root-id :uuid, :expansions [:map :text :any]}], :description nil, :required false}}
+   :bind {[:elements :elements :elements :test :a :parsed] [:project [:parsed]], [:elements :elements :else :value :coll :coll :elements] [:project [:elements :elements :elements]], [:elements :elements :elements :else :body :parsed :value] [:project [:parsed]], [:elements :elements :else :value :coll :func :test :value :coll :graph] [:project [:graph]], [:elements :else :elements] [:project [:elements :elements]], [:elements :elements :elements :else :body :parsed] [:ref :core.logic/const], [:elements :elements :else :value :coll :func :test :value :coll :elements :value] [:project [:elements :elements :elements]], [:elements :else :value :coll :coll :graph] [:project [:graph]], [:elements :elements :else :value :coll :func :then :value :maps :item-1 :coll :graph] [:project [:graph]], [:elements :elements :else :value :coll :func :then :value :maps :item-1 :coll :elements] [:ref :core.logic/const], :elements [:ref :app.layout/_layout-elements-with-reprs], [:elements :else :value :coll :coll :elements :value] [:project [:elements :elements]], [:elements :else :value :coll :coll :elements] [:ref :core.logic/const], [:else :elements :value] [:project [:elements]], [:elements :elements :elements :else :body :graph] [:project [:graph]], [:else :elements] [:ref :core.logic/const], [:elements :elements :else :elements :value] [:project [:elements :elements :elements]], [:elements :elements :else :value :coll :func :then :value :maps :item-1 :coll :elements :value] [:project [:elements :elements :elements]], [:elements :elements :else :elements] [:ref :core.logic/const], [:elements :elements :elements :parsed] [:project [:parsed]], [:elements :elements :test :a :elements] [:project [:elements :elements :elements]], [:test :a :elements] [:project [:elements]], [:elements :test :a :elements] [:project [:elements :elements]], [:elements :elements :else :value :coll :func :test :value :coll :elements] [:ref :core.logic/const]}
+   :configure {[:elements :elements :elements :else :body :parsed] {:type :app.layout/_parse-layout-request-shape}, [:elements :elements :else :value :coll :func :then :value :maps :item-1 :coll :elements] {:type :app.layout/_layout-elements-shape}, [:elements :else :value :coll :coll :elements] {:type :app.layout/_layout-elements-shape}, [:else :elements] {:type :app.layout/_layout-elements-shape}, [:elements :elements :else :elements] {:type :app.layout/_layout-elements-shape}, [:elements :elements :else :value :coll :func :test :value :coll :elements] {:type :app.layout/_layout-elements-shape}}
+   :alias-sources {:graph {:path [:elements :else :value :coll :coll :graph], :type :app.layout/_graph-snapshot-shape}}}
 
   ;; parse → load → compute. Context-aware: free arg `request`
   ;; propagates up from `_parse-layout-request`.
   {:name :get-layout-data
    :description "Fetch every fn/arg entity from storage, expand the requested subgraph based on the request's `:root-id` + `:expansions` map, run the layout pipeline, and return `{:nodes :edges :grid-pos :validation}`. Composition of `:_parse-layout-request` → `:_load-graph-cached` → `:_compute-layout`."
    :parent :_compute-layout
-   :args {:graph :_load-graph-cached
-          :parsed :_parse-layout-request}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :elements {:type :any, :description nil, :required false}, :graph {:type {:fns [:list :jsonb], :slots [:list :jsonb], :fn-slots [:list :jsonb], :bindings [:list :jsonb], :list-items [:list :jsonb], :args [:list :jsonb]}, :description "Full entity graph snapshot — typically supplied by `:_load-graph-cached`.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :parsed {:type [:union {:ok :bool, :error :text} {:root-id :uuid, :expansions [:map :text :any]}], :description nil, :required false}}
+   :bind {:parsed [:ref :app.layout/_parse-layout-request], :graph [:ref :app.layout/_load-graph-cached]}}
 
   ;; =============================================================================
   ;; FN-DEFS: Layout API handler
@@ -458,11 +459,14 @@
   ;; Layout handler — fn-graph composition, no factory.
   {:name :_layout-api-handler
    :parent :json-ok-response
-   :args {:body :_layout-api-body}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.layout/_layout-api-body]}
+   :lambda-params []}
 
   {:name :_layout-api-body
    :parent :to-json-string
-   :args {:data :get-layout-data}}
+   :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}
+   :bind {:data [:ref :app.layout/get-layout-data]}}
 
   ;; The concrete `/api/graph/layout` route lives in `app.routes`.
   ]}

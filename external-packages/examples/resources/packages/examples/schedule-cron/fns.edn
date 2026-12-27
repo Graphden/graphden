@@ -12,7 +12,7 @@
 ;; the reconciler will spawn it at startup, halt it at shutdown.
 
 
-{:namespace "examples.schedule-cron"
+{:input-format 2 :namespace "examples.schedule-cron"
  :description "Derived `:schedule` over an existing 0-arg fn — the canonical pattern for admin-declared cron services."
  :fns
  [;; ----------------------------------------------------------------
@@ -24,7 +24,8 @@
   {:name :ex-cron-heartbeat-tick
    :description "Heartbeat target — read & return the current epoch-ms. The cron loop fires this on every cron schedule tick; the value lands in the executor's per-call result (visible in execution rows / logs if persisted). Any 0-arg fn-ref works here."
    :parent :current-time-ms
-   :args {}}
+   :input {}
+   :bind {}}
 
   ;; ----------------------------------------------------------------
   ;; The derived schedule — admin's `:my-cron` shape. Binding both
@@ -46,5 +47,5 @@
   {:name :ex-cron-heartbeat
    :description "Heartbeat cron — fires `:ex-cron-heartbeat-tick` every 5 seconds. Demonstrates the canonical admin-derivation pattern for `:schedule`: bind `:cron` (a Quartz cron-6 string) and `:fn` (a 0-arg callable), get back a service-eligible fn-def."
    :parent :schedule
-   :args {:cron "*/5 * * * * ?"
-          :fn :ex-cron-heartbeat-tick}}]}
+   :input {:body {:type [:fn {} :any :any :unknown], :description "Zero-arg callable to run in the background thread. Typically wraps `:loop-until-interrupted` for long-lived patterns.", :required true}}
+   :bind {[:body :body :steps :item-1 :fn] [:ref :examples.schedule-cron/ex-cron-heartbeat-tick], [:body :body :steps :item-0 :target-ms :cron] [:value "*/5 * * * * ?"]}}]}

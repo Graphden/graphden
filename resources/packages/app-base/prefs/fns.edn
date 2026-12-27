@@ -10,46 +10,69 @@
 ;; marketplace (registry) reach it without an app dependency — "apply
 ;; this theme" is a marketplace act that writes a preference.
 
-{:namespace "app.prefs"
+{:private-fns [{:name :_anon-ef38cd7a5ba61452, :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}, :request {:type :any, :required false}}, :parent :core.system/to-json-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:data [:ref :app.prefs/_pref-put-value], [:data :request] [:project [:request]]}}
+   {:name :_anon-49c2085ea7717903, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.prefs/_pref-put-write-status], :b [:value "invalid"]}}
+   {:name :_anon-ef18b55d1b731bfd, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :core.strings/str-join, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.prefs/pref-keys], :separator [:value "|"]}}
+   {:name :_anon-b69c5b9ba56be6f6, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :core.strings/str-join, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:separator [:value ""], :coll [:list-builder {:tail :append-only, :items [[:value "|"] [:ref :app.prefs/_anon-ef18b55d1b731bfd] [:value "|"]]}]}}
+   {:name :_anon-8c482e2dc02ee77f, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "unsupported"], :a [:ref :app.prefs/_pref-put-write-status]}}
+   {:name :_anon-b696118eae97a56a, :input {:string {:type :text, :description "String to measure.", :required true}, :request {:type :any, :required false}}, :parent :core.strings/byte-len, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.prefs/_anon-b9e4d25a7ba7fd61], [:string :request] [:project [:request]]}}
+   {:name :_anon-f5dee80cf082cc91, :input {:string {:type :text, :description "String to measure.", :required true}, :request {:type :any, :required false}}, :parent :core.strings/byte-len, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.prefs/_anon-ef38cd7a5ba61452], [:string :request] [:project [:request]]}}
+   {:name :_anon-20299f5c051f074a, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :app.prefs/_ui-pref-value], :coll [:ref :app.prefs/_ui-pref-rows]}}
+   {:name :_anon-436c24d5b216d6a5, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}, :request {:type :any, :required false}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.prefs/_pref-put-owner], :b [:value nil], [:a :request] [:project [:request]]}}
+   {:name :_anon-be8029c1a7fa884b, :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}, :parent :core.system/to-json-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:data [:ref :app.prefs/ui-prefs-read]}}
+   {:name :_anon-b7a5df49be40e87f, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value "Content-Type"] [:value "Cache-Control"] [:value "X-Graphden-Preference-Owner"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "application/json; charset=utf-8"] [:value "no-store"] [:ref :app.prefs/current-user-id]]}]}}
+   {:name :_anon-17fb3114afac4a26, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :pref-key {:type :text, :description nil, :required false}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :core.strings/str-join, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:separator [:value ""], :coll [:list-builder {:tail :append-only, :items [[:value "|"] [:project [:pref-key]] [:value "|"]]}]}}
+   {:name :_anon-906b88154b18d9fd, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :request {:type :any, :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :value], :default [:value nil], :coll [:ref :app.prefs/_pref-put-expected], [:coll :request] [:project [:request]]}}
+   {:name :_anon-63e22acd02298529, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}, :request {:type :any, :required false}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.prefs/_pref-put-owner], :b [:ref :app.prefs/current-user-id], [:a :request] [:project [:request]]}}
+   {:name :_anon-17e6399d2ebf7ba7, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "saved"], :a [:ref :app.prefs/_pref-put-write-status]}}
+   {:name :_anon-035d2407f4b8ddb6, :input {:request {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}, :parent :core.collections/get-in, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :map [:project [:request]], :path [:list-builder {:tail :append-only, :items [[:value :path-params] [:value :key]]}]}}
+   {:name :_anon-8476d86e0546ceea, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}, :request {:type :any, :required false}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.prefs/_anon-63e22acd02298529], [:value :request] [:project [:request]]}}
+   {:name :_anon-b9e4d25a7ba7fd61, :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}, :request {:type :any, :required false}}, :parent :core.system/to-json-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:data [:ref :app.prefs/_anon-906b88154b18d9fd], [:data :request] [:project [:request]]}}
+   {:name :_anon-699b4d9fcda6a5b5, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.prefs/_ui-pref-rows], :func [:ref :app.prefs/_ui-pref-key]}}]
+ :input-format 2 :namespace "app.prefs"
  :description "Per-user editor preferences (`:ui-pref`): the owner-stamped read/write primitives, the key vocabulary, and the GET/PUT /api/prefs routes."
  :fns
  [{:name :current-user-id
    :description "The current request's user id as text — the accounts principal's `:user-id`, or `anonymous` on a deployment without per-user identity (`tenancy.context/current-user-id`). The owner key of preferences and the author key of reviews — stamped server-side, never taken from the caller."
-   :args {}
+   :input {}
    :return-type :text}
 
   {:name :_ui-pref-row-shape :type {:key :text :value :any}}
   {:name :_ui-pref-rows
    :description "One current-owner preference read. The owner comes from the tenancy seam, never caller input."
-   :args {} :return-type [:list :_ui-pref-row-shape] :effects #{:db}}
+   :input {} :return-type [:list :_ui-pref-row-shape] :effects #{:db}}
   {:name :_ui-pref-key :parent :get :lambda-params [:row]
-   :args {:coll {:as :row :type :_ui-pref-row-shape} :key {:value :key} :default nil}}
+   :input {:row {:type {:key :text, :value :any}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :key], :coll [:project [:row]]}
+   :configure {[:coll] {:type :app.prefs/_ui-pref-row-shape}}}
   {:name :_ui-pref-value :parent :get :lambda-params [:row]
-   :args {:coll {:as :row :type :_ui-pref-row-shape} :key {:value :value} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :row {:type {:key :text, :value :any}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :value], :coll [:project [:row]]}
+   :configure {[:coll] {:type :app.prefs/_ui-pref-row-shape}}}
   {:name :ui-prefs-read
    :description "Current user's preferences as a string-keyed map, empty when none. Duplicate keys keep the last stored row."
    :parent :zipmap
-   :args {:keys {:parent :map :args {:func :_ui-pref-key :coll :_ui-pref-rows}}
-          :vals {:parent :map :args {:func :_ui-pref-value :coll :_ui-pref-rows}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:ref :app.prefs/_anon-20299f5c051f074a], :keys [:ref :app.prefs/_anon-699b4d9fcda6a5b5]}
    :return-type [:map :text :any]}
 
   {:name :ui-pref-write!
    :description "Upsert the CURRENT user's preference `:pref-key` → `:pref-value` (any JSON document). Owner-stamped server-side; returns the stored value."
-   :args {:pref-key {:type :text :description "Preference key — one of `:pref-keys`."}
+   :input {:pref-key {:type :text :description "Preference key — one of `:pref-keys`."}
           :pref-value {:type :jsonb :description "The document to store (a theme / keymap selection)."}}
    :return-type :jsonb
    :effects #{:db :time}}
 
   {:name :ui-pref-store-status
    :description "Store the CURRENT owner's preference with optional expected-state; returns saved, stale, invalid, or unsupported without exposing the current document."
-   :args {:pref-key {:type :text} :pref-value {:type :jsonb}
+   :input {:pref-key {:type :text} :pref-value {:type :jsonb}
           :conditional? {:type :bool} :expected {:type :jsonb}}
    :return-type :text
    :effects #{:db :time}}
 
   {:name :ui-pref-compare-write!
    :description "Atomically compare row presence/value and write the current owner's preference; status is saved, stale, invalid, or unsupported."
-   :args {:pref-key {:type :text} :pref-value {:type :jsonb}
+   :input {:pref-key {:type :text} :pref-value {:type :jsonb}
           :expected {:type :jsonb}}
    :return-type :text
    :effects #{:db :time}}
@@ -57,147 +80,158 @@
   {:name :pref-keys
    :description "The preference keys the editor knows — the vocabulary PUT /api/prefs/:key accepts. `theme` = the active editor theme, `keymap` = the active keyboard layout, `components` = personal menu/picker graph identities."
    :parent :const
-   :args {:value ["theme" "keymap" "components"]}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value ["theme" "keymap" "components"]]}}
 
   {:name :pref-key-known?
    :description "Is `:pref-key` one of `:pref-keys`? (`|`-delimited membership test — a pure string check, no HOF closure.)"
    :parent :str-contains?
-   :args {:string {:parent :str-join
-                   :args {:coll [{:value "|"}
-                                 {:parent :str-join :args {:coll :pref-keys :separator {:value "|"}}}
-                                 {:value "|"}]
-                          :separator {:value ""}}}
-          :substring {:parent :str-join
-                      :args {:coll [{:value "|"} {:as :pref-key :type :text} {:value "|"}]
-                             :separator {:value ""}}}}}
+   :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}
+   :bind {:substring [:ref :app.prefs/_anon-17fb3114afac4a26], :string [:ref :app.prefs/_anon-b69c5b9ba56be6f6]}
+   :public-names {[:substring :pref-key] :pref-key}}
 
   ;; --- GET /api/prefs — the current user's map ------------------------
   {:name :_prefs-get-handler
    :lambda-params []
    :description "Ring handler for GET /api/prefs — the current user's `{key value}` preferences as JSON."
    :parent :ring-response
-   :args {:status 200
-          :body {:parent :to-json-string :args {:data :ui-prefs-read}}
-          :headers {:parent :zipmap
-                    :args {:keys ["Content-Type" "Cache-Control" "X-Graphden-Preference-Owner"]
-                           :vals ["application/json; charset=utf-8" "no-store" :current-user-id]}}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :$lexical-1727a97b-ab22-51f6-aa1f-d6ea708da26a {:type [:map :text :text], :required false}}
+   :bind {:body [:ref :app.prefs/_anon-be8029c1a7fa884b], :$lexical-1727a97b-ab22-51f6-aa1f-d6ea708da26a [:ref :app.prefs/_anon-b7a5df49be40e87f], [:map :headers] [:project [:$lexical-1727a97b-ab22-51f6-aa1f-d6ea708da26a]], [:map :map :status] [:value 200]}}
 
   {:name :api-prefs-get
    :description "GET /api/prefs — the current user's editor preferences (`{\"theme\" …, \"keymap\" …}`). Auth-required; per-principal."
    :parent :get-auth-required
-   :args {:path "/prefs" :handler :_prefs-get-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-903095e0-7d9f-505b-9a7d-5003af132ee3 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:path [:value "/prefs"], :$lexical-903095e0-7d9f-505b-9a7d-5003af132ee3 [:ref :app.prefs/_prefs-get-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-903095e0-7d9f-505b-9a7d-5003af132ee3]]}}
 
   ;; --- PUT /api/prefs/:key — body `{value: …}` ------------------------
   {:name :_pref-put-key
    :description "`:key` path-param of PUT /api/prefs/:key."
    :parent :to-str
-   :args {:value {:parent :get-in
-                  :args {:map {:as :request} :path [{:value :path-params} {:value :key}] :default nil}}}}
+   :input {:value {:type :any, :description "Value to stringify.", :required true}}
+   :bind {:value [:ref :app.prefs/_anon-035d2407f4b8ddb6]}
+   :public-names {[:value :request] :request}}
 
   {:name :_pref-put-value
-   :parent :get :args {:coll :parse-json-body :key {:value :value} :default nil}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :request {:type :any, :required false}}
+                :bind {:coll [:ref :web.crud/parse-json-body], :default [:value nil], :key [:value :value], [:coll :request] [:project [:request]]}}
 
   {:name :_pref-put-owner
-   :parent :get :args {:coll :parse-json-body :key {:value :owner} :default nil}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :request {:type :any, :required false}}
+                :bind {:coll [:ref :web.crud/parse-json-body], :key [:value :owner], :default [:value nil], [:coll :request] [:project [:request]]}}
   {:name :_pref-put-wrong-owner?
    :parent :if
-   :args {:test {:parent :equal? :args {:a :_pref-put-owner :b nil}}
-          :then false
-          :else {:parent :not
-                 :args {:value {:parent :equal?
-                                :args {:a :_pref-put-owner :b :current-user-id}}}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}}
+   :bind {:else [:ref :app.prefs/_anon-8476d86e0546ceea], :test [:ref :app.prefs/_anon-436c24d5b216d6a5], :then [:value false], [:else :request] [:project [:request]], [:test :request] [:project [:request]]}}
 
   ;; A preference is a small selection document (a theme's tokens, a
   ;; keymap's overrides) — cap it so the row can't become a blob store.
   {:name :_pref-put-too-large?
    :parent :gt
-   :args {:nums [{:parent :byte-len :args {:string {:parent :to-json-string :args {:data :_pref-put-value}}}}
-                 {:value 65536}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}, :request {:type :any, :required false}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.prefs/_anon-f5dee80cf082cc91] [:value 65536]]}], [:nums :item-0 :request] [:project [:request]]}}
 
   {:name :_pref-put-unknown?
-   :parent :not :args {:value :_pref-put-known?}}
+   :parent :not :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}
+                :bind {:value [:ref :app.prefs/_pref-put-known?]}
+                :public-names {[:value :pref-key :value :request] :request}}
 
   {:name :_pref-put-known?
    :parent :pref-key-known?
-   :args {:pref-key :_pref-put-key}}
+   :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}, :pref-key {:type :text, :description nil, :required false}}
+   :bind {:pref-key [:ref :app.prefs/_pref-put-key], [:substring :pref-key] [:project [:pref-key]]}
+   :public-names {[:pref-key :value :request] :request}}
 
   {:name :_pref-put-err
    :description "`{:ok :reason :key :http-status}` over `:vals` — the PUT's rejection shape."
    :parent :zipmap
-   :args {:keys [{:value :ok} {:value :reason} {:value :key} {:value :http-status}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :ok] [:value :reason] [:value :key] [:value :http-status]]}]}}
 
   {:name :_pref-put-err-key
    :parent :_pref-put-err
-   :args {:vals [{:value false} {:value "unknown-key"} :_pref-put-key {:value 400}]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value false] [:value "unknown-key"] [:ref :app.prefs/_pref-put-key] [:value 400]]}]}
+   :public-names {[:vals :item-2 :value :request] :request}}
 
   {:name :_pref-put-err-size
    :parent :_pref-put-err
-   :args {:vals [{:value false} {:value "too-large"} :_pref-put-key {:value 413}]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value false] [:value "too-large"] [:ref :app.prefs/_pref-put-key] [:value 413]]}]}
+   :public-names {[:vals :item-2 :value :request] :request}}
 
   {:name :_pref-put-err-owner
    :parent :_pref-put-err
-   :args {:vals [{:value false} {:value "wrong-user"} :_pref-put-key {:value 403}]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value false] [:value "wrong-user"] [:ref :app.prefs/_pref-put-key] [:value 403]]}]}
+   :public-names {[:vals :item-2 :value :request] :request}}
 
   {:name :_pref-put-success
    :parent :zipmap
-   :args {:keys [{:value :ok} {:value :key} {:value :value}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :ok] [:value :key] [:value :value]]}]}}
 
   {:name :_pref-put-conditional?
-   :parent :json-object-has-key? :args {:coll :parse-json-body :key {:value :expected}}}
+   :parent :json-object-has-key? :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}, :coll {:type :jsonb, :description nil, :required false}}
+                                 :bind {:coll [:ref :web.crud/parse-json-body], [:test :coll] [:project [:coll]], [:then :key] [:value :expected], [:coll :request] [:project [:request]], [:then :coll :coll] [:project [:coll]]}
+                                 :alias-sources {:coll {:path [:test :coll], :shared true}}}
 
   {:name :_pref-put-expected
-   :parent :get :args {:coll :parse-json-body :key {:value :expected} :default nil}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :request {:type :any, :required false}}
+                :bind {:default [:value nil], :key [:value :expected], :coll [:ref :web.crud/parse-json-body], [:coll :request] [:project [:request]]}}
 
   {:name :_pref-put-expected-too-large?
    :parent :gt
-   :args {:nums [{:parent :byte-len
-                  :args {:string {:parent :to-json-string
-                                  :args {:data {:parent :get :args {:coll :_pref-put-expected :key {:value :value} :default nil}}}}}}
-                 {:value 65536}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}, :request {:type :any, :required false}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.prefs/_anon-b696118eae97a56a] [:value 65536]]}], [:nums :item-0 :request] [:project [:request]]}}
 
   {:name :_pref-put-err-stale
    :parent :_pref-put-err
-   :args {:vals [{:value false} {:value "stale-preference"} :_pref-put-key {:value 409}]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value false] [:value "stale-preference"] [:ref :app.prefs/_pref-put-key] [:value 409]]}]}
+   :public-names {[:vals :item-2 :value :request] :request}}
 
   {:name :_pref-put-conditional-ok
    :parent :_pref-put-success
-   :args {:vals [{:value true} :_pref-put-key :_pref-put-value]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value true] [:ref :app.prefs/_pref-put-key] [:ref :app.prefs/_pref-put-value]]}]}}
 
   {:name :_pref-put-write-status
    :parent :ui-pref-store-status
-   :args {:pref-key :_pref-put-key :pref-value :_pref-put-value
-          :conditional? :_pref-put-conditional? :expected :_pref-put-expected}}
+   :input {:pref-key {:type :text, :description nil, :required true}, :pref-value {:type :jsonb, :description nil, :required true}, :conditional? {:type :bool, :description nil, :required true}, :expected {:type :jsonb, :description nil, :required true}}
+   :bind {:pref-key [:ref :app.prefs/_pref-put-key], :pref-value [:ref :app.prefs/_pref-put-value], :conditional? [:ref :app.prefs/_pref-put-conditional?], :expected [:ref :app.prefs/_pref-put-expected]}}
 
   {:name :_pref-put-err-expected
    :parent :_pref-put-err
-   :args {:vals [{:value false} {:value "invalid-expected"} :_pref-put-key {:value 400}]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value false] [:value "invalid-expected"] [:ref :app.prefs/_pref-put-key] [:value 400]]}]}
+   :public-names {[:vals :item-2 :value :request] :request}}
 
   {:name :_pref-put-err-conditional-storage
    :parent :_pref-put-err
-   :args {:vals [{:value false} {:value "conditional-unsupported"} :_pref-put-key {:value 422}]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value false] [:value "conditional-unsupported"] [:ref :app.prefs/_pref-put-key] [:value 422]]}]}
+   :public-names {[:vals :item-2 :value :request] :request}}
 
   {:name :_pref-put-conditional-result
    :parent :cond
-   :args {:clauses [:_pref-put-expected-too-large? :_pref-put-err-size
-                    {:parent :equal? :args {:a :_pref-put-write-status :b "saved"}} :_pref-put-conditional-ok
-                    {:parent :equal? :args {:a :_pref-put-write-status :b "invalid"}} :_pref-put-err-expected
-                    {:parent :equal? :args {:a :_pref-put-write-status :b "unsupported"}} :_pref-put-err-conditional-storage
-                    {:value true} :_pref-put-err-stale]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :app.prefs/_pref-put-expected-too-large?] [:ref :app.prefs/_pref-put-err-size] [:ref :app.prefs/_anon-17e6399d2ebf7ba7] [:ref :app.prefs/_pref-put-conditional-ok] [:ref :app.prefs/_anon-49c2085ea7717903] [:ref :app.prefs/_pref-put-err-expected] [:ref :app.prefs/_anon-8c482e2dc02ee77f] [:ref :app.prefs/_pref-put-err-conditional-storage] [:value true] [:ref :app.prefs/_pref-put-err-stale]]}]}}
 
   {:name :_pref-put-result
    :parent :cond
-   :args {:clauses [:_pref-put-wrong-owner? :_pref-put-err-owner
-                    :_pref-put-unknown? :_pref-put-err-key
-                    :_pref-put-too-large? :_pref-put-err-size
-                    {:value true} :_pref-put-conditional-result]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :app.prefs/_pref-put-wrong-owner?] [:ref :app.prefs/_pref-put-err-owner] [:ref :app.prefs/_pref-put-unknown?] [:ref :app.prefs/_pref-put-err-key] [:ref :app.prefs/_pref-put-too-large?] [:ref :app.prefs/_pref-put-err-size] [:value true] [:ref :app.prefs/_pref-put-conditional-result]]}]}}
 
   {:name :_pref-put-handler
    :lambda-params [:request]
    :description "Ring handler for PUT /api/prefs/:key — body `{value: …}`; `{ok true key value}`, 400 `unknown-key`, 413 `too-large`."
    :parent :json-envelope-response
-   :args {:envelope :_pref-put-result}}
+   :input {:envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:envelope [:ref :app.prefs/_pref-put-result]}}
 
   {:name :api-prefs-put
    :description "PUT /api/prefs/:key — store the current user's preference `key` (`theme` / `keymap`) from body `{value: …}`. Auth-required; per-principal."
    :parent :put
-   :args {:path "/prefs/:key" :handler :_pref-put-handler}}]}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/prefs/:key"], [:items :item-1 :map :value :handler] [:ref :app.prefs/_pref-put-handler]}}]}

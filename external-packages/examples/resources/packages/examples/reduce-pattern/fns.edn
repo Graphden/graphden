@@ -16,37 +16,37 @@
 ;; `:_ex-sum-step :parent :add :args {:nums {:as :pair}}`.
 
 
-{:namespace "examples.reduce-pattern"
+{:input-format 2 :namespace "examples.reduce-pattern"
  :description "Folding with `:reduce` — reducer's `:pair` free arg receives the `[acc item]` vector."
  :fns
  [;; Sum a literal collection.
   {:name :ex-sum-vec
    :description "Sum of `[1 2 3 4 5]` via `:reduce`. Reducer is `:add` with `:nums {:as :pair}` — the `[acc item]` vector flows directly into `:nums`. Result: 15."
    :parent :reduce
-   :args {:func :_ex-sum-step
-          :init 0
-          :coll [1 2 3 4 5]}}
+   :input {:func {:type [:fn {:pair [:list :any]} a #{} :unknown], :description "Pure reducing callable receiving `[acc item]` as a single vector.", :required true}, :init {:type :any, :description "Seed accumulator.", :required true}, :coll {:type [:list b], :description "Collection to fold.", :required true}}
+   :bind {:init [:value 0], :func [:ref :examples.reduce-pattern/_ex-sum-step], :coll [:list-builder {:tail :append-only, :items [[:value 1] [:value 2] [:value 3] [:value 4] [:value 5]]}]}}
 
   {:name :_ex-sum-step
    :description "Reducer step `(+ acc item)`. Whole-arg rename `{:as :pair}` makes `:add/:nums` receive the `[acc item]` vector verbatim from `:reduce`'s call site."
    :parent :add
-   :args {:nums {:as :pair}}}
+   :input {:pair {:type [:list :numeric], :description nil, :required false}, :nums {:type :sequence, :description "Vector of numbers to add.", :required true}}
+   :bind {:nums [:project [:pair]]}}
 
   ;; Same shape for product.
   {:name :ex-product-vec
    :description "Product of `[1 2 3 4 5]` via `:reduce`. Result: 120."
    :parent :reduce
-   :args {:func :_ex-mul-step
-          :init 1
-          :coll [1 2 3 4 5]}}
+   :input {:func {:type [:fn {:pair [:list :any]} a #{} :unknown], :description "Pure reducing callable receiving `[acc item]` as a single vector.", :required true}, :init {:type :any, :description "Seed accumulator.", :required true}, :coll {:type [:list b], :description "Collection to fold.", :required true}}
+   :bind {:func [:ref :examples.reduce-pattern/_ex-mul-step], :init [:value 1], :coll [:list-builder {:tail :append-only, :items [[:value 1] [:value 2] [:value 3] [:value 4] [:value 5]]}]}}
 
   {:name :_ex-mul-step
    :parent :mul
-   :args {:nums {:as :pair}}}
+   :input {:nums {:type :sequence, :description "Vector of numbers to multiply.", :required true}, :pair {:type [:list :numeric], :description nil, :required false}}
+   :bind {:nums [:project [:pair]]}}
 
   ;; Reduce over a free-arg collection — caller passes `:coll`.
   {:name :ex-sum-of
    :description "Sum a caller-supplied collection. Free arg `:coll` propagates from `:reduce/:coll` straight up."
    :parent :reduce
-   :args {:func :_ex-sum-step
-          :init 0}}]}
+   :input {:func {:type [:fn {:pair [:list :any]} a #{} :unknown], :description "Pure reducing callable receiving `[acc item]` as a single vector.", :required true}, :init {:type :any, :description "Seed accumulator.", :required true}, :coll {:type :sequence, :description "Collection to fold.", :required true}}
+   :bind {:func [:ref :examples.reduce-pattern/_ex-sum-step], :init [:value 0]}}]}

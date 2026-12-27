@@ -41,7 +41,150 @@
 ;; (the review / stat queries) are computed ONCE at the site and captured,
 ;; never re-read per card.
 
-{:namespace "app.marketplace"
+{:private-fns [{:name :_anon-ec0af17755333e79, :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the sort key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to sort.", :required true}}, :parent :core.hof/sort-by, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_moderation-pending-rows], :key-fn [:ref :app.marketplace/_moderation-published-at]}}
+   {:name :_anon-086f067843f07bdd, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.marketplace/_mkp-kind-ok?]}}
+   {:name :_anon-52851f944e29515a, :input {:string {:type :text, :description "String to lower-case.", :required true}}, :parent :core.strings/str-lower, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.marketplace/_anon-dcfbe2c123b92dcf]}, :public-names {[:string :string :item] :item}}
+   {:name :_anon-5b21282e55b25a77, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value []], :value [:ref :app.marketplace/_anon-3df95af6d0c377ed]}}
+   {:name :_anon-1e6d0e8b9890e9fd, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkq-q]}}
+   {:name :_anon-8372a78049f7d38b, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :app.marketplace/_mkp-field, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :kind]}}
+   {:name :_anon-d562448f79c3333e, :input {:reviews {:type [:map :text :any], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:ref :app.marketplace/_mkc-name], :coll [:project [:reviews]]}, :public-names {[:key :coll :coll :coll :item] :item}, :configure {[:coll] {:type [:map :text :any]}}}
+   {:name :_anon-0f7e05569ec732ed, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.marketplace/_mkp-kind], :b [:value "keymap"]}}
+   {:name :_anon-3b1e4c275c8934f0, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :core.strings/str-join, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:separator [:value ""], :coll [:list-builder {:tail :append-only, :items [[:value "|"] [:ref :app.marketplace/_lst-kind] [:value "|"]]}]}, :public-names {[:coll :item-1 :kind] :kind}}
+   {:name :_anon-6918c218cb64ab91, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value ""], :key [:value :body], :coll [:ref :app.marketplace/_rpc-response]}, :public-names {[:coll :url :parts :item-0 :value :source] :source, [:coll :url :parts :item-2 :pkg-name] :pkg-name}}
+   {:name :_anon-73c31155f333195b, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :app.marketplace/_mkr-version], :coll [:ref :app.marketplace/_mkc-sorted-desc]}, :public-names {[:coll :coll :item] :item}}
+   {:name :_anon-c1f1ae8ed732b284, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.marketplace/_anon-20aa6aec99a24b9d]}, :public-names {[:value :row] :row}}
+   {:name :_anon-8d49a0036d5ec309, :input {:nums {:type [:list :numeric], :description "Vector of numbers to add.", :required true}}, :parent :core.arithmetic/add, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.marketplace/_anon-7736bf7bdd8ddf49] [:ref :app.marketplace/_anon-37c628c75aaa320a] [:ref :app.marketplace/_anon-ab41dcebd80caf27]]}]}, :public-names {[:nums :item-1 :nums :item-1 :nums :item-1 :value :coll :value :version] [:project [:nums :item-2 :nums :item-1 :value :coll :value :version]], [:nums :item-0 :nums :item-1 :nums :item-1 :value :coll :value :version] [:project [:nums :item-2 :nums :item-1 :value :coll :value :version]], [:nums :item-2 :nums :item-1 :value :coll :value :version] :version}}
+   {:name :_anon-59490b096c52c40b, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "theme"], :a [:ref :app.marketplace/_mkp-kind]}}
+   {:name :_anon-6fe22d14088daf0b, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkg-own-rows]}, :public-names {[:coll :value] :value}}
+   {:name :_anon-d77f509239410525, :input {:string {:type :text, :description "String to trim.", :required true}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}, :param-name {:type :text, :description nil, :required true}}, :parent :app.marketplace/_mkq-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:param-name [:value "category"]}}
+   {:name :_anon-260e77e5f3222e67, :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}, :parent :core.collections/distinct, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_anon-3d9f84760718c592]}, :public-names {[:coll :coll :coll :string :tags] :tags, [:coll :coll :coll :limit] :limit}}
+   {:name :_anon-3e2fbda4a868f40d, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.marketplace/_mkq-sort], :b [:value "name"]}}
+   {:name :_anon-d1bde6bbdb116052, :input {:string {:type :text, :description "String to trim.", :required true}}, :parent :core.strings/str-trim, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.marketplace/_anon-1dadd79966e0bd97]}, :public-names {[:string :description] :description}}
+   {:name :_anon-780c043f12cc0a7a, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :org-id], :default [:value nil], :coll [:ref :app.marketplace/_mkc-latest]}, :public-names {[:coll :coll :coll :item] :item}}
+   {:name :_anon-d5f6e9e65b775f4e, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :core.strings/str-join, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:separator [:value " "], :coll [:ref :app.marketplace/_anon-5d998ba6ef7636c3]}, :public-names {[:coll :item] :item}}
+   {:name :_anon-4e5be0cdb1f60121, :input {:string {:type [:union :null :text], :description "String to convert (nil-safe).", :required true}}, :parent :core.strings/str-to-keyword, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.marketplace/_lst-kind]}, :public-names {[:string :kind] :kind}}
+   {:name :_anon-da88258ae6976b7f, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :status], :default [:value nil], :coll [:ref :app.marketplace/_rpc-response]}, :public-names {[:coll :url :parts :item-0 :value :source] :source, [:coll :url :parts :item-2 :pkg-name] :pkg-name}}
+   {:name :_anon-1b3b720b80a49033, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:pred [:ref :app.marketplace/_mkf-mine?], :coll [:ref :app.marketplace/_mkf-by-kind]}}
+   {:name :_anon-6348de2124e1212d, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.marketplace/_anon-1ff9f7f1bdffbe04]}, :public-names {[:value :item] :item}}
+   {:name :_anon-12354467f546826c, :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the sort key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to sort.", :required true}}, :parent :core.hof/sort-by, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key-fn [:ref :app.marketplace/_mks-key-recent], :coll [:ref :app.marketplace/_mkf-by-q]}}
+   {:name :_anon-685a3e546565af76, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.marketplace/_anon-1d00b0a70d97874a]}}
+   {:name :_anon-06fd2d6b61731534, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/vals, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.marketplace/_anon-c4a6ba859969d20e]}}
+   {:name :_anon-30f148cdccae5a27, :input {:nums {:type :sequence, :description "Vector of numbers; at least one.", :required true}}, :parent :app.marketplace/_marketplace-rank-component, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:nums :item-1 :value :index] [:value 0]}, :public-names {[:nums :item-1 :value :coll :value :version] :version}}
+   {:name :_anon-029208e07a9eed95, :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :sequence], :value [:ref :app.marketplace/_rpc-cards]}, :public-names {[:value :then :value :body :string :coll :url :parts :item-2 :pkg-name] [:project [:value :test :a :coll :url :parts :item-2 :pkg-name]], [:value :then :value :body :string :coll :url :parts :item-0 :value :source] [:project [:value :test :a :coll :url :parts :item-0 :value :source]], [:value :test :a :coll :url :parts :item-2 :pkg-name] :pkg-name, [:value :test :a :coll :url :parts :item-0 :value :source] :source}}
+   {:name :_anon-98738d754e293e29, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :listing {:type [:map :keyword :any], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:listing]], :default [:value nil], :key [:value :error]}, :configure {[:coll] {:type :core.refinements/keyword-map}}}
+   {:name :_anon-1ff9f7f1bdffbe04, :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]], :key [:value :description], :default [:value ""]}}
+   {:name :_anon-b1c9fdde4fda45d2, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :fn-count], :coll [:ref :app.marketplace/_mkc-latest], :default [:value 0]}, :public-names {[:coll :coll :coll :item] :item}}
+   {:name :_anon-1b0da9bcbdd4f9fa, :input {:row {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:row]]}, :configure {[:value] {:type :core.refinements/nullable-keyword-map}}}
+   {:name :_anon-783ba748e6c22a86, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkc-latest], :key [:value :tags], :default [:value []]}, :public-names {[:coll :coll :coll :item] :item}}
+   {:name :_anon-fcfc5aea28536051, :input {:value {:type :any, :description "Value to stringify.", :required true}, :tags {:type [:union :null :text], :description nil, :required false}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:tags]]}, :configure {[:value] {:type :core.refinements/nullable-text}}}
+   {:name :_anon-a4e3c8ba4b5c1d77, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :index {:type :int, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:project [:index]], :coll [:ref :app.marketplace/_marketplace-rank-components], :default [:value 0]}, :public-names {[:coll :value :version] :version}, :configure {[:key] {:type :int}}}
+   {:name :_anon-737c34d53ab47da5, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}, :parent :core.collections/vec, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_lst-tags]}, :public-names {[:coll :coll :coll :coll :coll :string :tags] :tags, [:coll :coll :coll :coll :coll :limit] :limit}}
+   {:name :_anon-f4dc1eda5e40d07b, :input {:listing {:type [:map :keyword :any], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :error], :coll [:project [:listing]], :default [:value nil]}, :configure {[:coll] {:type :core.refinements/keyword-map}}}
+   {:name :_anon-bf19744fadad4d93, :input {:item {:type :sequence, :description nil, :required false}, :key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the sort key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to sort.", :required true}}, :parent :core.hof/sort-by, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key-fn [:ref :app.marketplace/_mkr-rank], :coll [:project [:item]]}}
+   {:name :_anon-30eefc4f3946ebb0, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :app.marketplace/_mkp-field, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :description]}}
+   {:name :_anon-7ada10f333fa5294, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :core.strings/str-join, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_lst-categories-for-kind], :separator [:value "|"]}, :public-names {[:coll :key :string :kind] :kind}}
+   {:name :_anon-ebcabed808a46a24, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkc-latest], :default [:value nil], :key [:value :moderation-note]}, :public-names {[:coll :coll :coll :item] :item}}
+   {:name :_anon-5023d93968e72970, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :row {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:row]], :key [:value :refused]}, :configure {[:coll] {:type :core.refinements/nullable-keyword-map}}}
+   {:name :_anon-edc87902c8be23ce, :input {:string {:type :text, :description "String to trim.", :required true}}, :parent :core.strings/str-trim, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.marketplace/_anon-b51f18fae2e4d9af]}, :public-names {[:string :category] :category}}
+   {:name :_anon-580aeca33acbf469, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.marketplace/_moderation-decision-text], :b [:value "reject"]}, :public-names {[:a :decision] :decision}}
+   {:name :_anon-775b01a627163067, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value 0], :coll [:ref :app.marketplace/_mkc-origin], :key [:value :installs]}, :public-names {[:coll :coll :coll :coll :item] :item}}
+   {:name :_anon-3d9f84760718c592, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_anon-a1fc4708b1d051f8], :pred [:ref :app.marketplace/_lst-tag-keep?]}, :public-names {[:coll :coll :string :tags] :tags, [:coll :coll :limit] :limit}}
+   {:name :_anon-970284481ff41258, :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value ""], :key [:value :name], :coll [:project [:item]]}}
+   {:name :_anon-1458a9de660607a7, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkc-latest], :default [:value ""], :key [:value :version]}, :public-names {[:coll :coll :coll :item] :item}}
+   {:name :_anon-a50b3dbfb1e02242, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :core.system/current-instant]}}
+   {:name :_anon-a54310e710ed05ff, :input {:nums {:type :sequence, :description "Vector of numbers; at least one.", :required true}}, :parent :app.marketplace/_marketplace-rank-component, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:nums :item-1 :value :index] [:value 1]}, :public-names {[:nums :item-1 :value :coll :value :version] :version}}
+   {:name :_anon-bb742d2c0e21f642, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]], :default [:value []], :key [:value :tags]}}
+   {:name :_anon-0edc12cd81ac39e7, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value ""], :key [:value :published-at], :coll [:ref :app.marketplace/_mkc-latest]}, :public-names {[:coll :coll :coll :item] :item}}
+   {:name :_anon-c8a8e9ac93c9f85d, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :$lexical-54b88a50-e43c-54dc-93f3-33c4b806844d {:type [:map :keyword :any], :required false}, :limit {:type [:union :int :null], :description "Maximum number of parts. Non-positive / nil → no limit (default).", :required false}, :request {:type :any, :required false}}, :parent :app.marketplace/listing-error-envelope, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-54b88a50-e43c-54dc-93f3-33c4b806844d [:ref :app.marketplace/_mkp-listing], [:$lexical-54b88a50-e43c-54dc-93f3-33c4b806844d :request] [:project [:request]], [:vals :item-1 :listing] [:project [:$lexical-54b88a50-e43c-54dc-93f3-33c4b806844d]], [:$lexical-54b88a50-e43c-54dc-93f3-33c4b806844d :vals :item-3 :coll :coll :coll :coll :coll :limit] [:project [:limit]]}}
+   {:name :_anon-0c62afa176a98353, :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the grouping key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to group.", :required true}}, :parent :core.hof/group-by, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mk-review-rows], :key-fn [:ref :app.marketplace/_mkv-package-name]}, :configure {[:coll] {:type [:list {:package-name :text}]}}}
+   {:name :_anon-41c137c20e855d88, :input {:string {:type :text, :description "String to trim.", :required true}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}, :param-name {:type :text, :description nil, :required true}}, :parent :app.marketplace/_mkq-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:param-name [:value "mine"]}}
+   {:name :_anon-5e578910bfc33f2e, :input {:value {:type :any, :description "Value to stringify.", :required true}, :item {:type :any, :description nil, :required false}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:item]]}}
+   {:name :_anon-de0601de93e27e88, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkq-kind-raw]}}
+   {:name :_anon-5d998ba6ef7636c3, :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :tags], :coll [:project [:item]], :default [:value []]}}
+   {:name :_anon-d51594c6714b7dac, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value 200], :a [:ref :app.marketplace/_anon-da88258ae6976b7f]}, :public-names {[:a :coll :url :parts :item-0 :value :source] :source, [:a :coll :url :parts :item-2 :pkg-name] :pkg-name}}
+   {:name :_anon-10b4905807171c65, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :core.strings/str-join, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:separator [:value ""], :coll [:list-builder {:tail :append-only, :items [[:value "|"] [:ref :app.marketplace/_lst-category-raw] [:value "|"]]}]}, :public-names {[:coll :item-1 :string :string :category] :category}}
+   {:name :_anon-ae85b63ccfed9db4, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.marketplace/_mkq-kind], :b [:value "any"]}}
+   {:name :_anon-bd8358d84ad5d6e6, :input {:nums {:type [:list :numeric], :description "Vector of numbers; first is the dividend.", :required true}}, :parent :core.arithmetic/div, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.marketplace/_mkv-sum] [:ref :app.marketplace/_mkv-count]]}]}}
+   {:name :_anon-f795553fe18b57f4, :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the sort key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to sort.", :required true}}, :parent :core.hof/sort-by, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkf-by-q], :key-fn [:ref :app.marketplace/_mks-key-installs]}}
+   {:name :_anon-6631d36ced587fd9, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.marketplace/_anon-bc1adcd773643b3e]}, :public-names {[:value :item] :item}}
+   {:name :_anon-20aa6aec99a24b9d, :input {:row {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:row]], :key [:value :id], :default [:value nil]}, :configure {[:coll] {:type :core.refinements/nullable-keyword-map}}}
+   {:name :_anon-c4a6ba859969d20e, :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the grouping key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to group.", :required true}}, :parent :core.hof/group-by, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.registry/list-package-versions], :key-fn [:ref :app.marketplace/_mkr-name]}}
+   {:name :_anon-8b5b72c9f64e52e8, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.marketplace/_anon-3767dd938bbbff44], :value [:ref :app.marketplace/_anon-a50b3dbfb1e02242], :key [:value :as-of]}}
+   {:name :_anon-61e4649c2b5af989, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :reason {:type :text, :description nil, :required false}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}, :parent :app.marketplace/_mkp-err, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:reason [:value "missing-name"]}}
+   {:name :_anon-5956b863ace76941, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}, :item {:type :any, :description nil, :required false}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]]}}
+   {:name :_anon-f9140b196224e158, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkq-category]}}
+   {:name :_anon-1791f1e71394ea7f, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value 0], :key [:value :installs], :coll [:project [:item]]}}
+   {:name :_anon-d32dfb1e7c30f803, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :core.strings/str-join, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:separator [:value "|"], :coll [:ref :app.marketplace/listing-kinds]}}
+   {:name :_anon-7736bf7bdd8ddf49, :input {:nums {:type [:list :numeric], :description "Vector of numbers to multiply.", :required true}}, :parent :core.arithmetic/mul, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:nums [:list-builder {:tail :append-only, :items [[:value 1000000] [:ref :app.marketplace/_anon-30f148cdccae5a27]]}]}, :public-names {[:nums :item-1 :nums :item-1 :value :coll :value :version] :version}}
+   {:name :_anon-2e637f013cb00bf9, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:else [:value []], :then [:ref :app.marketplace/_rpc-cards], :test [:ref :app.marketplace/_anon-029208e07a9eed95]}, :public-names {[:then :test :a :coll :url :parts :item-2 :pkg-name] :pkg-name, [:then :test :a :coll :url :parts :item-0 :value :source] :source, [:test :value :then :value :body :string :coll :url :parts :item-2 :pkg-name] [:project [:then :test :a :coll :url :parts :item-2 :pkg-name]], [:test :value :test :a :coll :url :parts :item-0 :value :source] [:project [:then :test :a :coll :url :parts :item-0 :value :source]], [:then :then :value :body :string :coll :url :parts :item-2 :pkg-name] [:project [:then :test :a :coll :url :parts :item-2 :pkg-name]], [:then :then :value :body :string :coll :url :parts :item-0 :value :source] [:project [:then :test :a :coll :url :parts :item-0 :value :source]], [:test :value :test :a :coll :url :parts :item-2 :pkg-name] [:project [:then :test :a :coll :url :parts :item-2 :pkg-name]], [:test :value :then :value :body :string :coll :url :parts :item-0 :value :source] [:project [:then :test :a :coll :url :parts :item-0 :value :source]]}}
+   {:name :_anon-98897277e74cf1d4, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.marketplace/_lst-category-ok?]}, :public-names {[:value :values :item-0 :coll :string :string :category] :category, [:value :values :item-1 :substring :coll :item-1 :string :string :category] [:project [:value :values :item-0 :coll :string :string :category]], [:value :values :item-1 :string :coll :item-1 :coll :key :string :kind] :kind}}
+   {:name :_anon-a6f9896b23cc5544, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}, :request {:type :any, :required false}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkp-name], [:coll :request] [:project [:request]]}}
+   {:name :_anon-98d58c04a738aacf, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :tag {:type :text, :description nil, :required false}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :core.strings/str-join, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:separator [:value ""], :coll [:list-builder {:tail :append-only, :items [[:value "|"] [:project [:tag]] [:value "|"]]}]}}
+   {:name :_anon-1f8213aff8997d12, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.marketplace/_rpc-match]}}
+   {:name :_anon-6d1c58042c37bfae, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :q {:type :text, :description nil, :required false}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:q [:ref :app.marketplace/_mkq-q], [:coll :then :test :coll :string :request] [:project [:request]], [:coll :test :coll :string :request] [:project [:request]], :pred [:ref :app.marketplace/_mkf-q?], [:coll :then :then :then :coll :else :request] [:project [:request]], [:pred :q] [:project [:q]], [:coll :then :then :test :a :request] [:project [:request]], :coll [:ref :app.marketplace/_mkf-by-tag], [:coll :then :then :then :coll :test :a :else :request] [:project [:request]], [:coll :then :else :request] [:project [:request]], [:coll :then :then :then :coll :test :a :test :coll :request] [:project [:request]], [:coll :then :then :else :test :a :else :request] [:project [:request]], [:q :string :request] [:project [:request]], [:coll :then :then :else :test :a :test :coll :request] [:project [:request]], [:coll :then :then :else :else :request] [:project [:request]], [:coll :else :request] [:project [:request]]}, :alias-sources {:request {:path [:q :string :request], :shared true}}, :shared-order [:q :request]}
+   {:name :_anon-fccfcb0fe9ca513f, :input {:string {:type [:union :null :text], :description "Value to encode (nil → empty).", :required true}, :pkg-name {:type :text, :description nil, :required false}}, :parent :core.strings/url-encode, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:pkg-name]]}, :configure {[:string] {:type :text}}}
+   {:name :_anon-680ddad855ec4ddb, :input {:m {:type :any, :description "Source map. Nil treated as empty.", :required true}, :ks {:type [:list :keyword], :description "Keys to keep — keyword each (records in graphden are keyword-keyed). Each item may be a literal or a fn-ref.", :required true}}, :parent :core.collections/select-keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:m [:ref :app.marketplace/_rpc-match], :ks [:list-builder {:tail :append-only, :items [[:value :rating] [:value :installs] [:value :version-count] [:value :latest] [:value :published-at]]}]}, :configure {[:m] {:type :core.refinements/nullable-keyword-map}}}
+   {:name :_anon-bbb11e9b76ebeafd, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :core.strings/str-join, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:separator [:value ""], :coll [:list-builder {:tail :append-only, :items [[:value "|"] [:ref :app.marketplace/_anon-d32dfb1e7c30f803] [:value "|"]]}]}}
+   {:name :_anon-551390d6cbbce163, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_lst-description-raw]}, :public-names {[:coll :string :string :description] :description}}
+   {:name :_anon-db5f4b00d4c1fc37, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkq-tag]}}
+   {:name :_anon-f14df126e91e3db2, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :row {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:row]], :key [:value :public?], :default [:value nil]}, :configure {[:coll] {:type :core.refinements/nullable-keyword-map}}}
+   {:name :_anon-a2372a92dbb453f4, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "recent"], :a [:ref :app.marketplace/_mkq-sort]}}
+   {:name :_anon-dcfbe2c123b92dcf, :input {:string {:type :text, :description "String to trim.", :required true}}, :parent :core.strings/str-trim, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.marketplace/_anon-5e578910bfc33f2e]}, :public-names {[:string :item] :item}}
+   {:name :_anon-ff32b172fe318323, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkc-latest], :key [:value :kind], :default [:value "fns"]}, :public-names {[:coll :coll :coll :item] :item}}
+   {:name :_anon-b51f18fae2e4d9af, :input {:category {:type [:union :null :text], :description nil, :required false}, :value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:category]]}, :configure {[:value] {:type :core.refinements/nullable-text}}}
+   {:name :_anon-0f186de6199a5a91, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :core.strings/str-join, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:separator [:value " "], :coll [:list-builder {:tail :append-only, :items [[:ref :app.marketplace/_anon-970284481ff41258] [:ref :app.marketplace/_anon-6348de2124e1212d] [:ref :app.marketplace/_anon-d5f6e9e65b775f4e]]}]}}
+   {:name :_anon-f25ac1a3600febfc, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :app.marketplace/_mkp-field, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :tags]}}
+   {:name :_anon-ab41dcebd80caf27, :input {:nums {:type :sequence, :description "Vector of numbers; at least one.", :required true}}, :parent :app.marketplace/_marketplace-rank-component, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:nums :item-1 :value :index] [:value 2]}, :public-names {[:nums :item-1 :value :coll :value :version] :version}}
+   {:name :_anon-8923634fed146640, :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value "fns"], :key [:value :kind], :coll [:project [:item]]}}
+   {:name :_anon-3f96f7adb42df83b, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :reason {:type :text, :description nil, :required false}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}, :parent :app.marketplace/_mkp-err, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:reason [:value "name-taken"]}}
+   {:name :_anon-5320c970e345f019, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]], :default [:value ""], :key [:value :package-name]}}
+   {:name :_anon-2b260d01dea54c8b, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :app.marketplace/_mkp-field, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :category]}}
+   {:name :_anon-192ca01e4a810051, :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the sort key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to sort.", :required true}}, :parent :core.hof/sort-by, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key-fn [:ref :app.marketplace/_mkh-card-rating-avg], :coll [:ref :app.marketplace/_mkf-by-q]}}
+   {:name :_anon-425b881438a1ac4b, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :$lexical-0af9cd07-1fa0-5d8a-9f93-9331ff29cd20 {:type :text, :required false}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-0af9cd07-1fa0-5d8a-9f93-9331ff29cd20 [:ref :app.marketplace/_mkq-tag], [:$lexical-0af9cd07-1fa0-5d8a-9f93-9331ff29cd20 :string :request] [:project [:request]], [:coll :test :coll :string :request] [:project [:request]], [:coll :then :test :a :request] [:project [:request]], :pred [:ref :app.marketplace/_mkf-tag?], [:coll :then :then :coll :else :request] [:project [:request]], :coll [:ref :app.marketplace/_mkf-by-category], [:coll :then :then :coll :test :a :test :coll :request] [:project [:request]], [:pred :substring :tag] [:project [:$lexical-0af9cd07-1fa0-5d8a-9f93-9331ff29cd20]], [:coll :then :else :else :request] [:project [:request]], [:coll :then :then :coll :test :a :else :request] [:project [:request]], [:coll :then :else :test :a :test :coll :request] [:project [:request]], [:coll :then :else :test :a :else :request] [:project [:request]], [:coll :else :request] [:project [:request]]}}
+   {:name :_anon-00636b5ecde0c7a0, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value 0], :value [:ref :app.marketplace/_anon-a4e3c8ba4b5c1d77]}, :public-names {[:value :index] :index, [:value :coll :value :version] :version}}
+   {:name :_anon-3df95af6d0c377ed, :input {:body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}}, :parent :core.system/try, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:body [:ref :app.marketplace/_rpc-cards-parse], :on-throw [:ref :app.marketplace/_anon-d36460cc2b0f42a2]}}
+   {:name :_anon-bc1adcd773643b3e, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :org-id], :coll [:project [:item]], :default [:value ""]}}
+   {:name :_anon-77f80d598c1e4bcc, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :$lexical-16f7b669-b430-5444-a752-04c25e674357 {:type :text, :required false}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:coll :else :test :a :test :coll :request] [:project [:request]], [:coll :then :coll :else :request] [:project [:request]], :pred [:ref :app.marketplace/_mkf-category?], :$lexical-16f7b669-b430-5444-a752-04c25e674357 [:ref :app.marketplace/_mkq-category], [:coll :else :else :request] [:project [:request]], [:coll :then :coll :test :a :else :request] [:project [:request]], [:coll :test :a :request] [:project [:request]], :coll [:ref :app.marketplace/_mkf-by-mine], [:pred :category] [:project [:$lexical-16f7b669-b430-5444-a752-04c25e674357]], [:coll :then :coll :test :a :test :coll :request] [:project [:request]], [:$lexical-16f7b669-b430-5444-a752-04c25e674357 :string :request] [:project [:request]], [:coll :else :test :a :else :request] [:project [:request]]}}
+   {:name :_anon-711f8ce59180a0b5, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mk-stat-rows], :func [:ref :app.marketplace/_mks-pair]}}
+   {:name :_anon-76c860bc290458d4, :input {:string {:type :text, :description "String to trim.", :required true}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}, :param-name {:type :text, :description nil, :required true}}, :parent :app.marketplace/_mkq-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:param-name [:value "q"]}}
+   {:name :_anon-8bfc8d5801c2ac97, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:pred [:ref :app.registry/_remote-row-names-package?], :coll [:ref :app.marketplace/_anon-2e637f013cb00bf9]}}
+   {:name :_anon-3bec8c91e733e2be, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.marketplace/_actor-email-local], :default [:ref :app.marketplace/_anon-a46461d58f2df3e1]}}
+   {:name :_anon-7a1c1f5b937b7f60, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "approve"], :a [:ref :app.marketplace/_moderation-decision-text]}, :public-names {[:a :decision] :decision}}
+   {:name :_anon-d247e85072cd7650, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkc-latest], :default [:value nil], :key [:value :description]}, :public-names {[:coll :coll :coll :item] :item}}
+   {:name :_anon-2d0f39943c32a953, :input {:pkg-name {:type :text, :description nil, :required true}, :pkg-version {:type :text, :description nil, :required true}, :status {:type [:union :null :text], :description nil, :required true}, :note {:type [:union :null :text], :description nil, :required false}}, :parent :app.marketplace/_apply-marketplace-moderation, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:status [:ref :app.marketplace/_moderation-canonical-status]}, :public-names {[:status :clauses :item-2 :a :decision] [:project [:status :clauses :item-0 :a :decision]], [:status :clauses :item-0 :a :decision] :decision}}
+   {:name :_anon-6cb2ccaa11aa606d, :input {:string {:type :text, :description "String to trim.", :required true}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}, :param-name {:type :text, :description nil, :required true}}, :parent :app.marketplace/_mkq-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:param-name [:value "tag"]}}
+   {:name :_anon-7218e233f682d3b0, :input {:reason {:type :text, :description nil, :required false}, :keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}, :parent :app.marketplace/_mkp-err, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:reason [:value "version-exists"]}}
+   {:name :_anon-a46461d58f2df3e1, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.marketplace/_actor-org], :default [:value "anonymous"]}}
+   {:name :_anon-d36460cc2b0f42a2, :input {:value {:type :any, :description "Value to return as-is.", :required true}}, :parent :core.logic/const, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:value nil]}}
+   {:name :_anon-8ddf3204a454a730, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :app.marketplace/_mkp-field, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :public]}}
+   {:name :_anon-9219f9b9f57624c6, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkp-payload]}}
+   {:name :_anon-1d00b0a70d97874a, :input {:request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}, :value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :param-name {:type :text, :description nil, :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :web.crud/query-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:request] {}, [:param-name] {}}}
+   {:name :_anon-ea589e59bcb476af, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkq-sort-raw]}}
+   {:name :_anon-943e7fad4cb2030e, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :rating], :coll [:ref :app.marketplace/_mkc-origin]}, :public-names {[:coll :coll :coll :coll :item] :item}}
+   {:name :_anon-1062704cfeecf9c2, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "installs"], :a [:ref :app.marketplace/_mkq-sort]}}
+   {:name :_anon-ac7d2d0393db13d0, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkc-latest], :key [:value :category], :default [:value nil]}, :public-names {[:coll :coll :coll :item] :item}}
+   {:name :_anon-1dadd79966e0bd97, :input {:description {:type [:union :null :text], :description nil, :required false}, :value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:description]]}, :configure {[:value] {:type :core.refinements/nullable-text}}}
+   {:name :_anon-0d96715e61291496, :input {:reason {:type :text, :description nil, :required false}, :keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}, :parent :app.marketplace/_mkp-err, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:reason [:value "missing-version"]}}
+   {:name :_anon-d81a8e9f393c4426, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}, :request {:type :any, :required false}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_mkp-version], [:coll :request] [:project [:request]]}}
+   {:name :_anon-ae576caa28e2e56a, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :public], :coll [:ref :app.marketplace/_mkc-latest]}, :public-names {[:coll :coll :coll :item] :item}}
+   {:name :_anon-1b300d0491a97dcb, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}, :item {:type :any, :description nil, :required false}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]]}}
+   {:name :_anon-59395db4fb283e4d, :input {:coll {:type :sequence, :description "List to reverse.", :required true}}, :parent :core.collections/reverse, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_anon-ec0af17755333e79]}}
+   {:name :_anon-3767dd938bbbff44, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.marketplace/_anon-680ddad855ec4ddb], :value [:ref :app.registry/_remote-base], :key [:value :url]}}
+   {:name :_anon-bf49298f6fee3c18, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :core.strings/str-join, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:separator [:value ""], :coll [:list-builder {:tail :append-only, :items [[:value "|"] [:ref :app.marketplace/_anon-7ada10f333fa5294] [:value "|"]]}]}, :public-names {[:coll :item-1 :coll :key :string :kind] :kind}}
+   {:name :_anon-1952e3f22b66f5fb, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :installs {:type [:map :text :any], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:installs]], :default [:value 0], :key [:ref :app.marketplace/_mkc-name]}, :public-names {[:key :coll :coll :coll :item] :item}, :configure {[:coll] {:type [:map :text :any]}}}
+   {:name :_anon-6de5c7beff2916f5, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :row {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :status], :coll [:project [:row]], :default [:value nil]}, :configure {[:coll] {:type :core.refinements/nullable-keyword-map}}}
+   {:name :_anon-31f4f898c152e926, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :core.strings/str-join, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_anon-bb742d2c0e21f642], :separator [:value "|"]}, :public-names {[:coll :item] :item}}
+   {:name :_anon-04d1cf2e005b6023, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :reason {:type :text, :description nil, :required false}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}, :parent :app.marketplace/_mkp-err, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:reason [:value "unsupported-kind"]}}
+   {:name :_anon-9da6bd0becb9e09e, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.marketplace/_lst-kind-ok?]}, :public-names {[:value :substring :coll :item-1 :kind] :kind}}
+   {:name :_anon-48e4cb7732119789, :input {:value {:type :any, :description "Value to test for nilness.", :required true}, :$lexical-a6501de9-b095-56ce-ae2c-a4c7e54bc3b8 {:type [:map :keyword :any], :required false}, :limit {:type [:union :int :null], :description "Maximum number of parts. Non-positive / nil → no limit (default).", :required false}, :request {:type :any, :required false}}, :parent :app.marketplace/listing-invalid?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-a6501de9-b095-56ce-ae2c-a4c7e54bc3b8 [:ref :app.marketplace/_mkp-listing], [:$lexical-a6501de9-b095-56ce-ae2c-a4c7e54bc3b8 :vals :item-3 :coll :coll :coll :coll :coll :limit] [:project [:limit]], [:$lexical-a6501de9-b095-56ce-ae2c-a4c7e54bc3b8 :request] [:project [:request]], [:value :listing] [:project [:$lexical-a6501de9-b095-56ce-ae2c-a4c7e54bc3b8]]}}
+   {:name :_anon-37c628c75aaa320a, :input {:nums {:type [:list :numeric], :description "Vector of numbers to multiply.", :required true}}, :parent :core.arithmetic/mul, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:nums [:list-builder {:tail :append-only, :items [[:value 1000] [:ref :app.marketplace/_anon-a54310e710ed05ff]]}]}, :public-names {[:nums :item-1 :nums :item-1 :value :coll :value :version] :version}}
+   {:name :_anon-70aefbfa12e15163, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:substring [:ref :app.marketplace/_anon-10b4905807171c65], :string [:ref :app.marketplace/_anon-bf49298f6fee3c18]}, :public-names {[:string :coll :item-1 :coll :key :string :kind] :kind, [:substring :coll :item-1 :string :string :category] :category}}
+   {:name :_anon-a1fc4708b1d051f8, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.marketplace/_lst-tags-split], :func [:ref :app.marketplace/_lst-tag-clean]}, :public-names {[:coll :limit] :limit, [:coll :string :tags] :tags}}
+   {:name :_anon-e71e7c51c98fb00f, :input {:row {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:row]], :key [:value :content-hash]}, :configure {[:coll] {:type :core.refinements/nullable-keyword-map}}}
+   {:name :_anon-eddfb3dee06f76cb, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :$lexical-af45a4fc-b42a-5cc9-a05b-00f1aaf8504d {:type :text, :required false}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-af45a4fc-b42a-5cc9-a05b-00f1aaf8504d [:ref :app.marketplace/_mkq-kind], :pred [:ref :app.marketplace/_mkf-kind?], :coll [:ref :app.marketplace/marketplace-cards], [:pred :kind] [:project [:$lexical-af45a4fc-b42a-5cc9-a05b-00f1aaf8504d]], [:$lexical-af45a4fc-b42a-5cc9-a05b-00f1aaf8504d :else :request] [:project [:request]], [:$lexical-af45a4fc-b42a-5cc9-a05b-00f1aaf8504d :test :coll :request] [:project [:request]]}}
+   {:name :_anon-3a53f140707c0bcf, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value "approved"], :coll [:ref :app.marketplace/_mkc-latest], :key [:value :status]}, :public-names {[:coll :coll :coll :item] :item}}
+   {:name :_anon-b65036f0d0107cdc, :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :reason {:type :text, :description nil, :required false}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}, :parent :app.marketplace/_mkp-err, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:reason [:value "missing-payload"]}}]
+ :input-format 2 :namespace "app.marketplace"
  :description "Marketplace API layer — listing vocabulary + normaliser, the identity / roster / semver / moderation base-fns, per-package cards (versions, rating, installs), the request filters, GET /api/marketplace, the categories route and the theme/keymap publish route."
  :fns
  [;; =====================================================================
@@ -51,133 +194,138 @@
   {:name :listing-kinds
    :description "The marketplace kinds a `:package-version` row can be — `fns` (a fn-def package), `theme` (an editor theme), `keymap` (a keyboard layout). Nil `:kind` on a row reads as `fns`."
    :parent :const
-   :args {:value ["fns" "theme" "keymap"]}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value ["fns" "theme" "keymap"]]}}
 
   {:name :listing-categories
    :description "The category vocabulary per kind — one category per listing, chosen from this list (a free-text category would make the category filter useless)."
    :parent :const
-   :args {:value {"fns" ["web" "data" "integrations" "utilities" "ai" "devops" "examples" "other"]
-                  "theme" ["light" "dark" "high-contrast" "colorful" "minimal" "other"]
-                  "keymap" ["vim-like" "emacs-like" "ide-like" "accessibility" "other"]}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:fns ["web" "data" "integrations" "utilities" "ai" "devops" "examples" "other"], :theme ["light" "dark" "high-contrast" "colorful" "minimal" "other"], :keymap ["vim-like" "emacs-like" "ide-like" "accessibility" "other"]}]}}
 
   ;; `:non-negative-int` — the refinement `:take :count` / `:str-clip :limit`
   ;; demand (a bare `:int` const fails the sweep).
   {:name :listing-max-tags
-   :parent :const :args {:value 10} :return-type :non-negative-int}
+   :parent :const :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+                  :bind {:value [:value 10]} :return-type :non-negative-int}
 
   {:name :listing-max-description
-   :parent :const :args {:value 2000} :return-type :non-negative-int}
+   :parent :const :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+                  :bind {:value [:value 2000]} :return-type :non-negative-int}
 
   ;; --- the inputs, nil-safe ---
   {:name :_lst-kind
    :parent :coalesce
-   :args {:value {:as :kind :type :nullable-text} :default {:value "fns"}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :kind {:type [:union :null :text], :description nil, :required false}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:value [:project [:kind]], :default [:value "fns"]}
+   :configure {[:value] {:type :core.refinements/nullable-text}}}
 
   {:name :_lst-kind-ok?
    :description "`|`-delimited membership — a pure string test, no HOF closure."
    :parent :str-contains?
-   :args {:string {:parent :str-join
-                   :args {:coll [{:value "|"}
-                                 {:parent :str-join :args {:coll :listing-kinds :separator {:value "|"}}}
-                                 {:value "|"}]
-                          :separator {:value ""}}}
-          :substring {:parent :str-join :args {:coll [{:value "|"} :_lst-kind {:value "|"}] :separator {:value ""}}}}}
+   :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}
+   :bind {:substring [:ref :app.marketplace/_anon-3b1e4c275c8934f0], :string [:ref :app.marketplace/_anon-bbb11e9b76ebeafd]}
+   :public-names {[:substring :coll :item-1 :kind] :kind}}
 
   {:name :_lst-category-raw
    :parent :str-lower
-   :args {:string {:parent :str-trim
-                   :args {:string {:parent :to-str :args {:value {:as :category :type :nullable-text}}}}}}}
+   :input {:string {:type :text, :description "String to lower-case.", :required true}}
+   :bind {:string [:ref :app.marketplace/_anon-edc87902c8be23ce]}
+   :public-names {[:string :string :category] :category}}
 
   {:name :_lst-category-blank?
-   :parent :empty? :args {:coll :_lst-category-raw}}
+   :parent :empty? :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}
+                   :bind {:coll [:ref :app.marketplace/_lst-category-raw]}
+                   :public-names {[:coll :string :string :category] :category}}
 
   {:name :_lst-category
    :description "The category, or nil when none was given."
    :parent :if
-   :args {:test :_lst-category-blank? :then {:value nil} :else :_lst-category-raw}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.marketplace/_lst-category-blank?], :then [:value nil], :else [:ref :app.marketplace/_lst-category-raw]}
+   :public-names {[:test :coll :string :string :category] [:project [:else :string :string :category]], [:else :string :string :category] :category}}
 
   ;; The vocabulary's string keys come back KEYWORDISED from the jsonb
   ;; round-trip (a literal map on a const) — look up by keyword.
   {:name :_lst-categories-for-kind
    :parent :get
-   :args {:coll :listing-categories :key {:parent :str-to-keyword :args {:string :_lst-kind}} :default {:value []}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value []], :key [:ref :app.marketplace/_anon-4e5be0cdb1f60121], :coll [:ref :app.marketplace/listing-categories]}
+   :public-names {[:key :string :kind] :kind}}
 
   {:name :_lst-category-ok?
    :parent :or
-   :args {:values [:_lst-category-blank?
-                   {:parent :str-contains?
-                    :args {:string {:parent :str-join
-                                    :args {:coll [{:value "|"}
-                                                  {:parent :str-join :args {:coll :_lst-categories-for-kind :separator {:value "|"}}}
-                                                  {:value "|"}]
-                                           :separator {:value ""}}}
-                           :substring {:parent :str-join :args {:coll [{:value "|"} :_lst-category-raw {:value "|"}] :separator {:value ""}}}}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.marketplace/_lst-category-blank?] [:ref :app.marketplace/_anon-70aefbfa12e15163]]}]}
+   :public-names {[:values :item-1 :substring :coll :item-1 :string :string :category] [:project [:values :item-0 :coll :string :string :category]], [:values :item-1 :string :coll :item-1 :coll :key :string :kind] :kind, [:values :item-0 :coll :string :string :category] :category}}
 
   ;; tags: a comma-separated string (every API takes the same shape —
   ;; the form field, the JSON body, the ns-publish popover) → trimmed,
   ;; lower-cased, restricted to [a-z0-9-], non-empty, distinct, capped.
   {:name :_lst-tag-clean
    :parent :re-replace
-   :args {:string {:parent :str-lower :args {:string {:parent :str-trim :args {:string {:parent :to-str :args {:value {:as :item}}}}}}}
-          :pattern {:value "[^a-z0-9-]"}
-          :replacement {:value ""}}}
+   :input {:string {:type [:union :null :text], :description "Source string (nil → returns nil).", :required true}, :pattern {:type :text, :description "Regex pattern (Java syntax).", :required true}, :replacement {:type :text, :description "Replacement string (`$1` group refs supported).", :required true}}
+   :bind {:replacement [:value ""], :pattern [:value "[^a-z0-9-]"], :string [:ref :app.marketplace/_anon-52851f944e29515a]}
+   :public-names {[:string :string :string :item] :item}}
 
   {:name :_lst-tag-keep?
-   :parent :not :args {:value {:parent :empty? :args {:coll {:as :item}}}}}
+   :parent :not :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}
+                :bind {:value [:ref :app.marketplace/_anon-5956b863ace76941]}
+                :public-names {[:value :item] :item}}
 
   {:name :_lst-tags-split
    :parent :str-split
-   :args {:string {:parent :to-str :args {:value {:as :tags :type :nullable-text}}}
-          :separator {:value ","}}}
+   :input {:string {:type :text, :description "String to split.", :required true}, :separator {:type :text, :description "Regex pattern that delimits parts.", :required true}, :limit {:type [:union :int :null], :description "Maximum number of parts. Non-positive / nil → no limit (default).", :required false}}
+   :bind {:string [:ref :app.marketplace/_anon-fcfc5aea28536051], :separator [:value ","]}
+   :public-names {[:string :tags] :tags}}
 
   {:name :_lst-tags
    :parent :take
-   :args {:count :listing-max-tags
-          :coll {:parent :distinct
-                 :args {:coll {:parent :filter
-                               :args {:pred :_lst-tag-keep?
-                                      :coll {:parent :map :args {:func :_lst-tag-clean :coll :_lst-tags-split}}}}}}}}
+   :input {:count {:type [:refine :int [:>= 0]], :description "Maximum number of items to take.", :required true}, :coll {:type :sequence, :description "Source list.", :required true}}
+   :bind {:coll [:ref :app.marketplace/_anon-260e77e5f3222e67], :count [:ref :app.marketplace/listing-max-tags]}
+   :public-names {[:coll :coll :coll :coll :string :tags] :tags, [:coll :coll :coll :coll :limit] :limit}}
 
   {:name :_lst-description-raw
    :parent :str-clip
-   :args {:string {:parent :str-trim :args {:string {:parent :to-str :args {:value {:as :description :type :nullable-text}}}}}
-          :limit :listing-max-description}}
+   :input {:string {:type :text, :description "String to clip.", :required true}, :limit {:type [:refine :int [:>= 0]], :description "Maximum UTF-16 code units.", :required true}}
+   :bind {:limit [:ref :app.marketplace/listing-max-description], :string [:ref :app.marketplace/_anon-d1bde6bbdb116052]}
+   :public-names {[:string :string :description] :description}}
 
   {:name :_lst-description
    :parent :if
-   :args {:test {:parent :empty? :args {:coll :_lst-description-raw}}
-          :then {:value nil}
-          :else :_lst-description-raw}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.marketplace/_anon-551390d6cbbce163], :else [:ref :app.marketplace/_lst-description-raw], :then [:value nil]}
+   :public-names {[:test :coll :string :string :description] [:project [:else :string :string :description]], [:else :string :string :description] :description}}
 
   {:name :_lst-error
    :description "nil, or the refusal reason — `bad-kind` / `bad-category`."
    :parent :cond
-   :args {:clauses [{:parent :not :args {:value :_lst-kind-ok?}} {:value "bad-kind"}
-                    {:parent :not :args {:value :_lst-category-ok?}} {:value "bad-category"}
-                    {:value true} {:value nil}]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :app.marketplace/_anon-9da6bd0becb9e09e] [:value "bad-kind"] [:ref :app.marketplace/_anon-98897277e74cf1d4] [:value "bad-category"] [:value true] [:value nil]]}]}
+   :public-names {[:clauses :item-2 :value :values :item-1 :substring :coll :item-1 :string :string :category] [:project [:clauses :item-2 :value :values :item-0 :coll :string :string :category]], [:clauses :item-2 :value :values :item-1 :string :coll :item-1 :coll :key :string :kind] [:project [:clauses :item-0 :value :substring :coll :item-1 :kind]], [:clauses :item-0 :value :substring :coll :item-1 :kind] :kind, [:clauses :item-2 :value :values :item-0 :coll :string :string :category] :category}}
 
   {:name :listing-normalize
    :description "Normalise a marketplace listing — `{:kind :description :category :tags :payload :error}`: kind defaults to `fns`, category lower-cased and checked against the kind's vocabulary, tags parsed from a comma string ([a-z0-9-], distinct, ≤ 10), description trimmed + clipped. `:error` is nil or the refusal reason (`bad-kind` / `bad-category`); `:listing-invalid?` reads it."
    :parent :zipmap
-   :args {:keys [{:value :kind} {:value :description} {:value :category} {:value :tags} {:value :payload} {:value :error}]
-          :vals [:_lst-kind :_lst-description :_lst-category
-                 {:parent :vec :args {:coll :_lst-tags}}
-                 {:as :payload :type :nullable-keyword-map}
-                 :_lst-error]}
+   :input {:payload {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.marketplace/_lst-kind] [:ref :app.marketplace/_lst-description] [:ref :app.marketplace/_lst-category] [:ref :app.marketplace/_anon-737c34d53ab47da5] [:project [:payload]] [:ref :app.marketplace/_lst-error]]}], :keys [:list-builder {:tail :append-only, :items [[:value :kind] [:value :description] [:value :category] [:value :tags] [:value :payload] [:value :error]]}]}
+   :public-names {[:vals :item-5 :clauses :item-2 :value :values :item-1 :substring :coll :item-1 :string :string :category] [:project [:vals :item-2 :else :string :string :category]], [:vals :item-5 :clauses :item-0 :value :substring :coll :item-1 :kind] [:project [:vals :item-0 :kind]], [:vals :item-2 :test :coll :string :string :category] [:project [:vals :item-2 :else :string :string :category]], [:vals :item-1 :else :string :string :description] :description, [:vals :item-3 :coll :coll :coll :coll :coll :limit] :limit, [:vals :item-0 :kind] :kind, [:vals :item-5 :clauses :item-2 :value :values :item-0 :coll :string :string :category] [:project [:vals :item-2 :else :string :string :category]], [:vals :item-1 :test :coll :string :string :description] [:project [:vals :item-1 :else :string :string :description]], [:vals :item-5 :clauses :item-2 :value :values :item-1 :string :coll :item-1 :coll :key :string :kind] [:project [:vals :item-0 :kind]], [:vals :item-2 :else :string :string :category] :category, [:vals :item-3 :coll :coll :coll :coll :coll :string :tags] :tags}
    :return-type {:kind :text :description :nullable-text :category :nullable-text
                  :tags [:list :text] :payload :nullable-keyword-map :error :nullable-text}}
 
   {:name :listing-invalid?
    :description "True when a normalised listing carries an `:error`."
    :parent :some?
-   :args {:value {:parent :get :args {:coll {:as :listing :type :keyword-map} :key {:value :error} :default nil}}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :app.marketplace/_anon-f4dc1eda5e40d07b]}
+   :public-names {[:value :listing] :listing}}
 
   {:name :listing-error-envelope
    :description "The `{:ok false :reason …}` envelope for an invalid listing."
    :parent :zipmap
-   :args {:keys [{:value :ok} {:value :reason}]
-          :vals [{:value false}
-                 {:parent :get :args {:coll {:as :listing :type :keyword-map} :key {:value :error} :default nil}}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :ok] [:value :reason]]}], :vals [:list-builder {:tail :append-only, :items [[:value false] [:ref :app.marketplace/_anon-98738d754e293e29]]}]}
+   :public-names {[:vals :item-1 :listing] :listing}}
 
   ;; --- GET /api/marketplace/categories — the vocabulary, for the editor's
   ;;     publish forms (one source of truth: the graph const above) ---
@@ -185,51 +333,56 @@
    :lambda-params []
    :description "Ring handler for GET /api/marketplace/categories — `:listing-categories` as JSON."
    :parent :json-handler
-   :args {:data :listing-categories}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :data {:type :jsonb, :description "Any JSON-encodable value — flows through `:body → :to-json-string :data`.", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:data [:ref :app.marketplace/listing-categories]}}
 
   {:name :api-marketplace-categories
    :description "GET /api/marketplace/categories — `{kind [category …]}`, the listing vocabulary the publish forms offer. Auth-required."
    :parent :get-auth-required
-   :args {:path "/marketplace/categories" :handler :_mk-categories-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-d9e046ca-3397-57c2-a499-1792d22335f6 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-d9e046ca-3397-57c2-a499-1792d22335f6 [:ref :app.marketplace/_mk-categories-handler], :path [:value "/marketplace/categories"], [:items :item-1 :map :value :handler] [:project [:$lexical-d9e046ca-3397-57c2-a499-1792d22335f6]]}}
 
   ;; --- marketplace identity + roster primitives (docs/MARKETPLACE.md) ---
   {:name :_actor-display :parent :get
-   :args {:coll :_request-public-actor-facts :key {:value :display} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :display], :coll [:ref :app.registry/_request-public-actor-facts]}}
   {:name :_actor-email-local :parent :get
-   :args {:coll :_request-public-actor-facts :key {:value :email-local} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :email-local], :coll [:ref :app.registry/_request-public-actor-facts]}}
   {:name :_actor-org :parent :get
-   :args {:coll :_request-public-actor-facts :key {:value :org} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :org], :coll [:ref :app.registry/_request-public-actor-facts]}}
   {:name :current-user-label
    :description "Public-safe display name, email local part, org or anonymous, in that order. The native boundary removes full email addresses before graph sees candidates."
    :parent :coalesce
-   :args {:value :_actor-display
-          :default {:parent :coalesce
-                    :args {:value :_actor-email-local
-                           :default {:parent :coalesce :args {:value :_actor-org :default "anonymous"}}}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:ref :app.marketplace/_anon-3bec8c91e733e2be], :value [:ref :app.marketplace/_actor-display]}
    :return-type :text}
 
   {:name :loaded-packages
    :description "The executor's loaded-package roster — one row per package `:app/packages` loaded at boot: `{:name :version :description :modules :dependencies :base-fn-count :kind (impl+fns | fns-only) :origin (bundled | manifest)}`. Boot-constant; the Marketplace's Executor tab."
-   :args {}
+   :input {}
    :return-type [:list :keyword-map]
    :effects #{}}
 
   {:name :moderation-on?
    :description "Whether this deployment moderates PUBLIC listings — the public deploy setting `GRAPHDEN_MARKETPLACE_MODERATION` (docs/MARKETPLACE.md § 8). Boot-constant."
-   :args {}
+   :input {}
    :return-type :bool
    :effects #{}}
 
   {:name :_moderation-decision-text :parent :to-str
-   :args {:value {:as :decision :type :text}}}
+   :input {:decision {:type :text, :description nil, :required false}, :value {:type :any, :description "Value to stringify.", :required true}}
+   :bind {:value [:project [:decision]]}
+   :configure {[:value] {:type :text}}}
   {:name :_moderation-canonical-status :parent :cond
-   :args {:clauses [{:parent :equal? :args {:a :_moderation-decision-text :b "approve"}} "approved"
-                    {:parent :equal? :args {:a :_moderation-decision-text :b "reject"}} "rejected"
-                    true nil]}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :app.marketplace/_anon-7a1c1f5b937b7f60] [:value "approved"] [:ref :app.marketplace/_anon-580aeca33acbf469] [:value "rejected"] [:value true] [:value nil]]}]}
+   :public-names {[:clauses :item-2 :a :decision] [:project [:clauses :item-0 :a :decision]], [:clauses :item-0 :a :decision] :decision}
    :return-type :nullable-text}
   {:name :_apply-marketplace-moderation
    :description "Platform-admin-only write in the target row's org. Validate canonical status, normalize optional rejection note, verify applied status, then notify with the actual updated row."
-   :args {:pkg-name {:type :text} :pkg-version {:type :text}
+   :input {:pkg-name {:type :text} :pkg-version {:type :text}
           :status {:type :nullable-text}
           :note {:type :nullable-text :required false}}
    :return-type :nullable-keyword-map
@@ -237,64 +390,67 @@
   {:name :moderate-package-version!
    :description "Map approve/reject to a canonical moderation transition. The native writer keeps authorization, target-org scope, note normalization and successful-write notification together. Unknown decisions return nil after the same authority check."
    :parent :const
-   :args {:pkg-name {:type :text}
-          :pkg-version {:type :text}
-          :decision {:type :text}
-          :note {:type :nullable-text, :required false}
-          :value {:parent :_apply-marketplace-moderation
-                  :args {:status :_moderation-canonical-status}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}, :pkg-name {:type :text, :description nil, :required true}, :pkg-version {:type :text, :description nil, :required true}, :decision {:type :text, :description nil, :required true}, :note {:type [:union :null :text], :description nil, :required false, :default nil}}
+   :bind {:value [:ref :app.marketplace/_anon-2d0f39943c32a953], [:value :pkg-version] [:project [:pkg-version]], [:value :status :clauses :item-0 :a :decision] [:project [:decision]], [:value :pkg-name] [:project [:pkg-name]], [:value :note] [:project [:note]], [:value :status :clauses :item-2 :a :decision] [:project [:decision]]}
+   :alias-order [:pkg-name :pkg-version :decision :note]
+   :alias-sources {:note {:path [:value :note], :type :core.refinements/nullable-text}, :pkg-name {:path [:value :pkg-name], :type :text}, :pkg-version {:path [:value :pkg-version], :type :text}, :decision {:path [:value :status :clauses :item-0 :a :decision], :type :text}}
    :return-type :nullable-keyword-map}
 
   {:name :_moderation-pending-rows
    :description "Platform-admin-only pending rows; authority is enforced at the read boundary."
-   :args {} :return-type [:list :keyword-map] :effects #{:db}}
+   :input {} :return-type [:list :keyword-map] :effects #{:db}}
   {:name :_moderation-published-at :parent :get :lambda-params [:row]
-   :args {:coll {:as :row :type :keyword-map} :key {:value :published-at} :default nil}}
+   :input {:row {:type [:map :keyword :any], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :published-at], :coll [:project [:row]], :default [:value nil]}
+   :configure {[:coll] {:type :core.refinements/keyword-map}}}
   {:name :_moderation-row-fields :parent :select-keys
-   :args {:m {:as :row :type :keyword-map}
-          :ks [{:value :id} {:value :name} {:value :version} {:value :kind}
-               {:value :description} {:value :category} {:value :tags}
-               {:value :org-id} {:value :published-at} {:value :status}]}}
+   :input {:row {:type [:map :keyword :any], :description nil, :required false}, :m {:type :any, :description "Source map. Nil treated as empty.", :required true}, :ks {:type [:list :keyword], :description "Keys to keep — keyword each (records in graphden are keyword-keyed). Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:m [:project [:row]], :ks [:list-builder {:tail :append-only, :items [[:value :id] [:value :name] [:value :version] [:value :kind] [:value :description] [:value :category] [:value :tags] [:value :org-id] [:value :published-at] [:value :status]]}]}
+   :configure {[:m] {:type :core.refinements/keyword-map}}}
   {:name :_moderation-string :parent :to-str :lambda-params [:existing]
-   :args {:value {:as :existing :type :any}}}
+   :input {:value {:type :any, :description "Value to stringify.", :required true}, :existing {:type :any, :description nil, :required false}}
+   :bind {:value [:project [:existing]]}
+   :configure {[:value] {:type :any}}}
   {:name :_moderation-row-id :parent :update-in
-   :args {:m :_moderation-row-fields :path [{:value :id}] :f :_moderation-string}}
+   :input {:m {:type :any, :description "Map to update (nil treated as empty).", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :f {:type [:fn {:existing a} b :any :unknown], :description "Callable receiving the existing value at the path under the convention name `:existing` (alpha-equivalent for 1-arg callees), returning the new value.", :required true}}
+   :bind {:m [:ref :app.marketplace/_moderation-row-fields], :f [:ref :app.marketplace/_moderation-string], :path [:list-builder {:tail :append-only, :items [[:value :id]]}]}
+   :public-names {[:m :row] :row}}
   {:name :_moderation-row :parent :update-in :lambda-params [:row]
-   :args {:m :_moderation-row-id :path [{:value :published-at}] :f :_moderation-string}
+   :input {:m {:type :any, :description "Map to update (nil treated as empty).", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :f {:type [:fn {:existing a} b :any :unknown], :description "Callable receiving the existing value at the path under the convention name `:existing` (alpha-equivalent for 1-arg callees), returning the new value.", :required true}}
+   :bind {:f [:ref :app.marketplace/_moderation-string], :m [:ref :app.marketplace/_moderation-row-id], :path [:list-builder {:tail :append-only, :items [[:value :published-at]]}]}
+   :public-names {[:m :m :row] :row}
    :return-type :keyword-map}
   {:name :_moderation-queue-rows
    :parent :map
-   :args {:func :_moderation-row
-          :coll {:parent :reverse
-                 :args {:coll {:parent :sort-by
-                               :args {:key-fn :_moderation-published-at :coll :_moderation-pending-rows}}}}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}, :$lexical-1b5feae6-932d-53cb-9d22-5433d66991c7 {:type :sequence, :required false}}
+   :bind {:coll [:project [:$lexical-1b5feae6-932d-53cb-9d22-5433d66991c7]], :func [:ref :app.marketplace/_moderation-row], :$lexical-1b5feae6-932d-53cb-9d22-5433d66991c7 [:ref :app.marketplace/_anon-59395db4fb283e4d]}
    :return-type [:list :keyword-map]}
 
   {:name :moderation-queue
    :description "Vector of public listings awaiting a platform-admin decision, newest first. Select wire fields and stringify id and publication time."
    :parent :vec
-   :args {:coll :_moderation-queue-rows}
+   :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:ref :app.marketplace/_moderation-queue-rows]}
    :return-type [:list :keyword-map]}
 
   {:name :_marketplace-version-components
    :description "Canonical semver parser result; nil input returns nil."
-   :args {:version {:type :nullable-text}} :return-type [:union :null [:list :nullable-int]]}
+   :input {:version {:type :nullable-text}} :return-type [:union :null [:list :nullable-int]]}
   {:name :_marketplace-rank-components :parent :coalesce
-   :args {:value :_marketplace-version-components :default [0 0 0]}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:value [0 0 0]], :value [:ref :app.marketplace/_marketplace-version-components]}
+   :public-names {[:value :version] :version}}
   {:name :_marketplace-rank-component :parent :min
-   :args {:nums [999 {:parent :coalesce
-                      :args {:value {:parent :get
-                                     :args {:coll :_marketplace-rank-components
-                                            :key {:as :index :type :int} :default 0}}
-                             :default 0}}]}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers; at least one.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:value 999] [:ref :app.marketplace/_anon-00636b5ecde0c7a0]]}]}
+   :public-names {[:nums :item-1 :value :index] :index, [:nums :item-1 :value :coll :value :version] :version}
    :return-type :numeric}
   {:name :semver-rank
    :description "major*1000000 + minor*1000 + patch, each capped at 999. Missing or invalid components rank zero; this is not full semver ordering."
    :parent :floor
-   :args {:version {:type :nullable-text}
-          :number {:parent :add :args {:nums [{:parent :mul :args {:nums [1000000 {:parent :_marketplace-rank-component :args {:index 0}}]}}
-                                              {:parent :mul :args {:nums [1000 {:parent :_marketplace-rank-component :args {:index 1}}]}}
-                                              {:parent :_marketplace-rank-component :args {:index 2}}]}}}
+   :input {:version {:type [:union :null :text], :description nil, :required true}, :number {:type :numeric, :description "Number to round down.", :required true}}
+   :bind {:number [:ref :app.marketplace/_anon-8d49a0036d5ec309], [:number :nums :item-2 :nums :item-1 :value :coll :value :version] [:project [:version]], [:number :nums :item-1 :nums :item-1 :nums :item-1 :value :coll :value :version] [:project [:version]], [:number :nums :item-0 :nums :item-1 :nums :item-1 :value :coll :value :version] [:project [:version]]}
+   :alias-sources {:version {:path [:number :nums :item-2 :nums :item-1 :value :coll :value :version], :type :core.refinements/nullable-text, :via :membership}}
    :return-type :int}
 
   ;; The REMOTE registry's card for a package a mirror is about to copy —
@@ -303,56 +459,42 @@
   ;; configured registry origin.
   {:name :_rpc-url
    :parent :str
-   :args {:parts [:_remote-base {:value "/api/marketplace?kind=any&q="}
-                  {:parent :url-encode :args {:string {:as :pkg-name :type :text}}}]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.registry/_remote-base] [:value "/api/marketplace?kind=any&q="] [:ref :app.marketplace/_anon-fccfcb0fe9ca513f]]}]}
+   :public-names {[:parts :item-0 :value :source] :source, [:parts :item-2 :pkg-name] :pkg-name}}
 
   {:name :_rpc-response
    :parent :_registry-get
-   :args {:url {:ref :_rpc-url :type :url}}}
+   :input {:body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}, :url {:type [:refine :text [:matches "^https?://"]], :description "Absolute URL, e.g. `https://httpbin.org/anything`.", :required true}}
+   :bind {:url [:ref :app.marketplace/_rpc-url], [:body :auth-value :url] [:project [:url]], [:body :url] [:project [:url]]}
+   :configure {[:url] {:type :core.refinements/url}}
+   :alias-sources {:url {:path [:body :url], :shared true}}
+   :public-names {[:url :parts :item-2 :pkg-name] :pkg-name, [:url :parts :item-0 :value :source] :source}}
 
   {:name :_rpc-cards-parse
    :parent :parse-json
-   :args {:keywordize {:value true}
-          :string {:parent :get :args {:coll :_rpc-response :key {:value :body} :default {:value ""}}}}}
+   :input {:string {:type :text, :description "JSON text to parse.", :required true}, :keywordize {:type :bool, :description "When true, convert string keys to keywords.", :required false}}
+   :bind {:string [:ref :app.marketplace/_anon-6918c218cb64ab91], :keywordize [:value true]}
+   :public-names {[:string :coll :url :parts :item-0 :value :source] :source, [:string :coll :url :parts :item-2 :pkg-name] :pkg-name}}
 
   {:name :_rpc-cards
    :description "The remote's card list — `[]` unless it answered 200 with a JSON list."
    :parent :if
-   :args {:test {:parent :equal?
-                 :args {:a {:parent :get :args {:coll :_rpc-response :key {:value :status} :default nil}}
-                        :b {:value 200}}}
-          :then {:parent :coalesce
-                 :args {:value {:parent :try
-                                :args {:body :_rpc-cards-parse
-                                       :on-throw {:parent :const :args {:value nil}}}}
-                        :default {:value []}}}
-          :else {:value []}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value []], :test [:ref :app.marketplace/_anon-d51594c6714b7dac], :then [:ref :app.marketplace/_anon-5b21282e55b25a77]}
+   :public-names {[:test :a :coll :url :parts :item-0 :value :source] :source, [:test :a :coll :url :parts :item-2 :pkg-name] :pkg-name, [:then :value :body :string :coll :url :parts :item-0 :value :source] [:project [:test :a :coll :url :parts :item-0 :value :source]], [:then :value :body :string :coll :url :parts :item-2 :pkg-name] [:project [:test :a :coll :url :parts :item-2 :pkg-name]]}}
 
   {:name :_rpc-match
    :description "The card whose `:name` is exactly the package — the remote's `q=` search is a fuzzy match."
    :parent :first
-   :args {:coll {:parent :filter
-                 :args {:pred :_remote-row-names-package?
-                        :coll {:parent :if
-                               :args {:test {:parent :is-a? :args {:value :_rpc-cards :type {:value :sequence}}}
-                                      :then :_rpc-cards
-                                      :else {:value []}}}}}}}
+   :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+   :bind {:coll [:ref :app.marketplace/_anon-8bfc8d5801c2ac97]}}
 
   {:name :remote-package-card
    :description "The REMOTE registry's marketplace card for `:pkg-name` (`GET <source>/api/marketplace?q=&kind=any`, exact name) — the rating / installs / version count a mirror snapshots as its read-only `:origin` (docs/MARKETPLACE.md § 7), stamped with the source `:url` and `:as-of`. nil when the remote has no marketplace, is unreachable, or lists no such package."
    :parent :if
-   :args {:test {:parent :some? :args {:value :_rpc-match}}
-          :then {:parent :assoc
-                 :args {:map {:parent :assoc
-                              :args {:map {:parent :select-keys
-                                           :args {:m {:ref :_rpc-match :type :nullable-keyword-map}
-                                                  :ks [{:value :rating} {:value :installs} {:value :version-count}
-                                                       {:value :latest} {:value :published-at}]}}
-                                     :key {:value :url}
-                                     :value :_remote-base}}
-                        :key {:value :as-of}
-                        :value {:parent :to-str :args {:value :current-instant}}}}
-          :else {:value nil}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.marketplace/_anon-1f8213aff8997d12], :then [:ref :app.marketplace/_anon-8b5b72c9f64e52e8], :else [:value nil]}}
 
   ;; =====================================================================
   ;; CARDS — one per package name, over the registry index
@@ -364,40 +506,54 @@
   ;; before its `:coll` is read) types its groups as rows, which is
   ;; what `:index-groups-over` demands.
   {:name :_mkr-name
-   :parent :get :args {:coll {:as :item :type :keyword-map} :key {:value :name} :default {:value ""}}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type [:map :keyword :any], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:default [:value ""], :key [:value :name], :coll [:project [:item]]}
+                :configure {[:coll] {:type :core.refinements/keyword-map}}}
   {:name :_mkr-version
-   :parent :get :args {:coll {:as :item} :key {:value :version} :default {:value ""}}}
+   :parent :get :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:key [:value :version], :default [:value ""], :coll [:project [:item]]}}
   {:name :_mkr-rank
-   :parent :semver-rank :args {:version :_mkr-version}}
+   :parent :semver-rank :input {:version {:type [:union :null :text], :description nil, :required true}, :number {:type :numeric, :description "Number to round down.", :required true}}
+                        :bind {:version [:ref :app.marketplace/_mkr-version]}
+                        :public-names {[:version :item] :item}}
 
   ;; --- reviews → `{name {:count n :avg x}}` (one query, captured once) ---
   {:name :_mk-review-rows
    :parent :query-entities
-   :args {:entity-type {:value "package-review"} :where {:value {}}}}
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :where {:type [:map :keyword :any], :description "Column-match filter — `{column-keyword value}`. Defaults to `{}` (all rows).", :required true}}
+   :bind {:where [:value {}], :entity-type [:value "package-review"]}}
 
   {:name :_mkv-package-name
    :parent :get
-   :args {:coll {:as :item :type {:package-name :text}}
-          :key {:value :package-name}
-          :default {:value ""}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type {:package-name :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :package-name], :coll [:project [:item]], :default [:value ""]}
+   :configure {[:coll] {:type {:package-name :text}}}}
 
   {:name :_mkv-rating
-   :parent :get :args {:coll {:as :item} :key {:value :rating} :default {:value 0}}}
+   :parent :get :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:key [:value :rating], :coll [:project [:item]], :default [:value 0]}}
 
   ;; `:value` = one group's review rows
   {:name :_mkv-count
-   :parent :count :args {:coll {:as :value}}}
+   :parent :count :input {:value {:type :any, :description nil, :required false}, :coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                  :bind {:coll [:project [:value]]}}
   {:name :_mkv-sum
    :parent :add
-   :args {:nums {:ref :_mkv-ratings :type [:list :numeric]}}}
+   :input {:nums {:type :sequence, :description "Vector of numbers to add.", :required true}}
+   :bind {:nums [:ref :app.marketplace/_mkv-ratings]}
+   :configure {[:nums] {:type [:list :numeric]}}
+   :public-names {[:nums :value] :value}}
   {:name :_mkv-ratings
-   :parent :map :args {:func :_mkv-rating :coll {:as :value}}}
+   :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :value {:type :sequence, :description nil, :required false}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+                :bind {:func [:ref :app.marketplace/_mkv-rating], :coll [:project [:value]]}}
   {:name :_mkv-avg
    :parent :round
-   :args {:number {:parent :div :args {:nums [:_mkv-sum :_mkv-count]}} :decimals {:value 1}}}
+   :input {:number {:type :numeric, :description "Number to round.", :required true}, :decimals {:type [:refine :int [:>= 0]], :description "Decimal places to keep (0 → an integer-valued number).", :required true}}
+   :bind {:number [:ref :app.marketplace/_anon-bd8358d84ad5d6e6], :decimals [:value 1]}}
   {:name :_mkv-agg
    :parent :zipmap
-   :args {:keys [{:value :count} {:value :avg}] :vals [:_mkv-count :_mkv-avg]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :value {:type :sequence, :required false}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.marketplace/_mkv-count] [:ref :app.marketplace/_mkv-avg]]}], :keys [:list-builder {:tail :append-only, :items [[:value :count] [:value :avg]]}], [:vals :item-1 :number :nums :item-1 :value] [:project [:value]], [:vals :item-0 :value] [:project [:value]], [:vals :item-1 :number :nums :item-0 :nums :value] [:project [:value]]}}
 
   ;; Aggregation with the grouped reviews FREE (`:m`) — the graph's tests
   ;; feed their own; `:marketplace-review-map` pins the live query below
@@ -405,92 +561,84 @@
   {:name :review-map-over
    :description "`{package-name {:count n :avg x}}` over `:m`, reviews grouped by package name."
    :parent :update-vals
-   :args {:f :_mkv-agg}}
+   :input {:m {:type :any, :description "Map whose values to transform. Nil treated as empty.", :required true}, :f {:type [:fn {:value v} w :any :unknown], :description "Callable receiving each value under the convention name `:value` (alpha-equivalent for 1-arg callees), returning the new one.", :required true}}
+   :bind {:f [:ref :app.marketplace/_mkv-agg]}}
 
   {:name :marketplace-review-map
    :description "`{package-name {:count n :avg x}}` over every visible review — one query, aggregated in the graph (`:review-map-over`)."
    :parent :review-map-over
    ;; package-review.package-name is required text in the stored schema;
    ;; query-entities' generic return type does not carry field types.
-   :args {:m {:parent :group-by :args {:key-fn :_mkv-package-name
-                                       :coll {:ref :_mk-review-rows
-                                              :type [:list {:package-name :text}]}}}}}
+   :input {:m {:type :any, :description "Map whose values to transform. Nil treated as empty.", :required true}, :f {:type [:fn {:value v} w :any :unknown], :description "Callable receiving each value under the convention name `:value` (alpha-equivalent for 1-arg callees), returning the new one.", :required true}}
+   :bind {:m [:ref :app.marketplace/_anon-0c62afa176a98353]}}
 
   ;; --- installs → `{name installs}` ---
   {:name :_mk-stat-rows
    :parent :query-entities
-   :args {:entity-type {:value "package-stat"} :where {:value {}}}}
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :where {:type [:map :keyword :any], :description "Column-match filter — `{column-keyword value}`. Defaults to `{}` (all rows).", :required true}}
+   :bind {:where [:value {}], :entity-type [:value "package-stat"]}}
 
   {:name :_mks-pair
    :parent :vec
-   :args {:coll [{:parent :get :args {:coll {:as :item} :key {:value :package-name} :default {:value ""}}}
-                 {:parent :get :args {:coll {:as :item} :key {:value :installs} :default {:value 0}}}]}}
+   :input {:coll {:type [:list a], :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:list-builder {:tail :append-only, :items [[:ref :app.marketplace/_anon-5320c970e345f019] [:ref :app.marketplace/_anon-1791f1e71394ea7f]]}]}}
 
   {:name :install-map-over
    :description "`{package-name installs}` from `:from`, a coll of `[name installs]` pairs — free, the tests feed their own."
    :parent :into
-   :args {:to {:value {}}}}
+   :input {:to {:type :any, :description "Destination collection. Nil treated as empty.", :required true}, :from {:type :any, :description "Source items. Nil treated as empty.", :required true}}
+   :bind {:to [:value {}]}}
 
   {:name :marketplace-install-map
    :description "`{package-name installs}` — the global cumulative install counters (`:install-map-over` the stat rows)."
    :parent :install-map-over
-   :args {:from {:parent :map :args {:func :_mks-pair :coll :_mk-stat-rows}}}}
+   :input {:to {:type :any, :description "Destination collection. Nil treated as empty.", :required true}, :from {:type :any, :description "Source items. Nil treated as empty.", :required true}}
+   :bind {:from [:ref :app.marketplace/_anon-711f8ce59180a0b5]}}
 
   ;; --- the card (`:item` = one package's index rows; `:reviews` / `:installs` captured) ---
   {:name :_mkc-sorted-desc
    :description "The package's rows newest version first."
    :parent :reverse
-   :args {:coll {:parent :sort-by :args {:key-fn :_mkr-rank :coll {:as :item}}}}}
+   :input {:coll {:type :sequence, :description "List to reverse.", :required true}}
+   :bind {:coll [:ref :app.marketplace/_anon-bf19744fadad4d93]}
+   :public-names {[:coll :item] :item}}
 
   {:name :_mkc-latest
-   :parent :first :args {:coll :_mkc-sorted-desc}}
+   :parent :first :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+                  :bind {:coll [:ref :app.marketplace/_mkc-sorted-desc]}
+                  :public-names {[:coll :coll :item] :item}}
 
   {:name :_mkc-name
-   :parent :get :args {:coll :_mkc-latest :key {:value :name} :default {:value ""}}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:default [:value ""], :coll [:ref :app.marketplace/_mkc-latest], :key [:value :name]}
+                :public-names {[:coll :coll :coll :item] :item}}
 
   ;; A MIRROR (`:origin` set on the latest row) shows its origin's signals,
   ;; never local ones: the origin is the one authority for the package's
   ;; reviews (docs/MARKETPLACE.md § 7).
   {:name :_mkc-origin
-   :parent :get :args {:coll :_mkc-latest :key {:value :origin} :default nil}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:coll [:ref :app.marketplace/_mkc-latest], :default [:value nil], :key [:value :origin]}
+                :public-names {[:coll :coll :coll :item] :item}}
   {:name :_mkc-mirrored?
-   :parent :some? :args {:value :_mkc-origin}}
+   :parent :some? :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+                  :bind {:value [:ref :app.marketplace/_mkc-origin]}
+                  :public-names {[:value :coll :coll :coll :item] :item}}
   {:name :_mkc-rating
    :parent :if
-   :args {:test :_mkc-mirrored?
-          :then {:parent :get :args {:coll :_mkc-origin :key {:value :rating} :default nil}}
-          :else {:parent :get :args {:coll {:as :reviews :type [:map :text :any]} :key :_mkc-name :default nil}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.marketplace/_anon-943e7fad4cb2030e], :else [:ref :app.marketplace/_anon-d562448f79c3333e], :test [:ref :app.marketplace/_mkc-mirrored?]}}
 
   {:name :_mkc-installs
    :parent :if
-   :args {:test :_mkc-mirrored?
-          :then {:parent :get :args {:coll :_mkc-origin :key {:value :installs} :default {:value 0}}}
-          :else {:parent :get :args {:coll {:as :installs :type [:map :text :any]} :key :_mkc-name :default {:value 0}}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.marketplace/_mkc-mirrored?], :else [:ref :app.marketplace/_anon-1952e3f22b66f5fb], :then [:ref :app.marketplace/_anon-775b01a627163067]}}
 
   {:name :marketplace-card
    :description "One marketplace card from a package's index rows: `{:name :kind :description :category :tags :org-id :public :latest :versions :version-count :published-at :fn-count :rating {:count :avg} | nil :installs :origin}`. `:reviews` / `:installs` are the captured aggregate maps; a mirror (`:origin` set) reports the origin's rating / installs instead."
    :parent :zipmap
-   :args {:keys [{:value :name} {:value :kind} {:value :description} {:value :category} {:value :tags}
-                 {:value :org-id} {:value :public} {:value :latest} {:value :versions} {:value :version-count}
-                 {:value :published-at} {:value :fn-count} {:value :rating} {:value :installs} {:value :origin}
-                 {:value :status} {:value :moderation-note}]
-          :vals [:_mkc-name
-                 {:parent :get :args {:coll :_mkc-latest :key {:value :kind} :default {:value "fns"}}}
-                 {:parent :get :args {:coll :_mkc-latest :key {:value :description} :default nil}}
-                 {:parent :get :args {:coll :_mkc-latest :key {:value :category} :default nil}}
-                 {:parent :get :args {:coll :_mkc-latest :key {:value :tags} :default {:value []}}}
-                 {:parent :get :args {:coll :_mkc-latest :key {:value :org-id} :default nil}}
-                 {:parent :get :args {:coll :_mkc-latest :key {:value :public} :default nil}}
-                 {:parent :get :args {:coll :_mkc-latest :key {:value :version} :default {:value ""}}}
-                 {:parent :map :args {:func :_mkr-version :coll :_mkc-sorted-desc}}
-                 {:parent :count :args {:coll {:as :item}}}
-                 {:parent :get :args {:coll :_mkc-latest :key {:value :published-at} :default {:value ""}}}
-                 {:parent :get :args {:coll :_mkc-latest :key {:value :fn-count} :default {:value 0}}}
-                 :_mkc-rating
-                 :_mkc-installs
-                 :_mkc-origin
-                 {:parent :get :args {:coll :_mkc-latest :key {:value :status} :default {:value "approved"}}}
-                 {:parent :get :args {:coll :_mkc-latest :key {:value :moderation-note} :default nil}}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.marketplace/_mkc-name] [:ref :app.marketplace/_anon-ff32b172fe318323] [:ref :app.marketplace/_anon-d247e85072cd7650] [:ref :app.marketplace/_anon-ac7d2d0393db13d0] [:ref :app.marketplace/_anon-783ba748e6c22a86] [:ref :app.marketplace/_anon-780c043f12cc0a7a] [:ref :app.marketplace/_anon-ae576caa28e2e56a] [:ref :app.marketplace/_anon-1458a9de660607a7] [:ref :app.marketplace/_anon-73c31155f333195b] [:ref :app.marketplace/_anon-1b300d0491a97dcb] [:ref :app.marketplace/_anon-0edc12cd81ac39e7] [:ref :app.marketplace/_anon-b1c9fdde4fda45d2] [:ref :app.marketplace/_mkc-rating] [:ref :app.marketplace/_mkc-installs] [:ref :app.marketplace/_mkc-origin] [:ref :app.marketplace/_anon-3a53f140707c0bcf] [:ref :app.marketplace/_anon-ebcabed808a46a24]]}], :keys [:list-builder {:tail :append-only, :items [[:value :name] [:value :kind] [:value :description] [:value :category] [:value :tags] [:value :org-id] [:value :public] [:value :latest] [:value :versions] [:value :version-count] [:value :published-at] [:value :fn-count] [:value :rating] [:value :installs] [:value :origin] [:value :status] [:value :moderation-note]]}]}}
 
   ;; --- one org per name in YOUR catalog (docs/MARKETPLACE.md § 2, Names) ---
   ;; A public name is registry-wide, but a PRIVATE name is no claim: you may
@@ -500,13 +648,15 @@
   ;; public package as usual. `:value` = one name's index rows.
   {:name :_mkg-own-rows
    :parent :filter
-   :args {:pred :_mkf-mine? :coll {:as :value :type [:list :keyword-map]}}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :value {:type [:list [:map :keyword :any]], :description nil, :required false}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:pred [:ref :app.marketplace/_mkf-mine?], :coll [:project [:value]]}
+   :configure {[:coll] {:type [:list :core.refinements/keyword-map]}}}
   {:name :_mkg-shadowed
    :description "One name's index rows with the caller's own rows shadowing another org's."
    :parent :if
-   :args {:test {:parent :empty? :args {:coll :_mkg-own-rows}}
-          :then {:as :value :type [:list :keyword-map]}
-          :else :_mkg-own-rows}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :value {:type [:list [:map :keyword :any]], :description nil, :required false}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:project [:value]], :test [:ref :app.marketplace/_anon-6fe22d14088daf0b], :else [:ref :app.marketplace/_mkg-own-rows], [:else :value] [:project [:value]], [:test :coll :value] [:project [:value]]}
+   :configure {[:then] {:type [:list :core.refinements/keyword-map]}}}
 
   ;; Free `:coll` (index rows) so the graph's tests feed fixture rows;
   ;; `:marketplace-index-groups` pins the live index below (lesson 07: a
@@ -514,30 +664,34 @@
   {:name :index-groups-over
    :description "`:_mkg-shadowed` over a `:coll` of name-groups (one list of rows per package) — the caller's own rows shadowing another org's under the same name."
    :parent :map
-   :args {:func :_mkg-shadowed}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:ref :app.marketplace/_mkg-shadowed]}}
 
   {:name :marketplace-index-groups
    :description "The registry index grouped by name — `:index-groups-over` the live `:list-package-versions` grouped by `:_mkr-name`."
    :parent :index-groups-over
-   :args {:coll {:parent :vals :args {:map {:parent :group-by :args {:key-fn :_mkr-name :coll :list-package-versions}}}}}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.marketplace/_anon-06fd2d6b61731534]}}
 
   ;; The fold with `:reviews` / `:installs` FREE (the tests hand it maps of
   ;; their own); `:marketplace-cards-over` pins the live aggregates.
   {:name :marketplace-cards-fold
    :description "`:marketplace-card` folded over a `:coll` of index groups, `:reviews` / `:installs` the aggregate maps each card reads."
    :parent :map
-   :args {:func :marketplace-card}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:ref :app.marketplace/_marketplace-card-6cd9ca2f-2f06-3d6a-93ce-e86cb1f30e63]}}
 
   {:name :marketplace-cards-over
    :description "`:marketplace-cards-fold` with the live review / install aggregates captured once — the signed-in listing and the public storefront bind `:coll`."
    :parent :marketplace-cards-fold
-   :args {:reviews :marketplace-review-map
-          :installs :marketplace-install-map}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}, :$lexical-cc115102-e373-5198-a96d-355fccdbeb29 {:type [:map :text :any], :required false}, :reviews {:type [:map :text :any], :description nil, :required false}}
+   :bind {:reviews [:ref :app.marketplace/marketplace-review-map], :$lexical-cc115102-e373-5198-a96d-355fccdbeb29 [:ref :app.marketplace/marketplace-install-map], [:func :vals :item-12 :else :reviews] [:project [:reviews]], [:func :vals :item-13 :else :installs] [:project [:$lexical-cc115102-e373-5198-a96d-355fccdbeb29]]}}
 
   {:name :marketplace-cards
    :description "Every visible package as a card — the registry index grouped by name (`:marketplace-index-groups`), each group folded by `:marketplace-card` with the review / install aggregates captured once."
    :parent :marketplace-cards-over
-   :args {:coll :marketplace-index-groups}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.marketplace/marketplace-index-groups]}}
 
   ;; =====================================================================
   ;; FILTERS — kind / q / category / tag / mine / sort, read off the request
@@ -546,178 +700,203 @@
   {:name :_mkq-param
    :description "A query param as trimmed text (\"\" when absent). Free args: `:request`, `:param-name`."
    :parent :str-trim
-   :args {:string {:parent :to-str
-                   :args {:value {:parent :query-param :args {:request {:as :request} :param-name {:as :param-name}}}}}}}
+   :input {:string {:type :text, :description "String to trim.", :required true}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}, :param-name {:type :text, :description nil, :required true}}
+   :bind {:string [:ref :app.marketplace/_anon-685a3e546565af76], [:string :value :param-name] [:project [:param-name]], [:string :value :request] [:project [:request]]}
+   :shared-order [:request :param-name]}
 
   {:name :_mkq-kind-raw
-   :parent :_mkq-param :args {:param-name {:value "kind"}}}
+   :parent :_mkq-param :input {:string {:type :text, :description "String to trim.", :required true}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}, :param-name {:type :text, :description nil, :required true}}
+                       :bind {:param-name [:value "kind"]}}
   {:name :_mkq-kind
    :description "The kind tab — `fns` by default; `executor` is the roster tab, not a listing kind."
    :parent :if
-   :args {:test {:parent :empty? :args {:coll :_mkq-kind-raw}} :then {:value "fns"} :else :_mkq-kind-raw}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.marketplace/_anon-de0601de93e27e88], :else [:ref :app.marketplace/_mkq-kind-raw], :then [:value "fns"]}}
   {:name :_mkq-q
-   :parent :str-lower :args {:string {:parent :_mkq-param :args {:param-name {:value "q"}}}}}
+   :parent :str-lower :input {:string {:type :text, :description "String to lower-case.", :required true}}
+                      :bind {:string [:ref :app.marketplace/_anon-76c860bc290458d4]}}
   {:name :_mkq-category
-   :parent :str-lower :args {:string {:parent :_mkq-param :args {:param-name {:value "category"}}}}}
+   :parent :str-lower :input {:string {:type :text, :description "String to lower-case.", :required true}}
+                      :bind {:string [:ref :app.marketplace/_anon-d77f509239410525]}}
   {:name :_mkq-tag
-   :parent :str-lower :args {:string {:parent :_mkq-param :args {:param-name {:value "tag"}}}}}
+   :parent :str-lower :input {:string {:type :text, :description "String to lower-case.", :required true}}
+                      :bind {:string [:ref :app.marketplace/_anon-6cb2ccaa11aa606d]}}
   {:name :_mkq-sort-raw
-   :parent :_mkq-param :args {:param-name {:value "sort"}}}
+   :parent :_mkq-param :input {:string {:type :text, :description "String to trim.", :required true}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :required false, :default nil}, :param-name {:type :text, :description nil, :required true}}
+                       :bind {:param-name [:value "sort"]}}
   {:name :_mkq-sort
    :parent :if
-   :args {:test {:parent :empty? :args {:coll :_mkq-sort-raw}} :then {:value "rating"} :else :_mkq-sort-raw}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "rating"], :else [:ref :app.marketplace/_mkq-sort-raw], :test [:ref :app.marketplace/_anon-ea589e59bcb476af]}}
   {:name :_mkq-mine?
    :parent :equal?
-   :args {:a {:parent :_mkq-param :args {:param-name {:value "mine"}}} :b {:value "1"}}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.marketplace/_anon-41c137c20e855d88], :b [:value "1"]}}
 
   ;; --- predicates over a card (`:item`), the parameter captured ---
   {:name :_mkf-card-kind
-   :parent :to-str :args {:value {:parent :get :args {:coll {:as :item} :key {:value :kind} :default {:value "fns"}}}}}
+   :parent :to-str :input {:value {:type :any, :description "Value to stringify.", :required true}}
+                   :bind {:value [:ref :app.marketplace/_anon-8923634fed146640]}
+                   :public-names {[:value :item] :item}}
   {:name :_mkf-kind?
-   :parent :equal? :args {:a :_mkf-card-kind :b {:as :kind :type :text}}}
+   :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :kind {:type :text, :description nil, :required false}, :b {:type :any, :description "Right operand.", :required true}}
+                   :bind {:a [:ref :app.marketplace/_mkf-card-kind], :b [:project [:kind]]}
+                   :configure {[:b] {:type :text}}
+                   :public-names {[:a :value :item] :item}}
 
   {:name :_mkf-category?
-   :parent :equal? :args {:a :_mkh-card-category-val :b {:as :category :type :text}}}
+   :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :category {:type :text, :description nil, :required false}, :b {:type :any, :description "Right operand.", :required true}}
+                   :bind {:a [:ref :app.marketplace/_mkh-card-category-val], :b [:project [:category]]}
+                   :configure {[:b] {:type :text}}
+                   :public-names {[:a :value :item] :item}}
 
   {:name :_mkf-card-tags-blob
    :description "`|tag|tag|` — membership by delimiter."
    :parent :str-join
-   :args {:coll [{:value "|"}
-                 {:parent :str-join :args {:coll {:parent :get :args {:coll {:as :item} :key {:value :tags} :default {:value []}}} :separator {:value "|"}}}
-                 {:value "|"}]
-          :separator {:value ""}}}
+   :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}
+   :bind {:separator [:value ""], :coll [:list-builder {:tail :append-only, :items [[:value "|"] [:ref :app.marketplace/_anon-31f4f898c152e926] [:value "|"]]}]}
+   :public-names {[:coll :item-1 :coll :item] :item}}
   {:name :_mkf-tag?
    :parent :str-contains?
-   :args {:string :_mkf-card-tags-blob
-          :substring {:parent :str-join :args {:coll [{:value "|"} {:as :tag :type :text} {:value "|"}] :separator {:value ""}}}}}
+   :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}
+   :bind {:substring [:ref :app.marketplace/_anon-98d58c04a738aacf], :string [:ref :app.marketplace/_mkf-card-tags-blob]}
+   :public-names {[:string :coll :item-1 :coll :item] :item, [:substring :tag] :tag}}
 
   {:name :_mkf-card-search-blob
    :description "name + description + tags, lower-cased — what the search box matches against."
    :parent :str-lower
-   :args {:string {:parent :str-join
-                   :args {:coll [{:parent :get :args {:coll {:as :item} :key {:value :name} :default {:value ""}}}
-                                 {:parent :to-str :args {:value {:parent :get :args {:coll {:as :item} :key {:value :description} :default {:value ""}}}}}
-                                 {:parent :str-join :args {:coll {:parent :get :args {:coll {:as :item} :key {:value :tags} :default {:value []}}} :separator {:value " "}}}]
-                          :separator {:value " "}}}}}
+   :input {:string {:type :text, :description "String to lower-case.", :required true}}
+   :bind {:string [:ref :app.marketplace/_anon-0f186de6199a5a91]}}
   {:name :_mkf-q?
-   :parent :str-contains? :args {:string :_mkf-card-search-blob :substring {:as :q :type :text}}}
+   :parent :str-contains? :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :q {:type :text, :description nil, :required false}, :substring {:type :text, :description "Substring to find.", :required true}}
+                          :bind {:string [:ref :app.marketplace/_mkf-card-search-blob], :substring [:project [:q]]}
+                          :configure {[:substring] {:type :text}}}
 
   {:name :_mkf-mine?
    :parent :equal?
-   :args {:a {:parent :to-str :args {:value {:parent :get :args {:coll {:as :item} :key {:value :org-id} :default {:value ""}}}}}
-          :b :current-org-id}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.marketplace/_anon-6631d36ced587fd9], :b [:ref :app.registry/current-org-id]}
+   :public-names {[:a :value :item] :item}}
 
   ;; --- the filter chain (each stage skipped when its param is blank) ---
   ;; `kind=any` lists every kind — what a REMOTE mirror asks for
   ;; (`:remote-package-card`) when it does not yet know the package's kind.
   {:name :_mkf-by-kind
    :parent :if
-   :args {:test {:parent :equal? :args {:a :_mkq-kind :b {:value "any"}}}
-          :then :marketplace-cards
-          :else {:parent :filter :args {:pred :_mkf-kind? :coll :marketplace-cards :kind :_mkq-kind}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.marketplace/marketplace-cards], :else [:ref :app.marketplace/_anon-eddfb3dee06f76cb], :test [:ref :app.marketplace/_anon-ae85b63ccfed9db4]}}
   {:name :_mkf-by-mine
    :parent :if
-   :args {:test :_mkq-mine?
-          :then {:parent :filter :args {:pred :_mkf-mine? :coll :_mkf-by-kind}}
-          :else :_mkf-by-kind}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.marketplace/_mkq-mine?], :then [:ref :app.marketplace/_anon-1b3b720b80a49033], :else [:ref :app.marketplace/_mkf-by-kind]}}
   {:name :_mkf-by-category
    :parent :if
-   :args {:test {:parent :empty? :args {:coll :_mkq-category}}
-          :then :_mkf-by-mine
-          :else {:parent :filter :args {:pred :_mkf-category? :coll :_mkf-by-mine :category :_mkq-category}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.marketplace/_mkf-by-mine], :test [:ref :app.marketplace/_anon-f9140b196224e158], :else [:ref :app.marketplace/_anon-77f80d598c1e4bcc]}}
   {:name :_mkf-by-tag
    :parent :if
-   :args {:test {:parent :empty? :args {:coll :_mkq-tag}}
-          :then :_mkf-by-category
-          :else {:parent :filter :args {:pred :_mkf-tag? :coll :_mkf-by-category :tag :_mkq-tag}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.marketplace/_mkf-by-category], :test [:ref :app.marketplace/_anon-db5f4b00d4c1fc37], :else [:ref :app.marketplace/_anon-425b881438a1ac4b]}}
   {:name :_mkf-by-q
    :parent :if
-   :args {:test {:parent :empty? :args {:coll :_mkq-q}}
-          :then :_mkf-by-tag
-          :else {:parent :filter :args {:pred :_mkf-q? :coll :_mkf-by-tag :q :_mkq-q}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.marketplace/_anon-1e6d0e8b9890e9fd], :then [:ref :app.marketplace/_mkf-by-tag], :else [:ref :app.marketplace/_anon-6d1c58042c37bfae]}}
 
   ;; --- sort keys ---
   {:name :_mks-key-installs
-   :parent :get :args {:coll {:as :item} :key {:value :installs} :default {:value 0}}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:default [:value 0], :key [:value :installs], :coll [:project [:item]]}}
   {:name :_mks-key-recent
    :description "`:published-at` is already ISO text on a card (the index stringified it) — sortable as is."
-   :parent :get :args {:coll {:as :item} :key {:value :published-at} :default {:value ""}}}
+   :parent :get :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:default [:value ""], :coll [:project [:item]], :key [:value :published-at]}}
   {:name :_mks-key-name
-   :parent :get :args {:coll {:as :item} :key {:value :name} :default {:value ""}}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:coll [:project [:item]], :default [:value ""], :key [:value :name]}}
 
   {:name :_mks-by-rating
-   :parent :reverse :args {:coll {:parent :sort-by :args {:key-fn :_mkh-card-rating-avg :coll :_mkf-by-q}}}}
+   :parent :reverse :input {:coll {:type :sequence, :description "List to reverse.", :required true}}
+                    :bind {:coll [:ref :app.marketplace/_anon-192ca01e4a810051]}}
   {:name :_mks-by-installs
-   :parent :reverse :args {:coll {:parent :sort-by :args {:key-fn :_mks-key-installs :coll :_mkf-by-q}}}}
+   :parent :reverse :input {:coll {:type :sequence, :description "List to reverse.", :required true}}
+                    :bind {:coll [:ref :app.marketplace/_anon-f795553fe18b57f4]}}
   {:name :_mks-by-recent
-   :parent :reverse :args {:coll {:parent :sort-by :args {:key-fn :_mks-key-recent :coll :_mkf-by-q}}}}
+   :parent :reverse :input {:coll {:type :sequence, :description "List to reverse.", :required true}}
+                    :bind {:coll [:ref :app.marketplace/_anon-12354467f546826c]}}
   {:name :_mks-by-name
-   :parent :sort-by :args {:key-fn :_mks-key-name :coll :_mkf-by-q}}
+   :parent :sort-by :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the sort key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to sort.", :required true}}
+                    :bind {:key-fn [:ref :app.marketplace/_mks-key-name], :coll [:ref :app.marketplace/_mkf-by-q]}}
 
   {:name :marketplace-listing
    :description "The cards the request asks for — `kind` (default fns) / `mine=1` / `category` / `tag` / `q` filters, then `sort` (`rating` default, `installs`, `recent`, `name`). Free arg: `:request`."
    :parent :cond
-   :args {:clauses [{:parent :equal? :args {:a :_mkq-sort :b {:value "installs"}}} :_mks-by-installs
-                    {:parent :equal? :args {:a :_mkq-sort :b {:value "recent"}}} :_mks-by-recent
-                    {:parent :equal? :args {:a :_mkq-sort :b {:value "name"}}} :_mks-by-name
-                    {:value true} :_mks-by-rating]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :app.marketplace/_anon-1062704cfeecf9c2] [:ref :app.marketplace/_mks-by-installs] [:ref :app.marketplace/_anon-a2372a92dbb453f4] [:ref :app.marketplace/_mks-by-recent] [:ref :app.marketplace/_anon-3e2fbda4a868f40d] [:ref :app.marketplace/_mks-by-name] [:value true] [:ref :app.marketplace/_mks-by-rating]]}]}}
 
   ;; --- GET /api/marketplace — the listing as JSON ---
   {:name :_mk-index-handler
    :lambda-params [:request]
    :description "Ring handler for GET /api/marketplace — the filtered, sorted cards as a JSON array."
    :parent :json-handler
-   :args {:data :marketplace-listing}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :data {:type :jsonb, :description "Any JSON-encodable value — flows through `:body → :to-json-string :data`.", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:data [:ref :app.marketplace/marketplace-listing]}}
 
   {:name :api-marketplace-index
    :description "GET /api/marketplace?kind=&q=&category=&tag=&sort=&mine= — marketplace cards (one per package: latest, versions, rating, installs, listing). Auth-required."
    :parent :get-auth-required
-   :args {:path "/marketplace" :handler :_mk-index-handler}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/marketplace"], [:items :item-1 :map :value :handler] [:ref :app.marketplace/_mk-index-handler]}}
 
 
   ;; =====================================================================
   ;; POST /api/marketplace/publish — a theme or keymap (payload IS the artifact)
   ;; =====================================================================
 
-  {:name :_mkp-body
+  {:input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}}
+   :bind {}
+   :name :_mkp-body
    :parent :parse-json-body}
   {:name :_mkp-field
-   :parent :get :args {:coll :_mkp-body :key {:as :key} :default nil}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:coll [:ref :app.marketplace/_mkp-body], :default [:value nil]}
+                :configure {[:key] {}}}
   {:name :_mkp-kind
-   :parent :to-str :args {:value {:parent :_mkp-field :args {:key {:value :kind}}}}}
+   :parent :to-str :input {:value {:type :any, :description "Value to stringify.", :required true}}
+                   :bind {:value [:ref :app.marketplace/_anon-8372a78049f7d38b]}}
   {:name :_mkp-name
-   :parent :str-trim :args {:string :json-body-name}}
+   :parent :str-trim :input {:string {:type :text, :description "String to trim.", :required true}, :request {:type :any, :required false}}
+                     :bind {:string [:ref :web.crud/json-body-name], [:string :value :coll :request] [:project [:request]]}}
   {:name :_mkp-version
-   :parent :str-trim :args {:string :_body-version}}
+   :parent :str-trim :input {:string {:type :text, :description "String to trim.", :required true}, :request {:type :any, :required false}}
+                     :bind {:string [:ref :app.registry/_body-version], [:string :value :coll :request] [:project [:request]]}}
   {:name :_mkp-payload
-   :parent :_mkp-field :args {:key {:value :payload}}}
+   :parent :_mkp-field :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                       :bind {:key [:value :payload]}}
   {:name :_mkp-listing
    :parent :listing-normalize
-   :args {:kind :_mkp-kind
-          :description {:parent :_mkp-field :args {:key {:value :description}}}
-          :category {:parent :_mkp-field :args {:key {:value :category}}}
-          :tags {:parent :_mkp-field :args {:key {:value :tags}}}
-          :payload {:ref :_mkp-payload :type :nullable-keyword-map}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :payload {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :$lexical-1ae9e1f4-64e2-5802-be02-952d5061fb1b {:type [:union :null :text], :required false}, :$lexical-3d0ce3fd-64be-525a-83ab-e179761ffd34 {:type [:union :null :text], :required false}, :$lexical-6281f058-c428-56f2-b0b8-97ab725507c0 {:type [:union :null :text], :required false}, :$lexical-74af86ed-0957-5ca2-982c-aa5aa987d5d9 {:type [:union :null :text], :required false}, :request {:type :any, :required false}}
+   :bind {[:vals :item-5 :clauses :item-2 :value :values :item-1 :substring :coll :item-1 :string :string :category] [:project [:$lexical-74af86ed-0957-5ca2-982c-aa5aa987d5d9]], [:$lexical-74af86ed-0957-5ca2-982c-aa5aa987d5d9 :coll :request] [:project [:request]], :$lexical-3d0ce3fd-64be-525a-83ab-e179761ffd34 [:ref :app.marketplace/_mkp-kind], :payload [:ref :app.marketplace/_mkp-payload], [:vals :item-5 :clauses :item-0 :value :substring :coll :item-1 :kind] [:project [:$lexical-3d0ce3fd-64be-525a-83ab-e179761ffd34]], [:vals :item-2 :test :coll :string :string :category] [:project [:$lexical-74af86ed-0957-5ca2-982c-aa5aa987d5d9]], [:$lexical-6281f058-c428-56f2-b0b8-97ab725507c0 :coll :request] [:project [:request]], [:$lexical-1ae9e1f4-64e2-5802-be02-952d5061fb1b :coll :request] [:project [:request]], [:vals :item-1 :else :string :string :description] [:project [:$lexical-6281f058-c428-56f2-b0b8-97ab725507c0]], [:vals :item-0 :kind] [:project [:$lexical-3d0ce3fd-64be-525a-83ab-e179761ffd34]], [:vals :item-5 :clauses :item-2 :value :values :item-0 :coll :string :string :category] [:project [:$lexical-74af86ed-0957-5ca2-982c-aa5aa987d5d9]], [:vals :item-1 :test :coll :string :string :description] [:project [:$lexical-6281f058-c428-56f2-b0b8-97ab725507c0]], [:vals :item-5 :clauses :item-2 :value :values :item-1 :string :coll :item-1 :coll :key :string :kind] [:project [:$lexical-3d0ce3fd-64be-525a-83ab-e179761ffd34]], [:$lexical-3d0ce3fd-64be-525a-83ab-e179761ffd34 :value :coll :request] [:project [:request]], [:vals :item-2 :else :string :string :category] [:project [:$lexical-74af86ed-0957-5ca2-982c-aa5aa987d5d9]], :$lexical-6281f058-c428-56f2-b0b8-97ab725507c0 [:ref :app.marketplace/_anon-30eefc4f3946ebb0], :$lexical-74af86ed-0957-5ca2-982c-aa5aa987d5d9 [:ref :app.marketplace/_anon-2b260d01dea54c8b], [:vals :item-3 :coll :coll :coll :coll :coll :string :tags] [:project [:$lexical-1ae9e1f4-64e2-5802-be02-952d5061fb1b]], [:payload :coll :request] [:project [:request]], :$lexical-1ae9e1f4-64e2-5802-be02-952d5061fb1b [:ref :app.marketplace/_anon-f25ac1a3600febfc]}
+   :configure {[:payload] {:type :core.refinements/nullable-keyword-map}}}
   {:name :_mkp-kind-ok?
    :description "This route publishes the NON-fns kinds — a fns package is a namespace export (POST /api/packages/publish)."
    :parent :or
-   :args {:values [{:parent :equal? :args {:a :_mkp-kind :b {:value "theme"}}}
-                   {:parent :equal? :args {:a :_mkp-kind :b {:value "keymap"}}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.marketplace/_anon-59490b096c52c40b] [:ref :app.marketplace/_anon-0f7e05569ec732ed]]}]}}
   {:name :_mkp-empty-bundle
    :description "A theme / keymap carries no fn-defs — the bundle shape with nothing in it."
    :parent :const
-   :args {:value {:namespace "" :namespaces [] :fns [] :dependencies [] :package-dependencies []
-                  :secrets [] :secret-paths-included? false}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:fns [], :secrets [], :namespace "", :namespaces [], :dependencies [], :package-dependencies [], :secret-paths-included? false}]}}
   {:name :_mkp-apply
    :parent :publish-package-apply
-   :args {:pkg-name :_mkp-name :pkg-version :_mkp-version
-          :bundle {:ref :_mkp-empty-bundle :type :package-bundle-shape}
-          :pkg-public {:parent :_mkp-field :args {:key {:value :public}}}
-          :listing :_mkp-listing}}
+   :input {:pkg-name {:type :text, :description "Package name, e.g. \"web.components\".", :required true}, :pkg-version {:type :text, :description "Semver version string, e.g. \"1.2.0\".", :required true}, :bundle {:type {:namespace :text, :namespaces [:list :text], :fns [:list [:map :keyword :any]], :dependencies [:list :keyword], :package-dependencies [:list {:name :text, :version :text}], :secrets [:list {:fn :keyword, :arg :keyword}], :secret-paths-included? :bool}, :description "Bundle from :export-namespace.", :required true}, :pkg-public {:type [:union :bool :null], :description "Truthy → platform-visible (`:public?` on the row — the explicit publish-publicly opt-in, spec §5). Absent/nil → private to the publisher's org; a platform-tier publish is always public.", :required false}, :listing {:type [:union :null [:map :keyword :any]], :description "Marketplace listing (docs/MARKETPLACE.md) — `{:kind :description :category :tags :payload}` as NORMALISED by `app.marketplace/:listing-normalize`; nil = a plain fns publish with no listing metadata.", :required false}, :request {:type :any, :required false}}
+   :bind {:listing [:ref :app.marketplace/_mkp-listing], :pkg-name [:ref :app.marketplace/_mkp-name], :pkg-public [:ref :app.marketplace/_anon-8ddf3204a454a730], [:listing :request] [:project [:request]], :bundle [:ref :app.marketplace/_mkp-empty-bundle], [:pkg-name :request] [:project [:request]], :pkg-version [:ref :app.marketplace/_mkp-version], [:pkg-version :request] [:project [:request]], [:pkg-public :coll :request] [:project [:request]]}
+   :configure {[:bundle] {:type :app.registry/package-bundle-shape}}}
   {:name :_mkp-err
    :description "`{:ok false :reason R}` — free arg `:reason`."
    :parent :package-result-record
-   :args {:vals [{:value false} {:as :reason :type :text} :_mkp-name :_mkp-version]}}
+   :input {:reason {:type :text, :description nil, :required false}, :keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value false] [:project [:reason]] [:ref :app.marketplace/_mkp-name] [:ref :app.marketplace/_mkp-version]]}]}}
   ;; The envelope is a 1-arg CALLEE over the apply's ROW: `:call` runs the
   ;; write ONCE and hands the row-or-nil in under the `row` lambda-param,
   ;; so reading `:id` / `:public?` never re-references the effectful apply
@@ -725,39 +904,30 @@
   ;; first write — the same trap the panel publish documents).
   {:name :_mkp-ok
    :parent :zipmap
-   :args {:keys [{:value :ok} {:value :id} {:value :name} {:value :version} {:value :kind} {:value :public} {:value :status} {:value :content-hash}]
-          :vals [{:value true}
-                 {:parent :to-str :args {:value {:parent :get :args {:coll {:as :row :type :nullable-keyword-map} :key {:value :id} :default nil}}}}
-                 :_mkp-name :_mkp-version :_mkp-kind
-                 {:parent :get :args {:coll {:as :row :type :nullable-keyword-map} :key {:value :public?} :default nil}}
-                 {:parent :get :args {:coll {:as :row :type :nullable-keyword-map} :key {:value :status} :default nil}}
-                 {:parent :get :args {:coll {:as :row :type :nullable-keyword-map} :key {:value :content-hash} :default nil}}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :request {:type :any, :required false}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value true] [:ref :app.marketplace/_anon-c1f1ae8ed732b284] [:ref :app.marketplace/_mkp-name] [:ref :app.marketplace/_mkp-version] [:ref :app.marketplace/_mkp-kind] [:ref :app.marketplace/_anon-f14df126e91e3db2] [:ref :app.marketplace/_anon-6de5c7beff2916f5] [:ref :app.marketplace/_anon-e71e7c51c98fb00f]]}], :keys [:list-builder {:tail :append-only, :items [[:value :ok] [:value :id] [:value :name] [:value :version] [:value :kind] [:value :public] [:value :status] [:value :content-hash]]}], [:vals :item-4 :value :coll :request] [:project [:request]], [:vals :item-2 :request] [:project [:request]], [:vals :item-3 :request] [:project [:request]]}}
   {:name :_mkp-outcome
    :lambda-params [:row]
    :description "The publish envelope for one apply outcome (`row` = the created row, nil = the version existed, `:refused` = another org lists the name publicly)."
    :parent :cond
-   :args {:clauses [{:parent :nil? :args {:value {:as :row :type :nullable-keyword-map}}}
-                    {:parent :_mkp-err :args {:reason {:value "version-exists"}}}
-                    {:parent :get :args {:coll {:as :row :type :nullable-keyword-map} :key {:value :refused} :default nil}}
-                    {:parent :_mkp-err :args {:reason {:value "name-taken"}}}
-                    {:value true} :_mkp-ok]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}, :request {:type :any, :required false}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :app.marketplace/_anon-1b0da9bcbdd4f9fa] [:ref :app.marketplace/_anon-7218e233f682d3b0] [:ref :app.marketplace/_anon-5023d93968e72970] [:ref :app.marketplace/_anon-3f96f7adb42df83b] [:value true] [:ref :app.marketplace/_mkp-ok]]}], [:clauses :item-1 :vals :item-2 :request] [:project [:request]], [:clauses :item-1 :vals :item-3 :request] [:project [:request]], [:clauses :item-3 :vals :item-3 :request] [:project [:request]], [:clauses :item-5 :request] [:project [:request]], [:clauses :item-3 :vals :item-2 :request] [:project [:request]]}}
   {:name :_mkp-write-result
-   :parent :call :args {:func :_mkp-outcome :arg :_mkp-apply}}
+   :parent :call :input {:func {:type [:fn {:arg a} b :any :unknown], :description "Fn-graph to wrap into a callable. Single-arg slot; positional unify (the callee's leftover free-arg name is alpha-equivalent).", :required true}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+                 :bind {:arg [:ref :app.marketplace/_mkp-apply], :func [:ref :app.marketplace/_mkp-outcome]}}
   {:name :marketplace-publish-result
    :description "Publish a theme / keymap: refuses `unsupported-kind` (fns go through the namespace publish), `missing-name`, `missing-version`, `missing-payload`, the listing's `bad-category`, `version-exists`, and `name-taken` (another org lists the name publicly); else `{:ok true :id :name :version :kind :public}`."
    :parent :cond
-   :args {:clauses [{:parent :not :args {:value :_mkp-kind-ok?}} {:parent :_mkp-err :args {:reason {:value "unsupported-kind"}}}
-                    {:parent :empty? :args {:coll :_mkp-name}} {:parent :_mkp-err :args {:reason {:value "missing-name"}}}
-                    {:parent :empty? :args {:coll :_mkp-version}} {:parent :_mkp-err :args {:reason {:value "missing-version"}}}
-                    {:parent :empty? :args {:coll :_mkp-payload}} {:parent :_mkp-err :args {:reason {:value "missing-payload"}}}
-                    {:parent :listing-invalid? :args {:listing :_mkp-listing}} {:parent :listing-error-envelope :args {:listing :_mkp-listing}}
-                    {:value true} :_mkp-write-result]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :app.marketplace/_anon-086f067843f07bdd] [:ref :app.marketplace/_anon-04d1cf2e005b6023] [:ref :app.marketplace/_anon-a6f9896b23cc5544] [:ref :app.marketplace/_anon-61e4649c2b5af989] [:ref :app.marketplace/_anon-d81a8e9f393c4426] [:ref :app.marketplace/_anon-0d96715e61291496] [:ref :app.marketplace/_anon-9219f9b9f57624c6] [:ref :app.marketplace/_anon-b65036f0d0107cdc] [:ref :app.marketplace/_anon-48e4cb7732119789] [:ref :app.marketplace/_anon-c8a8e9ac93c9f85d] [:value true] [:ref :app.marketplace/_mkp-write-result]]}]}}
   {:name :_mkp-handler
    :lambda-params [:request]
    :description "Ring handler for POST /api/marketplace/publish — JSON `{kind name version description category tags public payload}` → `{ok …}`."
    :parent :json-handler
-   :args {:data :marketplace-publish-result}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :data {:type :jsonb, :description "Any JSON-encodable value — flows through `:body → :to-json-string :data`.", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:data [:ref :app.marketplace/marketplace-publish-result]}}
   {:name :api-marketplace-publish
    :description "POST /api/marketplace/publish — publish a THEME or KEYMAP version: body `{kind, name, version, description?, category?, tags? (comma string), public?, payload}`. The payload is the artifact (a theme's tokens / a keymap's bindings). Requires the publish-packages capability under tenancy. Auth-required."
    :parent :post
-   :args {:path "/marketplace/publish" :handler :_mkp-handler}}]}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
+   :bind {:path [:value "/marketplace/publish"], [:items :item-1 :map :value :handler] [:ref :app.marketplace/_mkp-handler]}}]}

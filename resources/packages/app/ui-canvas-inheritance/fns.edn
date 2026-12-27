@@ -1,4 +1,4 @@
-{:namespace "app.ui-canvas-inheritance",
+{:input-format 2 :namespace "app.ui-canvas-inheritance",
  :description
  "Ordinary passive canvas presentation; native owners retain authority and interaction.",
  :fns
@@ -35,295 +35,337 @@
     :use-site :bool}}
   {:name :_surface,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :surface},
-    :default "groups"}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:clickable :bool, :prior {:group :int, :root :bool, :mi :int, :previous-mi :bool}, :partial-next :bool, :level {:position :int, :depth :int, :mi :bool, :clickable :bool, :duplicate-next :bool}, :root :bool, :within :bool, :expanded :bool, :cell :bool, :surface [:refine :text [:in #{"paint" "groups"}]], :use-site :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :default [:value "groups"], :key [:value :surface]}
+   :configure {[:coll] {:type :app.ui-canvas-inheritance/_inputs}}}
   {:name :_use-site,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :use-site},
-    :default false}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:clickable :bool, :prior {:group :int, :root :bool, :mi :int, :previous-mi :bool}, :partial-next :bool, :level {:position :int, :depth :int, :mi :bool, :clickable :bool, :duplicate-next :bool}, :root :bool, :within :bool, :expanded :bool, :cell :bool, :surface [:refine :text [:in #{"paint" "groups"}]], :use-site :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :key [:value :use-site], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-inheritance/_inputs}}}
   {:name :_acc,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :prior},
-    :default
-    {:value {:group -1, :root true, :mi -1, :previous-mi false}}},
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:clickable :bool, :prior {:group :int, :root :bool, :mi :int, :previous-mi :bool}, :partial-next :bool, :level {:position :int, :depth :int, :mi :bool, :clickable :bool, :duplicate-next :bool}, :root :bool, :within :bool, :expanded :bool, :cell :bool, :surface [:refine :text [:in #{"paint" "groups"}]], :use-site :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :prior], :coll [:project [:inputs]], :default [:value {:mi -1, :root true, :group -1, :previous-mi false}]}
+   :configure {[:coll] {:type :app.ui-canvas-inheritance/_inputs}},
    :return-type :_state}
   {:name :_item,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :level},
-    :default
-    {:value
-     {:position 0,
-      :depth 0,
-      :mi false,
-      :clickable false,
-      :duplicate-next false}}},
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:clickable :bool, :prior {:group :int, :root :bool, :mi :int, :previous-mi :bool}, :partial-next :bool, :level {:position :int, :depth :int, :mi :bool, :clickable :bool, :duplicate-next :bool}, :root :bool, :within :bool, :expanded :bool, :cell :bool, :surface [:refine :text [:in #{"paint" "groups"}]], :use-site :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :level], :coll [:project [:inputs]], :default [:value {:mi false, :depth 0, :position 0, :clickable false, :duplicate-next false}]}
+   :configure {[:coll] {:type :app.ui-canvas-inheritance/_inputs}},
    :return-type :_level}
   {:name :_acc-group,
    :parent :get,
-   :args {:coll :_acc, :key {:value :group}, :default -1}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :group], :default [:value -1], :coll [:ref :app.ui-canvas-inheritance/_acc]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_acc-root,
    :parent :get,
-   :args {:coll :_acc, :key {:value :root}, :default true}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :root], :default [:value true], :coll [:ref :app.ui-canvas-inheritance/_acc]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_acc-mi,
    :parent :get,
-   :args {:coll :_acc, :key {:value :mi}, :default -1}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-canvas-inheritance/_acc], :default [:value -1], :key [:value :mi]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_acc-previous-mi,
    :parent :get,
-   :args {:coll :_acc, :key {:value :previous-mi}, :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :previous-mi], :default [:value false], :coll [:ref :app.ui-canvas-inheritance/_acc]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_item-position,
    :parent :get,
-   :args {:coll :_item, :key {:value :position}, :default 0}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value 0], :coll [:ref :app.ui-canvas-inheritance/_item], :key [:value :position]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_item-depth,
    :parent :get,
-   :args {:coll :_item, :key {:value :depth}, :default 0}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value 0], :coll [:ref :app.ui-canvas-inheritance/_item], :key [:value :depth]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_item-mi,
    :parent :get,
-   :args {:coll :_item, :key {:value :mi}, :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :mi], :coll [:ref :app.ui-canvas-inheritance/_item], :default [:value false]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_item-clickable,
    :parent :get,
-   :args {:coll :_item, :key {:value :clickable}, :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :coll [:ref :app.ui-canvas-inheritance/_item], :key [:value :clickable]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_item-duplicate-next,
    :parent :get,
-   :args {:coll :_item, :key {:value :duplicate-next}, :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :duplicate-next], :coll [:ref :app.ui-canvas-inheritance/_item], :default [:value false]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_visible,
    :parent :if,
-   :args {:test :_item-duplicate-next, :then false, :else true}}
-  {:name :_first, :parent :equal?, :args {:a :_acc-group, :b -1}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-inheritance/_item-duplicate-next], :else [:value true], :then [:value false]}
+   :public-names {[:test :coll :inputs] :inputs}}
+  {:name :_first, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                   :bind {:a [:ref :app.ui-canvas-inheritance/_acc-group], :b [:value -1]}
+                                   :public-names {[:a :coll :inputs] :inputs}}
   {:name :_starts-group,
    :parent :if,
-   :args {:test :_first, :then true, :else :_starts-group-remaining-1}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-inheritance/_first], :else [:ref :app.ui-canvas-inheritance/_starts-group-remaining-1], :then [:value true]}}
   {:name :_starts-group-remaining-1,
    :parent :if,
-   :args
-   {:test :_item-mi, :then true, :else :_starts-group-remaining-2}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value true], :test [:ref :app.ui-canvas-inheritance/_item-mi], :else [:ref :app.ui-canvas-inheritance/_starts-group-remaining-2]}}
   {:name :_starts-group-remaining-2,
    :parent :if,
-   :args
-   {:test :_item-clickable,
-    :then true,
-    :else :_starts-group-remaining-3}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value true], :test [:ref :app.ui-canvas-inheritance/_item-clickable], :else [:ref :app.ui-canvas-inheritance/_starts-group-remaining-3]}}
   {:name :_starts-group-remaining-3,
    :parent :if,
-   :args {:test :_acc-previous-mi, :then true, :else false}}
-  {:name :_next-group, :parent :add, :args {:nums [:_acc-group 1]}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-inheritance/_acc-previous-mi], :then [:value true], :else [:value false]}
+   :public-names {[:test :coll :inputs] :inputs}}
+  {:name :_next-group, :parent :add, :input {:nums {:type [:list :numeric], :description "Vector of numbers to add.", :required true}}
+                                     :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-inheritance/_acc-group] [:value 1]]}]}
+                                     :public-names {[:nums :item-0 :coll :inputs] :inputs}}
   {:name :_group,
    :parent :if,
-   :args {:test :_starts-group, :then :_next-group, :else :_acc-group}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-inheritance/_next-group], :else [:ref :app.ui-canvas-inheritance/_acc-group], :test [:ref :app.ui-canvas-inheritance/_starts-group]}}
   {:name :_not-first,
    :parent :if,
-   :args {:test :_first, :then false, :else true}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value true], :then [:value false], :test [:ref :app.ui-canvas-inheritance/_first]}
+   :public-names {[:test :a :coll :inputs] :inputs}}
   {:name :_breakable,
    :parent :if,
-   :args {:test :_use-site, :then true, :else :_breakable-remaining-1}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-inheritance/_breakable-remaining-1], :then [:value true], :test [:ref :app.ui-canvas-inheritance/_use-site]}}
   {:name :_breakable-remaining-1,
    :parent :if,
-   :args {:test :_not-first, :then true, :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value false], :test [:ref :app.ui-canvas-inheritance/_not-first], :then [:value true]}
+   :public-names {[:test :test :a :coll :inputs] :inputs}}
   {:name :_breaks-root,
    :parent :if,
-   :args
-   {:test :_breakable, :then :_breaks-root-remaining-1, :else false}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-inheritance/_breakable], :then [:ref :app.ui-canvas-inheritance/_breaks-root-remaining-1], :else [:value false]}}
   {:name :_breaks-root-remaining-1,
    :parent :if,
-   :args {:test :_item-clickable, :then true, :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-inheritance/_item-clickable], :else [:value false], :then [:value true]}
+   :public-names {[:test :coll :inputs] :inputs}}
   {:name :_no-break,
    :parent :if,
-   :args {:test :_breaks-root, :then false, :else true}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value true], :test [:ref :app.ui-canvas-inheritance/_breaks-root], :then [:value false]}}
   {:name :_root,
    :parent :if,
-   :args {:test :_acc-root, :then :_root-remaining-1, :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-inheritance/_root-remaining-1], :test [:ref :app.ui-canvas-inheritance/_acc-root], :else [:value false]}}
   {:name :_root-remaining-1,
    :parent :if,
-   :args {:test :_no-break, :then true, :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value false], :then [:value true], :test [:ref :app.ui-canvas-inheritance/_no-break]}}
   {:name :_mi-reset,
    :parent :if,
-   :args
-   {:test :_item-mi, :then true, :else :_breaks-root-remaining-1}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-inheritance/_item-mi], :else [:ref :app.ui-canvas-inheritance/_breaks-root-remaining-1], :then [:value true]}
+   :public-names {[:else :test :coll :inputs] [:project [:test :coll :inputs]], [:test :coll :inputs] :inputs}}
   {:name :_continued-mi,
    :parent :if,
-   :args {:test :_item-clickable, :then -1, :else :_acc-mi}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-inheritance/_item-clickable], :else [:ref :app.ui-canvas-inheritance/_acc-mi], :then [:value -1]}}
   {:name :_mi-index,
    :parent :if,
-   :args
-   {:test :_item-mi, :then :_item-position, :else :_continued-mi}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-inheritance/_item-mi], :then [:ref :app.ui-canvas-inheritance/_item-position], :else [:ref :app.ui-canvas-inheritance/_continued-mi]}}
   {:name :_follows-mi,
    :parent :if,
-   :args {:test :_mi-reset, :then -1, :else :_acc-mi}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-inheritance/_mi-reset], :else [:ref :app.ui-canvas-inheritance/_acc-mi], :then [:value -1]}}
   {:name :_row-result,
    :parent :zipmap,
-   :args
-   {:keys
-    [{:value :position}
-     {:value :depth}
-     {:value :visible}
-     {:value :group}
-     {:value :root}
-     {:value :follows-mi}],
-    :vals
-    [:_item-position
-     :_item-depth
-     :_visible
-     :_group
-     :_root
-     :_follows-mi]},
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-inheritance/_item-position] [:ref :app.ui-canvas-inheritance/_item-depth] [:ref :app.ui-canvas-inheritance/_visible] [:ref :app.ui-canvas-inheritance/_group] [:ref :app.ui-canvas-inheritance/_root] [:ref :app.ui-canvas-inheritance/_follows-mi]]}], :keys [:list-builder {:tail :append-only, :items [[:value :position] [:value :depth] [:value :visible] [:value :group] [:value :root] [:value :follows-mi]]}]},
    :return-type :_row}
   {:name :_committed-group,
    :parent :if,
-   :args {:test :_visible, :then :_group, :else :_acc-group}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-inheritance/_acc-group], :then [:ref :app.ui-canvas-inheritance/_group], :test [:ref :app.ui-canvas-inheritance/_visible]}}
   {:name :_committed-root,
    :parent :if,
-   :args {:test :_visible, :then :_root, :else :_acc-root}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-inheritance/_root], :test [:ref :app.ui-canvas-inheritance/_visible], :else [:ref :app.ui-canvas-inheritance/_acc-root]}}
   {:name :_committed-mi,
    :parent :if,
-   :args {:test :_visible, :then :_mi-index, :else :_acc-mi}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-inheritance/_acc-mi], :test [:ref :app.ui-canvas-inheritance/_visible], :then [:ref :app.ui-canvas-inheritance/_mi-index]}}
   {:name :_committed-previous-mi,
    :parent :if,
-   :args {:test :_visible, :then :_item-mi, :else :_acc-previous-mi}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-inheritance/_item-mi], :test [:ref :app.ui-canvas-inheritance/_visible], :else [:ref :app.ui-canvas-inheritance/_acc-previous-mi]}}
   {:name :_fold-row,
    :parent :zipmap,
-   :args
-   {:keys
-    [{:value :group}
-     {:value :root}
-     {:value :mi}
-     {:value :previous-mi}],
-    :vals
-    [:_committed-group
-     :_committed-root
-     :_committed-mi
-     :_committed-previous-mi]},
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-inheritance/_committed-group] [:ref :app.ui-canvas-inheritance/_committed-root] [:ref :app.ui-canvas-inheritance/_committed-mi] [:ref :app.ui-canvas-inheritance/_committed-previous-mi]]}], :keys [:list-builder {:tail :append-only, :items [[:value :group] [:value :root] [:value :mi] [:value :previous-mi]]}]},
    :return-type :_state}
   {:name :_paint-root,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :root},
-    :default false}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:clickable :bool, :prior {:group :int, :root :bool, :mi :int, :previous-mi :bool}, :partial-next :bool, :level {:position :int, :depth :int, :mi :bool, :clickable :bool, :duplicate-next :bool}, :root :bool, :within :bool, :expanded :bool, :cell :bool, :surface [:refine :text [:in #{"paint" "groups"}]], :use-site :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :key [:value :root], :default [:value false]}
+   :configure {[:coll] {:type :app.ui-canvas-inheritance/_inputs}}}
   {:name :_paint-cell,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :cell},
-    :default false}}
+   :input
+   {:inputs {:type {:clickable :bool, :prior {:group :int, :root :bool, :mi :int, :previous-mi :bool}, :partial-next :bool, :level {:position :int, :depth :int, :mi :bool, :clickable :bool, :duplicate-next :bool}, :root :bool, :within :bool, :expanded :bool, :cell :bool, :surface [:refine :text [:in #{"paint" "groups"}]], :use-site :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :key [:value :cell], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-inheritance/_inputs}}}
   {:name :_paint-clickable,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :clickable},
-    :default false}}
+   :input
+   {:inputs {:type {:clickable :bool, :prior {:group :int, :root :bool, :mi :int, :previous-mi :bool}, :partial-next :bool, :level {:position :int, :depth :int, :mi :bool, :clickable :bool, :duplicate-next :bool}, :root :bool, :within :bool, :expanded :bool, :cell :bool, :surface [:refine :text [:in #{"paint" "groups"}]], :use-site :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :key [:value :clickable], :default [:value false]}
+   :configure {[:coll] {:type :app.ui-canvas-inheritance/_inputs}}}
   {:name :_paint-expanded,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :expanded},
-    :default false}}
+   :input
+   {:inputs {:type {:clickable :bool, :prior {:group :int, :root :bool, :mi :int, :previous-mi :bool}, :partial-next :bool, :level {:position :int, :depth :int, :mi :bool, :clickable :bool, :duplicate-next :bool}, :root :bool, :within :bool, :expanded :bool, :cell :bool, :surface [:refine :text [:in #{"paint" "groups"}]], :use-site :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :key [:value :expanded], :default [:value false]}
+   :configure {[:coll] {:type :app.ui-canvas-inheritance/_inputs}}}
   {:name :_not-cell,
    :parent :if,
-   :args {:test :_paint-cell, :then false, :else true}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-inheritance/_paint-cell], :else [:value true], :then [:value false]}
+   :public-names {[:test :inputs] :inputs}}
   {:name :_not-clickable,
    :parent :if,
-   :args {:test :_paint-clickable, :then false, :else true}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-inheritance/_paint-clickable], :else [:value true], :then [:value false]}
+   :public-names {[:test :inputs] :inputs}}
   {:name :_cell-root,
    :parent :if,
-   :args {:test :_not-cell, :then true, :else :_cell-root-remaining-1}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-inheritance/_cell-root-remaining-1], :then [:value true], :test [:ref :app.ui-canvas-inheritance/_not-cell]}}
   {:name :_cell-root-remaining-1,
    :parent :if,
-   :args {:test :_not-clickable, :then true, :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value true], :test [:ref :app.ui-canvas-inheritance/_not-clickable], :else [:value false]}
+   :public-names {[:test :test :inputs] :inputs}}
   {:name :_root-paint,
    :parent :if,
-   :args
-   {:test :_paint-root, :then :_root-paint-remaining-1, :else false}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value false], :then [:ref :app.ui-canvas-inheritance/_root-paint-remaining-1], :test [:ref :app.ui-canvas-inheritance/_paint-root]}}
   {:name :_root-paint-remaining-1,
    :parent :if,
-   :args {:test :_cell-root, :then true, :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value false], :test [:ref :app.ui-canvas-inheritance/_cell-root], :then [:value true]}}
   {:name :_within-depth,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :within},
-    :default false}}
+   :input
+   {:inputs {:type {:clickable :bool, :prior {:group :int, :root :bool, :mi :int, :previous-mi :bool}, :partial-next :bool, :level {:position :int, :depth :int, :mi :bool, :clickable :bool, :duplicate-next :bool}, :root :bool, :within :bool, :expanded :bool, :cell :bool, :surface [:refine :text [:in #{"paint" "groups"}]], :use-site :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :default [:value false], :key [:value :within]}
+   :configure {[:coll] {:type :app.ui-canvas-inheritance/_inputs}}}
   {:name :_selected,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :partial-next},
-    :default false}}
+   :input
+   {:inputs {:type {:clickable :bool, :prior {:group :int, :root :bool, :mi :int, :previous-mi :bool}, :partial-next :bool, :level {:position :int, :depth :int, :mi :bool, :clickable :bool, :duplicate-next :bool}, :root :bool, :within :bool, :expanded :bool, :cell :bool, :surface [:refine :text [:in #{"paint" "groups"}]], :use-site :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :coll [:project [:inputs]], :key [:value :partial-next]}
+   :configure {[:coll] {:type :app.ui-canvas-inheritance/_inputs}}}
   {:name :_in-expansion,
    :parent :if,
-   :args
-   {:test :_within-depth,
-    :then true,
-    :else :_in-expansion-remaining-1}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-inheritance/_in-expansion-remaining-1], :test [:ref :app.ui-canvas-inheritance/_within-depth], :then [:value true]}}
   {:name :_in-expansion-remaining-1,
    :parent :if,
-   :args {:test :_selected, :then true, :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value true], :else [:value false], :test [:ref :app.ui-canvas-inheritance/_selected]}
+   :public-names {[:test :inputs] :inputs}}
   {:name :_highlight,
    :parent :if,
-   :args
-   {:test :_paint-expanded,
-    :then :_highlight-remaining-1,
-    :else false}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-inheritance/_highlight-remaining-1], :test [:ref :app.ui-canvas-inheritance/_paint-expanded], :else [:value false]}}
   {:name :_highlight-remaining-1,
    :parent :if,
-   :args {:test :_in-expansion, :then true, :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value true], :test [:ref :app.ui-canvas-inheritance/_in-expansion], :else [:value false]}}
   {:name :_highlight-tone,
    :parent :if,
-   :args {:test :_highlight, :then "highlight", :else "body"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-inheritance/_highlight], :else [:value "body"], :then [:value "highlight"]}}
   {:name :_tone,
    :parent :if,
-   :args {:test :_root-paint, :then "root", :else :_highlight-tone}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "root"], :test [:ref :app.ui-canvas-inheritance/_root-paint], :else [:ref :app.ui-canvas-inheritance/_highlight-tone]}}
   {:name :_bold,
    :parent :if,
-   :args {:test :_root-paint, :then true, :else :_bold-remaining-1}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-inheritance/_bold-remaining-1], :then [:value true], :test [:ref :app.ui-canvas-inheritance/_root-paint]}}
   {:name :_bold-remaining-1,
    :parent :if,
-   :args {:test :_highlight, :then true, :else false}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-inheritance/_highlight], :else [:value false], :then [:value true]}}
   {:name :_paint,
    :parent :zipmap,
-   :args
-   {:keys [{:value :tone} {:value :bold}], :vals [:_tone :_bold]},
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-inheritance/_tone] [:ref :app.ui-canvas-inheritance/_bold]]}], :keys [:list-builder {:tail :append-only, :items [[:value :tone] [:value :bold]]}]},
    :return-type :_paint-output}
   {:name :_is-groups,
    :parent :equal?,
-   :args {:a :_surface, :b "groups"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-inheritance/_surface], :b [:value "groups"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :inheritance-initial,
    :parent :if,
-   :args {:test :_is-groups, :then :_group-receipt, :else :_paint}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :inputs {:type {:clickable :bool, :prior {:group :int, :root :bool, :mi :int, :previous-mi :bool}, :partial-next :bool, :level {:position :int, :depth :int, :mi :bool, :clickable :bool, :duplicate-next :bool}, :root :bool, :within :bool, :expanded :bool, :cell :bool, :surface [:refine :text [:in #{"paint" "groups"}]], :use-site :bool}, :required true}}
+   :bind {[:then :vals :item-1 :vals :item-0 :else :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-2 :else :coll :inputs] [:project [:inputs]], [:else :vals :item-1 :test :test :inputs] [:project [:inputs]], [:else :vals :item-0 :else :test :then :test :test :inputs] [:project [:inputs]], [:else :vals :item-0 :else :test :test :inputs] [:project [:inputs]], :else [:ref :app.ui-canvas-inheritance/_paint], [:else :vals :item-0 :else :test :then :test :else :test :inputs] [:project [:inputs]], [:else :vals :item-0 :test :test :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-0 :then :test :else :else :test :coll :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-4 :then :test :test :test :test :inputs] [:project [:inputs]], [:test :a :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-4 :then :test :test :then :test :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-0 :then :test :else :else :else :test :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-2 :then :else :test :coll :inputs] [:project [:inputs]], [:else :vals :item-1 :else :test :then :test :test :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-2 :then :else :else :coll :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-3 :test :else :test :coll :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-3 :else :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-0 :test :test :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-1 :then :test :coll :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-3 :then :nums :item-0 :coll :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-4 :then :test :test :test :else :test :test :a :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-2 :test :test :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-1 :test :test :coll :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-5 :test :else :test :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-3 :then :coll :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-3 :test :test :a :coll :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-4 :test :coll :inputs] [:project [:inputs]], [:else :vals :item-0 :test :then :test :else :test :test :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-0 :then :test :test :a :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-0 :then :else :coll :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-0 :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-2 :then :then :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-0 :then :test :else :test :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-3 :else :coll :inputs] [:project [:inputs]], [:else :vals :item-1 :test :then :test :else :test :test :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-1 :else :coll :inputs] [:project [:inputs]], :then [:ref :app.ui-canvas-inheritance/_group-receipt], [:else :vals :item-0 :test :then :test :test :test :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-1 :then :then :test :test :test :else :test :test :a :coll :inputs] [:project [:inputs]], [:else :vals :item-1 :else :test :test :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-5 :test :test :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-1 :then :then :test :test :test :test :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-1 :then :then :test :test :then :test :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-0 :then :then :nums :item-0 :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-2 :then :test :coll :inputs] [:project [:inputs]], [:else :vals :item-1 :else :test :then :test :else :test :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-2 :test :coll :inputs] [:project [:inputs]], [:then :vals :item-1 :vals :item-3 :test :test :coll :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-5 :else :coll :inputs] [:project [:inputs]], :test [:ref :app.ui-canvas-inheritance/_is-groups], [:else :vals :item-1 :test :then :test :test :test :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-3 :test :else :else :test :coll :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-1 :coll :inputs] [:project [:inputs]], [:then :vals :item-0 :vals :item-3 :test :else :else :else :test :coll :inputs] [:project [:inputs]]}}
   {:name :_label,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_label-inputs},
-    :key {:value :label},
-    :default ""}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:label :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :coll [:project [:inputs]], :key [:value :label]}
+   :configure {[:coll] {:type :app.ui-canvas-inheritance/_label-inputs}}}
   {:name :_body,
    :parent :hiccup,
-   :args
-   {:tag "span",
-    :attrs {:value {:class "gd-canvas-inheritance-label"}},
-    :children [:_label]}}
+   :input
+   {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "gd-canvas-inheritance-label"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-inheritance/_label]]}]}
+   :public-names {[:children :item-0 :inputs] :inputs}}
   {:name :inheritance-view,
    :parent :app.ui-canvas/canvas-view-fields,
-   :args {:vals [:_body "" :inheritance-styles]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :inputs {:type {:label :text}, :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-inheritance/_body] [:value ""] [:ref :app.ui-canvas-inheritance/inheritance-styles]]}], [:vals :item-0 :children :item-0 :inputs] [:project [:inputs]]}}
   {:name :_group-receipt,
    :parent :zipmap,
-   :args
-   {:keys [{:value :row} {:value :state}],
-    :vals [:_row-result :_fold-row]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :row] [:value :state]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-inheritance/_row-result] [:ref :app.ui-canvas-inheritance/_fold-row]]}]}}
   {:name :_label-declarations,
    :parent :zipmap,
-   :args {:keys ["white-space" "padding"], :vals ["inherit" "0"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "inherit"] [:value "0"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "white-space"] [:value "padding"]]}]}}
   {:name :_label-rule,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-inheritance-label" :_label-declarations]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-inheritance-label"] [:ref :app.ui-canvas-inheritance/_label-declarations]]}]}}
   {:name :inheritance-styles,
    :parent :list,
-   :args {:items [:_label-rule]}}]}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-inheritance/_label-rule]]}]}}]}

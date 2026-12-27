@@ -25,7 +25,8 @@
 ;; publisher's payload and the handler's `:message` narrowing — the same
 ;; idea as the HTTP contract (docs/SERVICES.md § Endpoints).
 
-{:namespace "storage.queue"
+{:private-fns [{:name :_anon-3a3919a34fcb5331, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc-empty, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :storage.queue/_queue-item-id], :key [:value :message-id]}, :public-names {[:value :item] :item}}]
+ :input-format 2 :namespace "storage.queue"
  :description "Postgres-backed message queue (SKIP LOCKED + NOTIFY wake) and the backend-swappable :queue-consumer service template."
  :fns
  [{:name :queue-message-shape
@@ -40,15 +41,15 @@
   ;; --- The Postgres primitives ---------------------------------------
   {:name :queue-publish
    :description "Enqueue `:payload` on `:queue`, visible after `:delay-ms` (0 = now). Returns the message id and wakes waiting consumers through the NOTIFY bus. At-least-once: a consumer that dies mid-handling sees the message again after the visibility timeout. The message carries the publisher's trace (`cr/*execution*`) — or opens a trace of its own when published outside a persisted run — so the consumer's handling is persisted as a linked execution either way."
-   :args {:queue {:type :non-blank-text :description "Queue name — the channel a consumer takes from."}
+   :input {:queue {:type :non-blank-text :description "Queue name — the channel a consumer takes from."}
           :payload {:type :jsonb :description "The message body (JSON-shaped). Reference your contract's type-row on the publisher's slot."}
-          :delay-ms {:required false :type :non-negative-int :value 0 :description "Delay before the message becomes takeable, in ms."}}
+          :delay-ms {:required false :type :non-negative-int :default 0 :description "Delay before the message becomes takeable, in ms."}}
    :return-type :uuid
    :effects #{:db}}
 
   {:name :queue-take
    :description "Claim up to `:batch` due messages of `:queue` for `:visibility-ms` (`FOR UPDATE SKIP LOCKED` — concurrent takers never share a row; each claim counts an attempt). When none is due, block up to `:wait-ms` for a publish and try once more. Returns the claimed messages, possibly none."
-   :args {:queue {:type :non-blank-text}
+   :input {:queue {:type :non-blank-text}
           :batch {:type :positive-int :description "Batch size."}
           :visibility-ms {:type :positive-int :description "How long a claim holds the message before it becomes takeable again (a crashed consumer's lock expires)."}
           :wait-ms {:type :non-negative-int :description "How long to wait for a publish when the queue is empty; 0 = return at once."}}
@@ -57,13 +58,13 @@
 
   {:name :queue-ack
    :description "The message was handled — delete it. True when a row was deleted."
-   :args {:message-id {:type :uuid}}
+   :input {:message-id {:type :uuid}}
    :return-type :bool
    :effects #{:db}}
 
   {:name :queue-nack
    :description "The handler threw — release the message: retry after `:retry-ms` while `attempts` < `:max-attempts`, else mark it `dead` (kept with `:error` for inspection). Returns `:retry` / `:dead`."
-   :args {:message-id {:type :uuid}
+   :input {:message-id {:type :uuid}
           :error {:type :nullable-text :description "Why it failed — stored on the row."}
           :retry-ms {:type :non-negative-int :description "Delay before the next attempt."}
           :max-attempts {:type :positive-int :description "Attempts after which the message is dead."}}
@@ -72,26 +73,26 @@
 
   {:name :queue-extend
    :description "Renew the visibility lock on a claimed message for another `:visibility-ms` — the lease heartbeat of a handler that outlives its claim (the consumer template beats it every `:lease-every-ms` while `:handler` runs). True when the row was still pending."
-   :args {:message-id {:type :uuid}
+   :input {:message-id {:type :uuid}
           :visibility-ms {:type :positive-int :description "The renewed lock length."}}
    :return-type :bool
    :effects #{:db}}
 
   {:name :queue-stats
    :description "One row per queue — `{:queue :pending :in-flight :dead}` — from a single aggregate query, org-scoped like the entity read (a tenant sees its own queues and the platform's). `:in-flight` counts claims still under their visibility lock; `:pending` the takeable ones. Operate → Queues reads it."
-   :args {}
+   :input {}
    :return-type [:list {:queue :text :pending :int :in-flight :int :dead :int}]
    :effects #{:db}}
 
   {:name :queue-dead-letters
    :description "The newest `:limit` dead letters, org-scoped like the entity read — the rows Operate → Queues offers Requeue / Delete on."
-   :args {:limit {:type :positive-int :description "How many, newest first."}}
+   :input {:limit {:type :positive-int :description "How many, newest first."}}
    :return-type [:list :queue-message-shape]
    :effects #{:db}}
 
   {:name :queue-requeue
    :description "Put a dead-lettered message back on its queue: pending, attempts reset, takeable now, error cleared, consumers woken. True when the row was dead (Operate → Queues uses it)."
-   :args {:message-id {:type :uuid}}
+   :input {:message-id {:type :uuid}}
    :return-type :bool
    :effects #{:db}}
 
@@ -99,8 +100,9 @@
   {:name :queue-consumer
    :description "A service that takes messages and runs `:handler` on each, acking on return and nacking on a throw; while the handler runs, `:extend` (message-id) is called every `:lease-every-ms` so a long handler keeps its claim. The handler runs as a traced hop: with the trace ids `:queue-publish` stamped on the message, its execution is persisted as a child of the publisher's (Run pane → Downstream calls). Backend-agnostic: bind `:take` (0-arg → messages), `:ack` (message-id) and `:nack` (message-id, error) to a backend's primitives — `:pg-queue-consumer` does it for Postgres, and also binds `:extend`; a backend without leases extends `:queue-consumer-leaseless` instead (the no-op `:_queue-no-extend`, every 10 s). Inherits `:process` from `:future`; service-eligible once `:queue` / `:handler` are bound."
    :parent :future
-   :args {:body :_queue-loop
-          :lease-every-ms 10000}}
+   :input {:body {:type [:fn {} :any :any :unknown], :description "Zero-arg callable to run in the background thread. Typically wraps `:loop-until-interrupted` for long-lived patterns.", :required true}, :lease-every-ms {:type [:refine :int [:> 0]], :description nil, :required false}, :ack {:type [:fn {:message-id :uuid} :any :any :unknown], :description nil, :required false}, :extend {:type [:fn {:message-id :uuid} :any :any :unknown], :description nil, :required false}, :take {:type [:fn {} [:list {:id :uuid, :queue :text, :payload :jsonb, :attempts :int, :trace-id [:union :null :uuid], :parent-execution-id [:union :null :uuid]}] :any :unknown], :description nil, :required false}, :nack {:type [:fn {:message-id :uuid, :error [:union :null :text]} :any :any :unknown], :description nil, :required false}, :handler {:type [:fn {:message {:id :uuid, :queue :text, :payload :jsonb, :attempts :int, :trace-id [:union :null :uuid], :parent-execution-id [:union :null :uuid]}} :any :any :unknown], :description nil, :required false}}
+   :bind {:body [:ref :storage.queue/_queue-loop], :lease-every-ms [:value 10000], [:body :body :func :steps :item-1 :body :steps :item-0 :lease-every-ms] [:project [:lease-every-ms]], [:body :body :func :handler] [:project [:handler]], [:body :body :func :steps :item-1 :body :steps :item-0 :beat :extend] [:project [:extend]], [:body :body :coll :take] [:project [:take]], [:body :body :func :steps :item-1 :on-throw :nack] [:project [:nack]], [:body :body :func :steps :item-1 :body :steps :item-1 :ack] [:project [:ack]]}
+   :shared-order [:lease-every-ms :ack :extend :take :nack :handler]}
 
   ;; A backend without leases binds the no-op `:extend` HERE — as a child,
   ;; not as a default on the template: a value a parent pins is final for
@@ -109,11 +111,14 @@
   {:name :queue-consumer-leaseless
    :description "`:queue-consumer` for a backend without leases — `:extend` bound to the no-op (`:_queue-no-extend`, answers false every `:lease-every-ms`). Bind `:take` / `:ack` / `:nack` to the broker's primitives, then `:queue` / `:handler`."
    :parent :queue-consumer
-   :args {:extend :_queue-no-extend}}
+   :input {:body {:type [:fn {} :any :any :unknown], :description "Zero-arg callable to run in the background thread. Typically wraps `:loop-until-interrupted` for long-lived patterns.", :required true}, :lease-every-ms {:type [:refine :int [:> 0]], :description nil, :required false}, :ack {:type [:fn {:message-id :uuid} :any :any :unknown], :description nil, :required false}, :extend {:type [:fn {:message-id :uuid} :any :any :unknown], :description nil, :required false}, :take {:type [:fn {} [:list {:id :uuid, :queue :text, :payload :jsonb, :attempts :int, :trace-id [:union :null :uuid], :parent-execution-id [:union :null :uuid]}] :any :unknown], :description nil, :required false}, :nack {:type [:fn {:message-id :uuid, :error [:union :null :text]} :any :any :unknown], :description nil, :required false}}
+   :bind {:extend [:ref :storage.queue/_queue-no-extend]}
+   :shared-order [:lease-every-ms :ack :extend :take :nack]}
 
   {:name :_queue-loop
    :parent :loop-until-interrupted
-   :args {:body :_queue-step}}
+   :input {:body {:type [:fn {} :any :any :unknown], :description "Zero-arg callable invoked each iteration.", :required true}}
+   :bind {:body [:ref :storage.queue/_queue-step]}}
 
   ;; The lease default a backend without leases takes through
   ;; `:queue-consumer-leaseless`: a no-op `:extend` (a 0-free fn fits the
@@ -122,17 +127,21 @@
   {:name :_queue-no-extend
    :description "The `:extend` a backend without leases leaves in place — does nothing, answers false."
    :parent :const
-   :args {:value false}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value false]}}
 
   {:name :_queue-step
    :parent :map
-   :args {:func :_queue-handle-one :coll :_queue-batch}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :storage.queue/_queue-batch], :func [:ref :storage.queue/_queue-handle-one]}}
 
   ;; `:take` — a 0-arg callable returning a batch; the backend's take
   ;; fn-def captures `:queue` and its knobs from the consumer's chain.
   {:name :_queue-batch
    :parent :call-noargs
-   :args {:func {:as :take :type [:fn {} [:list :queue-message-shape]]}}}
+   :input {:take {:type [:fn {} [:list {:id :uuid, :queue :text, :payload :jsonb, :attempts :int, :trace-id [:union :null :uuid], :parent-execution-id [:union :null :uuid]}] :any :unknown], :description nil, :required false}, :func {:type [:fn {} a :any :unknown], :description "Fn-graph wrapped as a 0-arg callable. Captured args resolve from the calling fn's binding-chain at wrap time.", :required true}}
+   :bind {:func [:project [:take]]}
+   :configure {[:func] {:type [:fn {} [:list :queue-message-shape]]}}}
 
   ;; The message is `:map`'s per-call argument (`item`), but every use of
   ;; it sits inside the `:try` body / on-throw — HOF slots, where the
@@ -143,71 +152,83 @@
   ;; it from the captured env.
   {:name :_queue-handle-one
    :parent :do
-   :args {:steps [{:as :item} :_queue-try]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}, :item {:type :any, :description nil, :required false}, :handler {:type [:fn {:message {:id :uuid, :queue :text, :payload :jsonb, :attempts :int, :trace-id [:union :null :uuid], :parent-execution-id [:union :null :uuid]}} :any :any :unknown], :description nil, :required false}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:project [:item]] [:ref :storage.queue/_queue-try]]}], [:steps :item-1 :body :steps :item-1 :arg :item] [:project [:item]], [:steps :item-1 :body :steps :item-0 :beat :arg :item] [:project [:item]], [:steps :item-1 :body :steps :item-0 :body :item] [:project [:item]], [:steps :item-1 :body :steps :item-0 :body :parent-execution-id :item] [:project [:item]], [:steps :item-1 :body :steps :item-0 :body :handler] [:project [:handler]], [:steps :item-1 :body :steps :item-0 :body :trace-id :item] [:project [:item]], [:steps :item-1 :on-throw :args :map :value :item] [:project [:item]]}}
 
   {:name :_queue-try
    :parent :try
-   :args {:body :_queue-handle-body :on-throw :_queue-on-throw}}
+   :input {:body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}}
+   :bind {:body [:ref :storage.queue/_queue-handle-body], :on-throw [:ref :storage.queue/_queue-on-throw]}}
 
   {:name :_queue-handle-body
    :parent :do
-   :args {:steps [:_queue-run-handler-leased :_queue-ack-item]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :storage.queue/_queue-run-handler-leased] [:ref :storage.queue/_queue-ack-item]]}]}}
 
   ;; The handler runs under a lease heartbeat: `:extend` renews the
   ;; claim every `:lease-every-ms` until the handler returns, so a
   ;; handler slower than the visibility timeout is not re-delivered.
   {:name :_queue-run-handler-leased
    :parent :with-heartbeat
-   :args {:body :_queue-run-handler
-          :beat :_queue-extend-item
-          :every-ms {:as :lease-every-ms}}}
+   :input {:body {:type [:fn {} a :any :unknown], :description "Zero-arg callable — the work.", :required true}, :lease-every-ms {:type [:refine :int [:> 0]], :description nil, :required false}, :beat {:type [:fn {} :any :any :unknown], :description "Zero-arg callable run every `:every-ms` while the body runs.", :required true}, :every-ms {:type [:refine :int [:> 0]], :description "Beat period in milliseconds — shorter than whatever lease the beat renews.", :required true}}
+   :bind {:every-ms [:project [:lease-every-ms]], :beat [:ref :storage.queue/_queue-extend-item], :body [:ref :storage.queue/_queue-run-handler]}}
 
   {:name :_queue-extend-item
    :parent :call
-   :args {:func {:as :extend :type [:fn {:message-id :uuid} :any]}
-          :arg :_queue-item-id}}
+   :input {:extend {:type [:fn {:message-id :uuid} :any :any :unknown], :description nil, :required false}, :func {:type [:fn {:arg a} b :any :unknown], :description "Fn-graph to wrap into a callable. Single-arg slot; positional unify (the callee's leftover free-arg name is alpha-equivalent).", :required true}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:func [:project [:extend]], :arg [:ref :storage.queue/_queue-item-id]}
+   :configure {[:func] {:type [:fn {:message-id :uuid} :any]}}
+   :public-names {[:arg :item] :item}}
 
   ;; `:handler` sees the message under `message`, and runs as a hop of
   ;; the publisher's trace when the message carries one.
   {:name :_queue-run-handler
    :parent :call-traced
-   :args {:func {:as :handler :type [:fn {:message :queue-message-shape} :any]}
-          :arg {:as :item}
-          :trace-id :_queue-item-trace-id
-          :parent-execution-id :_queue-item-parent-execution-id}}
+   :input {:item {:type :any, :description nil, :required false}, :func {:type [:fn {:arg a} b :any :unknown], :description "Fn-graph to wrap into a callable — the callee, persisted under its own identity.", :required true}, :handler {:type [:fn {:message {:id :uuid, :queue :text, :payload :jsonb, :attempts :int, :trace-id [:union :null :uuid], :parent-execution-id [:union :null :uuid]}} :any :any :unknown], :description nil, :required false}, :arg {:type :any, :description "The argument; persisted under the callee's free-arg name.", :required true}, :trace-id {:type [:union :null :uuid], :description "The trace this call belongs to — nil: not traced, plain call.", :required true}, :parent-execution-id {:type [:union :null :uuid], :description "The execution that caused this call (the publisher's, the caller's).", :required true}}
+   :bind {:func [:project [:handler]], :trace-id [:ref :storage.queue/_queue-item-trace-id], :parent-execution-id [:ref :storage.queue/_queue-item-parent-execution-id], :arg [:project [:item]]}
+   :configure {[:func] {:type [:fn {:message :queue-message-shape} :any]}}
+   :alias-order [:item :handler]}
 
   {:name :_queue-item-trace-id
    :parent :get
-   :args {:coll {:as :item} :key {:value :trace-id} :default nil}}
+   :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :trace-id], :default [:value nil], :coll [:project [:item]]}}
 
   {:name :_queue-item-parent-execution-id
    :parent :get
-   :args {:coll {:as :item} :key {:value :parent-execution-id} :default nil}}
+   :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:item]], :key [:value :parent-execution-id], :default [:value nil]}}
 
   {:name :_queue-item-id
    :parent :get
-   :args {:coll {:as :item} :key {:value :id} :default nil}}
+   :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:item]], :default [:value nil], :key [:value :id]}}
 
   {:name :_queue-ack-item
    :parent :call
-   :args {:func {:as :ack :type [:fn {:message-id :uuid} :any]}
-          :arg :_queue-item-id}}
+   :input {:ack {:type [:fn {:message-id :uuid} :any :any :unknown], :description nil, :required false}, :func {:type [:fn {:arg a} b :any :unknown], :description "Fn-graph to wrap into a callable. Single-arg slot; positional unify (the callee's leftover free-arg name is alpha-equivalent).", :required true}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:arg [:ref :storage.queue/_queue-item-id], :func [:project [:ack]]}
+   :configure {[:func] {:type [:fn {:message-id :uuid} :any]}}
+   :public-names {[:arg :item] :item}}
 
   ;; On a throw: nack with the message id and the exception's message.
   {:name :_queue-error-text
    :parent :throwable-message
-   :args {:ex {:as :exception}}}
+   :input {:exception {:type :any, :description nil, :required false}, :ex {:type :any, :description "Throwable. nil-safe.", :required true}}
+   :bind {:ex [:project [:exception]]}}
 
   {:name :_queue-nack-args
    :parent :assoc
-   :args {:map {:parent :assoc-empty :args {:key {:value :message-id} :value :_queue-item-id}}
-          :key {:value :error}
-          :value :_queue-error-text}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :error], :value [:ref :storage.queue/_queue-error-text], :map [:ref :storage.queue/_anon-3a3919a34fcb5331]}
+   :public-names {[:map :value :item] :item, [:value :exception] :exception}}
 
   {:name :_queue-on-throw
    :parent :call-with
-   :args {:func {:as :nack :type [:fn {:message-id :uuid :error :nullable-text} :any]}
-          :args :_queue-nack-args}}
+   :input {:nack {:type [:fn {:message-id :uuid, :error [:union :null :text]} :any :any :unknown], :description nil, :required false}, :func {:type [:fn {} a :any :unknown], :description "Fn-graph to wrap into a callable. Pin a structural type with 2+ named args at the binding site; the wrap becomes a map-callable.", :required true}, :args {:type [:map :keyword :any], :description "The named arguments, keyed by the slot's arg names.", :required true}}
+   :bind {:args [:ref :storage.queue/_queue-nack-args], :func [:project [:nack]]}
+   :configure {[:func] {:type [:fn {:message-id :uuid, :error :nullable-text} :any]}}
+   :public-names {[:args :value :exception] :exception, [:args :map :value :item] :item}}
 
   ;; --- The Postgres-backed consumer ---------------------------------
   ;; The pg template binds these references. To choose different knobs,
@@ -216,22 +237,24 @@
   {:name :_pg-queue-take
    :description "`:queue-take` with the default knobs — batches of 10, a 30 s visibility timeout, a 5 s wait on an empty queue. `:queue` stays free (captured from the consumer)."
    :parent :queue-take
-   :args {:batch 10 :visibility-ms 30000 :wait-ms 5000}}
+   :input {:queue {:type [:refine :text [:matches "\\S"]], :description nil, :required true}, :batch {:type [:refine :int [:> 0]], :description "Batch size.", :required true}, :visibility-ms {:type [:refine :int [:> 0]], :description "How long a claim holds the message before it becomes takeable again (a crashed consumer's lock expires).", :required true}, :wait-ms {:type [:refine :int [:>= 0]], :description "How long to wait for a publish when the queue is empty; 0 = return at once.", :required true}}
+   :bind {:batch [:value 10], :visibility-ms [:value 30000], :wait-ms [:value 5000]}}
 
   {:name :_pg-queue-nack
    :description "`:queue-nack` with the default knobs — retry after 5 s, dead after 5 attempts. `:message-id` / `:error` stay free (the template supplies them per message)."
    :parent :queue-nack
-   :args {:retry-ms 5000 :max-attempts 5}}
+   :input {:message-id {:type :uuid, :description nil, :required true}, :error {:type [:union :null :text], :description "Why it failed — stored on the row.", :required true}, :retry-ms {:type [:refine :int [:>= 0]], :description "Delay before the next attempt.", :required true}, :max-attempts {:type [:refine :int [:> 0]], :description "Attempts after which the message is dead.", :required true}}
+   :bind {:max-attempts [:value 5], :retry-ms [:value 5000]}}
 
   {:name :_pg-queue-extend
    :description "`:queue-extend` renewing the claim for the default 30 s visibility; the consumer beats it every 10 s. `:message-id` stays free."
    :parent :queue-extend
-   :args {:visibility-ms 30000}}
+   :input {:message-id {:type :uuid, :description nil, :required true}, :visibility-ms {:type [:refine :int [:> 0]], :description "The renewed lock length.", :required true}}
+   :bind {:visibility-ms [:value 30000]}}
 
   {:name :pg-queue-consumer
    :description "`:queue-consumer` over the Postgres primitives. Derive it and bind `:queue` (the name) and `:handler` (a fn with a `message` free arg) — then make it a service. Free: `:queue`, `:handler`."
    :parent :queue-consumer
-   :args {:take :_pg-queue-take
-          :ack :queue-ack
-          :nack :_pg-queue-nack
-          :extend :_pg-queue-extend}}]}
+   :input {:body {:type [:fn {} :any :any :unknown], :description "Zero-arg callable to run in the background thread. Typically wraps `:loop-until-interrupted` for long-lived patterns.", :required true}, :lease-every-ms {:type [:refine :int [:> 0]], :description nil, :required false}, :ack {:type [:fn {:message-id :uuid} :any :any :unknown], :description nil, :required false}, :extend {:type [:fn {:message-id :uuid} :any :any :unknown], :description nil, :required false}, :take {:type [:fn {} [:list {:id :uuid, :queue :text, :payload :jsonb, :attempts :int, :trace-id [:union :null :uuid], :parent-execution-id [:union :null :uuid]}] :any :unknown], :description nil, :required false}, :nack {:type [:fn {:message-id :uuid, :error [:union :null :text]} :any :any :unknown], :description nil, :required false}, :queue {:type [:refine :text [:matches "\\S"]], :description nil, :required true}}
+   :bind {:ack [:ref :storage.queue/queue-ack], :take [:ref :storage.queue/_pg-queue-take], :extend [:ref :storage.queue/_pg-queue-extend], :nack [:ref :storage.queue/_pg-queue-nack], [:take :queue] [:project [:queue]]}
+   :shared-order [:lease-every-ms :ack :extend :take :nack :queue]}]}

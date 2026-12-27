@@ -29,7 +29,7 @@
 ;;   ex-env-or-local       → "local"      (substitute pattern)
 
 
-{:namespace "examples.types-nullable"
+{:input-format 2 :namespace "examples.types-nullable"
  :description "Union types via :nullable-T aliases (:null + base). Demonstrates construction, lookup-with-default, and the substitute-on-nil narrowing pattern."
  :fns
  [;; --- construction ---
@@ -40,12 +40,14 @@
   {:name :ex-nullable-nil
    :description "Carries `nil`. For a `:nullable-text` slot this is the :null half of the union; for a non-null `:text` slot it would FAIL the type check."
    :parent :const
-   :args {:value nil}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value nil]}}
 
   {:name :ex-nullable-text
    :description "Carries the string \"hello\". For a `:nullable-text` slot this is the :text half of the union; same value also fits a plain `:text` slot."
    :parent :const
-   :args {:value "hello"}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value "hello"]}}
 
   ;; --- nullable producer: :get with missing key ---
   ;;
@@ -63,9 +65,8 @@
   {:name :ex-lookup-with-default
    :description "Same lookup but with `:default \"none\"` — runtime returns \"none\" instead of nil. Cleanest narrowing for :get-style producers; the result is unconditionally :text."
    :parent :get
-   :args {:coll {:value {:a 1}}
-          :key {:value :missing-key}
-          :default "none"}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value "none"], :key [:value :missing-key], :coll [:value {:a 1}]}}
 
   ;; --- nullable producer: :env reads OS variable ---
   ;;
@@ -75,7 +76,8 @@
   {:name :ex-env-maybe
    :description "Read $UNSET_GRAPHDEN_VAR — returns nil because the var isn't set in the test environment. A clean `:nullable-text` producer: `:env`'s declared return is `:nullable-text`, so callers must narrow explicitly before using it where non-null `:text` is required."
    :parent :env
-   :args {:name "UNSET_GRAPHDEN_VAR"}}
+   :input {:name {:type :text, :description "Environment variable name.", :required true}}
+   :bind {:name [:value "UNSET_GRAPHDEN_VAR"]}}
 
   ;; --- substitute pattern via :if + :nil? ---
   ;;
@@ -86,11 +88,11 @@
   {:name :ex-env-or-local
    :description "Read $UNSET_GRAPHDEN_VAR, fall back to \"local\" if it's nil — the universal substitute idiom: a `:nil?` probe gates an `:if`. Works for any nullable producer even without a built-in `:default`. (`:coalesce` is the more direct form — it strips `:null` from the value's type.)"
    :parent :if
-   :args {:test :_ex-env-is-nil?
-          :then {:value "local"}
-          :else :ex-env-maybe}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "local"], :test [:ref :examples.types-nullable/_ex-env-is-nil?], :else [:ref :examples.types-nullable/ex-env-maybe]}}
 
   {:name :_ex-env-is-nil?
    :description "Predicate: is :ex-env-maybe nil? Gates the :if above."
    :parent :nil?
-   :args {:value :ex-env-maybe}}]}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :examples.types-nullable/ex-env-maybe]}}]}

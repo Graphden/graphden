@@ -19,7 +19,7 @@
 ;; `tests`, so `examples.tests` counts and `examples.tests-namespace`
 ;; (the directory name) would not.
 
-{:namespace "examples.tests"
+{:input-format 2 :namespace "examples.tests"
  :description "Worked `tests`-namespace examples — the :assert / :assert-eq vocabulary as real fn-defs. Dev/test-only, like the rest of `examples`."
  :fns
  ;; `_`-prefixed = scaffolding. A tests namespace needs helpers like
@@ -27,17 +27,20 @@
  [{:name :_ex-t-two-plus-three
    :description "Subject under test: 2 + 3. Private — the runner skips `_`-prefixed fns."
    :parent :add
-   :args {:nums [{:value 2} {:value 3}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers to add.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:value 2] [:value 3]]}]}}
 
   {:name :_ex-t-greeting
    :description "Subject under test: \"hello \" + \"world\"."
    :parent :str
-   :args {:parts [{:value "hello "} {:value "world"}]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "hello "] [:value "world"]]}]}}
 
   {:name :_ex-t-empty-list
    :description "Subject under test: the empty list."
    :parent :list
-   :args {:items []}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items []}]}}
 
   ;; --- The tests themselves. A test PASSES when it runs without
   ;; throwing, so the assertion IS the fn.
@@ -45,24 +48,26 @@
   {:name :addition-sums-its-arguments
    :description "2 + 3 = 5. The canonical shape: `:assert-eq` over a helper that computes, with the expected value as a literal."
    :parent :assert-eq
-   :args {:actual :_ex-t-two-plus-three
-          :expected 5}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :examples.tests/_ex-t-two-plus-three], :expected [:value 5]}}
 
   {:name :str-concatenates-its-parts
    :description "`:str` joins its `parts` in order."
    :parent :assert-eq
-   :args {:actual :_ex-t-greeting
-          :expected "hello world"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "hello world"], :actual [:ref :examples.tests/_ex-t-greeting]}}
 
   {:name :empty-list-is-empty
    :description "`:assert` over a predicate — the other half of the vocabulary. Passes on any truthy value."
    :parent :assert
-   :args {:value :_ex-t-list-is-empty}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :examples.tests/_ex-t-list-is-empty]}}
 
   {:name :_ex-t-list-is-empty
    :description "Predicate under test: is the empty list empty?"
    :parent :empty?
-   :args {:coll :_ex-t-empty-list}}
+   :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}
+   :bind {:coll [:ref :examples.tests/_ex-t-empty-list]}}
 
   ;; A test with an UNBOUND arg is `not-runnable`, not `failed` — the
   ;; runner executes with `{}` and reports which args blocked it.
@@ -71,7 +76,8 @@
   {:name :needs-an-argument-so-cannot-run
    :description "Deliberately leaves `expected` free. The runner reports `not-runnable` and names the arg — it does NOT count as a failure."
    :parent :assert-eq
-   :args {:actual :_ex-t-two-plus-three}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :examples.tests/_ex-t-two-plus-three]}}
 
   ;; And one that fails, on purpose. Without it nobody ever sees what
   ;; a red test looks like, and the failure path — assertion message,
@@ -80,5 +86,5 @@
   {:name :intentionally-failing-example
    :description "FAILS ON PURPOSE. Shows what a red test looks like in the Tests panel and pins the failure path: `:execution-error/assertion-failed` with both operands in the error data. Never 'fix' this one."
    :parent :assert-eq
-   :args {:actual :_ex-t-two-plus-three
-          :expected 6}}]}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value 6], :actual [:ref :examples.tests/_ex-t-two-plus-three]}}]}

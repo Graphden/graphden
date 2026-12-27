@@ -1,4 +1,4 @@
-{:namespace "app.ui-canvas"
+{:input-format 2 :namespace "app.ui-canvas"
  :description "Pure passive canvas presentation. Overlay identity, controls, authorization and geometry remain native."
  :fns
  [{:name :_canvas-deep-free-list :list :text}
@@ -9,145 +9,264 @@
                                 :branch-seed :nullable-text :deep-free [:list :text]}}
   {:name :_canvas-output :type {:tree :web.html/hiccup-node :title :text :styles [:list {:selector :text :declarations [:map :text :text]}]}}
   {:name :_canvas-surface :parent :get
-   :args {:coll {:as :inputs :type :_canvas-inputs} :key {:value :surface} :default "fn-name"}}
+   :input {:inputs {:type {:deep-free [:list :text], :branch-seed [:union :null :text], :name [:union :null :text], :secret :bool, :lint [:refine :int [:>= 0]], :root :bool, :branch-state [:refine :text [:in #{"off" "inherited" "own"}]], :failed-runs [:refine :int [:>= 0]], :type-errors [:refine :int [:>= 0]], :surface [:refine :text [:in #{"fn-name" "branch-local" "root-diagnostics" "deep-free"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :key [:value :surface], :default [:value "fn-name"]}
+   :configure {[:coll] {:type :app.ui-canvas/_canvas-inputs}}}
   {:name :_canvas-name :parent :get
-   :args {:coll {:as :inputs :type :_canvas-inputs} :key {:value :name} :default nil}}
+   :input {:inputs {:type {:deep-free [:list :text], :branch-seed [:union :null :text], :name [:union :null :text], :secret :bool, :lint [:refine :int [:>= 0]], :root :bool, :branch-state [:refine :text [:in #{"off" "inherited" "own"}]], :failed-runs [:refine :int [:>= 0]], :type-errors [:refine :int [:>= 0]], :surface [:refine :text [:in #{"fn-name" "branch-local" "root-diagnostics" "deep-free"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :name], :default [:value nil], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas/_canvas-inputs}}}
   {:name :_canvas-secret :parent :get
-   :args {:coll {:as :inputs :type :_canvas-inputs} :key {:value :secret} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:deep-free [:list :text], :branch-seed [:union :null :text], :name [:union :null :text], :secret :bool, :lint [:refine :int [:>= 0]], :root :bool, :branch-state [:refine :text [:in #{"off" "inherited" "own"}]], :failed-runs [:refine :int [:>= 0]], :type-errors [:refine :int [:>= 0]], :surface [:refine :text [:in #{"fn-name" "branch-local" "root-diagnostics" "deep-free"}]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :secret], :default [:value false], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas/_canvas-inputs}}}
   {:name :_canvas-root :parent :get
-   :args {:coll {:as :inputs :type :_canvas-inputs} :key {:value :root} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:deep-free [:list :text], :branch-seed [:union :null :text], :name [:union :null :text], :secret :bool, :lint [:refine :int [:>= 0]], :root :bool, :branch-state [:refine :text [:in #{"off" "inherited" "own"}]], :failed-runs [:refine :int [:>= 0]], :type-errors [:refine :int [:>= 0]], :surface [:refine :text [:in #{"fn-name" "branch-local" "root-diagnostics" "deep-free"}]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :default [:value false], :key [:value :root]}
+   :configure {[:coll] {:type :app.ui-canvas/_canvas-inputs}}}
   {:name :_canvas-type-errors :parent :get
-   :args {:coll {:as :inputs :type :_canvas-inputs} :key {:value :type-errors} :default 0}}
+   :input {:inputs {:type {:deep-free [:list :text], :branch-seed [:union :null :text], :name [:union :null :text], :secret :bool, :lint [:refine :int [:>= 0]], :root :bool, :branch-state [:refine :text [:in #{"off" "inherited" "own"}]], :failed-runs [:refine :int [:>= 0]], :type-errors [:refine :int [:>= 0]], :surface [:refine :text [:in #{"fn-name" "branch-local" "root-diagnostics" "deep-free"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :default [:value 0], :key [:value :type-errors]}
+   :configure {[:coll] {:type :app.ui-canvas/_canvas-inputs}}}
   {:name :_canvas-failed-runs :parent :get
-   :args {:coll {:as :inputs :type :_canvas-inputs} :key {:value :failed-runs} :default 0}}
+   :input {:inputs {:type {:deep-free [:list :text], :branch-seed [:union :null :text], :name [:union :null :text], :secret :bool, :lint [:refine :int [:>= 0]], :root :bool, :branch-state [:refine :text [:in #{"off" "inherited" "own"}]], :failed-runs [:refine :int [:>= 0]], :type-errors [:refine :int [:>= 0]], :surface [:refine :text [:in #{"fn-name" "branch-local" "root-diagnostics" "deep-free"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :default [:value 0], :key [:value :failed-runs]}
+   :configure {[:coll] {:type :app.ui-canvas/_canvas-inputs}}}
   {:name :_canvas-lint :parent :get
-   :args {:coll {:as :inputs :type :_canvas-inputs} :key {:value :lint} :default 0}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:deep-free [:list :text], :branch-seed [:union :null :text], :name [:union :null :text], :secret :bool, :lint [:refine :int [:>= 0]], :root :bool, :branch-state [:refine :text [:in #{"off" "inherited" "own"}]], :failed-runs [:refine :int [:>= 0]], :type-errors [:refine :int [:>= 0]], :surface [:refine :text [:in #{"fn-name" "branch-local" "root-diagnostics" "deep-free"}]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value 0], :coll [:project [:inputs]], :key [:value :lint]}
+   :configure {[:coll] {:type :app.ui-canvas/_canvas-inputs}}}
   {:name :_canvas-branch-state :parent :get
-   :args {:coll {:as :inputs :type :_canvas-inputs} :key {:value :branch-state} :default "off"}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:deep-free [:list :text], :branch-seed [:union :null :text], :name [:union :null :text], :secret :bool, :lint [:refine :int [:>= 0]], :root :bool, :branch-state [:refine :text [:in #{"off" "inherited" "own"}]], :failed-runs [:refine :int [:>= 0]], :type-errors [:refine :int [:>= 0]], :surface [:refine :text [:in #{"fn-name" "branch-local" "root-diagnostics" "deep-free"}]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :key [:value :branch-state], :default [:value "off"]}
+   :configure {[:coll] {:type :app.ui-canvas/_canvas-inputs}}}
   {:name :_canvas-branch-seed :parent :get
-   :args {:coll {:as :inputs :type :_canvas-inputs} :key {:value :branch-seed} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:deep-free [:list :text], :branch-seed [:union :null :text], :name [:union :null :text], :secret :bool, :lint [:refine :int [:>= 0]], :root :bool, :branch-state [:refine :text [:in #{"off" "inherited" "own"}]], :failed-runs [:refine :int [:>= 0]], :type-errors [:refine :int [:>= 0]], :surface [:refine :text [:in #{"fn-name" "branch-local" "root-diagnostics" "deep-free"}]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :branch-seed], :coll [:project [:inputs]], :default [:value nil]}
+   :configure {[:coll] {:type :app.ui-canvas/_canvas-inputs}}}
   {:name :_canvas-deep-free :parent :get
-   :args {:coll {:as :inputs :type :_canvas-inputs} :key {:value :deep-free} :default {:value []}}
+   :input {:inputs {:type {:deep-free [:list :text], :branch-seed [:union :null :text], :name [:union :null :text], :secret :bool, :lint [:refine :int [:>= 0]], :root :bool, :branch-state [:refine :text [:in #{"off" "inherited" "own"}]], :failed-runs [:refine :int [:>= 0]], :type-errors [:refine :int [:>= 0]], :surface [:refine :text [:in #{"fn-name" "branch-local" "root-diagnostics" "deep-free"}]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :default [:value []], :key [:value :deep-free]}
+   :configure {[:coll] {:type :app.ui-canvas/_canvas-inputs}}
    :return-type :_canvas-deep-free-list}
   {:name :_canvas-name-text :parent :coalesce
-   :args {:value :_canvas-name :default ""}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:value ""], :value [:ref :app.ui-canvas/_canvas-name]}
+   :public-names {[:value :inputs] :inputs}}
   {:name :_canvas-secret-mark :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "fn-row-secret-mark" :title "Secret — the value lives in the vault; the graph stores only its path" :aria-label "Secret"}} :children ["🔒 "]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "fn-row-secret-mark", :title "Secret — the value lives in the vault; the graph stores only its path", :aria-label "Secret"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:value "🔒 "]]}]}}
   {:name :_canvas-maybe-secret :parent :if
-   :args {:test :_canvas-secret :then :_canvas-secret-mark :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas/_canvas-secret], :else [:value nil], :then [:ref :app.ui-canvas/_canvas-secret-mark]}
+   :public-names {[:test :inputs] :inputs}}
   {:name :_canvas-name-tree :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-canvas-name"}} :children [:_canvas-maybe-secret :_canvas-name-text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "gd-canvas-name"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas/_canvas-maybe-secret] [:ref :app.ui-canvas/_canvas-name-text]]}]}}
   {:name :_canvas-type-errors-one :parent :equal?
-   :args {:a :_canvas-type-errors :b 1}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value 1], :a [:ref :app.ui-canvas/_canvas-type-errors]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_canvas-type-errors-many-title :parent :str
-   :args {:parts [:_canvas-type-errors " type errors on this fn"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas/_canvas-type-errors] [:value " type errors on this fn"]]}]}
+   :public-names {[:parts :item-0 :inputs] :inputs}}
   {:name :_canvas-type-errors-title :parent :if
-   :args {:test :_canvas-type-errors-one :then "1 type error on this fn" :else :_canvas-type-errors-many-title}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "1 type error on this fn"], :else [:ref :app.ui-canvas/_canvas-type-errors-many-title], :test [:ref :app.ui-canvas/_canvas-type-errors-one]}
+   :public-names {[:else :parts :item-0 :inputs] [:project [:test :a :inputs]], [:test :a :inputs] :inputs}}
   {:name :_canvas-type-errors-label :parent :str
-   :args {:parts ["⚠"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "⚠"]]}]}}
   {:name :_canvas-type-errors-attrs :parent :zipmap
-   :args {:keys [{:value :class} {:value :title}] :vals ["type-error-badge" :_canvas-type-errors-title]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "type-error-badge"] [:ref :app.ui-canvas/_canvas-type-errors-title]]}], :keys [:list-builder {:tail :append-only, :items [[:value :class] [:value :title]]}]}
+   :public-names {[:vals :item-1 :else :parts :item-0 :inputs] [:project [:vals :item-1 :test :a :inputs]], [:vals :item-1 :test :a :inputs] :inputs}}
   {:name :_canvas-type-errors-tree :parent :hiccup
-   :args {:tag "span" :attrs :_canvas-type-errors-attrs :children [:_canvas-type-errors-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-canvas/_canvas-type-errors-attrs], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas/_canvas-type-errors-label]]}]}
+   :public-names {[:attrs :vals :item-1 :else :parts :item-0 :inputs] [:project [:attrs :vals :item-1 :test :a :inputs]], [:attrs :vals :item-1 :test :a :inputs] :inputs}}
   {:name :_canvas-type-errors-empty :parent :equal?
-   :args {:a :_canvas-type-errors :b 0}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas/_canvas-type-errors], :b [:value 0]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_canvas-type-errors-maybe :parent :if
-   :args {:test :_canvas-type-errors-empty :then nil :else :_canvas-type-errors-tree}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas/_canvas-type-errors-tree], :then [:value nil], :test [:ref :app.ui-canvas/_canvas-type-errors-empty]}
+   :public-names {[:else :attrs :vals :item-1 :test :a :inputs] [:project [:test :a :inputs]], [:else :attrs :vals :item-1 :else :parts :item-0 :inputs] [:project [:test :a :inputs]], [:test :a :inputs] :inputs}}
   {:name :_canvas-failed-runs-one :parent :equal?
-   :args {:a :_canvas-failed-runs :b 1}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value 1], :a [:ref :app.ui-canvas/_canvas-failed-runs]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_canvas-failed-runs-many-title :parent :str
-   :args {:parts [:_canvas-failed-runs " unresolved failed runs — see the Runs tab"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas/_canvas-failed-runs] [:value " unresolved failed runs — see the Runs tab"]]}]}
+   :public-names {[:parts :item-0 :inputs] :inputs}}
   {:name :_canvas-failed-runs-title :parent :if
-   :args {:test :_canvas-failed-runs-one :then "1 unresolved failed run — see the Runs tab" :else :_canvas-failed-runs-many-title}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas/_canvas-failed-runs-one], :else [:ref :app.ui-canvas/_canvas-failed-runs-many-title], :then [:value "1 unresolved failed run — see the Runs tab"]}
+   :public-names {[:test :a :inputs] :inputs, [:else :parts :item-0 :inputs] [:project [:test :a :inputs]]}}
   {:name :_canvas-failed-runs-label :parent :str
-   :args {:parts ["✕" :_canvas-failed-runs]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "✕"] [:ref :app.ui-canvas/_canvas-failed-runs]]}]}
+   :public-names {[:parts :item-1 :inputs] :inputs}}
   {:name :_canvas-failed-runs-attrs :parent :zipmap
-   :args {:keys [{:value :class} {:value :title}] :vals ["failed-run-badge" :_canvas-failed-runs-title]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :class] [:value :title]]}], :vals [:list-builder {:tail :append-only, :items [[:value "failed-run-badge"] [:ref :app.ui-canvas/_canvas-failed-runs-title]]}]}
+   :public-names {[:vals :item-1 :test :a :inputs] :inputs, [:vals :item-1 :else :parts :item-0 :inputs] [:project [:vals :item-1 :test :a :inputs]]}}
   {:name :_canvas-failed-runs-tree :parent :hiccup
-   :args {:tag "span" :attrs :_canvas-failed-runs-attrs :children [:_canvas-failed-runs-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-canvas/_canvas-failed-runs-attrs], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas/_canvas-failed-runs-label]]}]}
+   :public-names {[:attrs :vals :item-1 :test :a :inputs] [:project [:children :item-0 :parts :item-1 :inputs]], [:attrs :vals :item-1 :else :parts :item-0 :inputs] [:project [:children :item-0 :parts :item-1 :inputs]], [:children :item-0 :parts :item-1 :inputs] :inputs}}
   {:name :_canvas-failed-runs-empty :parent :equal?
-   :args {:a :_canvas-failed-runs :b 0}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas/_canvas-failed-runs], :b [:value 0]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_canvas-failed-runs-maybe :parent :if
-   :args {:test :_canvas-failed-runs-empty :then nil :else :_canvas-failed-runs-tree}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value nil], :else [:ref :app.ui-canvas/_canvas-failed-runs-tree], :test [:ref :app.ui-canvas/_canvas-failed-runs-empty]}
+   :public-names {[:else :children :item-0 :parts :item-1 :inputs] [:project [:test :a :inputs]], [:else :attrs :vals :item-1 :test :a :inputs] [:project [:test :a :inputs]], [:test :a :inputs] :inputs, [:else :attrs :vals :item-1 :else :parts :item-0 :inputs] [:project [:test :a :inputs]]}}
   {:name :_canvas-lint-one :parent :equal?
-   :args {:a :_canvas-lint :b 1}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value 1], :a [:ref :app.ui-canvas/_canvas-lint]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_canvas-lint-many-title :parent :str
-   :args {:parts [:_canvas-lint " lint findings — see the Inspector"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas/_canvas-lint] [:value " lint findings — see the Inspector"]]}]}
+   :public-names {[:parts :item-0 :inputs] :inputs}}
   {:name :_canvas-lint-title :parent :if
-   :args {:test :_canvas-lint-one :then "1 lint finding — see the Inspector" :else :_canvas-lint-many-title}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "1 lint finding — see the Inspector"], :test [:ref :app.ui-canvas/_canvas-lint-one], :else [:ref :app.ui-canvas/_canvas-lint-many-title]}
+   :public-names {[:test :a :inputs] :inputs, [:else :parts :item-0 :inputs] [:project [:test :a :inputs]]}}
   {:name :_canvas-lint-label :parent :str
-   :args {:parts ["⚐" :_canvas-lint]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "⚐"] [:ref :app.ui-canvas/_canvas-lint]]}]}
+   :public-names {[:parts :item-1 :inputs] :inputs}}
   {:name :_canvas-lint-attrs :parent :zipmap
-   :args {:keys [{:value :class} {:value :title}] :vals ["lint-badge" :_canvas-lint-title]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "lint-badge"] [:ref :app.ui-canvas/_canvas-lint-title]]}], :keys [:list-builder {:tail :append-only, :items [[:value :class] [:value :title]]}]}
+   :public-names {[:vals :item-1 :else :parts :item-0 :inputs] [:project [:vals :item-1 :test :a :inputs]], [:vals :item-1 :test :a :inputs] :inputs}}
   {:name :_canvas-lint-tree :parent :hiccup
-   :args {:tag "span" :attrs :_canvas-lint-attrs :children [:_canvas-lint-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:ref :app.ui-canvas/_canvas-lint-attrs], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas/_canvas-lint-label]]}]}
+   :public-names {[:attrs :vals :item-1 :test :a :inputs] [:project [:children :item-0 :parts :item-1 :inputs]], [:attrs :vals :item-1 :else :parts :item-0 :inputs] [:project [:children :item-0 :parts :item-1 :inputs]], [:children :item-0 :parts :item-1 :inputs] :inputs}}
   {:name :_canvas-lint-empty :parent :equal?
-   :args {:a :_canvas-lint :b 0}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas/_canvas-lint], :b [:value 0]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_canvas-lint-maybe :parent :if
-   :args {:test :_canvas-lint-empty :then nil :else :_canvas-lint-tree}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value nil], :test [:ref :app.ui-canvas/_canvas-lint-empty], :else [:ref :app.ui-canvas/_canvas-lint-tree]}
+   :public-names {[:test :a :inputs] :inputs, [:else :attrs :vals :item-1 :else :parts :item-0 :inputs] [:project [:test :a :inputs]], [:else :children :item-0 :parts :item-1 :inputs] [:project [:test :a :inputs]], [:else :attrs :vals :item-1 :test :a :inputs] [:project [:test :a :inputs]]}}
   {:name :_canvas-diagnostics-tree :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-canvas-diagnostics"}} :children [:_canvas-type-errors-maybe :_canvas-failed-runs-maybe :_canvas-lint-maybe]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-canvas-diagnostics"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas/_canvas-type-errors-maybe] [:ref :app.ui-canvas/_canvas-failed-runs-maybe] [:ref :app.ui-canvas/_canvas-lint-maybe]]}]}}
   {:name :_canvas-root-diagnostics :parent :if
-   :args {:test :_canvas-root :then :_canvas-diagnostics-tree :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value nil], :then [:ref :app.ui-canvas/_canvas-diagnostics-tree], :test [:ref :app.ui-canvas/_canvas-root]}}
   {:name :_canvas-branch-off :parent :equal?
-   :args {:a :_canvas-branch-state :b "off"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "off"], :a [:ref :app.ui-canvas/_canvas-branch-state]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_canvas-branch-own :parent :equal?
-   :args {:a :_canvas-branch-state :b "own"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "own"], :a [:ref :app.ui-canvas/_canvas-branch-state]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_canvas-branch-label :parent :if
-   :args {:test :_canvas-branch-off :then "merges across branches" :else "branch-local"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "merges across branches"], :test [:ref :app.ui-canvas/_canvas-branch-off], :else [:value "branch-local"]}
+   :public-names {[:test :a :inputs] :inputs}}
   {:name :_canvas-branch-glyph :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "branch-local-strip-glyph" :aria-hidden "true"}} :children ["📍"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "branch-local-strip-glyph", :aria-hidden "true"}], :children [:list-builder {:tail :append-only, :items [[:value "📍"]]}]}}
   {:name :_canvas-branch-label-node :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "branch-local-strip-label"}} :children [:_canvas-branch-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "branch-local-strip-label"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas/_canvas-branch-label]]}]}
+   :public-names {[:children :item-0 :test :a :inputs] :inputs}}
   {:name :_canvas-branch-tree :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-canvas-branch"}} :children [:_canvas-branch-glyph :_canvas-branch-label-node]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "gd-canvas-branch"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas/_canvas-branch-glyph] [:ref :app.ui-canvas/_canvas-branch-label-node]]}]}
+   :public-names {[:children :item-1 :children :item-0 :test :a :inputs] :inputs}}
   {:name :_canvas-branch-seed-text :parent :coalesce
-   :args {:value :_canvas-branch-seed :default ""}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:value [:ref :app.ui-canvas/_canvas-branch-seed], :default [:value ""]}
+   :public-names {[:value :inputs] :inputs}}
   {:name :_canvas-branch-seed-empty :parent :equal?
-   :args {:a :_canvas-branch-seed-text :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas/_canvas-branch-seed-text], :b [:value ""]}
+   :public-names {[:a :value :inputs] :inputs}}
   {:name :_canvas-branch-seed-named :parent :str
-   :args {:parts ["`:" :_canvas-branch-seed-text "`"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "`:"] [:ref :app.ui-canvas/_canvas-branch-seed-text] [:value "`"]]}]}
+   :public-names {[:parts :item-1 :value :inputs] :inputs}}
   {:name :_canvas-branch-seed-label :parent :if
-   :args {:test :_canvas-branch-seed-empty :then "an ancestor" :else :_canvas-branch-seed-named}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "an ancestor"], :else [:ref :app.ui-canvas/_canvas-branch-seed-named], :test [:ref :app.ui-canvas/_canvas-branch-seed-empty]}
+   :public-names {[:else :parts :item-1 :value :inputs] [:project [:test :a :value :inputs]], [:test :a :value :inputs] :inputs}}
   {:name :_canvas-branch-inherited-title :parent :str
-   :args {:parts ["This fn inherits branch-local from " :_canvas-branch-seed-label ". Version rows do not propagate across branches on merge."]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "This fn inherits branch-local from "] [:ref :app.ui-canvas/_canvas-branch-seed-label] [:value ". Version rows do not propagate across branches on merge."]]}]}
+   :public-names {[:parts :item-1 :else :parts :item-1 :value :inputs] [:project [:parts :item-1 :test :a :value :inputs]], [:parts :item-1 :test :a :value :inputs] :inputs}}
   {:name :_canvas-branch-active-title :parent :if
-   :args {:test :_canvas-branch-own :then "This fn is sticky-local: version rows do not propagate across branches on merge." :else :_canvas-branch-inherited-title}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas/_canvas-branch-own], :then [:value "This fn is sticky-local: version rows do not propagate across branches on merge."], :else [:ref :app.ui-canvas/_canvas-branch-inherited-title]}}
   {:name :_canvas-branch-title :parent :if
-   :args {:test :_canvas-branch-off :then "Version rows of this fn propagate on merge like any other." :else :_canvas-branch-active-title}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas/_canvas-branch-off], :then [:value "Version rows of this fn propagate on merge like any other."], :else [:ref :app.ui-canvas/_canvas-branch-active-title]}}
   {:name :_canvas-deep-free-arg-name :parent :const
-   :args {:value {:as :arg-name :type :text}}}
+   :input {:arg-name {:type :text, :description nil, :required false}, :value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:project [:arg-name]]}
+   :configure {[:value] {:type :text}}}
   {:name :_canvas-deep-free-arg :parent :hiccup :lambda-params [:arg-name]
-   :args {:tag "span" :attrs {:value {:class "gd-canvas-free-arg"}}
-          :children ["⇣" :_canvas-deep-free-arg-name " "]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "span"], :attrs [:value {:class "gd-canvas-free-arg"}], :children [:list-builder {:tail :append-only, :items [[:value "⇣"] [:ref :app.ui-canvas/_canvas-deep-free-arg-name] [:value " "]]}]}
+   :public-names {[:children :item-1 :arg-name] :arg-name}}
   {:name :_canvas-deep-free-args :parent :map
-   :args {:func :_canvas-deep-free-arg :coll :_canvas-deep-free}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:ref :app.ui-canvas/_canvas-deep-free-arg], :coll [:ref :app.ui-canvas/_canvas-deep-free]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_canvas-deep-free-tree :parent :hiccup
-   :args {:tag "span" :attrs {:value {:class "gd-canvas-deep-free"}} :children [:_canvas-deep-free-args]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-canvas-deep-free"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas/_canvas-deep-free-args]]}]}
+   :public-names {[:children :item-0 :coll :inputs] :inputs}}
   {:name :_canvas-surface-fn-name :parent :equal?
-   :args {:a :_canvas-surface :b "fn-name"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "fn-name"], :a [:ref :app.ui-canvas/_canvas-surface]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_canvas-surface-root-diagnostics :parent :equal?
-   :args {:a :_canvas-surface :b "root-diagnostics"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "root-diagnostics"], :a [:ref :app.ui-canvas/_canvas-surface]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_canvas-surface-branch-local :parent :equal?
-   :args {:a :_canvas-surface :b "branch-local"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "branch-local"], :a [:ref :app.ui-canvas/_canvas-surface]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_canvas-metadata-tree :parent :if
-   :args {:test :_canvas-surface-branch-local :then :_canvas-branch-tree :else :_canvas-deep-free-tree}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas/_canvas-branch-tree], :else [:ref :app.ui-canvas/_canvas-deep-free-tree], :test [:ref :app.ui-canvas/_canvas-surface-branch-local]}}
   {:name :_canvas-other-tree :parent :if
-   :args {:test :_canvas-surface-root-diagnostics :then :_canvas-root-diagnostics :else :_canvas-metadata-tree}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas/_canvas-root-diagnostics], :else [:ref :app.ui-canvas/_canvas-metadata-tree], :test [:ref :app.ui-canvas/_canvas-surface-root-diagnostics]}}
   {:name :_canvas-tree :parent :if
-   :args {:test :_canvas-surface-fn-name :then :_canvas-name-tree :else :_canvas-other-tree}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas/_canvas-name-tree], :test [:ref :app.ui-canvas/_canvas-surface-fn-name], :else [:ref :app.ui-canvas/_canvas-other-tree]}}
   {:name :_canvas-title :parent :if
-   :args {:test :_canvas-surface-branch-local :then :_canvas-branch-title :else ""}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value ""], :test [:ref :app.ui-canvas/_canvas-surface-branch-local], :then [:ref :app.ui-canvas/_canvas-branch-title]}}
   {:name :_canvas-branch-declarations :parent :zipmap
-   :args {:keys ["display"] :vals ["contents"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "contents"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "display"]]}]}}
   {:name :_canvas-branch-rule :parent :zipmap
-   :args {:keys [{:value :selector} {:value :declarations}]
-          :vals ["& .gd-canvas-branch" :_canvas-branch-declarations]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-branch"] [:ref :app.ui-canvas/_canvas-branch-declarations]]}]}}
   {:name :canvas-styles :parent :list
    :return-type [:list {:selector :text :declarations [:map :text :text]}]
-   :args {:items [:_canvas-branch-rule]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas/_canvas-branch-rule]]}]}}
   {:name :canvas-view-fields :parent :zipmap
    :description "Shared passive canvas output fields; callers supply their own tree, title and styles values."
-   :args {:keys [{:value :tree} {:value :title} {:value :styles}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :tree] [:value :title] [:value :styles]]}]}}
   {:name :canvas-view :parent :canvas-view-fields :return-type :_canvas-output
-   :args {:vals [:_canvas-tree :_canvas-title :canvas-styles]}}]}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :inputs {:type {:deep-free [:list :text], :branch-seed [:union :null :text], :name [:union :null :text], :secret :bool, :lint [:refine :int [:>= 0]], :root :bool, :branch-state [:refine :text [:in #{"off" "inherited" "own"}]], :failed-runs [:refine :int [:>= 0]], :type-errors [:refine :int [:>= 0]], :surface [:refine :text [:in #{"fn-name" "branch-local" "root-diagnostics" "deep-free"}]]}, :required true}}
+   :bind {[:vals :item-0 :else :else :else :children :item-0 :coll :inputs] [:project [:inputs]], [:vals :item-0 :then :children :item-0 :test :inputs] [:project [:inputs]], [:vals :item-0 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :then :test :a :inputs] [:project [:inputs]], [:vals :item-1 :then :else :else :parts :item-1 :test :a :value :inputs] [:project [:inputs]], [:vals :item-0 :then :children :item-1 :value :inputs] [:project [:inputs]], [:vals :item-0 :else :then :then :children :item-2 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :test :a :inputs] [:project [:inputs]], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas/_canvas-tree] [:ref :app.ui-canvas/_canvas-title] [:ref :app.ui-canvas/canvas-styles]]}], [:vals :item-0 :else :then :then :children :item-0 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :then :then :children :item-0 :else :attrs :vals :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :else :then :children :item-1 :children :item-0 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :then :then :children :item-2 :else :attrs :vals :item-1 :else :parts :item-0 :inputs] [:project [:inputs]], [:vals :item-0 :else :then :test :inputs] [:project [:inputs]], [:vals :item-0 :else :then :then :children :item-2 :else :attrs :vals :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :then :then :children :item-0 :else :attrs :vals :item-1 :else :parts :item-0 :inputs] [:project [:inputs]], [:vals :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :then :then :children :item-2 :else :children :item-0 :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-0 :else :then :then :children :item-1 :else :attrs :vals :item-1 :else :parts :item-0 :inputs] [:project [:inputs]], [:vals :item-0 :else :then :then :children :item-1 :else :children :item-0 :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-1 :then :else :else :parts :item-1 :else :parts :item-1 :value :inputs] [:project [:inputs]], [:vals :item-0 :else :then :then :children :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :then :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :else :then :then :children :item-1 :else :attrs :vals :item-1 :test :a :inputs] [:project [:inputs]]}}]}

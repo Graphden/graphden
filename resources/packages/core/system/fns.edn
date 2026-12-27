@@ -2,7 +2,14 @@
 ;; ring-response, to-json-string, jvm-info, current-time-ms
 
 
-{:namespace "core.system"
+{:private-fns [{:name :_anon-31fa6acf46ec423b, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]], :key [:value :name]}}
+   {:name :_anon-0a446d49a7f36b96, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :core.system/_anon-05d12dd53666a1e8], :pred [:ref :core.system/platform-owned-def?]}, :public-names {[:coll :fn-defs] :fn-defs}}
+   {:name :_anon-11127709cd703104, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :core.system/deploy-hub-url]}}
+   {:name :_anon-86a11933a770539b, :input {:name {:type :text, :description "Property name (`java.version`, …).", :required true}}, :parent :core.system/system-property, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:name [:value "java.version"]}}
+   {:name :_anon-d415998f9f16a480, :input {:name {:type :text, :description "Property name (`java.version`, …).", :required true}}, :parent :core.system/system-property, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:name [:value "java.vm.name"]}}
+   {:name :_anon-05d12dd53666a1e8, :input {:fn-defs {:type [:union :null [:list [:map :keyword :any]]], :description nil, :required false}, :value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:fn-defs]], :default [:value []]}, :configure {[:value] {:type [:union :null [:list :core.refinements/keyword-map]], :description "Parsed fn-def maps (fns.edn shape); nil treated as empty."}}}
+   {:name :_anon-633d5c81c8571402, :input {:value {:type :any, :description "Keyword, string, or nil.", :required true}}, :parent :core.strings/name, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :core.system/_anon-31fa6acf46ec423b]}, :public-names {[:value :item] :item, [:value :default] :default}}]
+ :input-format 2 :namespace "core.system"
  :description "System primitives — Ring response shape, JSON, JVM info, timing, env, resources."
  :fns
  [;; ---------------------------------------------------------------------
@@ -54,22 +61,24 @@
 
   {:name :_ring-response--w-status
    :parent :assoc
-   :args {:map {}
-          :key {:value :status}
-          :value {:as :status :type :http-status}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :status {:type [:refine :int [:and [:>= 100] [:<= 599]]], :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :status], :value [:project [:status]], :map [:value {}]}
+   :configure {[:value] {:type :core.refinements/http-status}}}
 
   {:name :_ring-response--w-headers
    :parent :assoc
-   :args {:map :_ring-response--w-status
-          :key {:value :headers}
-          :value {:as :headers :type [:union :null [:map :any :any]]}}}
+   :input {:headers {:type [:union :null [:map :any :any]], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:project [:headers]], :map [:ref :core.system/_ring-response--w-status], :key [:value :headers]}
+   :configure {[:value] {:type [:union :null [:map :any :any]]}}
+   :public-names {[:map :status] :status}}
 
   {:name :ring-response
    :description "Build a Ring response: `{:status :headers :body}`. Free args: `:status` (refined `:http-status`), `:headers` (stringified on output), `:body` (text or nil)."
    :parent :assoc
-   :args {:map :_ring-response--w-headers
-          :key {:value :body}
-          :value {:as :body :type [:union :null :text]}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:project [:body]], :key [:value :body], :map [:ref :core.system/_ring-response--w-headers]}
+   :configure {[:value] {:type [:union :null :text]}}
+   :public-names {[:map :map :status] :status, [:map :headers] :headers}
    ;; The alias IS the response contract (`:body :any` — bytes and
    ;; streams are responses too); this builder's text body is one
    ;; instance of it, not a tighter contract.
@@ -79,65 +88,60 @@
   {:name :ring-bytes-response
    :description "`:ring-response` for a BINARY body — the same status + headers builder, `:body` typed `:any` so a byte array from `:read-resource-bytes` fits (the encode wrap skips non-compressible content-types; the immutable-response cache replays a byte array verbatim). Set `Content-Type` yourself."
    :parent :assoc
-   :args {:map :_ring-response--w-headers
-          :key {:value :body}
-          :value {:as :body :type :any}}
+   :input {:body {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :core.system/_ring-response--w-headers], :value [:project [:body]], :key [:value :body]}
+   :configure {[:value] {:type :any}}
+   :public-names {[:map :map :status] :status, [:map :headers] :headers}
    :return-type :ring-response-shape}
 
   {:name :to-json-string
    :description "Serialize a Clojure value to a JSON string."
-   :args {:data {:type :jsonb :description "Any JSON-encodable value."}}
+   :input {:data {:type :jsonb :description "Any JSON-encodable value."}}
    :return-type :text}
 
   {:name :to-json-pretty
    :description "Serialize a Clojure value to a pretty-printed (indented) JSON string. Sibling of :to-json-string — a separate atom rather than an optional flag slot, so existing consumers' free-arg surface stays untouched."
-   :args {:data {:type :jsonb :description "Any JSON-encodable value."}}
+   :input {:data {:type :jsonb :description "Any JSON-encodable value."}}
    :return-type :text}
 
   {:name :parse-json
    :description "Parse a JSON string into a Clojure value."
-   :args {:string {:type :text :description "JSON text to parse."}
-          :keywordize {:required false :type :bool :value true
+   :input {:string {:type :text :description "JSON text to parse."}
+          :keywordize {:required false :type :bool :default true
                        :description "When true, convert string keys to keywords."}}
    :return-type :jsonb}
 
   {:name :parse-edn
    :description "Read one EDN value from text; nil when it doesn't parse. Generic counterpart to `:parse-json` — fn-def bundles travel as EDN because that is the one encoding where a reference (`:other-fn`) stays distinguishable from a string (moved from the optional mcp package when the registry's import route needed it too)."
-   :args {:string {:type :nullable-text :description "EDN source text."}}
+   :input {:string {:type :nullable-text :description "EDN source text."}}
    :return-type :any}
 
   {:name :platform-owned-def-names
    :description "Names among `fn-defs` whose deterministic (namespace, name) fn-id was written by the package sync this boot — the fns the editor's package-guard protects. One in-memory registry lookup per def, no storage read. Every write path that syncs a bundle by deterministic id (the MCP `upsert-fn-defs` tool, the registry's fork and import) consults it so the sync path is never a route around that protection. Lives in core because both optional packages need it."
    :parent :map
-   :args {:func {:parent :name
-                 :args {:value {:parent :get :args {:coll {:as :item} :key {:value :name}}}}}
-          :coll {:parent :filter
-                 :args {:pred :platform-owned-def?
-                        :coll {:parent :coalesce
-                               :args {:value {:as :fn-defs
-                                              :type [:union :null [:list :keyword-map]]
-                                              :description "Parsed fn-def maps (fns.edn shape); nil treated as empty."}
-                                      :default {:value []}}}}}}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:ref :core.system/_anon-633d5c81c8571402], :coll [:ref :core.system/_anon-0a446d49a7f36b96]}
+   :public-names {[:func :value :default] :default, [:coll :coll :fn-defs] :fn-defs}}
 
   {:name :fn-def-id
    :description "Deterministic UUID of an ordinary fn-def from its namespace and name, using the same identity derivation as package/import sync. Use for identity-safe lookups or rollback; equal bare names in different namespaces remain distinct."
-   :args {:fn-def {:type :keyword-map :description "Fn-def with :name and optional :namespace; other fields do not affect identity."}}
+   :input {:fn-def {:type :keyword-map :description "Fn-def with :name and optional :namespace; other fields do not affect identity."}}
    :return-type :uuid}
 
   {:name :platform-owned-def?
    :description "Is `fn-def`'s deterministic (namespace, name) fn-id package-synced this boot? The per-def form of `:platform-owned-def-names`, for filtering a bundle by IDENTITY — a user's `my.ns/port` shares only a bare name with the platform's `:port`."
-   :args {:fn-def {:type :keyword-map :description "One parsed fn-def map (fns.edn shape)."}}
+   :input {:fn-def {:type :keyword-map :description "One parsed fn-def map (fns.edn shape)."}}
    :return-type :bool}
 
   {:name :system-property
    :description "`(System/getProperty name)` — read a JVM system property (`java.vm.name`, `java.version`, `user.dir`, etc.). Returns nil when unset. Counterpart to `:env` for environment variables."
-   :args {:name {:type :text :description "Property name (`java.version`, …)."}}
+   :input {:name {:type :text :description "Property name (`java.version`, …)."}}
    :return-type :nullable-text
    :effects #{:env}}
 
   {:name :jvm-uptime-ms
    :description "Milliseconds since the JVM started. Single library call (`ManagementFactory.getRuntimeMXBean().getUptime()`) so admins can build their own JVM-info shape without an opaque all-in-one impl."
-   :args {}
+   :input {}
    :return-type :int
    :effects #{:io}}
 
@@ -147,10 +151,8 @@
   {:name :jvm-version
    :description "Java runtime info — `{:name :version :uptime-ms}`. Composed from `:system-property` (twice, for `java.vm.name` + `java.version`) and `:jvm-uptime-ms`. Same observable shape as before; just admin-extensible. `:version` is wrapped in `{:value …}` because the editor's `/version` route fn-def shadows the bare keyword; the others are safe but match the explicit-literal style of the wrapped one."
    :parent :zipmap
-   :args {:keys [{:value :name} {:value :version} {:value :uptime-ms}]
-          :vals [{:parent :system-property :args {:name {:value "java.vm.name"}}}
-                 {:parent :system-property :args {:name {:value "java.version"}}}
-                 :jvm-uptime-ms]}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :core.system/_anon-d415998f9f16a480] [:ref :core.system/_anon-86a11933a770539b] [:ref :core.system/jvm-uptime-ms]]}], :keys [:list-builder {:tail :append-only, :items [[:value :name] [:value :version] [:value :uptime-ms]]}]}
    :return-type :jvm-version-shape}
 
   ;; Heap / process-memory primitives — one MXBean/Runtime call each,
@@ -159,37 +161,37 @@
 
   {:name :heap-used
    :description "Bytes of heap currently used (`MemoryMXBean.getHeapMemoryUsage().getUsed()`)."
-   :args {}
+   :input {}
    :return-type :int
    :effects #{:io}}                 ; live runtime state — varies per call
 
   {:name :heap-max
    :description "Max heap bytes (`MemoryMXBean.getHeapMemoryUsage().getMax()`); -1 when undefined."
-   :args {}
+   :input {}
    :return-type :int
    :effects #{:io}}                 ; live runtime state — varies per call
 
   {:name :heap-committed
    :description "Bytes of heap committed by the OS (`MemoryMXBean.getHeapMemoryUsage().getCommitted()`)."
-   :args {}
+   :input {}
    :return-type :int
    :effects #{:io}}                 ; live runtime state — varies per call
 
   {:name :free-memory
    :description "Free bytes within the JVM's currently allocated memory (`Runtime.freeMemory()`)."
-   :args {}
+   :input {}
    :return-type :int
    :effects #{:io}}                 ; live runtime state — varies per call
 
   {:name :total-memory
    :description "Total bytes currently allocated to the JVM (`Runtime.totalMemory()`)."
-   :args {}
+   :input {}
    :return-type :int
    :effects #{:io}}                 ; live runtime state — varies per call
 
   {:name :max-memory
    :description "Max bytes the JVM will attempt to use (`Runtime.maxMemory()`)."
-   :args {}
+   :input {}
    :return-type :int
    :effects #{:io}}                 ; live runtime state — varies per call
 
@@ -198,15 +200,13 @@
   {:name :heap-memory
    :description "JVM heap usage snapshot — `{:heap-used :heap-max :heap-committed :free :total :max}` in bytes. Composed via `:zipmap` from the six single-call memory primitives; keys are wrapped in `{:value …}` because the value names double as fn names."
    :parent :zipmap
-   :args {:keys [{:value :heap-used} {:value :heap-max} {:value :heap-committed}
-                 {:value :free} {:value :total} {:value :max}]
-          :vals [:heap-used :heap-max :heap-committed
-                 :free-memory :total-memory :max-memory]}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :core.system/heap-used] [:ref :core.system/heap-max] [:ref :core.system/heap-committed] [:ref :core.system/free-memory] [:ref :core.system/total-memory] [:ref :core.system/max-memory]]}], :keys [:list-builder {:tail :append-only, :items [[:value :heap-used] [:value :heap-max] [:value :heap-committed] [:value :free] [:value :total] [:value :max]]}]}
    :return-type :heap-memory-shape}
 
   {:name :thread-count
    :description "Live thread count from the JVM ThreadMXBean."
-   :args {}
+   :input {}
    :return-type :int
    :effects #{:io}}                 ; live runtime state — varies per call
 
@@ -214,25 +214,25 @@
 
   {:name :os-name
    :description "Operating-system name (`OperatingSystemMXBean.getName()`)."
-   :args {}
+   :input {}
    :return-type :text
    :effects #{:io}}                 ; system-property read
 
   {:name :os-arch
    :description "OS architecture (`OperatingSystemMXBean.getArch()`)."
-   :args {}
+   :input {}
    :return-type :text
    :effects #{:io}}                 ; system-property read
 
   {:name :os-processors
    :description "Number of processors available to the JVM (`OperatingSystemMXBean.getAvailableProcessors()`)."
-   :args {}
+   :input {}
    :return-type :int
    :effects #{:io}}                 ; live runtime state — varies per call
 
   {:name :os-load-average
    :description "System load average for the last minute (`OperatingSystemMXBean.getSystemLoadAverage()`); -1.0 when unavailable."
-   :args {}
+   :input {}
    :return-type :numeric
    :effects #{:io}}                 ; live runtime state — varies per call
 
@@ -240,13 +240,13 @@
   {:name :os-info
    :description "Host operating-system info — `{:name :arch :processors :load-average}`. Composed via `:zipmap` from the four single-call OS primitives; keys wrapped in `{:value …}` to stay literal keywords."
    :parent :zipmap
-   :args {:keys [{:value :name} {:value :arch} {:value :processors} {:value :load-average}]
-          :vals [:os-name :os-arch :os-processors :os-load-average]}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :core.system/os-name] [:ref :core.system/os-arch] [:ref :core.system/os-processors] [:ref :core.system/os-load-average]]}], :keys [:list-builder {:tail :append-only, :items [[:value :name] [:value :arch] [:value :processors] [:value :load-average]]}]}
    :return-type :os-info-shape}
 
   {:name :counters-snapshot
    :description "Process-global structural counters (`graphden.util.counters`) — compiled-registry full-clears, delta-recompiles, compiles. Counts of RARE structural events, not per-request metrics. Surfaced on /metrics so a running executor can be asked what it just did, instead of having it inferred from a stack trace minutes after the fact."
-   :args {}
+   :input {}
    :return-type :jsonb
    :effects #{:io}}                 ; process-global mutable state — varies per call
 
@@ -271,217 +271,286 @@
   ;; --- initial state over the (nil-safe) input map ---
   {:name :_prom-m
    :parent :coalesce
-   :args {:value {:as :m :type :nullable-jsonb} :default {:value {}}}}
+   :input {:m {:type :jsonb, :description nil, :required false}, :value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:value [:project [:m]], :default [:value {}]}
+   :configure {[:value] {:type :core.refinements/nullable-jsonb}}}
   {:name :_prom-root-ks
    :parent :keys
-   :args {:map {:ref :_prom-m :type [:map :any :any]}}}
+   :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}
+   :bind {:map [:ref :core.system/_prom-m]}
+   :configure {[:map] {:type [:map :any :any]}}
+   :public-names {[:map :m] :m}}
   {:name :_prom-frame-record
    :description "One flatten frame — `{:prefix :ks :m}` over `:vals`."
    :parent :zipmap
-   :args {:keys [{:value :prefix} {:value :ks} {:value :m}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :prefix] [:value :ks] [:value :m]]}]}}
 
   {:name :_prom-root-frame
    :parent :_prom-frame-record
-   :args {:vals [{:value "graphden"} :_prom-root-ks :_prom-m]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "graphden"] [:ref :core.system/_prom-root-ks] [:ref :core.system/_prom-m]]}]}
+   :public-names {[:vals :item-1 :map :m] [:project [:vals :item-2 :m]], [:vals :item-2 :m] :m}}
   {:name :_prom-initial-stack
    :parent :list
-   :args {:items [:_prom-root-frame]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :core.system/_prom-root-frame]]}]}
+   :public-names {[:items :item-0 :vals :item-1 :map :m] [:project [:items :item-0 :vals :item-2 :m]], [:items :item-0 :vals :item-2 :m] :m}}
   {:name :_prom-initial-state
    :parent :zipmap
-   :args {:keys [{:value :stack} {:value :lines}]
-          :vals [:_prom-initial-stack {:value []}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :stack] [:value :lines]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :core.system/_prom-initial-stack] [:value []]]}]}
+   :public-names {[:vals :item-0 :items :item-0 :vals :item-1 :map :m] [:project [:vals :item-0 :items :item-0 :vals :item-2 :m]], [:vals :item-0 :items :item-0 :vals :item-2 :m] :m}}
 
   ;; --- state / frame accessors (pure) ---
   {:name :_prom-stack
-   :parent :get :args {:coll {:as :input} :key {:value :stack}}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :input {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:key [:value :stack], :coll [:project [:input]]}}
   {:name :_prom-lines
-   :parent :get :args {:coll {:as :input} :key {:value :lines}}}
+   :parent :get :input {:input {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:coll [:project [:input]], :key [:value :lines]}}
   {:name :_prom-stack-empty?
-   :parent :empty? :args {:coll {:ref :_prom-stack :type [:list :any]}}}
+   :parent :empty? :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}
+                   :bind {:coll [:ref :core.system/_prom-stack]}
+                   :configure {[:coll] {:type [:list :any]}}
+                   :public-names {[:coll :default] :default, [:coll :input] :input}}
   {:name :_prom-frame
-   :parent :first :args {:coll {:ref :_prom-stack :type [:list :any]}}}
+   :parent :first :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+                  :bind {:coll [:ref :core.system/_prom-stack]}
+                  :configure {[:coll] {:type [:list :any]}}
+                  :public-names {[:coll :default] :default, [:coll :input] :input}}
   {:name :_prom-stack-rest
-   :parent :rest :args {:coll {:ref :_prom-stack :type [:list :any]}}}
+   :parent :rest :input {:coll {:type [:union :null [:list a]], :description "List to take the rest of.", :required true}}
+                 :bind {:coll [:ref :core.system/_prom-stack]}
+                 :configure {[:coll] {:type [:list :any]}}
+                 :public-names {[:coll :input] :input, [:coll :default] :default}}
   {:name :_prom-ks
-   :parent :get :args {:coll :_prom-frame :key {:value :ks}}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:coll [:ref :core.system/_prom-frame], :key [:value :ks]}
+                :public-names {[:coll :coll :input] :input}}
   {:name :_prom-ks-empty?
-   :parent :empty? :args {:coll {:ref :_prom-ks :type [:list :any]}}}
+   :parent :empty? :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}
+                   :bind {:coll [:ref :core.system/_prom-ks]}
+                   :configure {[:coll] {:type [:list :any]}}
+                   :public-names {[:coll :default] :default, [:coll :coll :coll :input] :input}}
   {:name :_prom-frame-m
-   :parent :get :args {:coll :_prom-frame :key {:value :m}}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:coll [:ref :core.system/_prom-frame], :key [:value :m]}
+                :public-names {[:coll :coll :input] :input}}
   {:name :_prom-prefix
-   :parent :get :args {:coll :_prom-frame :key {:value :prefix}}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:key [:value :prefix], :coll [:ref :core.system/_prom-frame]}
+                :public-names {[:coll :coll :input] :input}}
   {:name :_prom-k
-   :parent :first :args {:coll {:ref :_prom-ks :type [:list :any]}}}
+   :parent :first :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+                  :bind {:coll [:ref :core.system/_prom-ks]}
+                  :configure {[:coll] {:type [:list :any]}}
+                  :public-names {[:coll :coll :coll :input] :input, [:coll :default] :default}}
   {:name :_prom-v
    :parent :get
-   :args {:coll {:ref :_prom-frame-m :type [:map :any :any]} :key :_prom-k}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:ref :core.system/_prom-k], :coll [:ref :core.system/_prom-frame-m]}
+   :configure {[:coll] {:type [:map :any :any]}}
+   :public-names {[:key :coll :coll :coll :input] [:project [:coll :coll :coll :input]], [:coll :coll :coll :input] :input}}
 
   ;; --- advance the top frame past the consumed key ---
   {:name :_prom-ks-rest
-   :parent :rest :args {:coll {:ref :_prom-ks :type [:list :any]}}}
+   :parent :rest :input {:coll {:type [:union :null [:list a]], :description "List to take the rest of.", :required true}}
+                 :bind {:coll [:ref :core.system/_prom-ks]}
+                 :configure {[:coll] {:type [:list :any]}}
+                 :public-names {[:coll :coll :coll :input] :input, [:coll :default] :default}}
   {:name :_prom-frame-advanced
    :parent :assoc
-   :args {:map :_prom-frame :key {:value :ks} :value :_prom-ks-rest}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :core.system/_prom-ks-rest], :key [:value :ks], :map [:ref :core.system/_prom-frame]}}
   {:name :_prom-stack-advanced
    :parent :cons
-   :args {:item :_prom-frame-advanced
-          :coll {:ref :_prom-stack-rest :type [:list :any]}}}
+   :input {:item {:type :any, :description "Item placed at the head.", :required true}, :coll {:type :sequence, :description "List placed after the head.", :required true}}
+   :bind {:coll [:ref :core.system/_prom-stack-rest], :item [:ref :core.system/_prom-frame-advanced]}
+   :configure {[:coll] {:type [:list :any]}}}
 
   ;; --- metric key: prefix _ sanitise(lower(name k)) ---
   {:name :_prom-k-name
    :parent :name
-   :args {:value :_prom-k}}
+   :input {:value {:type :any, :description "Keyword, string, or nil.", :required true}}
+   :bind {:value [:ref :core.system/_prom-k]}
+   :public-names {[:value :coll :default] :default, [:value :coll :coll :coll :input] :input}}
   {:name :_prom-k-lower
    :parent :str-lower
-   :args {:string {:ref :_prom-k-name :type :text}}}
+   :input {:string {:type :text, :description "String to lower-case.", :required true}}
+   :bind {:string [:ref :core.system/_prom-k-name]}
+   :configure {[:string] {:type :text}}
+   :public-names {[:string :value :coll :coll :coll :input] :input, [:string :value :coll :default] :default}}
   {:name :_prom-seg
    :parent :re-replace
-   :args {:string :_prom-k-lower
-          :pattern {:value "[^a-z0-9_]"}
-          :replacement {:value "_"}}}
+   :input {:string {:type [:union :null :text], :description "Source string (nil → returns nil).", :required true}, :pattern {:type :text, :description "Regex pattern (Java syntax).", :required true}, :replacement {:type :text, :description "Replacement string (`$1` group refs supported).", :required true}}
+   :bind {:replacement [:value "_"], :string [:ref :core.system/_prom-k-lower], :pattern [:value "[^a-z0-9_]"]}
+   :public-names {[:string :string :value :coll :coll :coll :input] :input, [:string :string :value :coll :default] :default}}
   {:name :_prom-key
    :parent :str
-   :args {:parts [:_prom-prefix {:value "_"} :_prom-seg]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :core.system/_prom-prefix] [:value "_"] [:ref :core.system/_prom-seg]]}]}}
 
   ;; --- dispatch on the value's shape ---
   {:name :_prom-v-map?
    :parent :is-a?
-   :args {:type {:value :map} :value :_prom-v}}
+   :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}
+   :bind {:value [:ref :core.system/_prom-v], :type [:value :map]}
+   :public-names {[:value :key :coll :coll :coll :input] [:project [:value :coll :coll :coll :input]], [:value :coll :coll :coll :input] :input, [:value :default] :default}}
   {:name :_prom-v-num?
    :parent :is-a?
-   :args {:type {:value :numeric} :value :_prom-v}}
+   :input {:value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}
+   :bind {:type [:value :numeric], :value [:ref :core.system/_prom-v]}
+   :public-names {[:value :default] :default, [:value :key :coll :coll :coll :input] [:project [:value :coll :coll :coll :input]], [:value :coll :coll :coll :input] :input}}
 
   ;; nested map → push its frame on top (depth-first descent)
   {:name :_prom-child-ks
    :parent :keys
-   :args {:map {:ref :_prom-v :type [:map :any :any]}}}
+   :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}
+   :bind {:map [:ref :core.system/_prom-v]}
+   :configure {[:map] {:type [:map :any :any]}}
+   :public-names {[:map :key :coll :coll :coll :input] [:project [:map :coll :coll :coll :input]], [:map :coll :coll :coll :input] :input, [:map :default] :default}}
   {:name :_prom-child-frame
    :parent :_prom-frame-record
-   :args {:vals [:_prom-key :_prom-child-ks :_prom-v]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :core.system/_prom-key] [:ref :core.system/_prom-child-ks] [:ref :core.system/_prom-v]]}]}}
   {:name :_prom-stack-descend
    :parent :cons
-   :args {:item :_prom-child-frame
-          :coll {:ref :_prom-stack-advanced :type [:list :any]}}}
+   :input {:item {:type :any, :description "Item placed at the head.", :required true}, :coll {:type :sequence, :description "List placed after the head.", :required true}}
+   :bind {:coll [:ref :core.system/_prom-stack-advanced], :item [:ref :core.system/_prom-child-frame]}
+   :configure {[:coll] {:type [:list :any]}}}
   {:name :_prom-state-descend
    :parent :zipmap
-   :args {:keys [{:value :stack} {:value :lines}]
-          :vals [:_prom-stack-descend :_prom-lines]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :stack] [:value :lines]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :core.system/_prom-stack-descend] [:ref :core.system/_prom-lines]]}]}}
   {:name :_prom-recurse-descend
    :parent :invoke
-   :args {:func {:as :self} :arg :_prom-state-descend}}
+   :input {:func {:type [:fn {:arg a} b :any :unknown], :description "Bound fn-graph whose `:return-type` is a fn-type — its evaluation produces a Clojure callable.", :required true}, :self {:type [:fn {:arg a} b :any :unknown], :description nil, :required false}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:arg [:ref :core.system/_prom-state-descend], :func [:project [:self]]}}
 
   ;; numeric leaf → append "<key> <v>"
   {:name :_prom-line
    :parent :str
-   :args {:parts [:_prom-key {:value " "} :_prom-v]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :core.system/_prom-key] [:value " "] [:ref :core.system/_prom-v]]}]}}
   {:name :_prom-lines-emit
    :parent :conj
-   :args {:coll {:ref :_prom-lines :type [:list :any]} :item :_prom-line}}
+   :input {:coll {:type :any, :description "Collection to add to. Nil treated as empty (becomes a vector).", :required true}, :item {:type :any, :description "Item to add.", :required true}}
+   :bind {:coll [:ref :core.system/_prom-lines], :item [:ref :core.system/_prom-line]}
+   :configure {[:coll] {:type [:list :any]}}}
   {:name :_prom-state-emit
    :parent :zipmap
-   :args {:keys [{:value :stack} {:value :lines}]
-          :vals [:_prom-stack-advanced :_prom-lines-emit]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :stack] [:value :lines]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :core.system/_prom-stack-advanced] [:ref :core.system/_prom-lines-emit]]}]}}
   {:name :_prom-recurse-emit
    :parent :invoke
-   :args {:func {:as :self} :arg :_prom-state-emit}}
+   :input {:func {:type [:fn {:arg a} b :any :unknown], :description "Bound fn-graph whose `:return-type` is a fn-type — its evaluation produces a Clojure callable.", :required true}, :self {:type [:fn {:arg a} b :any :unknown], :description nil, :required false}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:arg [:ref :core.system/_prom-state-emit], :func [:project [:self]]}}
 
   ;; non-numeric leaf → drop it
   {:name :_prom-state-skip
    :parent :zipmap
-   :args {:keys [{:value :stack} {:value :lines}]
-          :vals [:_prom-stack-advanced :_prom-lines]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :stack] [:value :lines]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :core.system/_prom-stack-advanced] [:ref :core.system/_prom-lines]]}]}}
   {:name :_prom-recurse-skip
    :parent :invoke
-   :args {:func {:as :self} :arg :_prom-state-skip}}
+   :input {:func {:type [:fn {:arg a} b :any :unknown], :description "Bound fn-graph whose `:return-type` is a fn-type — its evaluation produces a Clojure callable.", :required true}, :self {:type [:fn {:arg a} b :any :unknown], :description nil, :required false}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:func [:project [:self]], :arg [:ref :core.system/_prom-state-skip]}}
 
   ;; exhausted frame → pop it
   {:name :_prom-state-pop
    :parent :zipmap
-   :args {:keys [{:value :stack} {:value :lines}]
-          :vals [:_prom-stack-rest :_prom-lines]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :stack] [:value :lines]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :core.system/_prom-stack-rest] [:ref :core.system/_prom-lines]]}]}}
   {:name :_prom-recurse-pop
    :parent :invoke
-   :args {:func {:as :self} :arg :_prom-state-pop}}
+   :input {:func {:type [:fn {:arg a} b :any :unknown], :description "Bound fn-graph whose `:return-type` is a fn-type — its evaluation produces a Clojure callable.", :required true}, :self {:type [:fn {:arg a} b :any :unknown], :description nil, :required false}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:arg [:ref :core.system/_prom-state-pop], :func [:project [:self]]}}
 
   ;; --- one worklist iteration ---
   {:name :_prom-dispatch
    :parent :cond
-   :args {:clauses [:_prom-v-map? :_prom-recurse-descend
-                    :_prom-v-num? :_prom-recurse-emit
-                    {:value true}  :_prom-recurse-skip]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :core.system/_prom-v-map?] [:ref :core.system/_prom-recurse-descend] [:ref :core.system/_prom-v-num?] [:ref :core.system/_prom-recurse-emit] [:value true] [:ref :core.system/_prom-recurse-skip]]}]}}
   {:name :_prom-frame-step
    :parent :if
-   :args {:test :_prom-ks-empty?
-          :then :_prom-recurse-pop
-          :else :_prom-dispatch}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :core.system/_prom-recurse-pop], :test [:ref :core.system/_prom-ks-empty?], :else [:ref :core.system/_prom-dispatch]}}
   {:name :_prom-step
    :parent :if
-   :args {:test :_prom-stack-empty?
-          :then :_prom-lines
-          :else :_prom-frame-step}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :core.system/_prom-lines], :test [:ref :core.system/_prom-stack-empty?], :else [:ref :core.system/_prom-frame-step]}}
 
   {:name :_prom-fixed
    :parent :fix
-   :args {:step :_prom-step :input :_prom-initial-state}}
+   :input {:step {:type [:fn {:self [:fn {:arg :any} :any :any :unknown], :input :any} :any :any :unknown], :description "Step fn. Receives `:input` (the current iteration's value) and `:self` (a 1-arg callable that re-enters the step with a new input). MUST have a base case that does NOT invoke `:self`.", :required true}, :input {:type :any, :description "Initial value passed to the first invocation of `:step`.", :required true}}
+   :bind {:input [:ref :core.system/_prom-initial-state], :step [:ref :core.system/_prom-step]}
+   :public-names {[:step :else :else :clauses :item-2 :value :default] [:project [:step :then :default]], [:step :else :else :clauses :item-1 :arg :vals :item-0 :coll :coll :coll :default] [:project [:step :then :default]], [:step :else :else :clauses :item-5 :arg :vals :item-0 :coll :coll :default] [:project [:step :then :default]], [:step :else :else :clauses :item-5 :arg :vals :item-0 :item :value :coll :default] [:project [:step :then :default]], [:step :else :else :clauses :item-3 :arg :vals :item-0 :item :map :coll :default] [:project [:step :then :default]], [:step :else :else :clauses :item-3 :arg :vals :item-0 :item :value :coll :default] [:project [:step :then :default]], [:step :else :else :clauses :item-1 :arg :vals :item-1 :default] [:project [:step :then :default]], [:step :else :else :clauses :item-1 :arg :vals :item-0 :item :vals :item-2 :default] [:project [:step :then :default]], [:step :else :else :clauses :item-3 :arg :vals :item-1 :coll :default] [:project [:step :then :default]], [:step :else :else :clauses :item-3 :arg :vals :item-1 :item :parts :item-2 :default] [:project [:step :then :default]], [:step :else :else :clauses :item-5 :arg :vals :item-1 :default] [:project [:step :then :default]], [:step :else :test :coll :default] [:project [:step :then :default]], [:step :else :else :clauses :item-1 :arg :vals :item-0 :coll :item :value :coll :default] [:project [:step :then :default]], [:step :else :else :clauses :item-0 :value :default] [:project [:step :then :default]], [:step :else :then :arg :vals :item-0 :coll :default] [:project [:step :then :default]], [:step :else :else :clauses :item-1 :arg :vals :item-0 :item :vals :item-0 :parts :item-0 :default] [:project [:step :then :default]], [:step :else :else :clauses :item-3 :arg :vals :item-1 :item :parts :item-0 :parts :item-0 :default] [:project [:step :then :default]], [:step :else :else :clauses :item-3 :arg :vals :item-0 :coll :coll :default] [:project [:step :then :default]], [:step :test :coll :default] [:project [:step :then :default]], [:input :vals :item-0 :items :item-0 :vals :item-2 :m] :m, [:input :vals :item-0 :items :item-0 :vals :item-1 :map :m] [:project [:input :vals :item-0 :items :item-0 :vals :item-2 :m]], [:step :else :else :clauses :item-1 :arg :vals :item-0 :item :vals :item-0 :parts :item-2 :string :string :value :coll :default] [:project [:step :then :default]], [:step :else :else :clauses :item-1 :arg :vals :item-0 :coll :item :map :coll :default] [:project [:step :then :default]], [:step :else :else :clauses :item-3 :arg :vals :item-1 :item :parts :item-0 :parts :item-2 :string :string :value :coll :default] [:project [:step :then :default]], [:step :else :else :clauses :item-5 :arg :vals :item-0 :item :map :coll :default] [:project [:step :then :default]], [:step :then :default] :default, [:step :else :then :arg :vals :item-1 :default] [:project [:step :then :default]], [:step :else :else :clauses :item-1 :arg :vals :item-0 :item :vals :item-1 :map :default] [:project [:step :then :default]]}}
 
   {:name :render-prometheus
    :description "Render a metrics map as an OpenMetrics / Prometheus text exposition — one `graphden_<flattened_key> <number>` line per numeric leaf (nested maps flatten with `_`; keys sanitised to `[a-z0-9_]`; non-numeric labels dropped). Pure graph composition — a `:fix` worklist over the nested map, joined with newlines."
    :parent :str-join
-   :args {:coll {:ref :_prom-fixed :type [:list :any]}
-          :separator {:value "\n"}}
+   :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}
+   :bind {:separator [:value "\n"], :coll [:ref :core.system/_prom-fixed]}
+   :configure {[:coll] {:type [:list :any]}}
+   :public-names {[:coll :step :else :else :clauses :item-5 :arg :vals :item-1 :default] [:project [:coll :step :then :default]], [:coll :step :else :test :coll :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-3 :arg :vals :item-1 :item :parts :item-2 :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-1 :arg :vals :item-0 :item :vals :item-0 :parts :item-0 :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-3 :arg :vals :item-1 :coll :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-0 :value :default] [:project [:coll :step :then :default]], [:coll :step :else :then :arg :vals :item-0 :coll :default] [:project [:coll :step :then :default]], [:coll :step :test :coll :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-3 :arg :vals :item-0 :item :value :coll :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-5 :arg :vals :item-0 :item :value :coll :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-3 :arg :vals :item-1 :item :parts :item-0 :parts :item-0 :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-5 :arg :vals :item-0 :coll :coll :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-1 :arg :vals :item-0 :coll :coll :coll :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-3 :arg :vals :item-0 :item :map :coll :default] [:project [:coll :step :then :default]], [:coll :step :else :then :arg :vals :item-1 :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-1 :arg :vals :item-1 :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-1 :arg :vals :item-0 :item :vals :item-2 :default] [:project [:coll :step :then :default]], [:coll :input :vals :item-0 :items :item-0 :vals :item-2 :m] :m, [:coll :step :else :else :clauses :item-1 :arg :vals :item-0 :item :vals :item-0 :parts :item-2 :string :string :value :coll :default] [:project [:coll :step :then :default]], [:coll :input :vals :item-0 :items :item-0 :vals :item-1 :map :m] [:project [:coll :input :vals :item-0 :items :item-0 :vals :item-2 :m]], [:coll :step :else :else :clauses :item-1 :arg :vals :item-0 :coll :item :value :coll :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-3 :arg :vals :item-0 :coll :coll :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-5 :arg :vals :item-0 :item :map :coll :default] [:project [:coll :step :then :default]], [:coll :step :then :default] :default, [:coll :step :else :else :clauses :item-1 :arg :vals :item-0 :coll :item :map :coll :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-2 :value :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-1 :arg :vals :item-0 :item :vals :item-1 :map :default] [:project [:coll :step :then :default]], [:coll :step :else :else :clauses :item-3 :arg :vals :item-1 :item :parts :item-0 :parts :item-2 :string :string :value :coll :default] [:project [:coll :step :then :default]]}
    :return-type :text}
 
   ;; jvm-info composed from atomic base-fns via assoc chain
   {:name :jvm-info
    :description "Aggregate JVM/system snapshot — version, heap, threads, OS."
    :parent :assoc
-   :args {:map :_threads-section :key "os" :value :os-info}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :core.system/_threads-section], :value [:ref :core.system/os-info], :key [:value "os"]}}
 
   {:name :_jvm-section
    :parent :assoc-empty
-   :args {:key "jvm" :value :jvm-version}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :core.system/jvm-version], :key [:value "jvm"]}}
 
   {:name :_memory-section
    :parent :assoc
-   :args {:map :_jvm-section :key "memory" :value :heap-memory}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value "memory"], :map [:ref :core.system/_jvm-section], :value [:ref :core.system/heap-memory]}}
 
   {:name :_threads-section
    :parent :assoc
-   :args {:map :_memory-section :key "threads" :value :thread-count}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :core.system/_memory-section], :value [:ref :core.system/thread-count], :key [:value "threads"]}}
 
   {:name :log-warn
    :description "Log a WARN line (`clojure.tools.logging/warn`) with a message + structured data map. Returns nil. The observability primitive for best-effort failure paths — a graph `:try` whose `:on-throw` swallows the error must still leave a trace for operators (e.g. vault drift during secret delete)."
-   :args {:message {:type :text :description "Human-readable warning."}
-          :data {:type :jsonb :value {} :required false
+   :input {:message {:type :text :description "Human-readable warning."}
+          :data {:type :jsonb :default {} :required false
                  :description "Structured context map logged alongside the message."}}
    :return-type :null
    :effects #{:io}}
 
   {:name :current-instant
    :description "The wall clock as a `java.time.Instant` — what a `:timestamptz` column stores (`:current-time-ms` is the epoch-millis sibling)."
-   :args {}
+   :input {}
    :return-type :any
    :effects #{:time}}
 
   {:name :random
    :description "A uniformly random double in [0, 1) (`Math/random`). `:random` effect."
-   :args {}
+   :input {}
    :return-type :probability
    :effects #{:random}}
 
   {:name :random-uuid
    :description "A fresh random (v4) UUID. `:random` effect — `:parse-uuid` is the pure read of one."
-   :args {}
+   :input {}
    :return-type :uuid
    :effects #{:random}}
 
   {:name :log
    :description "Log `:message` + `:data` at `:level` (`clojure.tools.logging/logp`) — `:log-warn` for the other levels. Returns nil."
-   :args {:level {:type [:refine :text {:constraint [:in #{"trace" "debug" "info" "warn" "error"}]}]
-                  :value "info" :required false
+   :input {:level {:type [:refine :text {:constraint [:in #{"trace" "debug" "info" "warn" "error"}]}]
+                  :default "info" :required false
                   :description "Log level name."}
           :message {:type :text :description "Human-readable line."}
-          :data {:type :jsonb :value {} :required false
+          :data {:type :jsonb :default {} :required false
                  :description "Structured context map logged alongside the message."}}
    :return-type :null
    :effects #{:io}}
@@ -490,37 +559,37 @@
   ;;     (`:current-time-ms`); these three move text ↔ ms ↔ ms.
   {:name :instant-parse
    :description "ISO-8601 date-time text with an offset — `2026-09-21T10:15:00Z`, `2026-09-21T13:15:00+03:00` — to epoch milliseconds (`java.time.OffsetDateTime/parse`). Malformed text throws."
-   :args {:s {:type :text :description "ISO-8601 date-time with a zone offset or Z."}}
+   :input {:s {:type :text :description "ISO-8601 date-time with a zone offset or Z."}}
    :return-type :int}
 
   {:name :instant-format
    :description "Epoch milliseconds to text under a `DateTimeFormatter` pattern, rendered in `:zone` — `yyyy-MM-dd`, `HH:mm`, `yyyy-MM-dd'T'HH:mm:ssXXX` (the default: ISO with offset)."
-   :args {:ms {:type :int :description "Epoch milliseconds (`:current-time-ms`, `:instant-parse`)."}
-          :pattern {:type :text :value "yyyy-MM-dd'T'HH:mm:ssXXX" :required false
+   :input {:ms {:type :int :description "Epoch milliseconds (`:current-time-ms`, `:instant-parse`)."}
+          :pattern {:type :text :default "yyyy-MM-dd'T'HH:mm:ssXXX" :required false
                     :description "java.time DateTimeFormatter pattern."}
-          :zone {:type :text :value "UTC" :required false
+          :zone {:type :text :default "UTC" :required false
                  :description "Zone id the text is rendered in: `UTC`, `Europe/Berlin`, `+03:00`."}}
    :return-type :text}
 
   {:name :instant-plus
    :description "Epoch milliseconds moved by `:amount` `:unit`s — negative to go back. Calendar-aware in `:zone`, so `1 months` lands on the same day next month and `1 days` survives a DST change."
-   :args {:ms {:type :int :description "Epoch milliseconds to start from."}
+   :input {:ms {:type :int :description "Epoch milliseconds to start from."}
           :amount {:type :int :description "How many units; negative subtracts."}
           :unit {:type [:refine :text {:constraint [:in #{"millis" "seconds" "minutes" "hours" "days" "weeks" "months" "years"}]}]
                  :description "ChronoUnit name."}
-          :zone {:type :text :value "UTC" :required false
+          :zone {:type :text :default "UTC" :required false
                  :description "Zone the calendar arithmetic happens in."}}
    :return-type :int}
 
   {:name :current-time-ms
    :description "Wall-clock milliseconds since Unix epoch."
-   :args {}
+   :input {}
    :return-type :int
    :effects #{:time}}
 
   {:name :env
    :description "Read an OS environment variable. Returns nil if the variable is unset, hence the `:nullable-text` (`:nullable-text`) return — callers narrow to non-null via `:coalesce` (or an `:if`/`:nil?` guard)."
-   :args {:name {:type :text :description "Environment variable name."}}
+   :input {:name {:type :text :description "Environment variable name."}}
    :return-type :nullable-text
    :effects #{:env}
    ;; Runtime-config marker — see graphden.versioning.branch-local.
@@ -541,7 +610,7 @@
   ;; is not a side door to the environment.
   {:name :deploy-config
    :description "Read one PUBLIC deployment setting by key — a value the operator declared non-secret by listing it under `:exec/deploy-config` `:settings` in the system config (`:hub-url`, `:feedback-url`, `:feedback-intake`, `:disable-asset-overrides`). Snapshotted once at boot in the platform process, so this is a pure read (`:effects #{}`) that works under every effect gate; `:env` stays the gated primitive for everything else. Unset, blank, or undeclared ⇒ nil (`:nullable-text`)."
-   :args {:key {:type :keyword :description "Setting key as declared under `:exec/deploy-config` `:settings`, e.g. `:hub-url`."}}
+   :input {:key {:type :keyword :description "Setting key as declared under `:exec/deploy-config` `:settings`, e.g. `:hub-url`."}}
    :return-type :nullable-text
    :effects #{}
    ;; Runtime-config marker, same as `:env` — a deployment setting is
@@ -554,19 +623,21 @@
   {:name :deploy-hub-url
    :description "GRAPHDEN_HUB_URL as snapshotted at boot (`:deploy-config :hub-url`) — a pure read, so hub-facing partials and probes answer under the cloud's request-level effect gate. Branch-local by descent (hub wiring is per-deployment runtime config). nil when no hub is configured."
    :parent :deploy-config
-   :args {:key {:value :hub-url}}}
+   :input {:key {:type :keyword, :description "Setting key as declared under `:exec/deploy-config` `:settings`, e.g. `:hub-url`.", :required true}}
+   :bind {:key [:value :hub-url]}}
 
   {:name :hub-configured?
    :description "True when this instance is wired to a hub — `:deploy-hub-url` is non-empty."
    :parent :not
-   :args {:value {:parent :empty? :args {:coll :deploy-hub-url}}}}
+   :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}
+   :bind {:value [:ref :core.system/_anon-11127709cd703104]}}
 
   ;; Construct an ExceptionInfo. Paired with :throw to raise from
   ;; graph code; also usable as a plain value if something wants a
   ;; ready-made exception without raising.
   {:name :ex-info
    :description "Construct a Clojure `clojure.lang.ExceptionInfo` from a message + data map. Pair with `:throw` to raise; the value can also flow through the graph as a plain exception object."
-   :args {:message {:type :text :description "Human-readable error message."}
+   :input {:message {:type :text :description "Human-readable error message."}
           :data {:type :jsonb :description "Structured `:data` payload attached to the exception."}}
    :return-type :any}
 
@@ -577,13 +648,13 @@
   ;; collapses to `:text` — the throwing branch contributes nothing.
   {:name :throw
    :description "Raise an exception from graph code. Control flow never returns; `:return-type` is `:never` (the bottom type) so a throwing branch is accepted in any context and vanishes from a branch union."
-   :args {:exception {:type :any :description "Exception to raise (typically built via `:ex-info`)."}}
+   :input {:exception {:type :any :description "Exception to raise (typically built via `:ex-info`)."}}
    :return-type :never}
 
   ;; Look up a classpath resource and slurp it. Returns nil if missing.
   {:name :read-resource-or-nil
    :description "Read a classpath resource as a string, or return nil if the path doesn't resolve. Building block for `:read-resource` (which throws on miss)."
-   :args {:path {:type :text :description "Resource path relative to the classpath root."}}
+   :input {:path {:type :text :description "Resource path relative to the classpath root."}}
    :return-type :nullable-text
    :effects #{:io}}
 
@@ -600,7 +671,7 @@
   ;; paths — a request-level exception that no longer needs to exist.
   {:name :shipped-asset
    :description "A shipped frontend asset as text — one of `.js .css .svg .html .md` under `packages/` or the explicitly public `packages/app/ui-theme-template/fns.edn`, read once per process and cached. Pure (`:effects #{}`): the same public bytes for everyone. Throws `validation-error/shipped-asset-path` for a path outside that shape and `execution-error/resource-not-found` when the build does not carry the file. `:read-resource-or-nil` (`:io`) remains the primitive for a caller-chosen path."
-   :args {:path {:type :text :description "Classpath path of the asset, e.g. `packages/app/editor/editor-styles.css`."}}
+   :input {:path {:type :text :description "Classpath path of the asset, e.g. `packages/app/editor/editor-styles.css`."}}
    :return-type :text
    :effects #{}}
 
@@ -614,7 +685,7 @@
   ;; content-types alone and the immutable-response cache replays it.
   {:name :read-resource-bytes
    :description "Read a classpath resource as a byte array (`InputStream.readAllBytes`), or nil when the path doesn't resolve. For binary assets a graph route serves — images, fonts; `:read-resource-or-nil` is the text sibling. `:io`, like every classpath read."
-   :args {:path {:type :text :description "Resource path relative to the classpath root, e.g. `landing/editor-demo.gif`."}}
+   :input {:path {:type :text :description "Resource path relative to the classpath root, e.g. `landing/editor-demo.gif`."}}
    :return-type :any
    :effects #{:io}}
 
@@ -625,31 +696,38 @@
    :lambda-params [:path]
    :description "Read a classpath resource as a string, throwing `execution-error/resource-not-found` when the path doesn't resolve. Pure composition over `:read-resource-or-nil`/`:if`/`:throw`/`:ex-info`. `:path` propagates from the inner `:read-resource-or-nil :path` rename annotation."
    :parent :if
-   :args {:test :_resource-nil?
-          :then :_resource-not-found-throw
-          :else :_resource-or-nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :core.system/_resource-or-nil], :test [:ref :core.system/_resource-nil?], :then [:ref :core.system/_resource-not-found-throw], [:test :value :path] [:project [:else :path]], [:then :exception :message :path] [:project [:else :path]]}
+   :public-names {[:else :path] :path}}
 
   {:name :_resource-or-nil
    :parent :read-resource-or-nil
-   :args {:path {:as :path}}}
+   :input {:path {:type :text, :description "Resource path relative to the classpath root.", :required true}}
+   :bind {}
+   :configure {[:path] {}}}
 
   {:name :_resource-nil?
    :parent :nil?
-   :args {:value :_resource-or-nil}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :core.system/_resource-or-nil]}
+   :public-names {[:value :path] :path}}
 
   {:name :_resource-not-found-message
    :parent :str
-   :args {:parts [{:value "Resource not found: "}
-                  {:as :path}]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Resource not found: "] [:project [:path]]]}]}}
 
   {:name :_resource-not-found-error
    :parent :ex-info
-   :args {:message :_resource-not-found-message
-          :data {:value {:type :execution-error/resource-not-found}}}}
+   :input {:message {:type :text, :description "Human-readable error message.", :required true}, :data {:type :jsonb, :description "Structured `:data` payload attached to the exception.", :required true}}
+   :bind {:message [:ref :core.system/_resource-not-found-message], :data [:value {:type :execution-error/resource-not-found}]}
+   :public-names {[:message :path] :path}}
 
   {:name :_resource-not-found-throw
    :parent :throw
-   :args {:exception :_resource-not-found-error}}
+   :input {:exception {:type :any, :description "Exception to raise (typically built via `:ex-info`).", :required true}}
+   :bind {:exception [:ref :core.system/_resource-not-found-error]}
+   :public-names {[:exception :message :path] :path}}
 
   ;; Load multiple resource files and concatenate with separator.
   ;; Pure composition over `:map` + `:str-join`; the per-path READER is a
@@ -663,16 +741,17 @@
    :description "Read each path in `:paths` with `:reader` and join the contents with a separator (default `\\n\\n`). Used to bundle CSS/JS asset modules — bind `:reader` to `:read-resource` for the plain classpath, or to another tier (`:concat-resources-overridable` binds `:read-resource-overridable`)."
    :parent :str-join
    :return-type :text
-   :args {:coll :_concat-resources-list
-          :separator {:type :text :value "\n\n"}
-          :paths {:type [:list :text]
-                  :description "Classpath resource paths — each is read via `:reader`, contents joined by `:separator`."}}}
+   :input {:paths {:type [:union :null [:list :text]], :description "Classpath resource paths — each is read via `:reader`, contents joined by `:separator`.", :required false, :default nil}, :coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}
+   :bind {:coll [:ref :core.system/_concat-resources-list], :separator [:value "\n\n"], [:coll :paths] [:project [:paths]]}
+   :configure {[:separator] {:type :text}}
+   :alias-sources {:paths {:path [:coll :paths], :type :sequence, :via :direct}}}
 
   {:name :_concat-resources-list
    :description "The `:map` step inside `:concat-resources` — `:reader` over each of `:paths`."
    :parent :map
-   :args {:func {:as :reader}
-          :coll {:as :paths}}}
+   :input {:reader {:type [:fn {:item a} b :any :unknown], :description nil, :required false}, :func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :paths {:type :sequence, :description nil, :required false}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:project [:reader]], :coll [:project [:paths]]}
+   :alias-order [:reader :paths]}
 
   ;; ---------------------------------------------------------------------
   ;; :parse-int — text → int via Long/parseLong. Throws
@@ -682,23 +761,23 @@
   ;; ---------------------------------------------------------------------
   {:name :parse-int
    :description "Parse a base-10 integer out of `:s`. Backed by Long/parseLong — accepts an optional leading `-`, rejects whitespace / decimal points / non-digit characters with NumberFormatException."
-   :args {:s {:type :text
+   :input {:s {:type :text
               :description "Text containing the integer literal, e.g. \"8081\"."}}
    :return-type :int}
 
   {:name :parse-float
    :description "Parse a decimal number out of `:s` (`Double/parseDouble`) — `\"3.14\"`, `\"-2e3\"`. Rejects anything else with NumberFormatException; `:parse-int` is the integer sibling."
-   :args {:s {:type :text :description "Text containing the number literal."}}
+   :input {:s {:type :text :description "Text containing the number literal."}}
    :return-type :numeric}
 
   {:name :base64-encode
    :description "Standard Base64 of the UTF-8 bytes of `:s` (`java.util.Base64`, with padding)."
-   :args {:s {:type :text :description "Text to encode."}}
+   :input {:s {:type :text :description "Text to encode."}}
    :return-type :text}
 
   {:name :base64-decode
    :description "Text from standard Base64 (`java.util.Base64`); the bytes are read as UTF-8. Malformed input throws."
-   :args {:s {:type :text :description "Base64 text."}}
+   :input {:s {:type :text :description "Base64 text."}}
    :return-type :text}
 
   ;; ONE digest primitive — the ALGORITHM is data, pinned by graph-level
@@ -707,7 +786,7 @@
   ;; of truth across front- and back-end).
   {:name :digest-hex
    :description "Lower-case hex digest of a UTF-8 string under `:algorithm` (any name the JVM's MessageDigest providers resolve — \"SHA-256\", \"SHA-512\", \"SHA-1\", \"MD5\", …; unknown names throw at runtime). Prefer the `:sha256-hex` preset unless the algorithm genuinely varies."
-   :args {:algorithm {:type :non-blank-text
+   :input {:algorithm {:type :non-blank-text
                       :description "JVM MessageDigest algorithm name, e.g. \"SHA-256\"."}
           :s {:type :text :description "Input string."}}
    :return-type :text}
@@ -715,7 +794,8 @@
   {:name :sha256-hex
    :description "Lower-case 64-char hex SHA-256 digest of a UTF-8 string — `:digest-hex` with the algorithm pinned. Use `:subs` to take a shorter prefix when a concise build identifier is needed."
    :parent :digest-hex
-   :args {:algorithm "SHA-256"}}
+   :input {:algorithm {:type [:refine :text [:matches "\\S"]], :description "JVM MessageDigest algorithm name, e.g. \"SHA-256\".", :required true}, :s {:type :text, :description "Input string.", :required true}}
+   :bind {:algorithm [:value "SHA-256"]}}
 
   ;; ============================================================================
   ;; Build identifiers (3-section)
@@ -745,25 +825,28 @@
   ;; gate, where every tenant session runs.
   {:name :build-hashes-raw
    :description "The baked `graphden-build-hashes.json` resource as text — read once per process and cached. Pure (`:effects #{}`): a fixed build artifact, not a caller-chosen path. Throws `execution-error/resource-not-found` when the build never wrote it (a source checkout without `bb rebuild`)."
-   :args {}
+   :input {}
    :return-type :text
    :effects #{}}
 
   {:name :build-hashes
    :description "Map `{\"frontend\" … \"backend\" … \"packages\" …}` — each value is the lower-case 64-char hex SHA-256 of that section of the deploy at build time. Keys stay strings (`:keywordize false`) so the `:get` lookups below match the JSON shape verbatim."
    :parent :parse-json
-   :args {:string :build-hashes-raw
-          :keywordize false}}
+   :input {:string {:type :text, :description "JSON text to parse.", :required true}, :keywordize {:type :bool, :description "When true, convert string keys to keywords.", :required false}}
+   :bind {:string [:ref :core.system/build-hashes-raw], :keywordize [:value false]}}
 
   {:name :build-hash-frontend
    :description "Frontend-section SHA-256 — every `.js` / `.css` under `resources/packages/`. Changes only when a browser-side asset changes."
    :parent :get
-   :args {:coll :build-hashes :key "frontend"}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value "frontend"], :coll [:ref :core.system/build-hashes]}}
 
   {:name :build-hash-frontend-short
    :description "First 12 chars of `:build-hash-frontend` — used by the editor's `BUILD_HASH` console marker so the in-page identifier reflects exactly which JS/CSS the user is running."
    :parent :subs
-   :args {:string :build-hash-frontend :start 0 :end 12}}
+   :input {:string {:type :text, :description "Source string.", :required true}, :start {:type :int, :description "Inclusive start index.", :required true}, :end {:type :int, :description "Exclusive end index. Defaults to string length.", :required false}}
+   :bind {:string [:ref :core.system/build-hash-frontend], :end [:value 12], :start [:value 0]}
+   :public-names {[:string :default] :default}}
 
   ;; Invoke a value that is ALREADY a Clojure callable with one arg. Use
   ;; this when :func is a fn-graph that PRODUCES a callable (e.g. :_router
@@ -778,7 +861,7 @@
   ;; consumer `b`, the produced fn's return.
   {:name :invoke
    :description "Invoke a value that's already a Clojure callable with one argument. Polymorphic via type-vars `a`/`b`: a fn-graph whose `:return-type` is itself a fn-type produces the callable; type-checker unifies and propagates `b` from the produced fn's return through to consumers. Runtime detects callable-producer via `:produces-callable?` and uses thunk semantics."
-   :args {:func {:type [:fn {:arg a} b]
+   :input {:func {:type [:fn {:arg a} b]
                  :description "Bound fn-graph whose `:return-type` is a fn-type — its evaluation produces a Clojure callable."}
           :arg {:type a :description "Single argument passed to the callable."}}
    :return-type b}
@@ -790,13 +873,13 @@
   ;; returns a response).
   {:name :call-with
    :description "Invoke a fn-graph (hof-wrap'd into a callable) with a MAP of named arguments — the multi-arg counterpart of `:call`. The slot's fn-type names the arguments (pin it at the binding site: `{:as :nack :type [:fn {:message-id :uuid :error :text} :any]}`); `:args` carries them under those names."
-   :args {:func {:type [:fn {} a] :description "Fn-graph to wrap into a callable. Pin a structural type with 2+ named args at the binding site; the wrap becomes a map-callable."}
+   :input {:func {:type [:fn {} a] :description "Fn-graph to wrap into a callable. Pin a structural type with 2+ named args at the binding site; the wrap becomes a map-callable."}
           :args {:type :keyword-map :description "The named arguments, keyed by the slot's arg names."}}
    :return-type a}
 
   {:name :call-traced
    :description "`:call` as one hop of a cross-service TRACE: invoke `:func` with `:arg` and, when `:trace-id` is set, persist the call as an execution of the callee linked to `:parent-execution-id` (same tree the Run pane's Downstream calls shows), with `cr/*execution*` bound so the callee's own outbound calls and publishes name this hop. Without a trace id it is a plain `:call`. Transport-agnostic — the queue consumer runs its handler through it with the ids `:queue-publish` stamped on the message; a listener does the same for the `X-Graphden-Trace` header."
-   :args {:func {:type [:fn {:arg a} b] :description "Fn-graph to wrap into a callable — the callee, persisted under its own identity."}
+   :input {:func {:type [:fn {:arg a} b] :description "Fn-graph to wrap into a callable — the callee, persisted under its own identity."}
           :arg {:type a :description "The argument; persisted under the callee's free-arg name."}
           :trace-id {:type :nullable-uuid :description "The trace this call belongs to — nil: not traced, plain call."}
           :parent-execution-id {:type :nullable-uuid :description "The execution that caused this call (the publisher's, the caller's)."}}
@@ -805,13 +888,13 @@
 
   {:name :server-call
    :description "Explicit typed server invocation. Browser export supports a statically closed, read-only target through an opaque server-issued descriptor; target source and captures stay on the server. Browser callers await the separate async entry."
-   :args {:func {:type [:fn {:arg a} b :any #{:jvm-server}]}
+   :input {:func {:type [:fn {:arg a} b :any #{:jvm-server}]}
           :arg {:type a}}
    :return-type b}
 
   {:name :call
    :description "Invoke a fn-graph (hof-wrap'd into a Clojure callable) with one argument. Use when `:func` IS a callable; for already-built Clojure fns use `:invoke`."
-   :args {:func {:type [:fn {:arg a} b] :description "Fn-graph to wrap into a callable. Single-arg slot; positional unify (the callee's leftover free-arg name is alpha-equivalent)."}
+   :input {:func {:type [:fn {:arg a} b] :description "Fn-graph to wrap into a callable. Single-arg slot; positional unify (the callee's leftover free-arg name is alpha-equivalent)."}
           :arg {:type a :description "Single argument passed to the callable."}}
    :return-type b}
 
@@ -824,19 +907,20 @@
   ;; cron fire-targets, signal handlers, scheduled cleanup tasks.
   {:name :call-noargs
    :description "Invoke a fn-graph (hof-wrap'd into a 0-arg callable) with no arguments. Use when `:func` IS a callable that takes nothing. Mirrors `:call` for the no-arg case."
-   :args {:func {:type [:fn {} a] :description "Fn-graph wrapped as a 0-arg callable. Captured args resolve from the calling fn's binding-chain at wrap time."}}
+   :input {:func {:type [:fn {} a] :description "Fn-graph wrapped as a 0-arg callable. Captured args resolve from the calling fn's binding-chain at wrap time."}}
    :return-type a}
 
   {:name :call-noargs-traced
    :description "`:call-noargs` as a persisted run: invoke the 0-arg `:func` and land the fire as an execution of the callee (a fresh trace per fire — a cron or interval tick has no caller), so a trigger's every fire shows on its target's Runs tab. A callable without a graph identity is called untraced."
-   :args {:func {:type [:fn {} a] :description "Zero-arg fn-graph callable — the trigger's target, persisted under its own identity."}}
+   :input {:func {:type [:fn {} a] :description "Zero-arg fn-graph callable — the trigger's target, persisted under its own identity."}}
    :return-type a
    :effects #{:db}}
 
   {:name :traced-call
    :description "Wrap a 0-arg target so every fire of it is a persisted run: bind `:fn` to the target and point a `:schedule` / `:interval` at THIS fn-def instead (`:fn :my-tick-traced`). Free: `:fn`."
    :parent :call-noargs-traced
-   :args {:func {:as :fn}}}
+   :input {:fn {:type [:fn {} a :any :unknown], :description nil, :required false}, :func {:type [:fn {} a :any :unknown], :description "Zero-arg fn-graph callable — the trigger's target, persisted under its own identity.", :required true}}
+   :bind {:func [:project [:fn]]}}
 
   ;; Graph-level try/catch. Pair with `:atom` + `:swap-conj` (from
   ;; `core.concurrency`) to express journalled-write transactions: the
@@ -845,7 +929,7 @@
   ;; type-apply` (web/crud/fns.edn) is the canonical use.
   {:name :try
    :description "Run `:body` (a 0-arg HOF callable) and return its result. If body throws an `Exception`, invoke `:on-throw` with the exception and return its result. `Throwable`-level errors (OOM / InterruptedException / LinkageError) DELIBERATELY propagate — graph-level try is for recoverable exceptions only."
-   :args {:body {:type [:fn {} a]
+   :input {:body {:type [:fn {} a]
                  :description "0-arg callable; its result is returned on success."}
           :on-throw {:type [:fn {:exception :any} b]
                      :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`."}}
@@ -854,7 +938,7 @@
   ;; Read an InputStream/Reader to string
   {:name :slurp
    :description "Read an InputStream to a string (Clojure's `slurp`). Used to materialise Ring request bodies. Returns nil for a non-InputStream input, hence `:nullable-text`."
-   :args {:input {:type :any :description "InputStream (or any `:any` value — non-streams read back as nil)."}}
+   :input {:input {:type :any :description "InputStream (or any `:any` value — non-streams read back as nil)."}}
    :return-type :nullable-text
    :effects #{:io}}
 
@@ -863,20 +947,20 @@
   ;; graph-built error responses without a bespoke base-fn per call site.
   {:name :throwable-message
    :description "`(.getMessage ex)` — the human-readable message of any `Throwable`. Returns nil when `:ex` is nil. Use inside a `:try`'s `:on-throw` handler to surface the message in a `{:ok false :error}` response."
-   :args {:ex {:type :any :description "Throwable. nil-safe."}}
+   :input {:ex {:type :any :description "Throwable. nil-safe."}}
    :return-type :nullable-text}
 
   {:name :throwable-class-name
    :description "`(.getName (.getClass ex))` — the fully-qualified class name of any `Throwable`. Returns nil when `:ex` is nil. Use as the `:value` of a `:case` to dispatch on exception type inside an `:on-throw` handler."
-   :args {:ex {:type :any :description "Throwable. nil-safe."}}
+   :input {:ex {:type :any :description "Throwable. nil-safe."}}
    :return-type :nullable-text}
 
   {:name :ex-data
    :description "`(ex-data ex)` — the structured `:type`/payload map from an `ex-info`-style exception, or nil for non-ex-info exceptions. Use inside an `:on-throw` handler to access the `:type` key (e.g. `:constraint-violation/branch-has-children`) for `:case`-style dispatch."
-   :args {:ex {:type :any :description "Throwable. nil-safe; non-ex-info exceptions also return nil."}}
+   :input {:ex {:type :any :description "Throwable. nil-safe; non-ex-info exceptions also return nil."}}
    :return-type :nullable-jsonb}
 
   {:name :parse-uuid
    :description "Parse `:string` as a `:uuid`. Returns nil for non-string / blank / malformed input — every failure mode collapses to nil so graph callers don't need a try/catch wrap. Defensive boundary mirroring `crud.request/parse-uuid-or-clear`."
-   :args {:string {:type :any :required false :description "Candidate string. Non-string / blank → nil."}}
+   :input {:string {:type :any :required false :description "Candidate string. Non-string / blank → nil."}}
    :return-type :nullable-uuid}]}

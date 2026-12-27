@@ -1,4 +1,17 @@
-{:namespace "app.ui-account"
+{:private-fns [{:name :_anon-5198e6f871444842, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_email] [:ref :app.ui-account/_unverified]]}]}}
+   {:name :_anon-5f79ee02d9e90dd0, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value "gd-acct-row"] [:ref :app.ui-account/_security-token-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :class] [:value :data-token-id]]}]}, :public-names {[:vals :item-1 :token] :token}}
+   {:name :_anon-fbe74f3743e30bdc, :input {:input {:type {:inputs {:identities [:list {:provider :text, :email :text, :verified :bool, :can-unlink :bool}], :links [:list :text]}}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:input]], :key [:value :inputs]}, :configure {[:coll] {:type :app.ui-account/_account-methods-envelope}}}
+   {:name :_anon-bf74f76b777a53d7, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:else [:value "Add a second factor with an authenticator app."], :test [:ref :app.ui-account/_security-enabled], :then [:value "Two-factor is on."]}, :public-names {[:test :coll :inputs] :inputs}}
+   {:name :_anon-d918fa895708ac68, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "password"], :a [:ref :app.ui-account/_provider]}, :public-names {[:a :identity] :identity}}
+   {:name :_anon-8d11c5b1e6e5b38d, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :input {:type {:inputs {:kind :text, :enabled :bool, :tokens [:list {:id :text, :label :text, :scopes :text, :expiry :text}]}}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:input]], :key [:value :inputs]}, :configure {[:coll] {:type :app.ui-account/_security-envelope}}}
+   {:name :_anon-755c0d8800c84850, :input {:provider {:type :text, :description nil, :required false}, :a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "github"], :a [:project [:provider]]}, :configure {[:a] {:type :text}}}
+   {:name :_anon-2f813780a61c0e49, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_security-token-scopes] [:value " · "] [:ref :app.ui-account/_security-token-expiry]]}]}}
+   {:name :_anon-0b4e2c404842da8f, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :provider {:type :text, :description nil, :required false}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value "button"] [:value "gd-set-btn"] [:project [:provider]]]}], :keys [:list-builder {:tail :append-only, :items [[:value :type] [:value :class] [:value :data-link-provider]]}]}}
+   {:name :_anon-b9a92d9174bc43f9, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :type] [:value :class] [:value :data-revoke-token]]}], :vals [:list-builder {:tail :append-only, :items [[:value "button"] [:value "gd-set-btn"] [:ref :app.ui-account/_security-token-id]]}]}, :public-names {[:vals :item-2 :token] :token}}
+   {:name :_anon-45f028bc1c2b2714, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :type] [:value :class] [:value :data-unlink-provider]]}], :vals [:list-builder {:tail :append-only, :items [[:value "button"] [:value "gd-set-btn"] [:ref :app.ui-account/_provider]]}]}, :public-names {[:vals :item-2 :identity] :identity}}
+   {:name :_anon-7be7f2804fd4756d, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :type] [:value :class] [:value :data-tfa-action]]}], :vals [:list-builder {:tail :append-only, :items [[:value "button"] [:value "gd-set-btn"] [:ref :app.ui-account/_security-tfa-action]]}]}, :public-names {[:vals :item-2 :test :coll :inputs] :inputs}}
+   {:name :_anon-62792f56a50c4f4e, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:test [:ref :app.ui-account/_verified], :else [:value " · unverified"], :then [:value ""]}, :public-names {[:test :identity] :identity}}]
+ :input-format 2 :namespace "app.ui-account"
  :description "Pure sign-in methods presentation; credentials and account actions stay in the browser host."
  :fns
  [{:name :_account-methods-identity :type {:provider :text :email :text :verified :bool :can-unlink :bool}}
@@ -9,73 +22,96 @@
   {:name :_account-methods-result :type {:tree :web.html/hiccup-node}}
   {:name :_account-methods-callable :fn-type [{:input :_account-methods-envelope} :_account-methods-result]}
   {:name :account-methods-root-component :type {:view :_account-methods-callable}}
-  {:name :_input :parent :const :args {:value {:as :inputs :type :_account-methods-inputs}}}
+  {:name :_input :parent :const :input {:inputs {:type {:identities [:list {:provider :text, :email :text, :verified :bool, :can-unlink :bool}], :links [:list :text]}, :description nil, :required false}, :value {:type :any, :description "Value to return as-is.", :required true}}
+                                :bind {:value [:project [:inputs]]}
+                                :configure {[:value] {:type :app.ui-account/_account-methods-inputs}}}
   {:name :_account-methods-identities-value :parent :get
-   :args {:coll :_input :key {:value :identities} :default {:value []}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-account/_input], :key [:value :identities], :default [:value []]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_account-methods-links-value :parent :get
-   :args {:coll :_input :key {:value :links} :default {:value []}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-account/_input], :default [:value []], :key [:value :links]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_provider :parent :get
-   :args {:coll {:as :identity :type :_account-methods-identity} :key {:value :provider} :default ""}}
+   :input {:identity {:type {:provider :text, :email :text, :verified :bool, :can-unlink :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :coll [:project [:identity]], :key [:value :provider]}
+   :configure {[:coll] {:type :app.ui-account/_account-methods-identity}}}
   {:name :_email :parent :get
-   :args {:coll {:as :identity :type :_account-methods-identity} :key {:value :email} :default ""}}
+   :input {:identity {:type {:provider :text, :email :text, :verified :bool, :can-unlink :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:identity]], :key [:value :email], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-account/_account-methods-identity}}}
   {:name :_verified :parent :get
-   :args {:coll {:as :identity :type :_account-methods-identity} :key {:value :verified} :default true}}
+   :input {:identity {:type {:provider :text, :email :text, :verified :bool, :can-unlink :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :verified], :default [:value true], :coll [:project [:identity]]}
+   :configure {[:coll] {:type :app.ui-account/_account-methods-identity}}}
   {:name :_can-unlink :parent :get
-   :args {:coll {:as :identity :type :_account-methods-identity} :key {:value :can-unlink} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :identity {:type {:provider :text, :email :text, :verified :bool, :can-unlink :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :coll [:project [:identity]], :key [:value :can-unlink]}
+   :configure {[:coll] {:type :app.ui-account/_account-methods-identity}}}
   {:name :_provider-label :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-set-label"}} :children [:_provider]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-set-label"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_provider]]}]}
+   :public-names {[:children :item-0 :identity] :identity}}
   {:name :_unverified :parent :if
-   :args {:test {:parent :equal? :args {:a :_provider :b "password"}}
-          :then {:parent :if :args {:test :_verified :then "" :else " · unverified"}}
-          :else ""}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-account/_anon-d918fa895708ac68], :then [:ref :app.ui-account/_anon-62792f56a50c4f4e], :else [:value ""]}}
   {:name :_email-hint :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-set-hint"}}
-          :children [{:parent :str :args {:parts [:_email :_unverified]}}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-set-hint"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_anon-5198e6f871444842]]}]}}
   {:name :_copy :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-set-copy"}}
-          :children [:_provider-label :_email-hint]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-set-copy"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_provider-label] [:ref :app.ui-account/_email-hint]]}]}}
   {:name :_unlink :parent :hiccup
-   :args {:tag "button"
-          :attrs {:parent :zipmap
-                  :args {:keys [{:value :type} {:value :class} {:value :data-unlink-provider}]
-                         :vals ["button" "gd-set-btn" :_provider]}}
-          :children ["Unlink"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-account/_anon-45f028bc1c2b2714], :tag [:value "button"], :children [:list-builder {:tail :append-only, :items [[:value "Unlink"]]}]}
+   :public-names {[:attrs :vals :item-2 :identity] :identity}}
   {:name :_maybe-unlink :parent :if
-   :args {:test :_can-unlink :then :_unlink :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value nil], :then [:ref :app.ui-account/_unlink], :test [:ref :app.ui-account/_can-unlink]}}
   {:name :_account-methods-identity-row :parent :hiccup :lambda-params [:identity]
-   :args {:tag "div" :attrs {:value {:class "gd-acct-row"}}
-          :children [:_copy :_maybe-unlink]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-acct-row"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_copy] [:ref :app.ui-account/_maybe-unlink]]}]}}
   {:name :_account-methods-identity-rows :parent :map
-   :args {:func :_account-methods-identity-row :coll :_account-methods-identities-value}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-account/_account-methods-identities-value], :func [:ref :app.ui-account/_account-methods-identity-row]}
+   :public-names {[:coll :coll :inputs] :inputs}}
   {:name :_account-methods-identity-list :parent :hiccup
-   :args {:tag "div" :attrs {:value {:id "gd-acct-idents" :class "gd-set-hint"}}
-          :children :_account-methods-identity-rows}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:id "gd-acct-idents", :class "gd-set-hint"}], :children [:ref :app.ui-account/_account-methods-identity-rows], :tag [:value "div"]}
+   :public-names {[:children :coll :coll :inputs] :inputs}}
   {:name :_link-label :parent :if
-   :args {:test {:parent :equal? :args {:a {:as :provider :type :text} :b "github"}}
-          :then "Link GitHub" :else "Link Google"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-account/_anon-755c0d8800c84850], :else [:value "Link Google"], :then [:value "Link GitHub"]}
+   :public-names {[:test :provider] :provider}}
   {:name :_link :parent :hiccup :lambda-params [:provider]
-   :args {:tag "button"
-          :attrs {:parent :zipmap
-                  :args {:keys [{:value :type} {:value :class} {:value :data-link-provider}]
-                         :vals ["button" "gd-set-btn" {:as :provider :type :text}]}}
-          :children [:_link-label]}}
-  {:name :_link-rows :parent :map :args {:func :_link :coll :_account-methods-links-value}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-account/_anon-0b4e2c404842da8f], :tag [:value "button"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_link-label]]}]}}
+  {:name :_link-rows :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+                                  :bind {:coll [:ref :app.ui-account/_account-methods-links-value], :func [:ref :app.ui-account/_link]}
+                                  :public-names {[:coll :coll :inputs] :inputs}}
   {:name :_link-list :parent :hiccup
-   :args {:tag "div" :attrs {:value {:id "gd-acct-links" :class "gd-acct-btns"}}
-          :children :_link-rows}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:id "gd-acct-links", :class "gd-acct-btns"}], :children [:ref :app.ui-account/_link-rows], :tag [:value "div"]}
+   :public-names {[:children :coll :coll :inputs] :inputs}}
   {:name :_tree :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-acct-methods"}}
-          :children [:_account-methods-identity-list :_link-list]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "gd-acct-methods"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_account-methods-identity-list] [:ref :app.ui-account/_link-list]]}]}
+   :public-names {[:children :item-1 :children :coll :coll :inputs] [:project [:children :item-0 :children :coll :coll :inputs]], [:children :item-0 :children :coll :coll :inputs] :inputs}}
   {:name :account-methods-view :parent :zipmap :return-type :_account-methods-result
-   :args {:keys [{:value :tree}] :vals [:_tree]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :inputs {:type {:identities [:list {:provider :text, :email :text, :verified :bool, :can-unlink :bool}], :links [:list :text]}, :required false}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :tree]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_tree]]}], [:vals :item-0 :children :item-1 :children :coll :coll :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :children :coll :coll :inputs] [:project [:inputs]]}}
   {:name :root-view :parent :account-methods-view :lambda-params [:input] :return-type :_account-methods-result
-   :args {:inputs {:parent :get
-                   :args {:coll {:as :input :type :_account-methods-envelope} :key {:value :inputs}}}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :inputs {:type {:identities [:list {:provider :text, :email :text, :verified :bool, :can-unlink :bool}], :links [:list :text]}, :required false}, :$lexical-e81225d2-ada4-5adf-964c-e886898ff22c {:type {:identities [:list {:provider :text, :email :text, :verified :bool, :can-unlink :bool}], :links [:list :text]}, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :input {:type {:inputs {:identities [:list {:provider :text, :email :text, :verified :bool, :can-unlink :bool}], :links [:list :text]}}, :description nil, :required false}}
+   :bind {:$lexical-e81225d2-ada4-5adf-964c-e886898ff22c [:ref :app.ui-account/_anon-fbe74f3743e30bdc], :inputs [:project [:$lexical-e81225d2-ada4-5adf-964c-e886898ff22c]], [:$lexical-e81225d2-ada4-5adf-964c-e886898ff22c :default] [:project [:default]], [:$lexical-e81225d2-ada4-5adf-964c-e886898ff22c :input] [:project [:input]]}}
   {:name :_view-assoc :parent :assoc-fn
-   :args {:value {:as :value :type :_account-methods-callable}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {}
+   :configure {[:value] {:type :app.ui-account/_account-methods-callable}}}
   {:name :account-methods-component :parent :_view-assoc
    :return-type :account-methods-root-component
-   :args {:map {} :key {:value :view} :value {:ref :root-view}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:value {}], :key [:value :view], :value [:ref :app.ui-account/root-view]}}
 
   {:name :_security-token :type {:id :text :label :text :scopes :text :expiry :text}}
   {:name :_security-tokens :list :_security-token}
@@ -84,106 +120,144 @@
   {:name :_security-result :type {:tree :web.html/hiccup-node}}
   {:name :_security-callable :fn-type [{:input :_security-envelope} :_security-result]}
   {:name :account-security-root-component :type {:view :_security-callable}}
-  {:name :_security-input :parent :const :args {:value {:as :inputs :type :_security-inputs}}}
+  {:name :_security-input :parent :const :input {:inputs {:type {:kind :text, :enabled :bool, :tokens [:list {:id :text, :label :text, :scopes :text, :expiry :text}]}, :description nil, :required false}, :value {:type :any, :description "Value to return as-is.", :required true}}
+                                         :bind {:value [:project [:inputs]]}
+                                         :configure {[:value] {:type :app.ui-account/_security-inputs}}}
   {:name :_security-kind :parent :get
-   :args {:coll :_security-input :key {:value :kind} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :kind], :default [:value ""], :coll [:ref :app.ui-account/_security-input]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_security-enabled :parent :get
-   :args {:coll :_security-input :key {:value :enabled} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-account/_security-input], :key [:value :enabled], :default [:value false]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_security-token-values :parent :get
-   :args {:coll :_security-input :key {:value :tokens} :default {:value []}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-account/_security-input], :default [:value []], :key [:value :tokens]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_security-tfa-hint :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-set-hint"}}
-          :children [{:parent :if :args {:test :_security-enabled
-                                         :then "Two-factor is on."
-                                         :else "Add a second factor with an authenticator app."}}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-set-hint"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_anon-bf74f76b777a53d7]]}]}
+   :public-names {[:children :item-0 :test :coll :inputs] :inputs}}
   {:name :_security-tfa-action :parent :if
-   :args {:test :_security-enabled :then "disable" :else "enroll"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value "enroll"], :then [:value "disable"], :test [:ref :app.ui-account/_security-enabled]}
+   :public-names {[:test :coll :inputs] :inputs}}
   {:name :_security-tfa-label :parent :if
-   :args {:test :_security-enabled :then "Disable 2FA" :else "Enable 2FA"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-account/_security-enabled], :else [:value "Enable 2FA"], :then [:value "Disable 2FA"]}
+   :public-names {[:test :coll :inputs] :inputs}}
   {:name :_security-tfa-button :parent :hiccup
-   :args {:tag "button"
-          :attrs {:parent :zipmap
-                  :args {:keys [{:value :type} {:value :class} {:value :data-tfa-action}]
-                         :vals ["button" "gd-set-btn" :_security-tfa-action]}}
-          :children [:_security-tfa-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-account/_anon-7be7f2804fd4756d], :tag [:value "button"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_security-tfa-label]]}]}
+   :public-names {[:attrs :vals :item-2 :test :coll :inputs] [:project [:children :item-0 :test :coll :inputs]], [:children :item-0 :test :coll :inputs] :inputs}}
   {:name :_security-tfa-tree :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-acct-tfa-state"}}
-          :children [:_security-tfa-hint :_security-tfa-button]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "gd-acct-tfa-state"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_security-tfa-hint] [:ref :app.ui-account/_security-tfa-button]]}]}
+   :public-names {[:children :item-1 :children :item-0 :test :coll :inputs] [:project [:children :item-0 :children :item-0 :test :coll :inputs]], [:children :item-0 :children :item-0 :test :coll :inputs] :inputs, [:children :item-1 :attrs :vals :item-2 :test :coll :inputs] [:project [:children :item-0 :children :item-0 :test :coll :inputs]]}}
   {:name :_security-token-id :parent :get
-   :args {:coll {:as :token :type :_security-token} :key {:value :id} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :token {:type {:id :text, :label :text, :scopes :text, :expiry :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :id], :coll [:project [:token]], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-account/_security-token}}}
   {:name :_security-token-label-value :parent :get
-   :args {:coll {:as :token :type :_security-token} :key {:value :label} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :token {:type {:id :text, :label :text, :scopes :text, :expiry :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :label], :coll [:project [:token]], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-account/_security-token}}}
   {:name :_security-token-label-empty :parent :equal?
-   :args {:a :_security-token-label-value :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value ""], :a [:ref :app.ui-account/_security-token-label-value]}
+   :public-names {[:a :token] :token}}
   {:name :_security-token-label :parent :if
-   :args {:test :_security-token-label-empty
-          :then "(unlabeled)" :else :_security-token-label-value}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "(unlabeled)"], :test [:ref :app.ui-account/_security-token-label-empty], :else [:ref :app.ui-account/_security-token-label-value]}
+   :public-names {[:test :a :token] [:project [:else :token]], [:else :token] :token}}
   {:name :_security-token-scopes-value :parent :get
-   :args {:coll {:as :token :type :_security-token} :key {:value :scopes} :default ""}}
+   :input {:token {:type {:id :text, :label :text, :scopes :text, :expiry :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :scopes], :default [:value ""], :coll [:project [:token]]}
+   :configure {[:coll] {:type :app.ui-account/_security-token}}}
   {:name :_security-token-scopes-empty :parent :equal?
-   :args {:a :_security-token-scopes-value :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-account/_security-token-scopes-value], :b [:value ""]}
+   :public-names {[:a :token] :token}}
   {:name :_security-token-scopes :parent :if
-   :args {:test :_security-token-scopes-empty
-          :then "unscoped" :else :_security-token-scopes-value}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-account/_security-token-scopes-value], :test [:ref :app.ui-account/_security-token-scopes-empty], :then [:value "unscoped"]}
+   :public-names {[:test :a :token] [:project [:else :token]], [:else :token] :token}}
   {:name :_security-token-expiry-value :parent :get
-   :args {:coll {:as :token :type :_security-token} :key {:value :expiry} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :token {:type {:id :text, :label :text, :scopes :text, :expiry :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:token]], :key [:value :expiry], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-account/_security-token}}}
   {:name :_security-token-expiry-empty :parent :equal?
-   :args {:a :_security-token-expiry-value :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value ""], :a [:ref :app.ui-account/_security-token-expiry-value]}
+   :public-names {[:a :token] :token}}
   {:name :_security-token-expiry-date :parent :str
-   :args {:parts ["expires " :_security-token-expiry-value]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "expires "] [:ref :app.ui-account/_security-token-expiry-value]]}]}
+   :public-names {[:parts :item-1 :token] :token}}
   {:name :_security-token-expiry :parent :if
-   :args {:test :_security-token-expiry-empty
-          :then "no expiry" :else :_security-token-expiry-date}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "no expiry"], :else [:ref :app.ui-account/_security-token-expiry-date], :test [:ref :app.ui-account/_security-token-expiry-empty]}
+   :public-names {[:test :a :token] :token, [:else :parts :item-1 :token] [:project [:test :a :token]]}}
   {:name :_security-token-title :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-set-label"}}
-          :children [:_security-token-label]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "gd-set-label"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_security-token-label]]}]}
+   :public-names {[:children :item-0 :else :token] :token, [:children :item-0 :test :a :token] [:project [:children :item-0 :else :token]]}}
   {:name :_security-token-hint :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-set-hint"}}
-          :children [{:parent :str :args {:parts [:_security-token-scopes " · " :_security-token-expiry]}}]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "gd-set-hint"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_anon-2f813780a61c0e49]]}]}}
   {:name :_security-token-copy :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-set-copy"}}
-          :children [:_security-token-title :_security-token-hint]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-set-copy"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_security-token-title] [:ref :app.ui-account/_security-token-hint]]}]}}
   {:name :_security-token-revoke :parent :hiccup
-   :args {:tag "button"
-          :attrs {:parent :zipmap
-                  :args {:keys [{:value :type} {:value :class} {:value :data-revoke-token}]
-                         :vals ["button" "gd-set-btn" :_security-token-id]}}
-          :children ["Revoke"]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "button"], :attrs [:ref :app.ui-account/_anon-b9a92d9174bc43f9], :children [:list-builder {:tail :append-only, :items [[:value "Revoke"]]}]}
+   :public-names {[:attrs :vals :item-2 :token] :token}}
   {:name :_security-token-row :parent :hiccup :lambda-params [:token]
-   :args {:tag "div"
-          :attrs {:parent :zipmap
-                  :args {:keys [{:value :class} {:value :data-token-id}]
-                         :vals ["gd-acct-row" :_security-token-id]}}
-          :children [:_security-token-copy :_security-token-revoke]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-account/_anon-5f79ee02d9e90dd0], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_security-token-copy] [:ref :app.ui-account/_security-token-revoke]]}]}}
   {:name :_security-token-rows :parent :map
-   :args {:func :_security-token-row :coll :_security-token-values}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-account/_security-token-values], :func [:ref :app.ui-account/_security-token-row]}
+   :public-names {[:coll :coll :inputs] :inputs}}
   {:name :_security-empty-tokens :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-set-hint"}}
-          :children ["No API tokens yet."]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:value {:class "gd-set-hint"}], :children [:list-builder {:tail :append-only, :items [[:value "No API tokens yet."]]}]}}
   {:name :_security-empty-token-rows :parent :list
-   :args {:items [:_security-empty-tokens]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_security-empty-tokens]]}]}}
   {:name :_security-token-values-empty :parent :equal?
-   :args {:a :_security-token-values :b {:value []}}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value []], :a [:ref :app.ui-account/_security-token-values]}
+   :public-names {[:a :coll :inputs] :inputs}}
   {:name :_security-token-contents :parent :if
-   :args {:test :_security-token-values-empty
-          :then :_security-empty-token-rows :else :_security-token-rows}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-account/_security-token-values-empty], :then [:ref :app.ui-account/_security-empty-token-rows], :else [:ref :app.ui-account/_security-token-rows]}
+   :public-names {[:else :coll :coll :inputs] :inputs, [:test :a :coll :inputs] [:project [:else :coll :coll :inputs]]}}
   {:name :_security-token-tree :parent :hiccup
-   :args {:tag "div" :attrs {:value {:class "gd-acct-token-list"}}
-          :children :_security-token-contents}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {:class "gd-acct-token-list"}], :children [:ref :app.ui-account/_security-token-contents], :tag [:value "div"]}
+   :public-names {[:children :else :coll :coll :inputs] :inputs, [:children :test :a :coll :inputs] [:project [:children :else :coll :coll :inputs]]}}
   {:name :_security-is-tfa :parent :equal?
-   :args {:a :_security-kind :b "tfa"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-account/_security-kind], :b [:value "tfa"]}
+   :public-names {[:a :coll :inputs] :inputs}}
   {:name :_security-tree :parent :if
-   :args {:test :_security-is-tfa
-          :then :_security-tfa-tree :else :_security-token-tree}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-account/_security-token-tree], :then [:ref :app.ui-account/_security-tfa-tree], :test [:ref :app.ui-account/_security-is-tfa]}
+   :public-names {[:test :a :coll :inputs] :inputs, [:then :children :item-1 :children :item-0 :test :coll :inputs] [:project [:test :a :coll :inputs]], [:else :children :else :coll :coll :inputs] [:project [:test :a :coll :inputs]], [:else :children :test :a :coll :inputs] [:project [:test :a :coll :inputs]], [:then :children :item-0 :children :item-0 :test :coll :inputs] [:project [:test :a :coll :inputs]], [:then :children :item-1 :attrs :vals :item-2 :test :coll :inputs] [:project [:test :a :coll :inputs]]}}
   {:name :account-security-view :parent :zipmap :return-type :_security-result
-   :args {:keys [{:value :tree}] :vals [:_security-tree]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :inputs {:type {:kind :text, :enabled :bool, :tokens [:list {:id :text, :label :text, :scopes :text, :expiry :text}]}, :required false}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :tree]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-account/_security-tree]]}], [:vals :item-0 :then :children :item-1 :attrs :vals :item-2 :test :coll :inputs] [:project [:inputs]], [:vals :item-0 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :children :test :a :coll :inputs] [:project [:inputs]], [:vals :item-0 :then :children :item-0 :children :item-0 :test :coll :inputs] [:project [:inputs]], [:vals :item-0 :then :children :item-1 :children :item-0 :test :coll :inputs] [:project [:inputs]], [:vals :item-0 :else :children :else :coll :coll :inputs] [:project [:inputs]]}}
   {:name :account-security-root-view :parent :account-security-view
    :lambda-params [:input] :return-type :_security-result
-   :args {:inputs {:parent :get
-                   :args {:coll {:as :input :type :_security-envelope} :key {:value :inputs}}}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :inputs {:type {:kind :text, :enabled :bool, :tokens [:list {:id :text, :label :text, :scopes :text, :expiry :text}]}, :required false}, :$lexical-4da7a84f-18c9-55ca-a90e-e1836e75c04c {:type {:kind :text, :enabled :bool, :tokens [:list {:id :text, :label :text, :scopes :text, :expiry :text}]}, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :input {:type {:inputs {:kind :text, :enabled :bool, :tokens [:list {:id :text, :label :text, :scopes :text, :expiry :text}]}}, :description nil, :required false}}
+   :bind {:$lexical-4da7a84f-18c9-55ca-a90e-e1836e75c04c [:ref :app.ui-account/_anon-8d11c5b1e6e5b38d], :inputs [:project [:$lexical-4da7a84f-18c9-55ca-a90e-e1836e75c04c]], [:$lexical-4da7a84f-18c9-55ca-a90e-e1836e75c04c :default] [:project [:default]], [:$lexical-4da7a84f-18c9-55ca-a90e-e1836e75c04c :input] [:project [:input]]}}
   {:name :_security-view-assoc :parent :assoc-fn
-   :args {:value {:as :value :type :_security-callable}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {}
+   :configure {[:value] {:type :app.ui-account/_security-callable}}}
   {:name :account-security-component :parent :_security-view-assoc
    :return-type :account-security-root-component
-   :args {:map {} :key {:value :view}
-          :value {:ref :account-security-root-view}}}]}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:value {}], :value [:ref :app.ui-account/account-security-root-view], :key [:value :view]}}]}

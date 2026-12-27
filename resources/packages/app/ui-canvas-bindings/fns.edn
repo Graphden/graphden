@@ -1,16 +1,12 @@
-{:namespace "app.ui-canvas-bindings",
+{:input-format 2 :namespace "app.ui-canvas-bindings",
  :description
  "Binding display and finite flag-form policy. Native controls retain authority, focus, writes and handlers.",
  :fns
  [{:name :_checkbox-label-table,
    :parent :zipmap,
-   :args
-   {:keys ["terminal" "list-closed" "required" "slot-optional"],
-    :vals
-    ["Seal against descendants"
-     "Close the list"
-     "Require it here"
-     "Optional"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "Seal against descendants"] [:value "Close the list"] [:value "Require it here"] [:value "Optional"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "terminal"] [:value "list-closed"] [:value "required"] [:value "slot-optional"]]}]}}
   {:name :_entry, :type {:name :text, :first :bool}}
   {:name :_entry-list :list :_entry}
   {:name :_flag-policy-input
@@ -18,36 +14,64 @@
           :declared :bool :names-count :int :own :bool :inherited :bool}}
   {:name :_flag-policy-result :type {:mode :text :checked :bool :disabled :bool}}
   {:name :_flag-input :parent :const
-   :args {:value {:as :inputs :type :_flag-policy-input}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}, :inputs {:type {:surface [:refine :text [:in #{"lambda" "branch-local"}]], :declared :bool, :names-count :int, :own :bool, :inherited :bool}, :description nil, :required false}}
+   :bind {:value [:project [:inputs]]}
+   :configure {[:value] {:type :app.ui-canvas-bindings/_flag-policy-input}}}
   {:name :_flag-surface :parent :get
-   :args {:coll :_flag-input :key {:value :surface} :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :key [:value :surface], :coll [:ref :app.ui-canvas-bindings/_flag-input]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_flag-declared :parent :get
-   :args {:coll :_flag-input :key {:value :declared} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-canvas-bindings/_flag-input], :default [:value false], :key [:value :declared]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_flag-names-count :parent :get
-   :args {:coll :_flag-input :key {:value :names-count} :default 0}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :names-count], :default [:value 0], :coll [:ref :app.ui-canvas-bindings/_flag-input]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_flag-own :parent :get
-   :args {:coll :_flag-input :key {:value :own} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-canvas-bindings/_flag-input], :key [:value :own], :default [:value false]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_flag-inherited :parent :get
-   :args {:coll :_flag-input :key {:value :inherited} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-canvas-bindings/_flag-input], :default [:value false], :key [:value :inherited]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_flag-no-names :parent :equal?
-   :args {:a :_flag-names-count :b 0}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-bindings/_flag-names-count], :b [:value 0]}
+   :public-names {[:a :coll :inputs] :inputs}}
   {:name :_flag-declared-mode :parent :if
-   :args {:test :_flag-no-names :then "none" :else "named"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "none"], :test [:ref :app.ui-canvas-bindings/_flag-no-names], :else [:value "named"]}
+   :public-names {[:test :a :coll :inputs] :inputs}}
   {:name :_flag-lambda-mode :parent :if
-   :args {:test :_flag-declared :then :_flag-declared-mode :else "derived"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-bindings/_flag-declared-mode], :test [:ref :app.ui-canvas-bindings/_flag-declared], :else [:value "derived"]}
+   :public-names {[:test :coll :inputs] :inputs, [:then :test :a :coll :inputs] [:project [:test :coll :inputs]]}}
   {:name :_flag-is-lambda :parent :equal?
-   :args {:a :_flag-surface :b "lambda"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "lambda"], :a [:ref :app.ui-canvas-bindings/_flag-surface]}
+   :public-names {[:a :coll :inputs] :inputs}}
   {:name :_flag-mode :parent :if
-   :args {:test :_flag-is-lambda :then :_flag-lambda-mode :else ""}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value ""], :then [:ref :app.ui-canvas-bindings/_flag-lambda-mode], :test [:ref :app.ui-canvas-bindings/_flag-is-lambda]}
+   :public-names {[:then :test :coll :inputs] [:project [:test :a :coll :inputs]], [:test :a :coll :inputs] :inputs, [:then :then :test :a :coll :inputs] [:project [:test :a :coll :inputs]]}}
   {:name :_flag-branch-checked :parent :if
-   :args {:test :_flag-inherited :then true :else :_flag-own}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value true], :else [:ref :app.ui-canvas-bindings/_flag-own], :test [:ref :app.ui-canvas-bindings/_flag-inherited]}
+   :public-names {[:test :coll :inputs] [:project [:else :coll :inputs]], [:else :coll :inputs] :inputs}}
   {:name :_flag-checked :parent :if
-   :args {:test :_flag-is-lambda :then false :else :_flag-branch-checked}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_flag-is-lambda], :then [:value false], :else [:ref :app.ui-canvas-bindings/_flag-branch-checked]}
+   :public-names {[:test :a :coll :inputs] [:project [:else :else :coll :inputs]], [:else :test :coll :inputs] [:project [:else :else :coll :inputs]], [:else :else :coll :inputs] :inputs}}
   {:name :_flag-disabled :parent :if
-   :args {:test :_flag-is-lambda :then false :else :_flag-inherited}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value false], :else [:ref :app.ui-canvas-bindings/_flag-inherited], :test [:ref :app.ui-canvas-bindings/_flag-is-lambda]}
+   :public-names {[:else :coll :inputs] :inputs, [:test :a :coll :inputs] [:project [:else :coll :inputs]]}}
   {:name :bindings-initial :parent :zipmap :return-type :_flag-policy-result
-   :args {:keys [{:value :mode} {:value :checked} {:value :disabled}]
-          :vals [:_flag-mode :_flag-checked :_flag-disabled]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :inputs {:type {:surface [:refine :text [:in #{"lambda" "branch-local"}]], :declared :bool, :names-count :int, :own :bool, :inherited :bool}, :required false}}
+   :bind {[:vals :item-0 :then :test :coll :inputs] [:project [:inputs]], [:vals :item-2 :else :coll :inputs] [:project [:inputs]], [:vals :item-0 :then :then :test :a :coll :inputs] [:project [:inputs]], [:vals :item-2 :test :a :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :test :coll :inputs] [:project [:inputs]], [:vals :item-1 :test :a :coll :inputs] [:project [:inputs]], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_flag-mode] [:ref :app.ui-canvas-bindings/_flag-checked] [:ref :app.ui-canvas-bindings/_flag-disabled]]}], [:vals :item-0 :test :a :coll :inputs] [:project [:inputs]], :keys [:list-builder {:tail :append-only, :items [[:value :mode] [:value :checked] [:value :disabled]]}], [:vals :item-1 :else :else :coll :inputs] [:project [:inputs]]}}
   {:name :_inputs,
    :type
    {:terminal :bool,
@@ -94,598 +118,673 @@
     :any :bool}}
   {:name :_surface,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :surface},
-    :default {:value ""}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :key [:value :surface], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_label,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :label},
-    :default {:value ""}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :key [:value :label], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_secondary,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :secondary},
-    :default {:value ""}}}
+   :input
+   {:inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :default [:value ""], :key [:value :secondary]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_source,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :source},
-    :default {:value ""}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :source], :default [:value ""], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_base,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :base},
-    :default {:value ""}}}
+   :input
+   {:inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :default [:value ""], :key [:value :base]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_key,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :key},
-    :default {:value ""}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value ""], :key [:value :key], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_terminal-source,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :terminal-source},
-    :default {:value ""}}}
+   :input
+   {:inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :terminal-source], :default [:value ""], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_list-source,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :list-source},
-    :default {:value ""}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :key [:value :list-source], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_required-source,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :required-source},
-    :default {:value ""}}}
+   :input
+   {:inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :default [:value ""], :key [:value :required-source]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_ancestor,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :ancestor},
-    :default {:value false}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :ancestor], :default [:value false], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_has-list,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :has-list},
-    :default {:value false}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :coll [:project [:inputs]], :key [:value :has-list]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_authenticated,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :authenticated},
-    :default {:value false}}}
+   :input
+   {:inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :coll [:project [:inputs]], :key [:value :authenticated]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_any,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :any},
-    :default {:value false}}}
+   :input
+   {:inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :key [:value :any], :coll [:project [:inputs]]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_editable,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :editable},
-    :default {:value false}}}
+   :input
+   {:inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :editable], :coll [:project [:inputs]], :default [:value false]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_optional,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :optional},
-    :default {:value false}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :optional], :coll [:project [:inputs]], :default [:value false]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_terminal,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :terminal},
-    :default {:value false}}}
+   :input
+   {:inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :terminal], :coll [:project [:inputs]], :default [:value false]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_list-closed,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :list-closed},
-    :default {:value false}}}
+   :input
+   {:inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :list-closed], :coll [:project [:inputs]], :default [:value false]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_required,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :required},
-    :default {:value false}}}
+   :input
+   {:inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :key [:value :required], :default [:value false]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}}}
   {:name :_entries,
    :parent :get,
-   :args
-   {:coll {:as :inputs, :type :_inputs},
-    :key {:value :entries},
-    :default {:value []}},
+   :input
+   {:inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:inputs]], :default [:value []], :key [:value :entries]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_inputs}},
    :return-type :_entry-list}
   {:name :_entry-name,
    :parent :get,
-   :args
-   {:coll {:as :entry, :type :_entry},
-    :key {:value :name},
-    :default {:value ""}}}
+   :input
+   {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :entry {:type {:name :text, :first :bool}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :name], :coll [:project [:entry]], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_entry}}}
   {:name :_entry-first,
    :parent :get,
-   :args
-   {:coll {:as :entry, :type :_entry},
-    :key {:value :first},
-    :default {:value false}}}
+   :input
+   {:entry {:type {:name :text, :first :bool}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :coll [:project [:entry]], :key [:value :first]}
+   :configure {[:coll] {:type :app.ui-canvas-bindings/_entry}}}
   {:name :_name-separator,
    :parent :if,
-   :args {:test :_entry-first, :then "", :else " ← "}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value " ← "], :then [:value ""], :test [:ref :app.ui-canvas-bindings/_entry-first]}
+   :public-names {[:test :entry] :entry}}
   {:name :_name-part,
    :parent :str,
-   :args {:parts [:_name-separator :_entry-name]},
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_name-separator] [:ref :app.ui-canvas-bindings/_entry-name]]}]},
    :lambda-params [:entry]}
   {:name :_name-parts,
    :parent :map,
-   :args {:func :_name-part, :coll :_entries}}
-  {:name :_names, :parent :str, :args {:parts :_name-parts}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-canvas-bindings/_entries], :func [:ref :app.ui-canvas-bindings/_name-part]}
+   :public-names {[:coll :inputs] :inputs}}
+  {:name :_names, :parent :str, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                :bind {:parts [:ref :app.ui-canvas-bindings/_name-parts]}
+                                :public-names {[:parts :coll :inputs] :inputs}}
   {:name :_source-title,
    :parent :str,
-   :args {:parts ["Inherited from " :_names]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Inherited from "] [:ref :app.ui-canvas-bindings/_names]]}]}
+   :public-names {[:parts :item-1 :parts :coll :inputs] :inputs}}
   {:name :_provenance-verb-is-1,
    :parent :equal?,
-   :args {:a :_key, :b "inherited"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-bindings/_key], :b [:value "inherited"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_provenance-verb-rest-1,
    :parent :if,
-   :args
-   {:test :_provenance-verb-is-1,
-    :then "Inherited narrowing from :",
-    :else "Narrowed at :"}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "Inherited narrowing from :"], :test [:ref :app.ui-canvas-bindings/_provenance-verb-is-1], :else [:value "Narrowed at :"]}
+   :public-names {[:test :a :inputs] :inputs}}
   {:name :_provenance-verb-is-0,
    :parent :equal?,
-   :args {:a :_key, :b "ref-return"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "ref-return"], :a [:ref :app.ui-canvas-bindings/_key]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_provenance-verb,
    :parent :if,
-   :args
-   {:test :_provenance-verb-is-0,
-    :then "Narrowed by ref :",
-    :else :_provenance-verb-rest-1}}
-  {:name :_base-empty, :parent :equal?, :args {:a :_base, :b ""}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "Narrowed by ref :"], :else [:ref :app.ui-canvas-bindings/_provenance-verb-rest-1], :test [:ref :app.ui-canvas-bindings/_provenance-verb-is-0]}
+   :public-names {[:test :a :inputs] :inputs, [:else :test :a :inputs] [:project [:test :a :inputs]]}}
+  {:name :_base-empty, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                        :bind {:b [:value ""], :a [:ref :app.ui-canvas-bindings/_base]}
+                                        :public-names {[:a :inputs] :inputs}}
   {:name :_base-hint-text,
    :parent :str,
-   :args {:parts [" (narrowed from :" :_base ")"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value " (narrowed from :"] [:ref :app.ui-canvas-bindings/_base] [:value ")"]]}]}
+   :public-names {[:parts :item-1 :inputs] :inputs}}
   {:name :_base-hint,
    :parent :if,
-   :args {:test :_base-empty, :then "", :else :_base-hint-text}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value ""], :test [:ref :app.ui-canvas-bindings/_base-empty], :else [:ref :app.ui-canvas-bindings/_base-hint-text]}
+   :public-names {[:test :a :inputs] :inputs, [:else :parts :item-1 :inputs] [:project [:test :a :inputs]]}}
   {:name :_provenance-title,
    :parent :str,
-   :args
-   {:parts
-    [:_provenance-verb
-     :_source
-     :_base-hint
-     " — click for full chain"]}}
+   :input
+   {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_provenance-verb] [:ref :app.ui-canvas-bindings/_source] [:ref :app.ui-canvas-bindings/_base-hint] [:value " — click for full chain"]]}]}}
   {:name :_terminal-source-empty,
    :parent :equal?,
-   :args {:a :_terminal-source, :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-bindings/_terminal-source], :b [:value ""]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_terminal-who,
    :parent :if,
-   :args
-   {:test :_terminal-source-empty,
-    :then "an ancestor",
-    :else :_terminal-source}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_terminal-source-empty], :else [:ref :app.ui-canvas-bindings/_terminal-source], :then [:value "an ancestor"]}
+   :public-names {[:else :inputs] :inputs, [:test :a :inputs] [:project [:else :inputs]]}}
   {:name :_list-source-empty,
    :parent :equal?,
-   :args {:a :_list-source, :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value ""], :a [:ref :app.ui-canvas-bindings/_list-source]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_list-who,
    :parent :if,
-   :args
-   {:test :_list-source-empty,
-    :then "an ancestor",
-    :else :_list-source}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "an ancestor"], :else [:ref :app.ui-canvas-bindings/_list-source], :test [:ref :app.ui-canvas-bindings/_list-source-empty]}
+   :public-names {[:test :a :inputs] [:project [:else :inputs]], [:else :inputs] :inputs}}
   {:name :_required-source-empty,
    :parent :equal?,
-   :args {:a :_required-source, :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value ""], :a [:ref :app.ui-canvas-bindings/_required-source]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_required-who,
    :parent :if,
-   :args
-   {:test :_required-source-empty,
-    :then "an ancestor",
-    :else :_required-source}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_required-source-empty], :then [:value "an ancestor"], :else [:ref :app.ui-canvas-bindings/_required-source]}
+   :public-names {[:else :inputs] :inputs, [:test :a :inputs] [:project [:else :inputs]]}}
   {:name :_terminal-above,
    :parent :str,
-   :args
-   {:parts
-    ["Sealed in "
-     :_terminal-who
-     " — descendants cannot bind this slot."]}}
+   :input
+   {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Sealed in "] [:ref :app.ui-canvas-bindings/_terminal-who] [:value " — descendants cannot bind this slot."]]}]}
+   :public-names {[:parts :item-1 :test :a :inputs] [:project [:parts :item-1 :else :inputs]], [:parts :item-1 :else :inputs] :inputs}}
   {:name :_terminal-not-here,
    :parent :if,
-   :args
-   {:test :_terminal-source-empty, :then "", :else :_terminal-above}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_terminal-source-empty], :then [:value ""], :else [:ref :app.ui-canvas-bindings/_terminal-above]}
+   :public-names {[:else :parts :item-1 :else :inputs] [:project [:test :a :inputs]], [:else :parts :item-1 :test :a :inputs] [:project [:test :a :inputs]], [:test :a :inputs] :inputs}}
   {:name :_terminal-line,
    :parent :if,
-   :args
-   {:test :_terminal,
-    :then "Sealed here — descendants cannot bind this slot.",
-    :else :_terminal-not-here}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "Sealed here — descendants cannot bind this slot."], :test [:ref :app.ui-canvas-bindings/_terminal], :else [:ref :app.ui-canvas-bindings/_terminal-not-here]}}
   {:name :_list-above,
    :parent :str,
-   :args
-   {:parts
-    ["List closed in " :_list-who " — descendants cannot append."]}}
+   :input
+   {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "List closed in "] [:ref :app.ui-canvas-bindings/_list-who] [:value " — descendants cannot append."]]}]}
+   :public-names {[:parts :item-1 :else :inputs] :inputs, [:parts :item-1 :test :a :inputs] [:project [:parts :item-1 :else :inputs]]}}
   {:name :_list-not-here,
    :parent :if,
-   :args {:test :_list-source-empty, :then "", :else :_list-above}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_list-source-empty], :else [:ref :app.ui-canvas-bindings/_list-above], :then [:value ""]}
+   :public-names {[:test :a :inputs] :inputs, [:else :parts :item-1 :test :a :inputs] [:project [:test :a :inputs]], [:else :parts :item-1 :else :inputs] [:project [:test :a :inputs]]}}
   {:name :_list-line,
    :parent :if,
-   :args
-   {:test :_list-closed,
-    :then "List closed here — descendants cannot append.",
-    :else :_list-not-here}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-bindings/_list-not-here], :then [:value "List closed here — descendants cannot append."], :test [:ref :app.ui-canvas-bindings/_list-closed]}}
   {:name :_required-above,
    :parent :str,
-   :args
-   {:parts
-    ["Optional by declaration, required since " :_required-who "."]}}
+   :input
+   {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Optional by declaration, required since "] [:ref :app.ui-canvas-bindings/_required-who] [:value "."]]}]}
+   :public-names {[:parts :item-1 :else :inputs] :inputs, [:parts :item-1 :test :a :inputs] [:project [:parts :item-1 :else :inputs]]}}
   {:name :_required-not-here,
    :parent :if,
-   :args
-   {:test :_required-source-empty,
-    :then "Optional — the fn runs without it.",
-    :else :_required-above}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "Optional — the fn runs without it."], :test [:ref :app.ui-canvas-bindings/_required-source-empty], :else [:ref :app.ui-canvas-bindings/_required-above]}
+   :public-names {[:else :parts :item-1 :else :inputs] [:project [:test :a :inputs]], [:else :parts :item-1 :test :a :inputs] [:project [:test :a :inputs]], [:test :a :inputs] :inputs}}
   {:name :_required-optional,
    :parent :if,
-   :args
-   {:test :_required,
-    :then
-    "Optional by declaration, required here — and in every descendant.",
-    :else :_required-not-here}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-bindings/_required-not-here], :test [:ref :app.ui-canvas-bindings/_required], :then [:value "Optional by declaration, required here — and in every descendant."]}}
   {:name :_required-line,
    :parent :if,
-   :args {:test :_optional, :then :_required-optional, :else ""}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-bindings/_required-optional], :else [:value ""], :test [:ref :app.ui-canvas-bindings/_optional]}}
   {:name :_terminal-empty,
    :parent :equal?,
-   :args {:a :_terminal-line, :b ""}}
-  {:name :_list-empty, :parent :equal?, :args {:a :_list-line, :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value ""], :a [:ref :app.ui-canvas-bindings/_terminal-line]}}
+  {:name :_list-empty, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                        :bind {:b [:value ""], :a [:ref :app.ui-canvas-bindings/_list-line]}}
   {:name :_required-empty,
    :parent :equal?,
-   :args {:a :_required-line, :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-bindings/_required-line], :b [:value ""]}}
   {:name :_list-separator,
    :parent :if,
-   :args {:test :_terminal-empty, :then "", :else "\n"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_terminal-empty], :then [:value ""], :else [:value "\n"]}}
   {:name :_required-separator,
    :parent :if,
-   :args {:test :_list-empty, :then :_list-separator, :else "\n"}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value "\n"], :test [:ref :app.ui-canvas-bindings/_list-empty], :then [:ref :app.ui-canvas-bindings/_list-separator]}}
   {:name :_list-with-separator,
    :parent :str,
-   :args {:parts [:_list-separator :_list-line]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_list-separator] [:ref :app.ui-canvas-bindings/_list-line]]}]}}
   {:name :_list-text,
    :parent :if,
-   :args {:test :_list-empty, :then "", :else :_list-with-separator}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_list-empty], :else [:ref :app.ui-canvas-bindings/_list-with-separator], :then [:value ""]}}
   {:name :_required-with-separator,
    :parent :str,
-   :args {:parts [:_required-separator :_required-line]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_required-separator] [:ref :app.ui-canvas-bindings/_required-line]]}]}}
   {:name :_required-text,
    :parent :if,
-   :args
-   {:test :_required-empty, :then "", :else :_required-with-separator}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value ""], :test [:ref :app.ui-canvas-bindings/_required-empty], :else [:ref :app.ui-canvas-bindings/_required-with-separator]}}
   {:name :_seal-lines,
    :parent :str,
-   :args {:parts [:_terminal-line :_list-text :_required-text]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_terminal-line] [:ref :app.ui-canvas-bindings/_list-text] [:ref :app.ui-canvas-bindings/_required-text]]}]}}
   {:name :_seal-lines-empty,
    :parent :equal?,
-   :args {:a :_seal-lines, :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-bindings/_seal-lines], :b [:value ""]}}
   {:name :_seal-summary,
    :parent :if,
-   :args
-   {:test :_seal-lines-empty,
-    :then "No seal on this slot.",
-    :else :_seal-lines}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_seal-lines-empty], :then [:value "No seal on this slot."], :else [:ref :app.ui-canvas-bindings/_seal-lines]}}
   {:name :_seal-edit-suffix,
    :parent :if,
-   :args
-   {:test :_editable,
-    :then "\nClick to change what descendants may do with it.",
-    :else ""}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "\nClick to change what descendants may do with it."], :else [:value ""], :test [:ref :app.ui-canvas-bindings/_editable]}
+   :public-names {[:test :inputs] :inputs}}
   {:name :_seal-title,
    :parent :str,
-   :args {:parts [:_seal-summary :_seal-edit-suffix]}}
-  {:name :_label-empty, :parent :equal?, :args {:a :_label, :b ""}}
-  {:name :_slot-name, :parent :str, :args {:parts [":" :_label]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_seal-summary] [:ref :app.ui-canvas-bindings/_seal-edit-suffix]]}]}}
+  {:name :_label-empty, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                         :bind {:a [:ref :app.ui-canvas-bindings/_label], :b [:value ""]}
+                                         :public-names {[:a :inputs] :inputs}}
+  {:name :_slot-name, :parent :str, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                                    :bind {:parts [:list-builder {:tail :append-only, :items [[:value ":"] [:ref :app.ui-canvas-bindings/_label]]}]}
+                                    :public-names {[:parts :item-1 :inputs] :inputs}}
   {:name :_slot-label,
    :parent :if,
-   :args {:test :_label-empty, :then "This slot", :else :_slot-name}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_label-empty], :else [:ref :app.ui-canvas-bindings/_slot-name], :then [:value "This slot"]}
+   :public-names {[:test :a :inputs] :inputs, [:else :parts :item-1 :inputs] [:project [:test :a :inputs]]}}
   {:name :_seal-header,
    :parent :str,
-   :args {:parts [:_slot-label " on " :_source]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_slot-label] [:value " on "] [:ref :app.ui-canvas-bindings/_source]]}]}}
   {:name :_inherited-terminal,
    :parent :str,
-   :args {:parts ["Sealed in " :_source " — lift it there."]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Sealed in "] [:ref :app.ui-canvas-bindings/_source] [:value " — lift it there."]]}]}
+   :public-names {[:parts :item-1 :inputs] :inputs}}
   {:name :_inherited-list,
    :parent :str,
-   :args {:parts ["List closed in " :_source " — reopen it there."]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "List closed in "] [:ref :app.ui-canvas-bindings/_source] [:value " — reopen it there."]]}]}
+   :public-names {[:parts :item-1 :inputs] :inputs}}
   {:name :_inherited-required,
    :parent :str,
-   :args
-   {:parts
-    ["Required since "
-     :_source
-     " — a ratchet, it cannot be undone below."]}}
-  {:name :_owner-empty, :parent :equal?, :args {:a :_source, :b ""}}
+   :input
+   {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Required since "] [:ref :app.ui-canvas-bindings/_source] [:value " — a ratchet, it cannot be undone below."]]}]}
+   :public-names {[:parts :item-1 :inputs] :inputs}}
+  {:name :_owner-empty, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+                                         :bind {:b [:value ""], :a [:ref :app.ui-canvas-bindings/_source]}
+                                         :public-names {[:a :inputs] :inputs}}
   {:name :_owner-suffix,
    :parent :str,
-   :args {:parts [" (" :_source ")"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value " ("] [:ref :app.ui-canvas-bindings/_source] [:value ")"]]}]}
+   :public-names {[:parts :item-1 :inputs] :inputs}}
   {:name :_owner-text,
    :parent :if,
-   :args {:test :_owner-empty, :then "", :else :_owner-suffix}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_owner-empty], :else [:ref :app.ui-canvas-bindings/_owner-suffix], :then [:value ""]}
+   :public-names {[:test :a :inputs] :inputs, [:else :parts :item-1 :inputs] [:project [:test :a :inputs]]}}
   {:name :_declaration,
    :parent :str,
-   :args {:parts ["Required by declaration" :_owner-text "."]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Required by declaration"] [:ref :app.ui-canvas-bindings/_owner-text] [:value "."]]}]}
+   :public-names {[:parts :item-1 :else :parts :item-1 :inputs] [:project [:parts :item-1 :test :a :inputs]], [:parts :item-1 :test :a :inputs] :inputs}}
   {:name :_inherited-is-2,
    :parent :equal?,
-   :args {:a :_key, :b "required"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-bindings/_key], :b [:value "required"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_inherited-rest-2,
    :parent :if,
-   :args
-   {:test :_inherited-is-2,
-    :then :_inherited-required,
-    :else :_declaration}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-bindings/_declaration], :then [:ref :app.ui-canvas-bindings/_inherited-required], :test [:ref :app.ui-canvas-bindings/_inherited-is-2]}}
   {:name :_inherited-is-1,
    :parent :equal?,
-   :args {:a :_key, :b "list-closed"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "list-closed"], :a [:ref :app.ui-canvas-bindings/_key]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_inherited-rest-1,
    :parent :if,
-   :args
-   {:test :_inherited-is-1,
-    :then :_inherited-list,
-    :else :_inherited-rest-2}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_inherited-is-1], :else [:ref :app.ui-canvas-bindings/_inherited-rest-2], :then [:ref :app.ui-canvas-bindings/_inherited-list]}}
   {:name :_inherited-is-0,
    :parent :equal?,
-   :args {:a :_key, :b "terminal"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "terminal"], :a [:ref :app.ui-canvas-bindings/_key]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_inherited,
    :parent :if,
-   :args
-   {:test :_inherited-is-0,
-    :then :_inherited-terminal,
-    :else :_inherited-rest-1}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-bindings/_inherited-rest-1], :test [:ref :app.ui-canvas-bindings/_inherited-is-0], :then [:ref :app.ui-canvas-bindings/_inherited-terminal]}}
   {:name :_checkbox-label,
    :parent :get,
-   :args {:coll :_checkbox-label-table, :key :_key, :default :_key}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:ref :app.ui-canvas-bindings/_key], :coll [:ref :app.ui-canvas-bindings/_checkbox-label-table], :key [:ref :app.ui-canvas-bindings/_key]}
+   :public-names {[:default :inputs] :inputs, [:key :inputs] [:project [:default :inputs]]}}
   {:name :_terminal-hint-open,
    :parent :str,
-   :args {:parts ["no fn extending " :_source " may bind this slot"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "no fn extending "] [:ref :app.ui-canvas-bindings/_source] [:value " may bind this slot"]]}]}
+   :public-names {[:parts :item-1 :inputs] :inputs}}
   {:name :_terminal-hint,
    :parent :if,
-   :args
-   {:test :_ancestor,
-    :then "already sealed above",
-    :else :_terminal-hint-open}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "already sealed above"], :test [:ref :app.ui-canvas-bindings/_ancestor], :else [:ref :app.ui-canvas-bindings/_terminal-hint-open]}}
   {:name :_list-hint-open,
    :parent :str,
-   :args {:parts ["no fn extending " :_source " may append"]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "no fn extending "] [:ref :app.ui-canvas-bindings/_source] [:value " may append"]]}]}
+   :public-names {[:parts :item-1 :inputs] :inputs}}
   {:name :_list-can-close,
    :parent :if,
-   :args
-   {:test :_has-list,
-    :then :_list-hint-open,
-    :else "append an item first"}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_has-list], :else [:value "append an item first"], :then [:ref :app.ui-canvas-bindings/_list-hint-open]}}
   {:name :_list-hint,
    :parent :if,
-   :args
-   {:test :_ancestor,
-    :then "already closed above",
-    :else :_list-can-close}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value "already closed above"], :else [:ref :app.ui-canvas-bindings/_list-can-close], :test [:ref :app.ui-canvas-bindings/_ancestor]}}
   {:name :_required-hint-open,
    :parent :str,
-   :args
-   {:parts
-    ["optional by declaration; required from " :_source " down"]}}
+   :input
+   {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "optional by declaration; required from "] [:ref :app.ui-canvas-bindings/_source] [:value " down"]]}]}
+   :public-names {[:parts :item-1 :inputs] :inputs}}
   {:name :_required-hint,
    :parent :if,
-   :args
-   {:test :_ancestor,
-    :then "already required above",
-    :else :_required-hint-open}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_ancestor], :else [:ref :app.ui-canvas-bindings/_required-hint-open], :then [:value "already required above"]}}
   {:name :_checkbox-hint-rest-2,
    :parent :if,
-   :args
-   {:test :_inherited-is-2,
-    :then :_required-hint,
-    :else
-    "the declaration: the fn runs without it; a descendant may still require it"}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value "the declaration: the fn runs without it; a descendant may still require it"], :then [:ref :app.ui-canvas-bindings/_required-hint], :test [:ref :app.ui-canvas-bindings/_inherited-is-2]}}
   {:name :_checkbox-hint-rest-1,
    :parent :if,
-   :args
-   {:test :_inherited-is-1,
-    :then :_list-hint,
-    :else :_checkbox-hint-rest-2}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-bindings/_checkbox-hint-rest-2], :then [:ref :app.ui-canvas-bindings/_list-hint], :test [:ref :app.ui-canvas-bindings/_inherited-is-1]}}
   {:name :_checkbox-hint,
    :parent :if,
-   :args
-   {:test :_inherited-is-0,
-    :then :_terminal-hint,
-    :else :_checkbox-hint-rest-1}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_inherited-is-0], :then [:ref :app.ui-canvas-bindings/_terminal-hint], :else [:ref :app.ui-canvas-bindings/_checkbox-hint-rest-1]}}
   {:name :_read-only-why,
    :parent :if,
-   :args
-   {:test :_authenticated,
-    :then "Only the fn’s owner changes its seals.",
-    :else "Sign in to change seals on your own fns."}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_authenticated], :else [:value "Sign in to change seals on your own fns."], :then [:value "Only the fn’s owner changes its seals."]}
+   :public-names {[:test :inputs] :inputs}}
   {:name :_empty-seal,
    :parent :if,
-   :args {:test :_any, :then "", :else "No seal on this slot."}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value ""], :test [:ref :app.ui-canvas-bindings/_any], :else [:value "No seal on this slot."]}
+   :public-names {[:test :inputs] :inputs}}
   {:name :_flag-copy-table :parent :zipmap
-   :args {:keys ["lambda-head"
-                 "lambda-mode-derived-label" "lambda-mode-derived-hint"
-                 "lambda-mode-none-label" "lambda-mode-none-hint"
-                 "lambda-mode-named-label" "lambda-mode-named-hint"
-                 "branch-local-label"]
-          :vals ["λ call-site parameters — what a HOF or a route fills per call when it hands this fn over as a callable"
-                 " Derived" " — the compile picks the one unambiguous free arg; refuses when several qualify"
-                 " None — []" " — everything is captured from the graph; the callable takes no per-call input (a handler chain)"
-                 " These, in order" " — the listed free args are filled per call; the rest is captured"
-                 " Branch-local — version rows of this fn stay on the branch they were written on; a merge never carries them"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "λ call-site parameters — what a HOF or a route fills per call when it hands this fn over as a callable"] [:value " Derived"] [:value " — the compile picks the one unambiguous free arg; refuses when several qualify"] [:value " None — []"] [:value " — everything is captured from the graph; the callable takes no per-call input (a handler chain)"] [:value " These, in order"] [:value " — the listed free args are filled per call; the rest is captured"] [:value " Branch-local — version rows of this fn stay on the branch they were written on; a merge never carries them"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "lambda-head"] [:value "lambda-mode-derived-label"] [:value "lambda-mode-derived-hint"] [:value "lambda-mode-none-label"] [:value "lambda-mode-none-hint"] [:value "lambda-mode-named-label"] [:value "lambda-mode-named-hint"] [:value "branch-local-label"]]}]}}
   {:name :_flag-display-copy :parent :get
-   :args {:coll :_flag-copy-table :key :_surface :default :_label}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-canvas-bindings/_flag-copy-table], :key [:ref :app.ui-canvas-bindings/_surface], :default [:ref :app.ui-canvas-bindings/_label]}}
   {:name :_branch-hint-source-empty :parent :equal?
-   :args {:a :_source :b ""}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-bindings/_source], :b [:value ""]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_branch-hint-source-name :parent :str
-   :args {:parts [":" :_source]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value ":"] [:ref :app.ui-canvas-bindings/_source]]}]}
+   :public-names {[:parts :item-1 :inputs] :inputs}}
   {:name :_branch-hint-source :parent :if
-   :args {:test :_branch-hint-source-empty :then "an ancestor" :else :_branch-hint-source-name}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-bindings/_branch-hint-source-name], :then [:value "an ancestor"], :test [:ref :app.ui-canvas-bindings/_branch-hint-source-empty]}
+   :public-names {[:else :parts :item-1 :inputs] [:project [:test :a :inputs]], [:test :a :inputs] :inputs}}
   {:name :_branch-inherited-hint :parent :str
-   :args {:parts ["Inherited from " :_branch-hint-source
-                  " — a sticky-local ancestor makes every descendant branch-local; re-parent off it to change that."]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Inherited from "] [:ref :app.ui-canvas-bindings/_branch-hint-source] [:value " — a sticky-local ancestor makes every descendant branch-local; re-parent off it to change that."]]}]}
+   :public-names {[:parts :item-1 :else :parts :item-1 :inputs] [:project [:parts :item-1 :test :a :inputs]], [:parts :item-1 :test :a :inputs] :inputs}}
   {:name :_branch-hint :parent :if
-   :args {:test :_ancestor :then :_branch-inherited-hint
-          :else "For per-environment configuration: a web-server port, a secret path, a schedule. The flag is on the fn identity — every branch sees the same setting."}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-bindings/_branch-inherited-hint], :test [:ref :app.ui-canvas-bindings/_ancestor], :else [:value "For per-environment configuration: a web-server port, a secret path, a schedule. The flag is on the fn identity — every branch sees the same setting."]}}
   {:name :_surface-branch-hint? :parent :equal?
-   :args {:a :_surface :b "branch-local-hint"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-bindings/_surface], :b [:value "branch-local-hint"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_flag-display :parent :if
-   :args {:test :_surface-branch-hint? :then :_branch-hint :else :_flag-display-copy}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-bindings/_branch-hint], :else [:ref :app.ui-canvas-bindings/_flag-display-copy], :test [:ref :app.ui-canvas-bindings/_surface-branch-hint?]}}
   {:name :_surface-seal-reason?,
    :parent :equal?,
-   :args {:a :_surface, :b "seal-reason"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "seal-reason"], :a [:ref :app.ui-canvas-bindings/_surface]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_display-rest-5,
    :parent :if,
-   :args
-   {:test :_surface-seal-reason?,
-    :then :_read-only-why,
-    :else :_flag-display}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_surface-seal-reason?], :then [:ref :app.ui-canvas-bindings/_read-only-why], :else [:ref :app.ui-canvas-bindings/_flag-display]}}
   {:name :_surface-seal-empty?,
    :parent :equal?,
-   :args {:a :_surface, :b "seal-empty"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-bindings/_surface], :b [:value "seal-empty"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_display-rest-4,
    :parent :if,
-   :args
-   {:test :_surface-seal-empty?,
-    :then :_empty-seal,
-    :else :_display-rest-5}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-bindings/_empty-seal], :else [:ref :app.ui-canvas-bindings/_display-rest-5], :test [:ref :app.ui-canvas-bindings/_surface-seal-empty?]}}
   {:name :_surface-seal-hint?,
    :parent :equal?,
-   :args {:a :_surface, :b "seal-hint"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-bindings/_surface], :b [:value "seal-hint"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_display-rest-3,
    :parent :if,
-   :args
-   {:test :_surface-seal-hint?,
-    :then :_checkbox-hint,
-    :else :_display-rest-4}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_surface-seal-hint?], :else [:ref :app.ui-canvas-bindings/_display-rest-4], :then [:ref :app.ui-canvas-bindings/_checkbox-hint]}}
   {:name :_surface-seal-checkbox?,
    :parent :equal?,
-   :args {:a :_surface, :b "seal-checkbox"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "seal-checkbox"], :a [:ref :app.ui-canvas-bindings/_surface]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_display-rest-2,
    :parent :if,
-   :args
-   {:test :_surface-seal-checkbox?,
-    :then :_checkbox-label,
-    :else :_display-rest-3}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :app.ui-canvas-bindings/_checkbox-label], :else [:ref :app.ui-canvas-bindings/_display-rest-3], :test [:ref :app.ui-canvas-bindings/_surface-seal-checkbox?]}}
   {:name :_surface-seal-inherited?,
    :parent :equal?,
-   :args {:a :_surface, :b "seal-inherited"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-bindings/_surface], :b [:value "seal-inherited"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_display-rest-1,
    :parent :if,
-   :args
-   {:test :_surface-seal-inherited?,
-    :then :_inherited,
-    :else :_display-rest-2}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-bindings/_display-rest-2], :test [:ref :app.ui-canvas-bindings/_surface-seal-inherited?], :then [:ref :app.ui-canvas-bindings/_inherited]}}
   {:name :_surface-seal-header?,
    :parent :equal?,
-   :args {:a :_surface, :b "seal-header"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "seal-header"], :a [:ref :app.ui-canvas-bindings/_surface]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_display,
    :parent :if,
-   :args
-   {:test :_surface-seal-header?,
-    :then :_seal-header,
-    :else :_display-rest-1}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :app.ui-canvas-bindings/_surface-seal-header?], :then [:ref :app.ui-canvas-bindings/_seal-header], :else [:ref :app.ui-canvas-bindings/_display-rest-1]}}
   {:name :_surface-seal-badge?,
    :parent :equal?,
-   :args {:a :_surface, :b "seal-badge"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "seal-badge"], :a [:ref :app.ui-canvas-bindings/_surface]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_title-rest-2,
    :parent :if,
-   :args {:test :_surface-seal-badge?, :then :_seal-title, :else ""}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value ""], :then [:ref :app.ui-canvas-bindings/_seal-title], :test [:ref :app.ui-canvas-bindings/_surface-seal-badge?]}}
   {:name :_surface-provenance?,
    :parent :equal?,
-   :args {:a :_surface, :b "provenance"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :app.ui-canvas-bindings/_surface], :b [:value "provenance"]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_title-rest-1,
    :parent :if,
-   :args
-   {:test :_surface-provenance?,
-    :then :_provenance-title,
-    :else :_title-rest-2}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-bindings/_title-rest-2], :then [:ref :app.ui-canvas-bindings/_provenance-title], :test [:ref :app.ui-canvas-bindings/_surface-provenance?]}}
   {:name :_surface-source?,
    :parent :equal?,
-   :args {:a :_surface, :b "source"}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value "source"], :a [:ref :app.ui-canvas-bindings/_surface]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_title,
    :parent :if,
-   :args
-   {:test :_surface-source?,
-    :then :_source-title,
-    :else :_title-rest-1}}
+   :input
+   {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.ui-canvas-bindings/_title-rest-1], :then [:ref :app.ui-canvas-bindings/_source-title], :test [:ref :app.ui-canvas-bindings/_surface-source?]}}
   {:name :_class,
    :parent :str,
-   :args {:parts ["gd-canvas-bindings-" :_surface]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "gd-canvas-bindings-"] [:ref :app.ui-canvas-bindings/_surface]]}]}
+   :public-names {[:parts :item-1 :inputs] :inputs}}
   {:name :_attrs,
    :parent :zipmap,
-   :args {:keys [{:value :class}], :vals [:_class]}}
-  {:name :_text, :parent :str, :args {:parts [:_display :_secondary]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_class]]}], :keys [:list-builder {:tail :append-only, :items [[:value :class]]}]}
+   :public-names {[:vals :item-0 :parts :item-1 :inputs] :inputs}}
+  {:name :_text, :parent :str, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+                               :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_display] [:ref :app.ui-canvas-bindings/_secondary]]}]}}
   {:name :_body,
    :parent :hiccup,
-   :args {:tag "span", :attrs :_attrs, :children [:_text]}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :app.ui-canvas-bindings/_attrs], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_text]]}]}}
   {:name :_style-seal-header,
    :parent :zipmap,
-   :args {:keys ["font-weight" "color"], :vals ["600" "var(--fg)"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "600"] [:value "var(--fg)"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "font-weight"] [:value "color"]]}]}}
   {:name :_rule-seal-header,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-bindings-seal-header" :_style-seal-header]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-bindings-seal-header"] [:ref :app.ui-canvas-bindings/_style-seal-header]]}]}}
   {:name :_style-seal-inherited,
    :parent :zipmap,
-   :args
-   {:keys ["color" "font-style"], :vals ["var(--muted-fg)" "italic"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "color"] [:value "font-style"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "var(--muted-fg)"] [:value "italic"]]}]}}
   {:name :_rule-seal-inherited,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals
-    ["& .gd-canvas-bindings-seal-inherited" :_style-seal-inherited]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-bindings-seal-inherited"] [:ref :app.ui-canvas-bindings/_style-seal-inherited]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_style-seal-checkbox,
    :parent :zipmap,
-   :args {:keys ["color"], :vals ["var(--fg)"]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value "color"]]}], :vals [:list-builder {:tail :append-only, :items [[:value "var(--fg)"]]}]}}
   {:name :_rule-seal-checkbox,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals
-    ["& .gd-canvas-bindings-seal-checkbox" :_style-seal-checkbox]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-bindings-seal-checkbox"] [:ref :app.ui-canvas-bindings/_style-seal-checkbox]]}], :keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}]}}
   {:name :_style-seal-hint,
    :parent :zipmap,
-   :args
-   {:keys ["color" "font-size"],
-    :vals ["var(--muted-fg)" "0.6875rem"]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value "var(--muted-fg)"] [:value "0.6875rem"]]}], :keys [:list-builder {:tail :append-only, :items [[:value "color"] [:value "font-size"]]}]}}
   {:name :_rule-seal-hint,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-bindings-seal-hint" :_style-seal-hint]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-bindings-seal-hint"] [:ref :app.ui-canvas-bindings/_style-seal-hint]]}]}}
   {:name :_rule-seal-reason,
    :parent :zipmap,
-   :args
-   {:keys [{:value :selector} {:value :declarations}],
-    :vals ["& .gd-canvas-bindings-seal-reason" :_style-seal-hint]}}
+   :input
+   {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .gd-canvas-bindings-seal-reason"] [:ref :app.ui-canvas-bindings/_style-seal-hint]]}]}}
   {:name :bindings-styles,
    :parent :list,
-   :args
-   {:items
-    [:_rule-seal-header
-     :_rule-seal-inherited
-     :_rule-seal-checkbox
-     :_rule-seal-hint
-     :_rule-seal-reason]},
+   :input
+   {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_rule-seal-header] [:ref :app.ui-canvas-bindings/_rule-seal-inherited] [:ref :app.ui-canvas-bindings/_rule-seal-checkbox] [:ref :app.ui-canvas-bindings/_rule-seal-hint] [:ref :app.ui-canvas-bindings/_rule-seal-reason]]}]},
    :return-type
    [:list {:selector :text, :declarations [:map :text :text]}]}
   {:name :bindings-view,
    :parent :app.ui-canvas/canvas-view-fields,
-   :args {:vals [:_body :_title :bindings-styles]}}]}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :inputs {:type {:terminal :bool, :authenticated :bool, :key :text, :editable :bool, :entries [:list {:name :text, :first :bool}], :has-list :bool, :secondary :text, :source :text, :terminal-source :text, :label :text, :required-source :text, :optional :bool, :list-source :text, :list-closed :bool, :base :text, :ancestor :bool, :required :bool, :surface [:refine :text [:in #{"branch-local-label" "seal-badge" "label" "lambda-mode-derived-hint" "lambda-mode-named-label" "seal-header" "seal-empty" "lambda-mode-none-hint" "seal-reason" "lambda-mode-named-hint" "source" "lambda-mode-none-label" "seal-hint" "provenance" "seal-inherited" "branch-local-hint" "seal-checkbox" "lambda-mode-derived-label" "lambda-head"}]], :any :bool}, :required true}}
+   :bind {[:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :test :a :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-1 :test :a :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-1 :test :a :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :test :a :then :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :then :else :then :else :then :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :then :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-1 :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-0 :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :test :a :then :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :else :parts :item-1 :then :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-0 :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :else :parts :item-1 :then :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :then :then :test :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :else :else :else :else :key :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :else :parts :item-0 :then :test :a :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :then :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-1 :else :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :then :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :then :default :inputs] [:project [:inputs]], [:vals :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :else :parts :item-0 :then :test :a :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-1 :else :parts :item-0 :test :a :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-0 :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-1 :test :a :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :else :parts :item-0 :then :test :a :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :else :else :else :then :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :else :parts :item-0 :then :test :a :test :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :else :else :else :then :then :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :then :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :else :parts :item-0 :then :test :a :test :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :then :else :else :then :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :else :parts :item-0 :test :a :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :then :else :else :then :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :then :parts :item-0 :else :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :else :parts :item-0 :then :test :a :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :then :parts :item-2 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-1 :test :a :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :test :a :inputs] [:project [:inputs]], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_body] [:ref :app.ui-canvas-bindings/_title] [:ref :app.ui-canvas-bindings/bindings-styles]]}], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :test :a :then :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-1 :else :parts :item-0 :test :a :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-1 :else :parts :item-1 :test :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :then :else :then :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :test :a :test :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :else :parts :item-1 :then :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :then :else :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-1 :test :a :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :then :else :then :else :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-1 :test :a :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :else :parts :item-0 :then :test :a :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-0 :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :else :parts :item-1 :then :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :then :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :else :parts :item-0 :test :a :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :test :a :then :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :test :a :then :else :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :else :else :then :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :test :a :then :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-1 :test :a :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-1 :then :parts :item-1 :parts :coll :inputs] [:project [:inputs]], [:vals :item-1 :else :then :parts :item-2 :else :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-0 :attrs :vals :item-0 :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-1 :test :a :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :else :parts :item-0 :test :a :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-1 :else :parts :item-1 :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :else :parts :item-0 :test :a :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :else :parts :item-1 :then :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-1 :else :parts :item-0 :test :a :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :else :parts :item-0 :test :a :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :then :parts :item-0 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-1 :else :parts :item-1 :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :else :parts :item-0 :test :a :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-1 :else :parts :item-0 :test :a :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :then :else :then :test :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :then :key :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :then :parts :item-2 :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-1 :else :parts :item-0 :test :a :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :else :parts :item-0 :then :test :a :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :else :parts :item-0 :test :a :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-1 :else :parts :item-0 :test :a :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :else :parts :item-1 :then :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :else :else :else :then :then :parts :item-1 :else :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :then :parts :item-0 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-1 :else :parts :item-1 :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-1 :else :then :parts :item-0 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :then :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :else :parts :item-0 :test :a :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-1 :else :parts :item-1 :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :then :else :else :else :parts :item-1 :else :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :test :a :then :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-1 :else :parts :item-0 :test :a :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :test :a :then :else :else :parts :item-1 :else :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :then :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-1 :else :parts :item-0 :test :a :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :else :parts :item-1 :then :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-2 :else :parts :item-1 :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-0 :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :else :parts :item-1 :then :test :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :then :then :else :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :then :else :else :then :else :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :else :else :else :else :default :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :else :else :else :then :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-1 :else :parts :item-1 :else :test :a :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-1 :else :parts :item-1 :test :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :else :parts :item-2 :else :parts :item-1 :test :inputs] [:project [:inputs]], [:vals :item-1 :else :else :then :parts :item-0 :test :a :parts :item-0 :else :else :parts :item-1 :test :a :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :else :then :then :parts :item-1 :inputs] [:project [:inputs]], [:vals :item-0 :children :item-0 :parts :item-0 :test :a :inputs] [:project [:inputs]]}}]}

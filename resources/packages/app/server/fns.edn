@@ -5,7 +5,7 @@
 ;; web-server root node.
 
 
-{:namespace "app.server"
+{:input-format 2 :namespace "app.server"
  :description "Application web-server entry point — this app's routes, router binding, and the `:web-server` root fn-def started by the runtime."
  :fns
  [;; =============================================================================
@@ -14,11 +14,13 @@
 
   {:name :_health-json-body
    :parent :to-json-string
-   :args {:data :health-status}}
+   :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}
+   :bind {:data [:ref :app.common/health-status]}}
 
   {:name :_health-handler
    :parent :json-ok-response
-   :args {:body :_health-json-body}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.server/_health-json-body]}}
 
   ;; Structural counters alongside the JVM snapshot — same assoc-chain shape
   ;; `:jvm-info` is built with. They answer what memory and thread counts
@@ -28,26 +30,32 @@
   ;; left nothing behind to read.
   {:name :_metrics-with-counters
    :parent :assoc
-   :args {:map :jvm-info :key "counters" :value :counters-snapshot}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value "counters"], :map [:ref :core.system/jvm-info], :value [:ref :core.system/counters-snapshot]}}
 
   {:name :_metrics-json-body
    :parent :to-json-string
-   :args {:data :_metrics-with-counters}}
+   :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}
+   :bind {:data [:ref :app.server/_metrics-with-counters]}}
 
   {:name :_metrics-handler
    :parent :json-ok-response
    :lambda-params []
-   :args {:body :_metrics-json-body}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.server/_metrics-json-body]}}
 
   ;; Same metrics data, OpenMetrics / Prometheus text exposition (for a scrape
   ;; target) — served at /metrics/prometheus alongside the JSON /metrics.
   {:name :_metrics-prometheus-body
    :parent :render-prometheus
-   :args {:m :_metrics-with-counters}}
+   :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}, :$lexical-066c65c5-712f-57ca-9b3e-a0b4b17e1c65 {:type :jsonb, :required false}}
+   :bind {:$lexical-066c65c5-712f-57ca-9b3e-a0b4b17e1c65 [:ref :app.server/_metrics-with-counters], [:coll :input :vals :item-0 :items :item-0 :vals :item-2 :m] [:project [:$lexical-066c65c5-712f-57ca-9b3e-a0b4b17e1c65]], [:coll :input :vals :item-0 :items :item-0 :vals :item-1 :map :m] [:project [:$lexical-066c65c5-712f-57ca-9b3e-a0b4b17e1c65]]}}
 
   {:name :_metrics-prometheus-handler
    :parent :text-ok-response
-   :args {:body :_metrics-prometheus-body}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.server/_metrics-prometheus-body]}
+   :lambda-params []}
 
   ;; ============================================================================
   ;; VERSION (deploy verification)
@@ -65,11 +73,13 @@
 
   {:name :_version-json-body
    :parent :to-json-string
-   :args {:data :build-hashes}}
+   :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}
+   :bind {:data [:ref :core.system/build-hashes]}}
 
   {:name :_version-handler
    :parent :json-ok-response
-   :args {:body :_version-json-body}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.server/_version-json-body]}}
 
   ;; Concrete leaf routes live in `app.routes`; route groups
   ;; (`monitoring`, `entity-crud`, `graph-api`, `ui`, `all`) live in
@@ -86,7 +96,9 @@
   {:name :_router
    :description "This app's compiled reitit router — text-error-router bound to all of this app's routes."
    :parent :text-error-router
-   :args {:routes :all}}
+   :input {:router {:type :any, :description "Compiled reitit router (e.g. from `:ring-router`).", :required true}, :default-handler {:type :any, :description "Already-built Ring callable invoked when no route matches (e.g. from `:ring-create-default-handler`). `:any` because the value flows through unchanged.", :required true}, :routes {:type :sequence, :description "Already-shaped reitit route data — list of `[path method-data]` entries; nested values follow reitit's vector + keyword-key convention.", :required true}, :not-found-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description "Response served when no route matches the request path.", :required true}, :method-not-allowed-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description "Response served when the path matches but the method doesn't.", :required true}, :error-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description "Response served when reitit's no-per-method-handler slot fires.", :required true}}
+   :bind {:routes [:ref :app.routes.groups/all]}
+   :shared-order [:routes :not-found-response :method-not-allowed-response]}
 
   ;; Storage-protocol injection (Block 1 Step 3): consumer-layer
   ;; fn-defs in `app/*` and `web/crud` use `:parent :storage-query-call`
@@ -117,8 +129,8 @@
   {:name :_app-ring-response
    :description "Final Ring handler — invokes the router on the parsed request and merges default security headers. Owns the storage-protocol injection point: `:storage-query :pg-query` satisfies the free arg propagated up from every consumer fn-def parented from `:storage-query-call`. Wrapped by `:_branch-routed-handler` before reaching http-kit."
    :parent :router-ring-response
-   :args {:func :_router
-          :storage-query :pg-query}}
+   :input {:func {:type [:fn {:arg {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description "Concrete router callable invoked per request. Bound by the consumer (typically a `:router` descendant).", :required true}, :m {:type :any, :description "Map to update (nil treated as empty).", :required true}, :path {:type :sequence, :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :f {:type [:fn {:existing a} b :any :unknown], :description "Callable receiving the existing value at the path under the convention name `:existing` (alpha-equivalent for 1-arg callees), returning the new value.", :required true}, :storage-query {:type [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown], :description nil, :required false}}
+   :bind {:func [:ref :app.server/_router], :storage-query [:ref :storage.pg/pg-query]}}
 
   ;; Branch dispatch wraps the compiled main handler. At runtime, the
   ;; wrap reads `X-Graphden-Branch` / `?branch=` from the request,
@@ -128,7 +140,8 @@
   {:name :_branch-routed-handler
    :description "`:_app-ring-response` wrapped with per-branch dispatch. Bound to `:http-server.handler` so EVERY request flows through the branch router. The branch dispatcher (`graphden.system.branch-router/dispatch`) also consults the tenancy control-plane router INSIDE its request-scope — see that fn for the route-collection seam."
    :parent :branch-routing-wrap
-   :args {:base-handler :_app-ring-response}}
+   :input {:base-handler {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description "Single-branch Ring fallback handler — invoked when no branch router is installed. Consumers (e.g. `:_branch-routed-handler`) bind this to their full app-level Ring handler.", :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:base-handler [:ref :app.server/_app-ring-response]}}
 
   ;; Per-request handler wrap chain (outer → inner):
   ;;   :_app-cached → :_app-encoded → :_app-realized → :_app-secured → :_branch-routed-handler
@@ -172,22 +185,26 @@
   {:name :_app-secured
    :description "Branch-routed handler with default security headers stamped onto every response (incl. the dispatch-layer responses that bypass :router-ring-response)."
    :parent :secure-headers-wrap
-   :args {:base-handler :_branch-routed-handler}}
+   :input {:m {:type :any, :description "Map to update (nil treated as empty).", :required true}, :path {:type :sequence, :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :f {:type [:fn {:existing a} b :any :unknown], :description "Callable receiving the existing value at the path under the convention name `:existing` (alpha-equivalent for 1-arg callees), returning the new value.", :required true}, :defaults {:type :any, :description nil, :required false}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required false}, :base-handler {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description nil, :required false}}
+   :bind {:base-handler [:ref :app.server/_branch-routed-handler]}}
 
   {:name :_app-realized
    :description "Secured + branch-routed handler with request-body realisation (`:body InputStream` → String)."
    :parent :realize-body-wrap
-   :args {:base-handler :_app-secured}}
+   :input {:func {:type [:fn {:arg a} b :any :unknown], :description "Fn-graph to wrap into a callable. Single-arg slot; positional unify (the callee's leftover free-arg name is alpha-equivalent).", :required true}, :base-handler {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description nil, :required false}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:base-handler [:ref :app.server/_app-secured]}}
 
   {:name :_app-encoded
    :description "Realized + branch-routed handler with response post-processing: keyword header keys → strings, body encoded (`br` > `gzip` > identity) when compressible."
    :parent :encode-stringify-wrap
-   :args {:base-handler :_app-realized}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}, :compressible-pattern {:type :text, :description nil, :required false}, :brotli-quality {:type :int, :description nil, :required false}, :min-encode-size {:type :int, :description nil, :required false}, :unencoded-response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description nil, :required false}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required false}, :base-handler {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description nil, :required false}, :response {:type {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}, :description "Response whose header keys may be keywords.", :required true}}
+   :bind {:base-handler [:ref :app.server/_app-realized]}}
 
   {:name :_app-cached
    :description "Encoded + realized + branch-routed handler with `Cache-Control: immutable` response caching. Cache hit returns the stored response verbatim — no executor work."
    :parent :response-cache-wrap
-   :args {:base-handler :_app-encoded}}
+   :input {:base-handler {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description "Inner handler chain. NOT called on cache hit.", :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:base-handler [:ref :app.server/_app-encoded]}}
 
   ;; Error boundary is OUTERMOST: whatever any layer below throws —
   ;; including the cache/encode wraps themselves — becomes its
@@ -196,9 +213,11 @@
   {:name :_app-error-bounded
    :description "Full handler chain behind the top-level error boundary — an uncaught throw answers with the centrally-mapped status (graphden.web.errors) and a safe machine-readable body."
    :parent :error-boundary-wrap
-   :args {:handler :_app-cached}}
+   :input {:handler {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description nil, :required true}, :on-error {:type [:fn {:exception :any} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description nil, :required true}}
+   :bind {:handler [:ref :app.server/_app-cached]}}
 
   {:name :web-server
    :description "Application root — starts the http-kit server on port 8080 with the full handler wrap chain (error-boundary → cache → encode → realize-body → branch-routed → app)."
    :parent :http-server
-   :args {:handler :_app-error-bounded :port 8080}}]}
+   :input {:handler {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description "Ring-style handler — typically the full wrap chain (see this package's fn-defs below).", :required true}, :port {:type [:refine :int [:and [:>= 1] [:<= 65535]]], :description "TCP port to listen on (e.g., 8080) — refinement narrows :int to 1..65535.", :required true}}
+   :bind {:handler [:ref :app.server/_app-error-bounded], :port [:value 8080]}}]}

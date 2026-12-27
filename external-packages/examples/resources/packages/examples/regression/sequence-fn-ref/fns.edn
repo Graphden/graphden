@@ -25,15 +25,17 @@
 ;; anywhere at all.
 
 
-{:namespace "examples.regression.sequence-fn-ref"
+{:input-format 2 :namespace "examples.regression.sequence-fn-ref"
  :description "Pins down a layout-pipeline regression: :sequence-typed slot bound to a fn-ref must surface as an edge + downstream fn-card."
  :fns
  [{:name :_ex-regression-list
    :description "A simple list-of-literals. Three string items, joined into \"abc\" when consumed by `:str/:parts` upstream."
    :parent :list
-   :args {:items [{:value "a"} {:value "b"} {:value "c"}]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value "a"] [:value "b"] [:value "c"]]}]}}
 
   {:name :ex-regression-str-via-ref
    :description "Reproduce the regression: bind the sequence-typed `:parts` slot to a fn-ref. Expected layout: ex-regression-str-via-ref card → `parts` edge → _ex-regression-list card. If the edge or downstream card is missing, the layout BFS dropped the ref."
    :parent :str
-   :args {:parts :_ex-regression-list}}]}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:ref :examples.regression.sequence-fn-ref/_ex-regression-list]}}]}

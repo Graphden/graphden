@@ -21,7 +21,94 @@
 ;; (Precedent: `app.editor` has been seven modules for a while.)
 
 
-{:namespace "web.crud"
+{:private-fns [{:name :_anon-d3405b7680ba2177, :input {:entry {:type {:ext-name :keyword, :slot-id :uuid, :optional? :bool, :captured? [:union :bool :null], :via [:union :null :uuid]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :ext-name], :default [:value nil], :coll [:project [:entry]]}, :configure {[:coll] {:type :web.crud/_free-arg-entry-fact}}}
+   {:name :_anon-1627934024fecbb5, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:then [:ref :web.crud/_apply-rejection-status], :test [:ref :web.crud/_anon-ea758287bc662fab], :else [:value 400]}, :public-names {[:then :coll :outcome] :outcome, [:test :value :coll :outcome] [:project [:then :coll :outcome]]}}
+   {:name :_anon-a592ba624e10b916, :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}, :parent :core.arithmetic/gt, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-704e84ad41e2de54] [:ref :web.crud/_cohort-limit]]}]}}
+   {:name :_anon-753f7ff22164fb64, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_search-limited], :func [:ref :web.crud/_cohort-row-id]}}
+   {:name :_anon-fc941594088d0ef3, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:then [:ref :web.crud/_anon-e3001b2bf37c0101], :test [:ref :web.crud/_anon-b40227c771f14c52], :else [:value {}]}, :public-names {[:test :nums :item-0 :coll :namespace-id] [:project [:then :value :coll :namespace-id]], [:then :value :coll :coll :tree-facts] :tree-facts, [:test :nums :item-0 :coll :coll :tree-facts] [:project [:then :value :coll :coll :tree-facts]], [:then :value :coll :namespace-id] :namespace-id}}
+   {:name :_anon-b79fa074b3eb8e13, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :q {:type [:union :null :text], :description nil, :required false}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value ""], :value [:project [:q]]}, :configure {[:value] {:type :core.refinements/nullable-text}}}
+   {:name :_anon-96921f12f073f699, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value 0], :key [:value :count], :coll [:ref :web.crud/_graph-tree-kind-value]}, :public-names {[:coll :namespace-id] :namespace-id, [:coll :coll :tree-facts] :tree-facts}}
+   {:name :_anon-50119198fb17db72, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value :secret-leaf], :a [:ref :web.crud/_apply-rejection-kind]}, :public-names {[:a :coll :outcome] :outcome}}
+   {:name :_anon-25d5acfea2d7011f, :input {:entry {:type {:ext-name :keyword, :slot-id :uuid, :optional? :bool, :captured? [:union :bool :null], :via [:union :null :uuid]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :slot-id], :coll [:project [:entry]]}, :configure {[:coll] {:type :web.crud/_free-arg-entry-fact}}}
+   {:name :_anon-419ea1c1546178eb, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:then [:value 3], :test [:ref :web.crud/_anon-f2477b6a10b76233], :else [:value 4]}, :public-names {[:test :values :item-1 :substring :value :q] :q, [:test :values :item-1 :row] :row, [:test :descriptions?] :descriptions?}}
+   {:name :_anon-4328a5cd2a448fb0, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:then [:value 2], :test [:ref :web.crud/_anon-b6c40978ac8a75ea], :else [:ref :web.crud/_anon-419ea1c1546178eb]}}
+   {:name :_anon-3ff064d1916d0097, :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}, :parent :core.arithmetic/gt, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.crud/_graph-tree-error-count] [:value 0]]}]}, :public-names {[:nums :item-0 :namespace-id] :namespace-id, [:nums :item-0 :coll :tree-facts] :tree-facts}}
+   {:name :_anon-672953e74faebc24, :input {:map {:type :jsonb, :description "Map to remove from.", :required true}, :key {:type :any, :description "Key to remove.", :required true}}, :parent :core.collections/dissoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :web.crud/_anon-212d9717e8624682], :key [:value :arg-effects]}, :public-names {[:map :map :map :map :map :entry] :entry}}
+   {:name :_anon-660f22d1a133da83, :input {:map {:type :jsonb, :description "Map to remove from.", :required true}, :key {:type :any, :description "Key to remove.", :required true}}, :parent :core.collections/dissoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :web.crud/_anon-86ef02910f2a3d51], :key [:value :description]}, :public-names {[:map :entry] :entry}}
+   {:name :_anon-2ecac290f9dbab12, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_cohort-rows], :pred [:ref :web.crud/_namespace-match?]}}
+   {:name :_anon-466d004eb6498259, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :tree-facts {:type {:namespaces [:list [:map :keyword :any]], :kinds [:map [:union :null :uuid] {:count :int, :types :int, :plain :int}], :errors [:map [:union :null :uuid] :int]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value {}], :coll [:project [:tree-facts]], :key [:value :errors]}, :configure {[:coll] {:type :web.crud/_graph-tree-facts-shape}}}
+   {:name :_anon-e3391b668fb91b27, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-2ecac290f9dbab12], :func [:ref :web.crud/_cohort-row-id]}}
+   {:name :_anon-ac4fecc09f9dd634, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_cohort-rows], :pred [:ref :web.crud/_search-match?]}}
+   {:name :_anon-4c19958c836ea39c, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :web.crud/_search-path], :b [:value ""]}, :public-names {[:a :coll :cohort] :cohort, [:a :key :row] :row}}
+   {:name :_anon-96062e5204b5c0ba, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value ""], :value [:ref :web.crud/_cohort-row-name]}, :public-names {[:value :row] :row}}
+   {:name :_anon-7f02857e986b2323, :input {:namespace-id {:type [:union :null :uuid], :description nil, :required false}, :a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:project [:namespace-id]], :a [:ref :web.crud/_cohort-row-namespace]}, :public-names {[:a :row] :row}, :configure {[:b] {:type :core.refinements/nullable-uuid}}}
+   {:name :_anon-fd4f7f3ba9293630, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :web.crud/_graph-tree-kinds-value]}}
+   {:name :_anon-d324922b925e1383, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:else [:ref :web.crud/_anon-4328a5cd2a448fb0], :test [:ref :web.crud/_anon-e1b0c15706c6e1ba], :then [:value 1]}}
+   {:name :_anon-d33fa0330082de76, :input {:colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}}, :parent :core.collections/concat, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-fd4f7f3ba9293630] [:ref :web.crud/_anon-3382e66685487208]]}]}}
+   {:name :_anon-de2fa7b5c142cd74, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :web.crud/_search-path] [:value "."] [:ref :web.crud/_cohort-row-name]]}]}}
+   {:name :_anon-a828d85700cff502, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_cohort-row-name]}, :public-names {[:value :row] :row}}
+   {:name :_anon-a282cbb6129214cc, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}, :fn-id {:type [:union :null :uuid], :description nil, :required true}, :via-names {:type :jsonb, :description nil, :required false}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_free-arg-rows], :via-names [:ref :web.crud/_free-arg-via-names], :func [:ref :web.crud/_free-arg-display-row], [:func :vals :item-4 :via-names] [:project [:via-names]], [:coll :coll :fn-id] [:project [:fn-id]], [:via-names :coll :fn-id] [:project [:fn-id]]}, :shared-order [:fn-id :via-names]}
+   {:name :_anon-954b848965adc542, :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}, :parent :core.logic/or, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-3ff064d1916d0097] [:ref :web.crud/_anon-3c1f01a43e57913d]]}]}}
+   {:name :_anon-86ef02910f2a3d51, :input {:entry {:type [:map :keyword :any], :description nil, :required false}, :map {:type :jsonb, :description "Map to remove from.", :required true}, :key {:type :any, :description "Key to remove.", :required true}}, :parent :core.collections/dissoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:project [:entry]], :key [:value :resolved-bindings]}, :configure {[:map] {:type :core.refinements/keyword-map}}}
+   {:name :_anon-50eaf08405f22821, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :entry {:type {:ext-name :keyword, :slot-id :uuid, :optional? :bool, :captured? [:union :bool :null], :via [:union :null :uuid]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:entry]], :key [:value :via]}, :configure {[:coll] {:type :web.crud/_free-arg-entry-fact}}}
+   {:name :_anon-b55783df1b98c7c9, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :include-null-status?], :coll [:ref :web.crud/_apply-write-rejection], :default [:value false]}, :public-names {[:coll :outcome] :outcome}}
+   {:name :_anon-f4bd583ab0de78d0, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_apply-error-message] [:ref :web.crud/_apply-http-status]]}], :keys [:list-builder {:tail :append-only, :items [[:value :error] [:value :http-status]]}]}}
+   {:name :_anon-7a041946897b8d46, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_apply-rejection-kind]}, :public-names {[:value :coll :outcome] :outcome}}
+   {:name :_anon-5a76e16114f0d834, :input {:parsed {:type [:map :keyword :any], :description nil, :required true}}, :parent :web.crud/_apply-create-atomic, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parsed [:ref :web.crud/_apply-create-parsed]}, :public-names {[:parsed :form-data] :form-data, [:parsed :entity-data] :entity-data, [:parsed :type-str] :type-str, [:parsed :vals :item-0 :entity-type] :entity-type}}
+   {:name :_anon-540edb6a2748b986, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value :package], :a [:ref :web.crud/_apply-rejection-kind]}, :public-names {[:a :coll :outcome] :outcome}}
+   {:name :_anon-5125486d47dde740, :input {:fallback {:type :text, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :outcome {:type [:map :keyword :any], :description nil, :required false}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:fallback]], :key [:value :error], :map [:project [:outcome]]}, :alias-order [:fallback :outcome], :configure {[:value] {:type :text}, [:map] {:type :core.refinements/keyword-map}}}
+   {:name :_anon-547b77d862c66a28, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :namespace-id {:type [:union :null :uuid], :description nil, :required false}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:project [:namespace-id]] [:ref :web.crud/_anon-96921f12f073f699]]}], :keys [:list-builder {:tail :append-only, :items [[:value :namespace-id] [:value :count]]}]}}
+   {:name :_anon-f2477b6a10b76233, :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}, :descriptions? {:type :bool, :description nil, :required false}}, :parent :core.logic/and, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:project [:descriptions?]] [:ref :web.crud/_anon-72d32308ce389850]]}]}, :public-names {[:values :item-1 :substring :value :q] :q, [:values :item-1 :row] :row}}
+   {:name :_anon-335d22ebed5dfbc8, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:test [:ref :web.crud/_anon-98a1e63282edfcb4], :then [:ref :web.crud/_anon-1e128676b0610669], :else [:value {}]}, :public-names {[:test :nums :item-0 :coll :coll :tree-facts] [:project [:then :value :coll :coll :tree-facts]], [:test :nums :item-0 :coll :namespace-id] [:project [:then :value :coll :namespace-id]], [:then :value :coll :namespace-id] :namespace-id, [:then :value :coll :coll :tree-facts] :tree-facts}}
+   {:name :_anon-b5341cdb48f2792e, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-a3e3b5a61289c9c1], :default [:value false]}, :public-names {[:value :entry] :entry}}
+   {:name :_anon-4ddac0d615fb4b7c, :input {:namespace-id {:type [:union :null :uuid], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_graph-tree-captured-kinds], :key [:project [:namespace-id]]}, :public-names {[:coll :tree-facts] :tree-facts}, :configure {[:key] {:type :core.refinements/nullable-uuid}}}
+   {:name :_anon-887ed6ee7814ccce, :input {:via-names {:type [:map :uuid [:union :null :text]], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:ref :web.crud/_anon-50eaf08405f22821], :default [:value nil], :coll [:project [:via-names]]}, :public-names {[:key :entry] :entry}, :configure {[:coll] {:type [:map :uuid :core.refinements/nullable-text]}}}
+   {:name :_anon-e3001b2bf37c0101, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc-empty, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_graph-tree-type-count], :key [:value :type-count]}, :public-names {[:value :coll :namespace-id] :namespace-id, [:value :coll :coll :tree-facts] :tree-facts}}
+   {:name :_anon-6ddc9099bab1217d, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc-empty, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_graph-tree-error-count], :key [:value :type-error-count]}, :public-names {[:value :namespace-id] :namespace-id, [:value :coll :tree-facts] :tree-facts}}
+   {:name :_anon-48d85f8da54fe56c, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_cohort-row-name]}, :public-names {[:value :row] :row}}
+   {:name :_anon-72d32308ce389850, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}, :$lexical-735b9f58-4bbd-5efa-8b29-12d346701876 {:type :text, :required false}, :row {:type {:id :uuid, :name [:union :null :text], :namespace-id [:union :null :uuid], :description [:union :null :text]}, :description nil, :required false}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:$lexical-735b9f58-4bbd-5efa-8b29-12d346701876]], :$lexical-735b9f58-4bbd-5efa-8b29-12d346701876 [:ref :web.crud/_search-description], :substring [:ref :web.crud/_search-needle], [:$lexical-735b9f58-4bbd-5efa-8b29-12d346701876 :string :value :row] [:project [:row]]}, :public-names {[:substring :value :q] :q}}
+   {:name :_anon-98a1e63282edfcb4, :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}, :parent :core.arithmetic/gt, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.crud/_graph-tree-fn-count] [:value 0]]}]}, :public-names {[:nums :item-0 :coll :namespace-id] :namespace-id, [:nums :item-0 :coll :coll :tree-facts] :tree-facts}}
+   {:name :_anon-30e718be8abd4e9c, :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}, :parent :core.logic/or, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-7861b86ae30c7c42] [:ref :web.crud/_anon-b55783df1b98c7c9]]}]}, :public-names {[:values :item-1 :coll :outcome] :outcome, [:values :item-0 :value :clauses :item-9 :coll :outcome] [:project [:values :item-1 :coll :outcome]], [:values :item-0 :value :clauses :item-4 :a :coll :outcome] [:project [:values :item-1 :coll :outcome]], [:values :item-0 :value :clauses :item-6 :coll :outcome] [:project [:values :item-1 :coll :outcome]], [:values :item-0 :value :clauses :item-0 :a :coll :outcome] [:project [:values :item-1 :coll :outcome]], [:values :item-0 :value :clauses :item-5 :test :value :coll :outcome] [:project [:values :item-1 :coll :outcome]], [:values :item-0 :value :clauses :item-5 :then :coll :outcome] [:project [:values :item-1 :coll :outcome]], [:values :item-0 :value :clauses :item-2 :a :coll :outcome] [:project [:values :item-1 :coll :outcome]]}}
+   {:name :_anon-73a653fa45632eb6, :input {:row {:type [:map :keyword :any], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:row]], :default [:value nil]}, :configure {[:coll] {:type :core.refinements/keyword-map}, [:key] {:type :keyword}}}
+   {:name :_anon-b40227c771f14c52, :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}, :parent :core.arithmetic/gt, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.crud/_graph-tree-type-count] [:value 0]]}]}, :public-names {[:nums :item-0 :coll :namespace-id] :namespace-id, [:nums :item-0 :coll :coll :tree-facts] :tree-facts}}
+   {:name :_anon-c3a18928db8460fa, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value :crud/sequence-item-missing], :a [:ref :web.crud/_apply-error-code]}, :public-names {[:a :outcome] :outcome}}
+   {:name :_anon-5f9ae82ea103b7d2, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :web.crud/_search-name], :b [:ref :web.crud/_search-needle]}, :public-names {[:a :string :value :row] :row, [:b :value :q] :q}}
+   {:name :_anon-931300cd58828e26, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :web.crud/_search-needle], :b [:value ""]}, :public-names {[:a :value :q] :q}}
+   {:name :_anon-0befac1135871956, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :web.crud/_apply-error-code], :b [:value :crud/write-failed]}, :public-names {[:a :outcome] :outcome}}
+   {:name :_anon-edd8d79d9f38ebbb, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :fns], :coll [:ref :web.crud/_graph-index-facts], :default [:value []]}}
+   {:name :_anon-0e8d5e3566fde876, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value :validation], :a [:ref :web.crud/_apply-rejection-kind]}, :public-names {[:a :coll :outcome] :outcome}}
+   {:name :_anon-3382e66685487208, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :web.crud/_graph-tree-errors-value]}}
+   {:name :_anon-e1b0c15706c6e1ba, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}, :$lexical-e141280e-d64e-5cc6-8831-4a316abf6d72 {:type :text, :required false}, :row {:type {:id :uuid, :name [:union :null :text], :namespace-id [:union :null :uuid], :description [:union :null :text]}, :description nil, :required false}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:$lexical-e141280e-d64e-5cc6-8831-4a316abf6d72]], :$lexical-e141280e-d64e-5cc6-8831-4a316abf6d72 [:ref :web.crud/_search-name], :substring [:ref :web.crud/_search-needle], [:$lexical-e141280e-d64e-5cc6-8831-4a316abf6d72 :string :value :row] [:project [:row]]}, :public-names {[:substring :value :q] :q}}
+   {:name :_anon-c39af2d4baabf491, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :error]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_apply-error-message]]}]}, :public-names {[:vals :item-0 :fallback] :fallback, [:vals :item-0 :test :a :outcome] [:project [:vals :item-0 :else :outcome]], [:vals :item-0 :else :outcome] :outcome}}
+   {:name :_anon-69f4c309edfab741, :input {:parsed {:type [:map :keyword :any], :description nil, :required true}}, :parent :web.crud/_apply-update-atomic, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parsed [:ref :web.crud/_apply-update-parsed]}, :public-names {[:parsed :map :vals :item-0 :entity-type] :entity-type, [:parsed :id-uuid] :id-uuid, [:parsed :map :entity-data] :entity-data, [:parsed :map :form-data] :form-data, [:parsed :map :type-str] :type-str}}
+   {:name :_anon-f8f74f4691b59713, :input {:string {:type :text, :description "String to trim.", :required true}}, :parent :core.strings/str-trim, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-5a45b95bff93fe80]}, :public-names {[:string :string :q] :q}}
+   {:name :_anon-80a52df793fc79f9, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:then [:ref :web.crud/_anon-6ddc9099bab1217d], :test [:ref :web.crud/_anon-954b848965adc542], :else [:value {}]}}
+   {:name :_anon-c2b1212279a99288, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}, :row {:type [:map :keyword :any], :description nil, :required false}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:project [:row]]}, :configure {[:map] {:type :core.refinements/keyword-map}}}
+   {:name :_anon-7861b86ae30c7c42, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_apply-http-status]}, :public-names {[:value :clauses :item-4 :a :coll :outcome] [:project [:value :clauses :item-6 :coll :outcome]], [:value :clauses :item-6 :coll :outcome] :outcome, [:value :clauses :item-5 :then :coll :outcome] [:project [:value :clauses :item-6 :coll :outcome]], [:value :clauses :item-5 :test :value :coll :outcome] [:project [:value :clauses :item-6 :coll :outcome]], [:value :clauses :item-0 :a :coll :outcome] [:project [:value :clauses :item-6 :coll :outcome]], [:value :clauses :item-2 :a :coll :outcome] [:project [:value :clauses :item-6 :coll :outcome]], [:value :clauses :item-9 :coll :outcome] [:project [:value :clauses :item-6 :coll :outcome]]}}
+   {:name :_anon-5a9bc790b894b663, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value ""], :value [:ref :web.crud/_cohort-row-description]}, :public-names {[:value :row] :row}}
+   {:name :_anon-779a9d57939790c8, :input {:map {:type :jsonb, :description "Map to remove from.", :required true}, :key {:type :any, :description "Key to remove.", :required true}}, :parent :core.collections/dissoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :call-time-effects], :map [:ref :web.crud/_anon-672953e74faebc24]}, :public-names {[:map :map :map :map :map :map :entry] :entry}}
+   {:name :_anon-be49b490e8a0242f, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}, :tree-facts {:type {:namespaces [:list [:map :keyword :any]], :kinds [:map [:union :null :uuid] {:count :int, :types :int, :plain :int}], :errors [:map [:union :null :uuid] :int]}, :description nil, :required false}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:func :maps :item-2 :test :nums :item-0 :coll :coll :tree-facts] [:project [:tree-facts]], [:func :maps :item-1 :test :values :item-0 :nums :item-0 :coll :tree-facts] [:project [:tree-facts]], [:func :maps :item-1 :test :values :item-1 :value :coll :tree-facts] [:project [:tree-facts]], [:func :maps :item-3 :test :nums :item-0 :coll :coll :tree-facts] [:project [:tree-facts]], [:func :maps :item-0 :vals :item-1 :coll :coll :tree-facts] [:project [:tree-facts]], :func [:ref :web.crud/_graph-tree-count-row], :coll [:ref :web.crud/_graph-tree-namespace-ids], :tree-facts [:ref :web.crud/_graph-tree-facts], [:func :maps :item-3 :then :value :coll :coll :tree-facts] [:project [:tree-facts]], [:func :maps :item-2 :then :value :coll :coll :tree-facts] [:project [:tree-facts]], [:func :maps :item-1 :then :value :coll :tree-facts] [:project [:tree-facts]]}, :alias-sources {:tree-facts {:path [:func :maps :item-0 :vals :item-1 :coll :coll :tree-facts], :shared true}}}
+   {:name :_anon-5fbd6d2c0a705f68, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value :crud/write-failed], :a [:ref :web.crud/_apply-error-code]}, :public-names {[:a :outcome] :outcome}}
+   {:name :_anon-08f90ecb70b9058f, :input {:string {:type :text, :description "String to lower-case.", :required true}}, :parent :core.strings/str-lower, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-de2fa7b5c142cd74]}}
+   {:name :_anon-3c1f01a43e57913d, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-4ddac0d615fb4b7c]}, :public-names {[:value :coll :tree-facts] :tree-facts, [:value :namespace-id] :namespace-id}}
+   {:name :_anon-1bb74631454ff558, :input {:entry {:type {:ext-name :keyword, :slot-id :uuid, :optional? :bool, :captured? [:union :bool :null], :via [:union :null :uuid]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value false], :key [:value :optional?], :coll [:project [:entry]]}, :configure {[:coll] {:type :web.crud/_free-arg-entry-fact}}}
+   {:name :_anon-74f1f4f07a30e19d, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value []], :key [:value :fns], :coll [:ref :web.crud/_namespace-projection]}}
+   {:name :_anon-b8c2002bcb44d6bf, :input {:type-str {:type :text, :description nil, :required false}, :parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Failed to create "] [:project [:type-str]]]}]}}
+   {:name :_anon-a3e3b5a61289c9c1, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :entry {:type {:ext-name :keyword, :slot-id :uuid, :optional? :bool, :captured? [:union :bool :null], :via [:union :null :uuid]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:entry]], :default [:value nil], :key [:value :captured?]}, :configure {[:coll] {:type :web.crud/_free-arg-entry-fact}}}
+   {:name :_anon-122bb2283ef20baa, :input {:map {:type :jsonb, :description "Map to remove from.", :required true}, :key {:type :any, :description "Key to remove.", :required true}}, :parent :core.collections/dissoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :web.crud/_anon-660f22d1a133da83], :key [:value :source-file]}, :public-names {[:map :map :entry] :entry}}
+   {:name :_anon-3bf03e599e1ce566, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value false], :key [:value :duplicate-key?], :coll [:ref :web.crud/_apply-write-rejection]}, :public-names {[:coll :outcome] :outcome}}
+   {:name :_anon-1e128676b0610669, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc-empty, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_graph-tree-fn-count], :key [:value :fn-count]}, :public-names {[:value :coll :namespace-id] :namespace-id, [:value :coll :coll :tree-facts] :tree-facts}}
+   {:name :_anon-212d9717e8624682, :input {:map {:type :jsonb, :description "Map to remove from.", :required true}, :key {:type :any, :description "Key to remove.", :required true}}, :parent :core.collections/dissoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :tags], :map [:ref :web.crud/_anon-fca28941fb8c1118]}, :public-names {[:map :map :map :map :entry] :entry}}
+   {:name :_anon-704e84ad41e2de54, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_search-matches]}}
+   {:name :_anon-1f5c1bedcb68f80b, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :namespaces], :coll [:ref :web.crud/_graph-tree-facts], :default [:value []]}}
+   {:name :_anon-5a45b95bff93fe80, :input {:string {:type :text, :description "String to lower-case.", :required true}}, :parent :core.strings/str-lower, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-b79fa074b3eb8e13]}, :public-names {[:string :q] :q}}
+   {:name :_anon-deed743994f8bda8, :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}, :parent :core.arithmetic/lt, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.crud/_search-tier-value] [:value 4]]}]}}
+   {:name :_anon-b6c40978ac8a75ea, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :core.strings/str-contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_search-qualified], :substring [:ref :web.crud/_search-needle]}}
+   {:name :_anon-ea758287bc662fab, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_apply-rejection-status]}, :public-names {[:value :coll :outcome] :outcome}}
+   {:name :_anon-78d6ea7a35d1b8ca, :input {:entity-type {:type :text, :description nil, :required false}, :string {:type [:union :null :text], :description "String to convert (nil-safe).", :required true}}, :parent :core.strings/str-to-keyword, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:entity-type]]}, :configure {[:string] {:type :text}}}
+   {:name :_anon-fca28941fb8c1118, :input {:map {:type :jsonb, :description "Map to remove from.", :required true}, :key {:type :any, :description "Key to remove.", :required true}}, :parent :core.collections/dissoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :source-line], :map [:ref :web.crud/_anon-122bb2283ef20baa]}, :public-names {[:map :map :map :entry] :entry}}
+   {:name :_anon-2c1be3aa1a125885, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value :crud/sequence-binding-changed], :a [:ref :web.crud/_apply-error-code]}, :public-names {[:a :outcome] :outcome}}]
+ :input-format 2 :namespace "web.crud"
  :description "Storage CRUD vocabulary — result / rejection shapes, the open-map types, and the graph-lookup primitives the other `web.crud` modules compose over."
  :fns
  [;; ---------------------------------------------------------------------
@@ -150,42 +237,50 @@
    :description "JSON 400 rejection — `:name` field missing or blank. Shared between create-record-type + create-list-type endpoints."
    :parent :const
    :return-type :error-result-shape
-   :args {:value {:ok false :error "name required"}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:ok false, :error "name required"}]}}
 
   {:name :_err-fields-required
    :description "JSON 400 rejection — `:fields` list empty. Shared between create-record-type + update-record-type endpoints."
    :parent :const
    :return-type :error-result-shape
-   :args {:value {:ok false :error "fields required (a record needs ≥1 field)"}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:ok false, :error "fields required (a record needs ≥1 field)"}]}}
 
   {:name :_html-err-invalid-body
    :description "HTML 400 partial response — JSON body required. Shared between seq-append + seq-update."
    :parent :const
    :return-type :_partial-response-shape
-   :args {:value {:status 400 :body "<p class=\"error\">JSON body required</p>"}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:body "<p class=\"error\">JSON body required</p>", :status 400}]}}
 
   {:name :_html-err-invalid-item-id
    :description "HTML 400 partial response — item-id malformed. Shared between seq-remove + seq-update."
    :parent :const
    :return-type :_partial-response-shape
-   :args {:value {:status 400 :body "<p class=\"error\">Invalid item-id</p>"}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:body "<p class=\"error\">Invalid item-id</p>", :status 400}]}}
 
   {:name :_html-err-item-not-found
    :description "HTML 404 partial response — item-id resolved to no row. Shared between seq-remove + seq-update."
    :parent :const
    :return-type :_partial-response-shape
-   :args {:value {:status 404 :body "<p class=\"error\">Item not found</p>"}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:body "<p class=\"error\">Item not found</p>", :status 404}]}}
 
   {:name :err-name-blank
    :description "JSON 400 rejection — required `:name` field missing. Shared admin-CRUD envelope used by create-secret + create-branch."
    :parent :const
    :return-type :error-result-shape
-   :args {:value {:ok false :error "Required field ':name' is missing"}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:ok false, :error "Required field ':name' is missing"}]}}
 
   {:name :_parsed-body
    :description "Shared `:parse-json-body` wrap for every type-API / type-row stage1. call-cache dedupes per (fn, env), so cross-endpoint requests never collide."
    :parent :parse-json-body
-   :args {:request {:as :request :type :ring-request-shape :description "Internal Ring request map."}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}}
+   :bind {}
+   :configure {[:request] {:type [:union :null :web.ring-adapter/ring-request-shape], :description "Internal Ring request map."}}}
 
   ;; --- open-map shapes — `[:map K V]` typed maps, replacing bare
   ;; `:jsonb` where the key / value domains ARE known. ---
@@ -201,43 +296,43 @@
   ;; Query functions (context-aware)
   {:name :get-entity
    :description "Look up a single entity by id."
-   :args {:entity-type {:type :text :description "Entity-name keyword as string."}
+   :input {:entity-type {:type :text :description "Entity-name keyword as string."}
           :id {:type :uuid :description "Entity UUID."}}
    :return-type :nullable-keyword-map
    :effects #{:db}}
 
   {:name :delete-entity
    :description "Delete an entity by id. With versioned storage this is a soft-delete; the base row persists."
-   :args {:entity-type {:type :text :description "Entity-name keyword as string."}
+   :input {:entity-type {:type :text :description "Entity-name keyword as string."}
           :id {:type :uuid :description "Entity UUID to delete."}}
    :return-type :bool
    :effects #{:db}}
 
   {:name :revive-entity
    :description "Undo a soft delete: re-create the version a user-facing delete tombstoned on this branch (from the tombstone's own data), invalidate and notify like a create. Returns the live row, or nil when nothing was tombstoned to revive — already live, never existed, or purged by the tombstone GC."
-   :args {:entity-type {:type :text :description "Entity-name keyword as string."}
+   :input {:entity-type {:type :text :description "Entity-name keyword as string."}
           :id {:type :uuid :description "Entity UUID to revive."}}
    :return-type :nullable-keyword-map
    :effects #{:db}}
 
   {:name :query-entities
    :description "Every entity of `:entity-type` matching the `:where` filter, as decoded entity maps. One `crud.entities/list-entities` protocol call. The `:where {:required false :value {}}` default is load-bearing — an unbound optional map slot would leak caller context into the filter."
-   :args {:entity-type {:type :text :description "Entity-name keyword as string."}
-          :where {:type :_storage-where-map :value {}
+   :input {:entity-type {:type :text :description "Entity-name keyword as string."}
+          :where {:type :_storage-where-map :required true :default {}
                   :description "Column-match filter — `{column-keyword value}`. Defaults to `{}` (all rows)."}}
    :return-type [:list :keyword-map]
    :effects #{:db}}
 
   {:name :create-entity
    :description "Create an entity through the full CRUD write unit (`crud.entities/create-entity`): write-time validation, graph-cache delta invalidation, cross-pod NOTIFY. Sibling of `:get-entity` / `:delete-entity`."
-   :args {:entity-type {:type :text :description "Entity-name keyword as string."}
+   :input {:entity-type {:type :text :description "Entity-name keyword as string."}
           :data {:type :keyword-map :description "Entity row data (keyword keys)."}}
    :return-type :keyword-map
    :effects #{:db}}
 
   {:name :update-entity
    :description "Update an entity by id through the full CRUD write unit (`crud.entities/update-entity`): validation, delta invalidation, NOTIFY."
-   :args {:entity-type {:type :text :description "Entity-name keyword as string."}
+   :input {:entity-type {:type :text :description "Entity-name keyword as string."}
           :id {:type :uuid :description "Entity UUID."}
           :data {:type :keyword-map :description "Fields to set (keyword keys)."}}
    :return-type :keyword-map
@@ -260,19 +355,19 @@
   ;; without forcing a downstream-package dependency.
   {:name :free-arg-slot-map
    :description "Map of `arg-name → slot-id` for `fn-id`'s free args. `{}` when fn-id is nil."
-   :args {:fn-id {:type :nullable-uuid :description "Target fn-id; nil short-circuits to empty map."}}
+   :input {:fn-id {:type :nullable-uuid :description "Target fn-id; nil short-circuits to empty map."}}
    :return-type [:map :keyword :uuid]
    :effects #{:db}}
 
   {:name :structured-input-contract
    :description "Remaining named fields and requiredness for a visible structured input."
-   :args {:fn-id {:type :nullable-uuid :description "Function whose input to read."}}
+   :input {:fn-id {:type :nullable-uuid :description "Function whose input to read."}}
    :return-type :nullable-keyword-map
    :effects #{:db}}
 
   {:name :with-graph-load-memo
    :description "Run one graph body with an epoch-aware branch-load memo. Repeated closure lookups share the branch read; an enclosing memo is reused, otherwise the new memo ends with this call."
-   :args {:body {:type [:fn {} a]}}
+   :input {:body {:type [:fn {} a]}}
    :return-type a
    :effects #{:db}}
 
@@ -288,38 +383,25 @@
           :via-names [:map :uuid :nullable-text]}}
   {:name :_free-arg-facts
    :description "Canonical public holes and capture-target names from one scoped executor lookup snapshot. Native slot algebra decides membership, inherited names and requiredness."
-   :args {:fn-id {:type :nullable-uuid}}
+   :input {:fn-id {:type :nullable-uuid}}
    :return-type :_free-arg-fact-batch :effects #{:db}}
   {:name :_free-arg-rows
-   :parent :get :args {:coll :_free-arg-facts :key {:value :entries} :default {:value []}}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:key [:value :entries], :coll [:ref :web.crud/_free-arg-facts], :default [:value []]}
+                :public-names {[:coll :fn-id] :fn-id}}
   {:name :_free-arg-via-names
-   :parent :get :args {:coll :_free-arg-facts :key {:value :via-names} :default {:value {}}}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:default [:value {}], :coll [:ref :web.crud/_free-arg-facts], :key [:value :via-names]}
+                :public-names {[:coll :fn-id] :fn-id}}
   {:name :_free-arg-display-row
    :parent :zipmap :lambda-params [:entry]
-   :args {:keys {:value [:name :slot-id :optional? :captured? :via]}
-          :vals [{:parent :get :args {:coll {:as :entry :type :_free-arg-entry-fact}
-                                      :key {:value :ext-name} :default nil}}
-                 {:parent :get :args {:coll {:as :entry :type :_free-arg-entry-fact}
-                                      :key {:value :slot-id} :default nil}}
-                 {:parent :get :args {:coll {:as :entry :type :_free-arg-entry-fact}
-                                      :key {:value :optional?} :default false}}
-                 {:parent :coalesce
-                  :args {:value {:parent :get
-                                 :args {:coll {:as :entry :type :_free-arg-entry-fact}
-                                        :key {:value :captured?} :default nil}}
-                         :default false}}
-                 {:parent :get
-                  :args {:coll {:as :via-names :type [:map :uuid :nullable-text]}
-                         :key {:parent :get :args {:coll {:as :entry :type :_free-arg-entry-fact}
-                                                   :key {:value :via} :default nil}}
-                         :default nil}}]}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:value [:name :slot-id :optional? :captured? :via]], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-d3405b7680ba2177] [:ref :web.crud/_anon-25d5acfea2d7011f] [:ref :web.crud/_anon-1bb74631454ff558] [:ref :web.crud/_anon-b5341cdb48f2792e] [:ref :web.crud/_anon-887ed6ee7814ccce]]}]}}
   {:name :free-arg-entries
    :description "Public Run/Inspector display rows over the canonical slot surface: keyword name, slot identity, explicit optional/captured flags and capture-target display name. Nil fn-id yields []."
    :parent :vec
-   :args {:fn-id {:type :nullable-uuid}
-          :coll {:parent :map
-                 :args {:func :_free-arg-display-row :coll :_free-arg-rows
-                        :via-names :_free-arg-via-names}}}
+   :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}, :fn-id {:type [:union :null :uuid], :description nil, :required false, :default nil}}
+   :bind {:coll [:ref :web.crud/_anon-a282cbb6129214cc], [:coll :fn-id] [:project [:fn-id]]}
    :return-type [:list {:name :keyword :slot-id :uuid :optional? :bool :captured? :bool :via :nullable-text}]}
 
   ;; --- :service-blocking-free-args — the service-ability PROJECTION of
@@ -332,7 +414,7 @@
   ;; slot) isn't falsely rejected while a genuinely unstartable fn still is.
   {:name :service-blocking-free-args
    :description "Map of `arg-name → slot-id` for only the free args that would prevent `fn-id` from being STARTED as a service (drops callback subtrees the deferred invoker supplies per-invocation). `{}` when fn-id is nil."
-   :args {:fn-id {:type :nullable-uuid :description "Target fn-id; nil short-circuits to empty map."}}
+   :input {:fn-id {:type :nullable-uuid :description "Target fn-id; nil short-circuits to empty map."}}
    :return-type [:map :keyword :uuid]
    :effects #{:db}}
 
@@ -347,56 +429,46 @@
    :type {:namespaces [:list :keyword-map] :kinds :_graph-tree-kinds :errors :_graph-tree-errors}}
   {:name :_graph-tree-facts
    :description "One scoped sidebar snapshot: memoized kinds and diagnostics counted only for visible fn IDs."
-   :args {} :return-type :_graph-tree-facts-shape :effects #{:db}}
+   :input {} :return-type :_graph-tree-facts-shape :effects #{:db}}
   {:name :_graph-tree-kinds-value :parent :get
-   :args {:coll :_graph-tree-facts :key {:value :kinds} :default {}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :web.crud/_graph-tree-facts], :default [:value {}], :key [:value :kinds]}}
   {:name :_graph-tree-errors-value :parent :get
-   :args {:coll :_graph-tree-facts :key {:value :errors} :default {}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :errors], :coll [:ref :web.crud/_graph-tree-facts], :default [:value {}]}}
   {:name :_graph-tree-namespace-ids :parent :distinct
-   :args {:coll {:parent :concat
-                 :args {:colls [{:parent :keys :args {:map :_graph-tree-kinds-value}}
-                                {:parent :keys :args {:map :_graph-tree-errors-value}}]}}}}
+   :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}
+   :bind {:coll [:ref :web.crud/_anon-d33fa0330082de76]}}
   {:name :_graph-tree-captured-kinds :parent :get
-   :args {:coll {:as :tree-facts :type :_graph-tree-facts-shape} :key {:value :kinds} :default {}}}
+   :input {:tree-facts {:type {:namespaces [:list [:map :keyword :any]], :kinds [:map [:union :null :uuid] {:count :int, :types :int, :plain :int}], :errors [:map [:union :null :uuid] :int]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:tree-facts]], :key [:value :kinds], :default [:value {}]}
+   :configure {[:coll] {:type :web.crud/_graph-tree-facts-shape}}}
   {:name :_graph-tree-kind-value :parent :get
-   :args {:coll :_graph-tree-captured-kinds :key {:as :namespace-id :type :nullable-uuid}
-          :default {:value {:count 0 :types 0 :plain 0}}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :namespace-id {:type [:union :null :uuid], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :web.crud/_graph-tree-captured-kinds], :key [:project [:namespace-id]], :default [:value {:count 0, :plain 0, :types 0}]}
+   :configure {[:key] {:type :core.refinements/nullable-uuid}}
+   :public-names {[:coll :tree-facts] :tree-facts}}
   {:name :_graph-tree-error-count :parent :get
-   :args {:coll {:parent :get
-                 :args {:coll {:as :tree-facts :type :_graph-tree-facts-shape} :key {:value :errors} :default {}}}
-          :key {:as :namespace-id :type :nullable-uuid} :default 0}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :namespace-id {:type [:union :null :uuid], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:project [:namespace-id]], :coll [:ref :web.crud/_anon-466d004eb6498259], :default [:value 0]}
+   :configure {[:key] {:type :core.refinements/nullable-uuid}}
+   :public-names {[:coll :tree-facts] :tree-facts}}
   {:name :_graph-tree-type-count :parent :get
-   :args {:coll :_graph-tree-kind-value :key {:value :types} :default 0}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :types], :coll [:ref :web.crud/_graph-tree-kind-value], :default [:value 0]}
+   :public-names {[:coll :namespace-id] :namespace-id, [:coll :coll :tree-facts] :tree-facts}}
   {:name :_graph-tree-fn-count :parent :get
-   :args {:coll :_graph-tree-kind-value :key {:value :plain} :default 0}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :plain], :coll [:ref :web.crud/_graph-tree-kind-value], :default [:value 0]}
+   :public-names {[:coll :coll :tree-facts] :tree-facts, [:coll :namespace-id] :namespace-id}}
   {:name :_graph-tree-count-row :parent :merge :lambda-params [:namespace-id]
-   :args {:maps [{:parent :zipmap
-                  :args {:keys [{:value :namespace-id} {:value :count}]
-                         :vals [{:as :namespace-id :type :nullable-uuid}
-                                {:parent :get :args {:coll :_graph-tree-kind-value :key {:value :count} :default 0}}]}}
-                 {:parent :if
-                  :args {:test {:parent :or
-                                :args {:values [{:parent :gt :args {:nums [:_graph-tree-error-count 0]}}
-                                                {:parent :not
-                                                 :args {:value {:parent :contains?
-                                                                :args {:coll :_graph-tree-captured-kinds
-                                                                       :key {:as :namespace-id :type :nullable-uuid}}}}}]}}
-                         :then {:parent :assoc-empty :args {:key {:value :type-error-count} :value :_graph-tree-error-count}}
-                         :else {}}}
-                 {:parent :if
-                  :args {:test {:parent :gt :args {:nums [:_graph-tree-type-count 0]}}
-                         :then {:parent :assoc-empty :args {:key {:value :type-count} :value :_graph-tree-type-count}}
-                         :else {}}}
-                 {:parent :if
-                  :args {:test {:parent :gt :args {:nums [:_graph-tree-fn-count 0]}}
-                         :then {:parent :assoc-empty :args {:key {:value :fn-count} :value :_graph-tree-fn-count}}
-                         :else {}}}]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-547b77d862c66a28] [:ref :web.crud/_anon-80a52df793fc79f9] [:ref :web.crud/_anon-fc941594088d0ef3] [:ref :web.crud/_anon-335d22ebed5dfbc8]]}]}}
   {:name :graph-tree
    :description "Sidebar namespaces and kind/diagnostic counts; anonymous-only diagnosed namespaces retain a zero-count row."
    :parent :zipmap
-   :args {:keys [{:value :namespaces} {:value :counts}]
-          :vals [{:parent :get :args {:coll :_graph-tree-facts :key {:value :namespaces} :default []}}
-                 {:parent :map :args {:func :_graph-tree-count-row :coll :_graph-tree-namespace-ids :tree-facts :_graph-tree-facts}}]}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-1f5c1bedcb68f80b] [:ref :web.crud/_anon-be49b490e8a0242f]]}], :keys [:list-builder {:tail :append-only, :items [[:value :namespaces] [:value :counts]]}]}
    :return-type {:namespaces [:list :keyword-map] :counts [:list :keyword-map]}}
 
   {:name :_graph-candidate-shape
@@ -407,154 +479,162 @@
    :type {:ids [:list :uuid] :truncated? :bool}}
   {:name :_project-graph-cohort
    :description "Acquire one authorized candidate cohort, invoke a pure selector over data only, then annotate selected IDs from that same snapshot."
-   :args {:selector {:type [:fn {:cohort :_graph-cohort-shape} :_graph-selection-shape #{}]}
+   :input {:selector {:type [:fn {:cohort :_graph-cohort-shape} :_graph-selection-shape #{}]}
           :namespaces? {:type :bool}
           :capped? {:type :bool}}
    :return-type {:fns [:list :keyword-map] :truncated? :bool}
    :effects #{:db}}
   {:name :_cohort-rows :parent :get
-   :args {:coll {:as :cohort :type :_graph-cohort-shape} :key {:value :rows} :default []}}
+   :input {:cohort {:type {:rows [:list {:id :uuid, :name [:union :null :text], :namespace-id [:union :null :uuid], :description [:union :null :text]}], :paths [:map :uuid :text], :limit [:refine :int [:>= 0]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:cohort]], :default [:value []], :key [:value :rows]}
+   :configure {[:coll] {:type :web.crud/_graph-cohort-shape}}}
   {:name :_cohort-paths :parent :get
-   :args {:coll {:as :cohort :type :_graph-cohort-shape} :key {:value :paths} :default {}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :cohort {:type {:rows [:list {:id :uuid, :name [:union :null :text], :namespace-id [:union :null :uuid], :description [:union :null :text]}], :paths [:map :uuid :text], :limit [:refine :int [:>= 0]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:cohort]], :key [:value :paths], :default [:value {}]}
+   :configure {[:coll] {:type :web.crud/_graph-cohort-shape}}}
   {:name :_cohort-limit :parent :get
-   :args {:coll {:as :cohort :type :_graph-cohort-shape} :key {:value :limit} :default 0}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :cohort {:type {:rows [:list {:id :uuid, :name [:union :null :text], :namespace-id [:union :null :uuid], :description [:union :null :text]}], :paths [:map :uuid :text], :limit [:refine :int [:>= 0]]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:cohort]], :key [:value :limit], :default [:value 0]}
+   :configure {[:coll] {:type :web.crud/_graph-cohort-shape}}}
   {:name :_cohort-row-id :parent :get
    :lambda-params [:row]
-   :args {:coll {:as :row :type :_graph-candidate-shape} :key {:value :id} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :row {:type {:id :uuid, :name [:union :null :text], :namespace-id [:union :null :uuid], :description [:union :null :text]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:row]], :default [:value nil], :key [:value :id]}
+   :configure {[:coll] {:type :web.crud/_graph-candidate-shape}}}
   {:name :_cohort-row-name :parent :get
-   :args {:coll {:as :row :type :_graph-candidate-shape} :key {:value :name} :default nil}}
+   :input {:row {:type {:id :uuid, :name [:union :null :text], :namespace-id [:union :null :uuid], :description [:union :null :text]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:project [:row]], :key [:value :name]}
+   :configure {[:coll] {:type :web.crud/_graph-candidate-shape}}}
   {:name :_cohort-row-namespace :parent :get
-   :args {:coll {:as :row :type :_graph-candidate-shape} :key {:value :namespace-id} :default nil}}
+   :input {:row {:type {:id :uuid, :name [:union :null :text], :namespace-id [:union :null :uuid], :description [:union :null :text]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:project [:row]], :key [:value :namespace-id]}
+   :configure {[:coll] {:type :web.crud/_graph-candidate-shape}}}
   {:name :_cohort-row-description :parent :get
-   :args {:coll {:as :row :type :_graph-candidate-shape} :key {:value :description} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :row {:type {:id :uuid, :name [:union :null :text], :namespace-id [:union :null :uuid], :description [:union :null :text]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:row]], :default [:value nil], :key [:value :description]}
+   :configure {[:coll] {:type :web.crud/_graph-candidate-shape}}}
   {:name :_search-normalized :parent :str-replace
-   :args {:string {:parent :str-trim
-                   :args {:string {:parent :str-lower
-                                   :args {:string {:parent :coalesce :args {:value {:as :q :type :nullable-text} :default ""}}}}}}
-          :match "/" :replacement "."}}
+   :input {:string {:type [:union :null :text], :description "Source string (nil → returns nil).", :required true}, :match {:type :text, :description "Literal substring to find.", :required true}, :replacement {:type :text, :description "Replacement string.", :required true}, :$lexical-b108d089-ada5-5309-bfa1-5849855420a0 {:type :text, :required false}, :q {:type [:union :null :text], :description nil, :required false}}
+   :bind {:replacement [:value "."], :string [:project [:$lexical-b108d089-ada5-5309-bfa1-5849855420a0]], :$lexical-b108d089-ada5-5309-bfa1-5849855420a0 [:ref :web.crud/_anon-f8f74f4691b59713], :match [:value "/"], [:$lexical-b108d089-ada5-5309-bfa1-5849855420a0 :string :string :q] [:project [:q]]}}
   {:name :_search-needle :parent :coalesce
-   :args {:value :_search-normalized :default ""}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:value ""], :value [:ref :web.crud/_search-normalized]}
+   :public-names {[:value :q] :q}}
   {:name :_search-nonblank? :parent :not
-   :args {:value {:parent :equal? :args {:a :_search-needle :b ""}}}}
+   :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-931300cd58828e26]}
+   :public-names {[:value :a :value :q] :q}}
   {:name :_search-name :parent :str-lower
-   :args {:string {:parent :coalesce :args {:value :_cohort-row-name :default ""}}}}
+   :input {:string {:type :text, :description "String to lower-case.", :required true}}
+   :bind {:string [:ref :web.crud/_anon-96062e5204b5c0ba]}
+   :public-names {[:string :value :row] :row}}
   {:name :_search-path :parent :get
-   :args {:coll :_cohort-paths :key :_cohort-row-namespace :default ""}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :web.crud/_cohort-paths], :default [:value ""], :key [:ref :web.crud/_cohort-row-namespace]}
+   :public-names {[:key :row] :row, [:coll :cohort] :cohort}}
   {:name :_search-qualified :parent :if
-   :args {:test {:parent :equal? :args {:a :_search-path :b ""}}
-          :then :_search-name
-          :else {:parent :str-lower
-                 :args {:string {:parent :str :args {:parts [:_search-path "." :_cohort-row-name]}}}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :web.crud/_anon-08f90ecb70b9058f], :then [:ref :web.crud/_search-name], :test [:ref :web.crud/_anon-4c19958c836ea39c]}}
   {:name :_search-description :parent :str-lower
-   :args {:string {:parent :coalesce :args {:value :_cohort-row-description :default ""}}}}
+   :input {:string {:type :text, :description "String to lower-case.", :required true}}
+   :bind {:string [:ref :web.crud/_anon-5a9bc790b894b663]}
+   :public-names {[:string :value :row] :row}}
   {:name :_search-tier-value :parent :if
-   :args {:test {:parent :equal? :args {:a :_search-name :b :_search-needle}}
-          :then 0
-          :else {:parent :if
-                 :args {:test {:parent :str-contains? :args {:string :_search-name :substring :_search-needle}}
-                        :then 1
-                        :else {:parent :if
-                               :args {:test {:parent :str-contains? :args {:string :_search-qualified :substring :_search-needle}}
-                                      :then 2
-                                      :else {:parent :if
-                                             :args {:test {:parent :and
-                                                           :args {:values [{:as :descriptions? :type :bool}
-                                                                           {:parent :str-contains? :args {:string :_search-description :substring :_search-needle}}]}}
-                                                    :then 3 :else 4}}}}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value 0], :test [:ref :web.crud/_anon-5f9ae82ea103b7d2], :else [:ref :web.crud/_anon-d324922b925e1383]}
    :return-type :non-negative-int}
-  {:name :_search-tier :parent :_search-tier-value :lambda-params [:row]}
+  {:input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {}
+   :name :_search-tier :parent :_search-tier-value :lambda-params [:row]}
   {:name :_search-match? :parent :and
    :lambda-params [:row]
-   :args {:values [{:parent :some? :args {:value :_cohort-row-name}}
-                   {:parent :lt :args {:nums [:_search-tier-value 4]}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-a828d85700cff502] [:ref :web.crud/_anon-deed743994f8bda8]]}]}}
   {:name :_search-matches :parent :if
-   :args {:test :_search-nonblank?
-          :then {:parent :filter :args {:pred :_search-match? :coll :_cohort-rows}}
-          :else []}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_search-nonblank?], :else [:value []], :then [:ref :web.crud/_anon-ac4fecc09f9dd634]}
    :return-type [:list :_graph-candidate-shape]}
   {:name :_search-ranked :parent :sort-by
-   :args {:key-fn :_search-tier :coll :_search-matches}}
+   :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the sort key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to sort.", :required true}}
+   :bind {:coll [:ref :web.crud/_search-matches], :key-fn [:ref :web.crud/_search-tier]}}
   {:name :_search-limited :parent :take
-   :args {:count :_cohort-limit :coll :_search-ranked}}
+   :input {:count {:type [:refine :int [:>= 0]], :description "Maximum number of items to take.", :required true}, :coll {:type :sequence, :description "Source list.", :required true}}
+   :bind {:count [:ref :web.crud/_cohort-limit], :coll [:ref :web.crud/_search-ranked]}}
   {:name :_search-selection :parent :zipmap
    :lambda-params [:cohort]
-   :args {:keys [{:value :ids} {:value :truncated?}]
-          :vals [{:parent :map :args {:func :_cohort-row-id :coll :_search-limited}}
-                 {:parent :gt :args {:nums [{:parent :count :args {:coll :_search-matches}} :_cohort-limit]}}]}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :cohort {:type {:rows [:list {:id :uuid, :name [:union :null :text], :namespace-id [:union :null :uuid], :description [:union :null :text]}], :paths [:map :uuid :text], :limit [:refine :int [:>= 0]]}, :required true}}
+   :bind {[:vals :item-0 :coll :count :cohort] [:project [:cohort]], [:vals :item-0 :coll :coll :key-fn :else :else :test :string :test :a :coll :cohort] [:project [:cohort]], [:vals :item-1 :nums :item-1 :cohort] [:project [:cohort]], [:vals :item-1 :nums :item-0 :coll :then :coll :cohort] [:project [:cohort]], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-753f7ff22164fb64] [:ref :web.crud/_anon-a592ba624e10b916]]}], [:vals :item-0 :coll :coll :key-fn :else :else :test :string :else :string :parts :item-0 :coll :cohort] [:project [:cohort]], :keys [:list-builder {:tail :append-only, :items [[:value :ids] [:value :truncated?]]}], [:vals :item-0 :coll :coll :coll :then :pred :values :item-1 :nums :item-0 :else :else :test :string :else :string :parts :item-0 :coll :cohort] [:project [:cohort]], [:vals :item-1 :nums :item-0 :coll :then :pred :values :item-1 :nums :item-0 :else :else :test :string :test :a :coll :cohort] [:project [:cohort]], [:vals :item-0 :coll :coll :coll :then :coll :cohort] [:project [:cohort]], [:vals :item-1 :nums :item-0 :coll :then :pred :values :item-1 :nums :item-0 :else :else :test :string :else :string :parts :item-0 :coll :cohort] [:project [:cohort]], [:vals :item-0 :coll :coll :coll :then :pred :values :item-1 :nums :item-0 :else :else :test :string :test :a :coll :cohort] [:project [:cohort]]}
    :return-type :_graph-selection-shape}
   {:name :graph-search
    :description "Rank authorized names before capping: exact, bare substring, qualified substring, then optional description hits. Slash reads as dot; blank returns no rows."
    :parent :_project-graph-cohort
-   :args {:q {:type :nullable-text}
-          :descriptions? {:type :bool}
-          :selector :_search-selection :namespaces? :_search-nonblank? :capped? true}}
+   :input {:q {:type [:union :null :text], :description nil, :required true}, :selector {:type [:fn {:cohort {:rows [:list {:id :uuid, :name [:union :null :text], :namespace-id [:union :null :uuid], :description [:union :null :text]}], :paths [:map :uuid :text], :limit [:refine :int [:>= 0]]}} {:ids [:list :uuid], :truncated? :bool} #{} :unknown], :description nil, :required true}, :namespaces? {:type :bool, :description nil, :required true}, :descriptions? {:type :bool, :description nil, :required true}, :capped? {:type :bool, :description nil, :required true}}
+   :bind {:selector [:ref :web.crud/_search-selection], [:selector :vals :item-0 :coll :coll :coll :test :value :a :value :q] [:project [:q]], [:selector :vals :item-0 :coll :coll :key-fn :else :else :else :test :values :item-1 :substring :value :q] [:project [:q]], [:selector :vals :item-0 :coll :coll :key-fn :else :else :test :substring :value :q] [:project [:q]], [:namespaces? :value :a :value :q] [:project [:q]], [:selector :vals :item-0 :coll :coll :coll :then :pred :values :item-1 :nums :item-0 :else :else :test :substring :value :q] [:project [:q]], [:selector :vals :item-0 :coll :coll :coll :then :pred :values :item-1 :nums :item-0 :else :else :else :test :descriptions?] [:project [:descriptions?]], :namespaces? [:ref :web.crud/_search-nonblank?], :capped? [:value true], [:selector :vals :item-0 :coll :coll :coll :then :pred :values :item-1 :nums :item-0 :else :test :substring :value :q] [:project [:q]], [:selector :vals :item-0 :coll :coll :key-fn :test :b :value :q] [:project [:q]], [:selector :vals :item-0 :coll :coll :key-fn :else :test :substring :value :q] [:project [:q]], [:selector :vals :item-1 :nums :item-0 :coll :then :pred :values :item-1 :nums :item-0 :else :else :else :test :values :item-1 :substring :value :q] [:project [:q]], [:selector :vals :item-0 :coll :coll :key-fn :else :else :else :test :descriptions?] [:project [:descriptions?]], [:selector :vals :item-0 :coll :coll :coll :then :pred :values :item-1 :nums :item-0 :test :b :value :q] [:project [:q]], [:selector :vals :item-1 :nums :item-0 :coll :then :pred :values :item-1 :nums :item-0 :else :else :else :test :descriptions?] [:project [:descriptions?]], [:selector :vals :item-1 :nums :item-0 :coll :then :pred :values :item-1 :nums :item-0 :test :b :value :q] [:project [:q]], [:selector :vals :item-1 :nums :item-0 :coll :then :pred :values :item-1 :nums :item-0 :else :else :test :substring :value :q] [:project [:q]], [:selector :vals :item-0 :coll :coll :coll :then :pred :values :item-1 :nums :item-0 :else :else :else :test :values :item-1 :substring :value :q] [:project [:q]], [:selector :vals :item-1 :nums :item-0 :coll :then :pred :values :item-1 :nums :item-0 :else :test :substring :value :q] [:project [:q]], [:selector :vals :item-1 :nums :item-0 :coll :test :value :a :value :q] [:project [:q]]}
+   :alias-order [:q :descriptions?]
+   :alias-sources {:q {:path [:namespaces? :value :a :value :q], :type :core.refinements/nullable-text}, :descriptions? {:path [:selector :vals :item-0 :coll :coll :key-fn :else :else :else :test :descriptions?], :type :bool}}}
   {:name :_namespace-match? :parent :and
    :lambda-params [:row]
-   :args {:values [{:parent :some? :args {:value :_cohort-row-name}}
-                   {:parent :equal? :args {:a :_cohort-row-namespace :b {:as :namespace-id :type :nullable-uuid}}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-48d85f8da54fe56c] [:ref :web.crud/_anon-7f02857e986b2323]]}]}}
   {:name :_namespace-selection :parent :zipmap
    :lambda-params [:cohort]
-   :args {:keys [{:value :ids} {:value :truncated?}]
-          :vals [{:parent :map
-                  :args {:func :_cohort-row-id
-                         :coll {:parent :filter :args {:pred :_namespace-match? :coll :_cohort-rows}}}}
-                 false]}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-e3391b668fb91b27] [:value false]]}], :keys [:list-builder {:tail :append-only, :items [[:value :ids] [:value :truncated?]]}]}
    :return-type :_graph-selection-shape}
   {:name :_namespace-projection :parent :_project-graph-cohort
-   :args {:selector :_namespace-selection :namespaces? false :capped? false}}
+   :input {:selector {:type [:fn {:cohort {:rows [:list {:id :uuid, :name [:union :null :text], :namespace-id [:union :null :uuid], :description [:union :null :text]}], :paths [:map :uuid :text], :limit [:refine :int [:>= 0]]}} {:ids [:list :uuid], :truncated? :bool} #{} :unknown], :description nil, :required true}, :namespaces? {:type :bool, :description nil, :required true}, :capped? {:type :bool, :description nil, :required true}}
+   :bind {:namespaces? [:value false], :selector [:ref :web.crud/_namespace-selection], :capped? [:value false]}}
   {:name :graph-namespace-fns
    :description "One namespace's named light rows. Nil namespace-id selects the root bucket, never all namespaces."
    :parent :zipmap
-   :args {:namespace-id {:type :nullable-uuid}
-          :keys [{:value :fns}]
-          :vals [{:parent :get :args {:coll :_namespace-projection :key {:value :fns} :default []}}]}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :namespace-id {:type [:union :null :uuid], :description nil, :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :fns]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-74f1f4f07a30e19d]]}], [:vals :item-0 :coll :selector :vals :item-0 :coll :pred :values :item-1 :namespace-id] [:project [:namespace-id]]}
+   :alias-sources {:namespace-id {:path [:vals :item-0 :coll :selector :vals :item-0 :coll :pred :values :item-1 :namespace-id], :type :core.refinements/nullable-uuid}}
    :return-type {:fns [:list :keyword-map]}}
 
   {:name :_graph-index-facts
    :description "One org-scoped, implementation-concealed snapshot of roled fn rows and namespaces. No ctx, delays or reverse-reference index crosses this boundary."
-   :args {}
+   :input {}
    :return-type {:fns [:list :keyword-map] :namespaces [:list :keyword-map]}
    :effects #{:db}}
 
   {:name :_graph-index-key-present?
    :parent :some?
    :lambda-params [:key]
-   :args {:value {:parent :get
-                  :args {:coll {:as :row :type :keyword-map}
-                         :key {:as :key :type :keyword}
-                         :default nil}}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-73a653fa45632eb6]}
+   :public-names {[:value :row] :row, [:value :key] :key}}
 
   {:name :_graph-index-present-keys
    :parent :filter
-   :args {:pred :_graph-index-key-present?
-          :coll {:parent :keys :args {:map {:as :row :type :keyword-map}}}}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :web.crud/_anon-c2b1212279a99288], :pred [:ref :web.crud/_graph-index-key-present?]}}
 
   {:name :_graph-index-row
    :description "Keep every non-nil field of a viewer-safe fn row, including extensions, false and zero."
    :parent :select-keys
    :lambda-params [:row]
-   :args {:m {:as :row :type :keyword-map}
-          :ks :_graph-index-present-keys}
+   :input {:row {:type [:map :keyword :any], :description nil, :required false}, :m {:type :any, :description "Source map. Nil treated as empty.", :required true}, :ks {:type :sequence, :description "Keys to keep — keyword each (records in graphden are keyword-keyed). Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:ks [:ref :web.crud/_graph-index-present-keys], :m [:project [:row]]}
+   :configure {[:m] {:type :core.refinements/keyword-map}}
    :return-type :keyword-map}
 
   {:name :_graph-index-rows
    :parent :map
-   :args {:func :_graph-index-row
-          :coll {:parent :get
-                 :args {:coll :_graph-index-facts :key :fns :default []}}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :web.crud/_anon-edd8d79d9f38ebbb], :func [:ref :web.crud/_graph-index-row], [:func :ks :coll :row] [:project [:func :row]], [:func :ks :pred :value :row] [:project [:func :row]]}
    :return-type [:list :keyword-map]}
 
   {:name :graph-index
    :description "Every fn row and namespace — `{:fns :namespaces}`, nil fields dropped (CLI / batch pull)."
    :parent :assoc
-   :args {:map :_graph-index-facts
-          :key :fns
-          :value :_graph-index-rows}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :fns], :map [:ref :web.crud/_graph-index-facts], :value [:ref :web.crud/_graph-index-rows]}
    :return-type {:fns [:list :keyword-map] :namespaces [:list :keyword-map]}}
 
   {:name :graph-subtree
    :description "The fn-view slice: the fns transitively reachable from `root-id` via parent-ids + binding refs + type overrides + list-item refs + own-slot type-fn-ids, plus the rows they own (~98% smaller than the full dump). An authorized structured root row may include `:structured-input` with its remaining fields. Empty rows for a nil / unknown root."
-   :args {:root-id {:type :nullable-uuid :description "Anchor of the closure."}}
+   :input {:root-id {:type :nullable-uuid :description "Anchor of the closure."}}
    :return-type {:fns [:list :keyword-map] :slots [:list :keyword-map] :fn-slots [:list :keyword-map]
                  :bindings [:list :keyword-map] :list-items [:list :keyword-map]
                  :namespaces [:list :keyword-map]}
@@ -562,7 +642,7 @@
 
   {:name :graph-full
    :description "Every fn, slot, fn-slot, binding, list item and namespace — the editor's initial load (~4.5 MB on a 3000-fn graph)."
-   :args {}
+   :input {}
    :return-type {:fns [:list :keyword-map] :slots [:list :keyword-map] :fn-slots [:list :keyword-map]
                  :bindings [:list :keyword-map] :list-items [:list :keyword-map]
                  :namespaces [:list :keyword-map]}
@@ -570,32 +650,32 @@
 
   {:name :fn-unread-bindings
    :description "Names of the bindings `fn-id` carries that no reader can see: every fn in its tree that owns the slot already binds it closer, so the value the author wrote is silently ignored. Reported only when the readers were found and all are bound (precise, not complete). `[]` for nil / unknown fn-id or nothing shadowed. What `describe-fn` reports as `unread-bindings`."
-   :args {:fn-id {:type :nullable-uuid :description "Target fn-id; nil → `[]`."}}
+   :input {:fn-id {:type :nullable-uuid :description "Target fn-id; nil → `[]`."}}
    :return-type [:list :keyword]
    :effects #{:db}}
 
   {:name :graph-fn-defs-subtree
    :description "The fn-defs (fns.edn maps) of the subtree reachable from `root-id` — the same closure `:graph-subtree` walks, emitted through the records→EDN codec (`packages.export/export-subtree`). `[]` for nil / unknown root. What an AI author reads back through `read-fn`: the exact syntax it writes."
-   :args {:root-id {:type :nullable-uuid :description "Anchor fn-id; nil → `[]`."}}
+   :input {:root-id {:type :nullable-uuid :description "Anchor fn-id; nil → `[]`."}}
    :return-type [:list :keyword-map]
    :effects #{:db}}
 
   {:name :strip-hidden-impl
    :description "Apply the installed view-impl filter to a `/api/graph/entities` dump — strips the internal composition (parent-ids + bindings) of fns the current viewer lacks `:view-impl` on (own-org / grant), leaving each fn's signature. Identity when no tenancy addon is wired (single-tenant sees everything). Pure pass-through base-fn over the `graphden.crud.entities/apply-view-impl-filter` seam; the actual filter fn is installed by the tenancy addon. Compose it over the `:graph-*` reads in the graph-read handler."
-   :args {:graph {:type :keyword-map
+   :input {:graph {:type :keyword-map
                   :description "A graph dump from one of the `:graph-*` reads."}}
    :return-type :keyword-map
    :effects #{}}
 
   {:name :fn-impl-visible?
    :description "May the current viewer see `fn-id`'s internal composition? The one-fn answer of the same view-impl seam `:strip-hidden-impl` applies to a dump — for reads that report about a fn's internals without shipping rows (`describe-fn`'s unread bindings). Always true with no tenancy addon wired; false for nil / unknown fn-id."
-   :args {:fn-id {:type :nullable-uuid :description "Target fn-id; nil → false."}}
+   :input {:fn-id {:type :nullable-uuid :description "Target fn-id; nil → false."}}
    :return-type :bool
    :effects #{:db}}
 
   {:name :all-rich-types
    :description "Snapshot of the in-memory rich-type registry. Returns `{fn-name {:return type :args {arg-name type}}}` for every base-fn AND composed fn-def the type-checker has processed. FULL — every per-entry field. Internal single-source-of-truth for `/api/types/candidates` (`:_types-candidates-snapshot`); the HTTP wire-shaping (lean bulk / per-fn) lives in `:api-rich-types`."
-   :args {}
+   :input {}
    :return-type :keyword-map
    :effects #{:db}}
 
@@ -603,28 +683,15 @@
    :description "Lean bulk entry: preserve type and future fields, omit metadata unused by chip and strip paint."
    :lambda-params [:entry]
    :parent :dissoc
-   :args {:map {:parent :dissoc
-                :args {:map {:parent :dissoc
-                             :args {:map {:parent :dissoc
-                                          :args {:map {:parent :dissoc
-                                                       :args {:map {:parent :dissoc
-                                                                    :args {:map {:parent :dissoc
-                                                                                 :args {:map {:parent :dissoc
-                                                                                              :args {:map {:as :entry :type :keyword-map}
-                                                                                                     :key {:value :resolved-bindings}}}
-                                                                                        :key {:value :description}}}
-                                                                           :key {:value :source-file}}}
-                                                              :key {:value :source-line}}}
-                                                 :key {:value :tags}}}
-                                    :key {:value :arg-effects}}}
-                       :key {:value :call-time-effects}}}
-          :key {:value :primary-parent}}}
+   :input {:map {:type :jsonb, :description "Map to remove from.", :required true}, :key {:type :any, :description "Key to remove.", :required true}}
+   :bind {:key [:value :primary-parent], :map [:ref :web.crud/_anon-779a9d57939790c8]}
+   :public-names {[:map :map :map :map :map :map :map :entry] :entry}}
 
   {:name :api-rich-types
    :description "Lean bulk snapshot for GET /api/types. Acquisition and canonical type derivation share all-rich-types; wire projection is graph composition."
    :parent :update-vals
-   :args {:m :all-rich-types
-          :f :_rich-type-wire-entry}}
+   :input {:m {:type :any, :description "Map whose values to transform. Nil treated as empty.", :required true}, :f {:type [:fn {:value v} w :any :unknown], :description "Callable receiving each value under the convention name `:value` (alpha-equivalent for 1-arg callees), returning the new one.", :required true}}
+   :bind {:m [:ref :web.crud/all-rich-types], :f [:ref :web.crud/_rich-type-wire-entry]}}
 
   ;; §3.3 atomic core of POST /api/entities/:type — the unit that
   ;; bundles `sp/create-entity`, the Phase-6c rename-slot side effect,
@@ -633,115 +700,113 @@
   ;; the create's; splitting the pair across graph nodes risks a
   ;; stale-id read.
   {:name :_apply-error-code :parent :get
-   :args {:coll {:as :outcome :type :keyword-map} :key {:value :error} :default nil}}
+   :input {:outcome {:type [:map :keyword :any], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :error], :default [:value nil], :coll [:project [:outcome]]}
+   :configure {[:coll] {:type :core.refinements/keyword-map}}}
   {:name :_apply-write-rejection :parent :get
-   :args {:coll {:as :outcome :type :keyword-map} :key {:value :write-rejection} :default {}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :outcome {:type [:map :keyword :any], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:outcome]], :default [:value {}], :key [:value :write-rejection]}
+   :configure {[:coll] {:type :core.refinements/keyword-map}}}
   {:name :_apply-rejection-kind :parent :get
-   :args {:coll :_apply-write-rejection :key {:value :kind} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :web.crud/_apply-write-rejection], :default [:value nil], :key [:value :kind]}
+   :public-names {[:coll :outcome] :outcome}}
   {:name :_apply-rejection-status :parent :get
-   :args {:coll :_apply-write-rejection :key {:value :status} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :status], :default [:value nil], :coll [:ref :web.crud/_apply-write-rejection]}
+   :public-names {[:coll :outcome] :outcome}}
   {:name :_apply-http-status :parent :cond
-   :args {:clauses [{:parent :equal? :args {:a :_apply-rejection-kind :b {:value :package}}} 403
-                    {:parent :equal? :args {:a :_apply-rejection-kind :b {:value :secret-leaf}}} 403
-                    {:parent :equal? :args {:a :_apply-rejection-kind :b {:value :validation}}}
-                    {:parent :if :args {:test {:parent :some? :args {:value :_apply-rejection-status}}
-                                        :then :_apply-rejection-status :else 400}}
-                    {:parent :get :args {:coll :_apply-write-rejection :key {:value :duplicate-key?} :default false}} 409
-                    true :_apply-rejection-status]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-540edb6a2748b986] [:value 403] [:ref :web.crud/_anon-50119198fb17db72] [:value 403] [:ref :web.crud/_anon-0e8d5e3566fde876] [:ref :web.crud/_anon-1627934024fecbb5] [:ref :web.crud/_anon-3bf03e599e1ce566] [:value 409] [:value true] [:ref :web.crud/_apply-rejection-status]]}]}
+   :public-names {[:clauses :item-4 :a :coll :outcome] [:project [:clauses :item-6 :coll :outcome]], [:clauses :item-6 :coll :outcome] :outcome, [:clauses :item-5 :test :value :coll :outcome] [:project [:clauses :item-6 :coll :outcome]], [:clauses :item-9 :coll :outcome] [:project [:clauses :item-6 :coll :outcome]], [:clauses :item-0 :a :coll :outcome] [:project [:clauses :item-6 :coll :outcome]], [:clauses :item-2 :a :coll :outcome] [:project [:clauses :item-6 :coll :outcome]], [:clauses :item-5 :then :coll :outcome] [:project [:clauses :item-6 :coll :outcome]]}}
   {:name :_apply-error-message :parent :if
-   :args {:test {:parent :equal? :args {:a :_apply-error-code :b {:value :crud/write-failed}}}
-          :then {:as :fallback :type :text} :else :_apply-error-code}}
+   :input {:fallback {:type :text, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :web.crud/_apply-error-code], :test [:ref :web.crud/_anon-0befac1135871956], :then [:project [:fallback]]}
+   :configure {[:then] {:type :text}}
+   :public-names {[:else :outcome] :outcome, [:test :a :outcome] [:project [:else :outcome]]}}
   {:name :_apply-rejection-envelope :parent :if
-   :args {:test {:parent :or :args {:values [{:parent :some? :args {:value :_apply-http-status}}
-                                             {:parent :get :args {:coll :_apply-write-rejection :key {:value :include-null-status?} :default false}}]}}
-          :then {:parent :zipmap :args {:keys [{:value :error} {:value :http-status}]
-                                        :vals [:_apply-error-message :_apply-http-status]}}
-          :else {:parent :zipmap :args {:keys [{:value :error}] :vals [:_apply-error-message]}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :web.crud/_anon-c39af2d4baabf491], :then [:ref :web.crud/_anon-f4bd583ab0de78d0], :test [:ref :web.crud/_anon-30e718be8abd4e9c]}}
   {:name :_apply-formatted-outcome :parent :cond
-   :args {:clauses [{:parent :some? :args {:value :_apply-rejection-kind}} :_apply-rejection-envelope
-                    {:parent :equal? :args {:a :_apply-error-code :b {:value :crud/sequence-binding-changed}}}
-                    {:error "Sequence binding or inherited slot changed; refresh and retry" :http-status 409}
-                    {:parent :equal? :args {:a :_apply-error-code :b {:value :crud/sequence-item-missing}}}
-                    {:error "Sequence item no longer exists" :http-status 404}
-                    {:parent :equal? :args {:a :_apply-error-code :b {:value :crud/write-failed}}}
-                    {:parent :assoc :args {:map {:as :outcome :type :keyword-map}
-                                           :key {:value :error} :value {:as :fallback :type :text}}}
-                    true {:as :outcome :type :keyword-map}]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}, :outcome {:type [:map :keyword :any], :description nil, :required false}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-7a041946897b8d46] [:ref :web.crud/_apply-rejection-envelope] [:ref :web.crud/_anon-2c1be3aa1a125885] [:value {:error "Sequence binding or inherited slot changed; refresh and retry", :http-status 409}] [:ref :web.crud/_anon-c3a18928db8460fa] [:value {:error "Sequence item no longer exists", :http-status 404}] [:ref :web.crud/_anon-5fbd6d2c0a705f68] [:ref :web.crud/_anon-5125486d47dde740] [:value true] [:project [:outcome]]]}]}}
   {:name :_apply-response
    :description "Render a guarded outcome only after the writer has committed or rolled back its truthy error sentinel. Keep optional response keys compatible."
    :parent :ensure-type
-   :args {:value :_apply-formatted-outcome :type {:value :keyword-map}}
+   :input {:value {:type :any, :description "Value to validate; never included in error data.", :required true}, :type {:type :any, :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return.", :required true}}
+   :bind {:type [:value [:graphden.input/nominal "5657b2e8-1924-5620-bad7-7f125f7111b8"]], :value [:ref :web.crud/_apply-formatted-outcome]}
    :return-type :keyword-map}
 
   {:name :_apply-create-parsed :parent :zipmap
-   :args {:keys [{:value :entity-type} {:value :entity-data} {:value :type-str} {:value :form-data}]
-          :vals [{:parent :str-to-keyword :args {:string {:as :entity-type :type :text}}}
-                 {:as :entity-data :type :nullable-keyword-map}
-                 {:as :type-str :type :text} {:as :form-data :type :nullable-keyword-map}]}}
+   :input {:form-data {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description nil, :required false}, :type-str {:type :text, :description nil, :required false}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-78d6ea7a35d1b8ca] [:project [:entity-data]] [:project [:type-str]] [:project [:form-data]]]}], :keys [:list-builder {:tail :append-only, :items [[:value :entity-type] [:value :entity-data] [:value :type-str] [:value :form-data]]}]}
+   :alias-order [:form-data :entity-data :type-str]
+   :public-names {[:vals :item-0 :entity-type] :entity-type}}
   {:name :_apply-update-parsed :parent :assoc
-   :args {:map :_apply-create-parsed :key {:value :id-uuid} :value {:as :id-uuid :type :uuid}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :id-uuid {:type :uuid, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:project [:id-uuid]], :key [:value :id-uuid], :map [:ref :web.crud/_apply-create-parsed]}
+   :configure {[:value] {:type :uuid}}
+   :public-names {[:map :type-str] :type-str, [:map :form-data] :form-data, [:map :vals :item-0 :entity-type] :entity-type, [:map :entity-data] :entity-data}}
   {:name :_apply-create-atomic
    :description "Guarded create/rename/type-check/rollback; errors remain truthy until rollback completes."
-   :args {:parsed {:type :keyword-map}} :return-type :keyword-map :effects #{:db}}
+   :input {:parsed {:type :keyword-map}} :return-type :keyword-map :effects #{:db}}
   {:name :_apply-update-atomic
    :description "Guarded update/rename/type-check/rollback; errors remain truthy until rollback completes."
-   :args {:parsed {:type :keyword-map}} :return-type :keyword-map :effects #{:db}}
+   :input {:parsed {:type :keyword-map}} :return-type :keyword-map :effects #{:db}}
   {:name :try-apply-create
    :description "Assemble the parsed write, execute its atomic core, then format the create fallback."
    :parent :_apply-response
-   :args {:type-str {:type :text}
-          :entity-type {:type :text}
-          :entity-data {:type :nullable-keyword-map}
-          :form-data {:type :nullable-keyword-map}
-          :outcome {:parent :_apply-create-atomic :args {:parsed :_apply-create-parsed}}
-          :fallback {:parent :str :args {:parts ["Failed to create " {:as :type-str :type :text}]}}}
+   :input {:type-str {:type :text, :description nil, :required true}, :value {:type :any, :description "Value to validate; never included in error data.", :required true}, :entity-type {:type :text, :description nil, :required true}, :type {:type :any, :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description nil, :required true}, :form-data {:type [:union :null [:map :keyword :any]], :description nil, :required true}, :$lexical-08e7e311-ccf7-58c3-8e8a-fa1d60ed8729 {:type :text, :required false}, :$lexical-655f242b-f94c-59c9-b617-805ec407c210 {:type [:map :keyword :any], :required false}}
+   :bind {[:$lexical-655f242b-f94c-59c9-b617-805ec407c210 :parsed :type-str] [:project [:type-str]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-2 :a :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-2 :a :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-1 :else :vals :item-0 :else :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-1 :test :values :item-1 :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-5 :test :value :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:$lexical-655f242b-f94c-59c9-b617-805ec407c210 :parsed :form-data] [:project [:form-data]], :$lexical-08e7e311-ccf7-58c3-8e8a-fa1d60ed8729 [:ref :web.crud/_anon-b8c2002bcb44d6bf], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-9 :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:$lexical-655f242b-f94c-59c9-b617-805ec407c210 :parsed :entity-data] [:project [:entity-data]], [:value :clauses :item-1 :then :vals :item-0 :test :a :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-1 :then :vals :item-0 :else :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-4 :a :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-6 :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-7 :fallback] [:project [:$lexical-08e7e311-ccf7-58c3-8e8a-fa1d60ed8729]], [:value :clauses :item-2 :a :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], :$lexical-655f242b-f94c-59c9-b617-805ec407c210 [:ref :web.crud/_anon-5a76e16114f0d834], [:$lexical-655f242b-f94c-59c9-b617-805ec407c210 :parsed :vals :item-0 :entity-type] [:project [:entity-type]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-4 :a :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-6 :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-6 :a :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-1 :else :vals :item-0 :test :a :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-0 :a :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-7 :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-0 :a :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-5 :test :value :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-1 :else :vals :item-0 :fallback] [:project [:$lexical-08e7e311-ccf7-58c3-8e8a-fa1d60ed8729]], [:value :clauses :item-1 :then :vals :item-0 :fallback] [:project [:$lexical-08e7e311-ccf7-58c3-8e8a-fa1d60ed8729]], [:$lexical-08e7e311-ccf7-58c3-8e8a-fa1d60ed8729 :type-str] [:project [:type-str]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-5 :then :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-5 :then :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-0 :value :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-9 :coll :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]], [:value :clauses :item-4 :a :outcome] [:project [:$lexical-655f242b-f94c-59c9-b617-805ec407c210]]}
+   :alias-order [:type-str :entity-type :entity-data :form-data]
+   :alias-sources {:entity-type {:path [:$lexical-655f242b-f94c-59c9-b617-805ec407c210 :parsed :vals :item-0 :entity-type], :type :text}, :type-str {:path [:$lexical-655f242b-f94c-59c9-b617-805ec407c210 :parsed :type-str], :type :text}, :entity-data {:path [:$lexical-655f242b-f94c-59c9-b617-805ec407c210 :parsed :entity-data], :type :core.refinements/nullable-keyword-map}, :form-data {:path [:$lexical-655f242b-f94c-59c9-b617-805ec407c210 :parsed :form-data], :type :core.refinements/nullable-keyword-map}}
    :return-type :keyword-map}
   {:name :try-apply-update
    :description "Assemble the parsed write, execute its atomic core, then format the update fallback."
    :parent :_apply-response
-   :args {:entity-type {:type :text}
-          :id-uuid {:type :uuid}
-          :entity-data {:type :nullable-keyword-map}
-          :type-str {:type :text}
-          :form-data {:type :nullable-keyword-map}
-          :outcome {:parent :_apply-update-atomic :args {:parsed :_apply-update-parsed}}
-          :fallback "Failed to update entity"}
+   :input {:entity-type {:type :text, :description nil, :required true}, :$lexical-bea29838-815f-5b17-8095-cf3048391321 {:type :text, :required false}, :value {:type :any, :description "Value to validate; never included in error data.", :required true}, :type {:type :any, :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description nil, :required true}, :$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 {:type [:map :keyword :any], :required false}, :form-data {:type [:union :null [:map :keyword :any]], :description nil, :required true}, :type-str {:type :text, :description nil, :required true}, :id-uuid {:type :uuid, :description nil, :required true}}
+   :bind {[:value :clauses :item-1 :then :vals :item-1 :clauses :item-2 :a :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-2 :a :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :else :vals :item-0 :else :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :test :values :item-1 :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-5 :test :value :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], :$lexical-bea29838-815f-5b17-8095-cf3048391321 [:value "Failed to update entity"], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-9 :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 :parsed :id-uuid] [:project [:id-uuid]], [:value :clauses :item-1 :then :vals :item-0 :test :a :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :then :vals :item-0 :else :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-4 :a :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-6 :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-7 :fallback] [:project [:$lexical-bea29838-815f-5b17-8095-cf3048391321]], :$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 [:ref :web.crud/_anon-69f4c309edfab741], [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 :parsed :map :type-str] [:project [:type-str]], [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 :parsed :map :entity-data] [:project [:entity-data]], [:value :clauses :item-2 :a :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-4 :a :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 :parsed :map :form-data] [:project [:form-data]], [:value :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-6 :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-6 :a :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :else :vals :item-0 :test :a :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-0 :a :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 :parsed :map :vals :item-0 :entity-type] [:project [:entity-type]], [:value :clauses :item-7 :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-0 :a :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-5 :test :value :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :else :vals :item-0 :fallback] [:project [:$lexical-bea29838-815f-5b17-8095-cf3048391321]], [:value :clauses :item-1 :then :vals :item-0 :fallback] [:project [:$lexical-bea29838-815f-5b17-8095-cf3048391321]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-5 :then :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-5 :then :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-0 :value :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-9 :coll :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]], [:value :clauses :item-4 :a :outcome] [:project [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24]]}
+   :alias-order [:entity-type :id-uuid :entity-data :type-str :form-data]
+   :alias-sources {:type-str {:path [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 :parsed :map :type-str], :type :text}, :id-uuid {:path [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 :parsed :id-uuid], :type :uuid}, :form-data {:path [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 :parsed :map :form-data], :type :core.refinements/nullable-keyword-map}, :entity-data {:path [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 :parsed :map :entity-data], :type :core.refinements/nullable-keyword-map}, :entity-type {:path [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 :parsed :map :vals :item-0 :entity-type], :type :text}}
    :return-type :keyword-map}
 
   {:name :_apply-seq-append-atomic
    :description "Refresh and append under one guarded writer."
-   :args {:parsed {:type :_seq-append-parsed-shape} :seq-binding {:type :nullable-keyword-map}}
+   :input {:parsed {:type :_seq-append-parsed-shape} :seq-binding {:type :nullable-keyword-map}}
    :return-type :keyword-map :effects #{:db}}
   {:name :_apply-seq-update-atomic
    :description "Refresh and update under one guarded writer."
-   :args {:parsed {:type :_seq-update-parsed-shape} :item {:type :nullable-keyword-map}}
+   :input {:parsed {:type :_seq-update-parsed-shape} :item {:type :nullable-keyword-map}}
    :return-type :keyword-map :effects #{:db}}
   {:name :_apply-seq-move-atomic
    :description "Refresh and swap positions under one guarded writer."
-   :args {:parsed {:type :_seq-update-parsed-shape} :item {:type :nullable-keyword-map}}
+   :input {:parsed {:type :_seq-update-parsed-shape} :item {:type :nullable-keyword-map}}
    :return-type :keyword-map :effects #{:db}}
   {:name :try-apply-seq-append
    :description "Render the committed append or stale-binding HTTP rejection after atomic rollback."
    :parent :_apply-response
-   :args {:parsed {:type :_seq-append-parsed-shape}
-          :seq-binding {:type :nullable-keyword-map}
-          :outcome :_apply-seq-append-atomic :fallback ""} :return-type :keyword-map}
+   :input {:value {:type :any, :description "Value to validate; never included in error data.", :required true}, :parsed {:type {:fn-id [:union :null :uuid], :body :jsonb}, :description nil, :required true}, :type {:type :any, :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return.", :required true}, :seq-binding {:type [:union :null [:map :keyword :any]], :description nil, :required true}, :$lexical-14a85667-9438-5b3d-b290-35323c697057 {:type [:map :keyword :any], :required false}, :$lexical-441e4772-bd69-5d86-8c26-a170022f03a9 {:type :text, :required false}}
+   :bind {[:value :clauses :item-1 :then :vals :item-1 :clauses :item-2 :a :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-2 :a :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :else :vals :item-0 :else :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :test :values :item-1 :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-5 :test :value :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-9 :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:$lexical-14a85667-9438-5b3d-b290-35323c697057 :seq-binding] [:project [:seq-binding]], [:value :clauses :item-1 :then :vals :item-0 :test :a :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :then :vals :item-0 :else :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-4 :a :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-6 :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], :$lexical-441e4772-bd69-5d86-8c26-a170022f03a9 [:value ""], [:value :clauses :item-7 :fallback] [:project [:$lexical-441e4772-bd69-5d86-8c26-a170022f03a9]], [:value :clauses :item-2 :a :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-4 :a :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-6 :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-6 :a :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :else :vals :item-0 :test :a :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-0 :a :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-7 :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-0 :a :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-5 :test :value :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :else :vals :item-0 :fallback] [:project [:$lexical-441e4772-bd69-5d86-8c26-a170022f03a9]], [:value :clauses :item-1 :then :vals :item-0 :fallback] [:project [:$lexical-441e4772-bd69-5d86-8c26-a170022f03a9]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-5 :then :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:$lexical-14a85667-9438-5b3d-b290-35323c697057 :parsed] [:project [:parsed]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-5 :then :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-0 :value :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-9 :coll :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], [:value :clauses :item-4 :a :outcome] [:project [:$lexical-14a85667-9438-5b3d-b290-35323c697057]], :$lexical-14a85667-9438-5b3d-b290-35323c697057 [:ref :web.crud/_apply-seq-append-atomic]}
+   :alias-order [:parsed :seq-binding]
+   :alias-sources {:parsed {:path [:$lexical-14a85667-9438-5b3d-b290-35323c697057 :parsed], :type :web.crud/_seq-append-parsed-shape, :via :direct}, :seq-binding {:path [:$lexical-14a85667-9438-5b3d-b290-35323c697057 :seq-binding], :type :core.refinements/nullable-keyword-map, :via :direct}} :return-type :keyword-map}
   {:name :try-apply-seq-update
    :description "Render the committed update or missing-item HTTP rejection after atomic rollback."
    :parent :_apply-response
-   :args {:parsed {:type :_seq-update-parsed-shape}
-          :item {:type :nullable-keyword-map}
-          :outcome :_apply-seq-update-atomic :fallback ""} :return-type :keyword-map}
+   :input {:value {:type :any, :description "Value to validate; never included in error data.", :required true}, :parsed {:type {:item-id [:union :null :uuid], :body :jsonb}, :description nil, :required true}, :item {:type [:union :null [:map :keyword :any]], :description nil, :required true}, :type {:type :any, :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return.", :required true}, :$lexical-c64678c1-d73d-5115-9e06-0bb23b4c82cb {:type :text, :required false}, :$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9 {:type [:map :keyword :any], :required false}}
+   :bind {[:value :clauses :item-1 :then :vals :item-1 :clauses :item-2 :a :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-2 :a :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-1 :else :vals :item-0 :else :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-1 :test :values :item-1 :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-5 :test :value :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9 :parsed] [:project [:parsed]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-9 :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], :$lexical-c64678c1-d73d-5115-9e06-0bb23b4c82cb [:value ""], [:value :clauses :item-1 :then :vals :item-0 :test :a :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-1 :then :vals :item-0 :else :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-4 :a :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-6 :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9 :item] [:project [:item]], [:value :clauses :item-7 :fallback] [:project [:$lexical-c64678c1-d73d-5115-9e06-0bb23b4c82cb]], [:value :clauses :item-2 :a :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-4 :a :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-6 :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-6 :a :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-1 :else :vals :item-0 :test :a :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-0 :a :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-7 :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-0 :a :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], :$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9 [:ref :web.crud/_apply-seq-update-atomic], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-5 :test :value :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-1 :else :vals :item-0 :fallback] [:project [:$lexical-c64678c1-d73d-5115-9e06-0bb23b4c82cb]], [:value :clauses :item-1 :then :vals :item-0 :fallback] [:project [:$lexical-c64678c1-d73d-5115-9e06-0bb23b4c82cb]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-5 :then :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-5 :then :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-0 :value :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-9 :coll :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]], [:value :clauses :item-4 :a :outcome] [:project [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9]]}
+   :alias-order [:parsed :item]
+   :alias-sources {:parsed {:path [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9 :parsed], :type :web.crud/_seq-update-parsed-shape, :via :direct}, :item {:path [:$lexical-e168e868-2ddf-55d0-84fc-0c333b8f0fe9 :item], :type :core.refinements/nullable-keyword-map, :via :direct}} :return-type :keyword-map}
   {:name :try-apply-seq-move
    :description "Render the committed swap or missing-item HTTP rejection after atomic rollback."
    :parent :_apply-response
-   :args {:parsed {:type :_seq-update-parsed-shape}
-          :item {:type :nullable-keyword-map}
-          :outcome :_apply-seq-move-atomic :fallback ""} :return-type :keyword-map}
+   :input {:parsed {:type {:item-id [:union :null :uuid], :body :jsonb}, :description nil, :required true}, :value {:type :any, :description "Value to validate; never included in error data.", :required true}, :type {:type :any, :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return.", :required true}, :item {:type [:union :null [:map :keyword :any]], :description nil, :required true}, :$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d {:type [:map :keyword :any], :required false}, :$lexical-169d734b-ff68-591d-ae76-bce6ae9f5729 {:type :text, :required false}}
+   :bind {[:value :clauses :item-1 :then :vals :item-1 :clauses :item-2 :a :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-2 :a :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :else :vals :item-0 :else :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :test :values :item-1 :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-5 :test :value :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-9 :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :then :vals :item-0 :test :a :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :then :vals :item-0 :else :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-4 :a :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-6 :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-7 :fallback] [:project [:$lexical-169d734b-ff68-591d-ae76-bce6ae9f5729]], [:value :clauses :item-2 :a :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], :$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d [:ref :web.crud/_apply-seq-move-atomic], [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d :item] [:project [:item]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-4 :a :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-6 :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-6 :a :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :else :vals :item-0 :test :a :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-0 :a :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], :$lexical-169d734b-ff68-591d-ae76-bce6ae9f5729 [:value ""], [:value :clauses :item-7 :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-0 :a :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-5 :test :value :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :else :vals :item-0 :fallback] [:project [:$lexical-169d734b-ff68-591d-ae76-bce6ae9f5729]], [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d :parsed] [:project [:parsed]], [:value :clauses :item-1 :then :vals :item-0 :fallback] [:project [:$lexical-169d734b-ff68-591d-ae76-bce6ae9f5729]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-5 :then :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :test :values :item-0 :value :clauses :item-5 :then :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-0 :value :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-1 :then :vals :item-1 :clauses :item-9 :coll :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]], [:value :clauses :item-4 :a :outcome] [:project [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d]]}
+   :alias-order [:parsed :item]
+   :alias-sources {:item {:path [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d :item], :type :core.refinements/nullable-keyword-map, :via :direct}, :parsed {:path [:$lexical-e3a4a654-83f4-5c55-8e26-33c5db643b5d :parsed], :type :web.crud/_seq-update-parsed-shape, :via :direct}} :return-type :keyword-map}
 
   {:name :fn-names-with-tag
    :description "Vec of fn-NAMES (as strings) declared with `tag` in their `:tags` set. Used to discover tagged base-fns declaratively — e.g. `(:secret-shape)` resolves to the secret-leaf row's name without hardcoding `\"secret-leaf\"` anywhere. Pure: derefs the in-memory `rich-types-registry` atom, no storage round-trip."
-   :args {:tag {:type :text :description "Tag keyword as text, e.g. \"secret-shape\" / \"admin-only-vault\"."}}
+   :input {:tag {:type :text :description "Tag keyword as text, e.g. \"secret-shape\" / \"admin-only-vault\"."}}
    :return-type [:list :text]}
 
   ;; Reverse-junction lookup. Used by the in-use guard
@@ -751,7 +816,7 @@
   ;; depending on app.
   {:name :query-ref-many-owners
    :description "Find all rows of `:entity-type` whose `:ref-many-field` (a vector of ids) contains `:target-id`. Returns a vector of owner ids."
-   :args {:entity-type {:type :text :description "Entity name as text."}
+   :input {:entity-type {:type :text :description "Entity name as text."}
           :ref-many-field {:type :text :description "Ref-many field name as text."}
           :target-id {:type :uuid :description "Target id to find in the ref-many vectors."}}
    :return-type [:list :uuid]
@@ -759,5 +824,5 @@
 
   {:name :value-kinds
    :description "The `value_kind` schema enum as an ordered list of primitive type-tag strings (`\"int\"`, `\"text\"`, …) a binding value / slot can carry. Powers `GET /api/value-kinds` — the editor's type-pickers read it instead of hard-coding the enum. Pure: reads a compile-time constant."
-   :args {}
+   :input {}
    :return-type [:list :text]}]}

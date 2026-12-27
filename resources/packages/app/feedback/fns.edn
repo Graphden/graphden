@@ -37,7 +37,44 @@
 ;; table itself — global per hour and per client IP per hour. The
 ;; report text is stored verbatim and must be rendered as TEXT by any
 ;; future triage surface (a report is attacker-controlled input).
-{:namespace "app.feedback"
+{:private-fns [{:name :_anon-29ddb8cbea360082, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:value {:from :feedback_reports, :select [[[:count :*] :n]]}], :value [:ref :app.feedback/_anon-792ab5adc0fab7ba], :key [:value :where]}}
+   {:name :_anon-9208795a8ca908de, :input {:key {:type :keyword, :description "Setting key as declared under `:exec/deploy-config` `:settings`, e.g. `:hub-url`.", :required true}}, :parent :core.system/deploy-config, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :feedback-intake]}}
+   {:name :_anon-63d30a736cf0b212, :input {:hsql {:type [:map :keyword :any], :description "HoneySQL map, e.g. `{:select [:id :name] :from :users :where [:= :id ?]}`. See honeysql docs for the full vocabulary.", :required true}}, :parent :storage.pg/pg-query, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:hsql [:ref :app.feedback/_anon-29ddb8cbea360082]}}
+   {:name :_anon-be59585a700f7109, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.feedback/_fb-category-raw], :b [:value "question"]}}
+   {:name :_anon-03996a8810aa9caf, :input {:string {:type :text, :description "String to split.", :required true}, :separator {:type :text, :description "Regex pattern that delimits parts.", :required true}, :limit {:type [:union :int :null], :description "Maximum number of parts. Non-positive / nil → no limit (default).", :required false}}, :parent :core.strings/str-split, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.feedback/_fb-xff], :separator [:value ","]}, :public-names {[:string :request] :request}}
+   {:name :_anon-00d86ddf558d5f23, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}, :string {:type :text, :description nil, :required true}, :request {:type :any, :description nil, :required false}}, :parent :core.strings/non-blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.feedback/_fb-xff], [:string :request] [:project [:request]]}}
+   {:name :_anon-91f6f757de5d74f4, :input {:coll {:type :any, :description "Collection to add to. Nil treated as empty (becomes a vector).", :required true}, :item {:type :any, :description "Item to add.", :required true}}, :parent :core.collections/conj, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:item [:ref :app.feedback/_fb-ip], :coll [:value [:= :ip]]}}
+   {:name :_anon-a35aaf51311283ba, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.feedback/_fb-intake-enabled?]}}
+   {:name :_anon-792ab5adc0fab7ba, :input {:coll {:type :any, :description "Collection to add to. Nil treated as empty (becomes a vector).", :required true}, :item {:type :any, :description "Item to add.", :required true}}, :parent :core.collections/conj, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:item [:ref :app.feedback/_anon-91f6f757de5d74f4], :coll [:value [:and [:> :created_at [:raw "now() - interval '1 hour'"]]]]}}
+   {:name :_anon-1d275ded94ad35ef, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.feedback/_anon-8eb5297cd19747dc]}}
+   {:name :_anon-dcd62eb1e8a83eba, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value ""], :coll [:ref :app.feedback/_fb-body], :key [:value :website]}}
+   {:name :_anon-c3ef1a18a2f94b2f, :input {:string {:type [:union :null :text], :description "String to test (nil-safe).", :required false}}, :parent :core.strings/blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.feedback/_fb-text]}}
+   {:name :_anon-8eb5297cd19747dc, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :text], :coll [:ref :app.feedback/_fb-body], :default [:value ""]}}
+   {:name :_anon-de29c8c689b0b9fb, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.feedback/_fb-xff-first], :default [:value ""]}, :public-names {[:value :coll :limit] :limit, [:value :coll :string :request] :request}}
+   {:name :_anon-f178953601bb11ac, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :context], :default [:value nil], :coll [:ref :app.feedback/_fb-body]}}
+   {:name :_anon-908f2ea7a31a91d7, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :n], :coll [:ref :app.feedback/_fb-count-row]}, :public-names {[:coll :rows] :rows}}
+   {:name :_anon-fc46670838ac5cd7, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.feedback/_anon-c0e97a0694580360], :map [:value {:insert-into :feedback_reports}], :key [:value :values]}}
+   {:name :_anon-9ca7308ff704b709, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :email], :coll [:ref :app.feedback/_fb-body], :default [:value ""]}}
+   {:name :_anon-55f4682678533577, :input {:string {:type :text, :description "String to trim.", :required true}}, :parent :core.strings/str-trim, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.feedback/_anon-1d275ded94ad35ef]}}
+   {:name :_anon-c32d09d950347835, :input {:string {:type :text, :description "String to trim.", :required true}}, :parent :core.strings/str-trim, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.feedback/_anon-73e72e4b4ff89bf9]}}
+   {:name :_anon-32dd37c2209a55ea, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.feedback/_fb-config-url]]}], :keys [:list-builder {:tail :append-only, :items [[:value :url]]}]}}
+   {:name :_anon-8960588d5d0ed99b, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.feedback/_fb-url-env]}}
+   {:name :_anon-42c971b6d41c7e32, :input {:hsql {:type [:map :keyword :any], :description "HoneySQL map, e.g. `{:select [:id :name] :from :users :where [:= :id ?]}`. See honeysql docs for the full vocabulary.", :required true}}, :parent :storage.pg/pg-query, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:hsql [:value {:from :feedback_reports, :where [:> :created_at [:raw "now() - interval '1 hour'"]], :select [[[:count :*] :n]]}]}}
+   {:name :_anon-efe061cd5dc43f60, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.feedback/_fb-body], :key [:value :category], :default [:value "bug"]}}
+   {:name :_anon-9b680fe0d9c47378, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :created_at] [:value :category] [:value :body] [:value :email] [:value :context] [:value :ip] [:value :status]]}], :vals [:list-builder {:tail :append-only, :items [[:value [:raw "now()"]] [:ref :app.feedback/_fb-category] [:ref :app.feedback/_fb-text] [:ref :app.feedback/_fb-email] [:ref :app.feedback/_fb-context-json] [:ref :app.feedback/_fb-ip] [:value "new"]]}]}}
+   {:name :_anon-7a28a07cce90fcbf, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :app.feedback/_fb-url-env], :b [:value "off"]}}
+   {:name :_anon-2c538407948f7b19, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.feedback/_fb-body-raw]}, :public-names {[:value :request] :request}}
+   {:name :_anon-7ca5127fb7a4e925, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:then [:ref :app.feedback/_fb-xff-hop], :test [:ref :app.feedback/_anon-00d86ddf558d5f23], :else [:value ""]}}
+   {:name :_anon-509b7242f713dc64, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.feedback/_anon-9208795a8ca908de]}}
+   {:name :_anon-e061a7a43f867093, :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}, :parent :core.arithmetic/gte, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.feedback/_fb-recent-total] [:value 200]]}]}}
+   {:name :_anon-167b0be2d6cb6d7b, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "idea"], :a [:ref :app.feedback/_fb-category-raw]}}
+   {:name :_anon-7e4bf2bb2c255e5a, :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}, :parent :core.system/to-json-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:data [:ref :app.feedback/_anon-f178953601bb11ac]}}
+   {:name :_anon-6ab77a349259b0d5, :input {:string {:type [:union :null :text], :description "String to test (nil-safe).", :required false}}, :parent :core.strings/blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :app.feedback/_anon-8960588d5d0ed99b]}}
+   {:name :_anon-c0e97a0694580360, :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}, :parent :core.collections/list, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.feedback/_anon-9b680fe0d9c47378]]}]}}
+   {:name :_anon-9ac1c863511294b5, :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}, :parent :core.arithmetic/gte, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.feedback/_fb-recent-by-ip] [:value 20]]}]}}
+   {:name :_anon-73e72e4b4ff89bf9, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.feedback/_anon-9ca7308ff704b709]}}
+   {:name :_anon-1d390e268ccf4113, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.feedback/_anon-dcd62eb1e8a83eba]}}]
+ :input-format 2 :namespace "app.feedback"
  :description "Feedback intake: open POST /api/feedback (env-armed, size-capped, honeypot + rate caps, SQL storage + Telegram ping) and the GET /api/feedback/config probe the editor's report form reads."
  :fns
  [;; --- config probe --------------------------------------------------
@@ -45,223 +82,161 @@
   {:name :_fb-url-env
    :description "GRAPHDEN_FEEDBACK_URL as snapshotted at boot (`:deploy-config :feedback-url`) — a pure read, so the probe answers under the cloud's request-level effect gate (a demo / tenant session loads the editor too)."
    :parent :deploy-config
-   :args {:key {:value :feedback-url}}}
+   :input {:key {:type :keyword, :description "Setting key as declared under `:exec/deploy-config` `:settings`, e.g. `:hub-url`.", :required true}}
+   :bind {:key [:value :feedback-url]}}
 
   {:name :_fb-config-url
    :description "Effective intake URL for THIS instance's editor: blank env (unset OR empty — docker-compose's `${VAR:-}` passthrough makes the two indistinguishable) ⇒ the official intake; the literal `off` ⇒ empty, which hides the feedback affordance (air-gapped installs); anything else ⇒ the operator's own intake."
    :parent :cond
-   :args {:clauses [{:parent :blank?
-                     :args {:string {:parent :to-str :args {:value :_fb-url-env}}}}
-                    {:value "https://app.graphden.dev/api/feedback"}
-                    {:parent :equal? :args {:a :_fb-url-env :b {:value "off"}}}
-                    {:value ""}
-                    {:value true}
-                    :_fb-url-env]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :app.feedback/_anon-6ab77a349259b0d5] [:value "https://app.graphden.dev/api/feedback"] [:ref :app.feedback/_anon-7a28a07cce90fcbf] [:value ""] [:value true] [:ref :app.feedback/_fb-url-env]]}]}}
 
   {:name :_fb-config-json
    :parent :to-json-string
-   :args {:data {:parent :zipmap
-                 :args {:keys [{:value :url}]
-                        :vals [:_fb-config-url]}}}}
+   :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}
+   :bind {:data [:ref :app.feedback/_anon-32dd37c2209a55ea]}}
 
   {:name :feedback-config-handler
    :description "GET /api/feedback/config handler — `{url: <intake URL>}` for the editor's report form. Open route: the URL is not sensitive and the form must work for anonymous/demo sessions too."
    :parent :json-ok-response
    :lambda-params []
-   :args {:body :_fb-config-json}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.feedback/_fb-config-json]}}
 
   ;; --- intake: env gate ---------------------------------------------
 
   {:name :_fb-intake-enabled?
    :description "True only on the instance armed as the official intake (GRAPHDEN_FEEDBACK_INTAKE non-blank, read from the boot snapshot via `:deploy-config :feedback-intake` — no `:env` effect, so a report POSTed from a signed-in cloud session passes the request-level gate). Everywhere else the POST answers disabled and never touches storage."
    :parent :non-blank?
-   :args {:string {:parent :to-str
-                   :args {:value {:parent :deploy-config
-                                  :args {:key {:value :feedback-intake}}}}}}}
+   :input {:string {:type :text, :description nil, :required true}, :value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}
+   :bind {:string [:ref :app.feedback/_anon-509b7242f713dc64]}}
 
   ;; --- intake: body parse (content-type-agnostic) --------------------
 
   {:name :_fb-body-raw
    :parent :get
-   :args {:coll {:as :request} :key {:value :body} :default nil}}
+   :input {:request {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :body], :coll [:project [:request]], :default [:value nil]}}
 
   {:name :_fb-parse-attempt
    :parent :parse-json
-   :args {:string {:parent :to-str :args {:value :_fb-body-raw}}
-          :keywordize {:value true}}}
+   :input {:string {:type :text, :description "JSON text to parse.", :required true}, :keywordize {:type :bool, :description "When true, convert string keys to keywords.", :required false}}
+   :bind {:string [:ref :app.feedback/_anon-2c538407948f7b19], :keywordize [:value true]}
+   :public-names {[:string :value :request] :request}}
 
   {:name :_fb-nil-catch
    :description "Shared `:try` on-throw handler that swallows the exception: `:ex-data` of a non-ex-info exception (JSON parse failure, Telegram I/O error) is nil, which is exactly the 'treat as absent' answer both call sites want."
    :parent :ex-data
-   :args {:ex {:as :exception}}}
+   :input {:exception {:type :any, :description nil, :required false}, :ex {:type :any, :description "Throwable. nil-safe; non-ex-info exceptions also return nil.", :required true}}
+   :bind {:ex [:project [:exception]]}}
 
   {:name :_fb-body
    :description "Parsed report body, or nil when the body is missing / not JSON. Bots and stale clients must degrade to a polite {ok:false}, never a 500."
    :parent :try
-   :args {:body :_fb-parse-attempt
-          :on-throw :_fb-nil-catch}}
+   :input {:body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}}
+   :bind {:body [:ref :app.feedback/_fb-parse-attempt], :on-throw [:ref :app.feedback/_fb-nil-catch]}}
 
   ;; --- intake: fields (validated + clipped) --------------------------
 
   {:name :_fb-category-raw
    :parent :to-str
-   :args {:value {:parent :get
-                  :args {:coll :_fb-body
-                         :key {:value :category}
-                         :default {:value "bug"}}}}}
+   :input {:value {:type :any, :description "Value to stringify.", :required true}}
+   :bind {:value [:ref :app.feedback/_anon-efe061cd5dc43f60]}}
 
   {:name :_fb-category
    :description "Report category, forced into the known set — an open route never stores a caller-invented label. An `:eq` ladder rather than `:case`: a literal `:case` clauses-map keywordizes its keys on the JSONB roundtrip and stops matching caller-supplied STRINGS, and `:str-to-keyword` on attacker input would intern unbounded keywords."
    :parent :cond
-   :args {:clauses [{:parent :equal? :args {:a :_fb-category-raw :b {:value "idea"}}}
-                    {:value "idea"}
-                    {:parent :equal? :args {:a :_fb-category-raw :b {:value "question"}}}
-                    {:value "question"}
-                    {:value true}
-                    {:value "bug"}]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :app.feedback/_anon-167b0be2d6cb6d7b] [:value "idea"] [:ref :app.feedback/_anon-be59585a700f7109] [:value "question"] [:value true] [:value "bug"]]}]}}
 
   {:name :_fb-text
    :parent :str-clip
-   :args {:string {:parent :str-trim
-                   :args {:string {:parent :to-str
-                                   :args {:value {:parent :get
-                                                  :args {:coll :_fb-body
-                                                         :key {:value :text}
-                                                         :default {:value ""}}}}}}}
-          :limit 10000}}
+   :input {:string {:type :text, :description "String to clip.", :required true}, :limit {:type [:refine :int [:>= 0]], :description "Maximum UTF-16 code units.", :required true}}
+   :bind {:limit [:value 10000], :string [:ref :app.feedback/_anon-55f4682678533577]}}
 
   {:name :_fb-email
    :parent :str-clip
-   :args {:string {:parent :str-trim
-                   :args {:string {:parent :to-str
-                                   :args {:value {:parent :get
-                                                  :args {:coll :_fb-body
-                                                         :key {:value :email}
-                                                         :default {:value ""}}}}}}}
-          :limit 200}}
+   :input {:string {:type :text, :description "String to clip.", :required true}, :limit {:type [:refine :int [:>= 0]], :description "Maximum UTF-16 code units.", :required true}}
+   :bind {:string [:ref :app.feedback/_anon-c32d09d950347835], :limit [:value 200]}}
 
   {:name :_fb-context-json
    :description "The client's structured context blob (versions, UA, console errors …) re-serialized server-side and clipped — stored as text, never trusted as structure."
    :parent :str-clip
-   :args {:string {:parent :to-json-string
-                   :args {:data {:parent :get
-                                 :args {:coll :_fb-body
-                                        :key {:value :context}
-                                        :default nil}}}}
-          :limit 32768}}
+   :input {:string {:type :text, :description "String to clip.", :required true}, :limit {:type [:refine :int [:>= 0]], :description "Maximum UTF-16 code units.", :required true}}
+   :bind {:limit [:value 32768], :string [:ref :app.feedback/_anon-7e4bf2bb2c255e5a]}}
 
   {:name :_fb-honeypot?
    :description "True when the hidden `website` form field arrived non-empty — a bot filled it. The response then pretends success while storing nothing."
    :parent :non-blank?
-   :args {:string {:parent :to-str
-                   :args {:value {:parent :get
-                                  :args {:coll :_fb-body
-                                         :key {:value :website}
-                                         :default {:value ""}}}}}}}
+   :input {:string {:type :text, :description nil, :required true}, :value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}, :request {:type :any, :description nil, :required false}}
+   :bind {:string [:ref :app.feedback/_anon-1d390e268ccf4113], [:string :value :coll :body :string :value :request] [:project [:request]]}}
 
   ;; --- intake: client IP (for the per-IP cap) ------------------------
 
   {:name :_fb-xff
    :parent :get-in
-   :args {:map {:as :request}
-          :path [{:value :headers} {:value "x-forwarded-for"}]
-          :default {:value ""}}}
+   :input {:map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :request {:type :any, :description nil, :required false}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}
+   :bind {:map [:project [:request]], :default [:value ""], :path [:list-builder {:tail :append-only, :items [[:value :headers] [:value "x-forwarded-for"]]}]}}
 
   {:name :_fb-xff-first
    :parent :first
-   :args {:coll {:parent :str-split
-                 :args {:string :_fb-xff :separator {:value ","}}}}}
+   :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+   :bind {:coll [:ref :app.feedback/_anon-03996a8810aa9caf]}
+   :public-names {[:coll :string :request] :request, [:coll :limit] :limit}}
 
   {:name :_fb-xff-hop
    :description "First X-Forwarded-For hop, trimmed; empty when the header is absent."
    :parent :str-trim
-   :args {:string {:parent :coalesce
-                   :args {:value :_fb-xff-first :default {:value ""}}}}}
+   :input {:string {:type :text, :description "String to trim.", :required true}}
+   :bind {:string [:ref :app.feedback/_anon-de29c8c689b0b9fb]}
+   :public-names {[:string :value :coll :limit] :limit, [:string :value :coll :string :request] :request}}
 
   {:name :_fb-ip
    :description "Best-effort client address for the per-IP cap: the first X-Forwarded-For hop (the official intake sits behind a TLS edge that sets it). `:ring-request-shape` carries no remote-addr, so proxyless callers all land in one shared \"\" bucket — which only TIGHTENS the cap; and the hop is spoofable anyway, which is why the GLOBAL hourly cap, not this one, is the real backstop."
    :parent :str-clip
-   :args {:string {:parent :if
-                   :args {:test {:parent :non-blank? :args {:string :_fb-xff}}
-                          :then :_fb-xff-hop
-                          :else {:value ""}}}
-          :limit 64}}
+   :input {:string {:type :text, :description "String to clip.", :required true}, :limit {:type [:refine :int [:>= 0]], :description "Maximum UTF-16 code units.", :required true}}
+   :bind {:string [:ref :app.feedback/_anon-7ca5127fb7a4e925], :limit [:value 64]}}
 
   ;; --- intake: storage ----------------------------------------------
 
   {:name :_fb-ensure-table
    :description "Idempotent DDL run before any read/write — the table appears on the intake's first ever report. A dedicated SQL table, NOT a new core entity type: reports are operator inbox rows, not graph data, and every other deployment should carry zero schema for this."
    :parent :pg-execute
-   :args {:hsql {:value {:create-table [:feedback_reports :if-not-exists]
-                         :with-columns [[:id :bigserial [:primary-key]]
-                                        [:created_at :timestamptz]
-                                        [:category :text]
-                                        [:body :text]
-                                        [:email :text]
-                                        [:context :text]
-                                        [:ip :text]
-                                        [:status :text]]}}}}
+   :input {:hsql {:type [:map :keyword :any], :description "HoneySQL map describing the mutation.", :required true}}
+   :bind {:hsql [:value {:create-table [:feedback_reports :if-not-exists], :with-columns [[:id :bigserial [:primary-key]] [:created_at :timestamptz] [:category :text] [:body :text] [:email :text] [:context :text] [:ip :text] [:status :text]]}]}}
 
   {:name :_fb-count-row
    :parent :first
-   :args {:coll {:as :rows}}}
+   :input {:rows {:type :sequence, :description nil, :required false}, :coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+   :bind {:coll [:project [:rows]]}}
 
   {:name :_fb-count-n
    :description "Unwrap `[{:n N}]` from a count query. Free arg `:rows` (via :_fb-count-row) binds per call site."
    :parent :coalesce
-   :args {:value {:parent :get
-                  :args {:coll :_fb-count-row
-                         :key {:value :n}
-                         :default nil}}
-          :default {:value 0}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:value 0], :value [:ref :app.feedback/_anon-908f2ea7a31a91d7]}
+   :public-names {[:value :coll :rows] :rows}}
 
   {:name :_fb-recent-total
    :parent :_fb-count-n
-   :args {:rows {:parent :pg-query
-                 :args {:hsql {:value {:select [[[:count :*] :n]]
-                                       :from :feedback_reports
-                                       :where [:> :created_at [:raw "now() - interval '1 hour'"]]}}}}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}, :$lexical-5d17e07b-9000-5312-804d-6db24b453511 {:type :sequence, :required false}}
+   :bind {:$lexical-5d17e07b-9000-5312-804d-6db24b453511 [:ref :app.feedback/_anon-42c971b6d41c7e32], [:value :coll :rows] [:project [:$lexical-5d17e07b-9000-5312-804d-6db24b453511]]}}
 
   {:name :_fb-recent-by-ip
    :parent :_fb-count-n
-   :args {:rows {:parent :pg-query
-                 :args {:hsql {:parent :assoc
-                               :args {:map {:value {:select [[[:count :*] :n]]
-                                                    :from :feedback_reports}}
-                                      :key {:value :where}
-                                      :value {:parent :conj
-                                              :args {:coll {:value [:and [:> :created_at [:raw "now() - interval '1 hour'"]]]}
-                                                     :item {:parent :conj
-                                                            :args {:coll {:value [:= :ip]}
-                                                                   :item :_fb-ip}}}}}}}}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}, :rows {:type :sequence, :description nil, :required false}}
+   :bind {:rows [:ref :app.feedback/_anon-63d30a736cf0b212], [:value :coll :rows] [:project [:rows]]}}
 
   {:name :_fb-rate-limited?
    :description "Fixed-window caps counted off the table itself: 200 reports/hour globally, 20/hour per client IP. Feedback is human-paced — a legitimate deployment never grazes these."
    :parent :or
-   :args {:values [{:parent :gte :args {:nums [:_fb-recent-total {:value 200}]}}
-                   {:parent :gte :args {:nums [:_fb-recent-by-ip {:value 20}]}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.feedback/_anon-e061a7a43f867093] [:ref :app.feedback/_anon-9ac1c863511294b5]]}]}}
 
   {:name :_fb-insert
    :parent :pg-execute
-   :args {:hsql {:parent :assoc
-                 :args {:map {:value {:insert-into :feedback_reports}}
-                        :key {:value :values}
-                        :value {:parent :list
-                                :args {:items [{:parent :zipmap
-                                                :args {:keys [{:value :created_at}
-                                                              {:value :category}
-                                                              {:value :body}
-                                                              {:value :email}
-                                                              {:value :context}
-                                                              {:value :ip}
-                                                              {:value :status}]
-                                                       :vals [{:value [:raw "now()"]}
-                                                              :_fb-category
-                                                              :_fb-text
-                                                              :_fb-email
-                                                              :_fb-context-json
-                                                              :_fb-ip
-                                                              {:value "new"}]}}]}}}}}}
+   :input {:hsql {:type [:map :keyword :any], :description "HoneySQL map describing the mutation.", :required true}}
+   :bind {:hsql [:ref :app.feedback/_anon-fc46670838ac5cd7]}}
 
   ;; No outbound ping here: the operator notification for new reports is
   ;; the built-in alerter's job (`graphden.system.init.alerter` reads
@@ -275,48 +250,43 @@
   {:name :_fb-stored
    :description "The accept path: insert, answer ok. `:do` sequences the effect; the literal map is the answer. Notification is out-of-band (the alerter tick)."
    :parent :do
-   :args {:steps [:_fb-insert
-                  {:value {:ok true}}]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :app.feedback/_fb-insert] [:value {:ok true}]]}]}}
 
   {:name :_fb-guarded
    :parent :if
-   :args {:test :_fb-rate-limited?
-          :then {:value {:ok false :error "rate-limited"}}
-          :else :_fb-stored}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :app.feedback/_fb-stored], :test [:ref :app.feedback/_fb-rate-limited?], :then [:value {:ok false, :error "rate-limited"}]}}
 
   {:name :_fb-after-ensure
    :description "DDL precedes the rate-cap counts — both read the table, which must exist by the time the very first report counts against an empty window."
    :parent :do
-   :args {:steps [:_fb-ensure-table
-                  :_fb-guarded]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :app.feedback/_fb-ensure-table] [:ref :app.feedback/_fb-guarded]]}]}}
 
   {:name :_fb-result
    :description "The whole intake as one decision ladder. Order matters: the honeypot check precedes validation so a bot filling every field still gets its fake success; the blank-text check subsumes the nil-body (non-JSON) case."
    :parent :cond
-   :args {:clauses [{:parent :not :args {:value :_fb-intake-enabled?}}
-                    {:value {:ok false :error "disabled"}}
-                    :_fb-honeypot?
-                    {:value {:ok true}}
-                    {:parent :blank? :args {:string :_fb-text}}
-                    {:value {:ok false :error "empty-text"}}
-                    {:value true}
-                    :_fb-after-ensure]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :app.feedback/_anon-a35aaf51311283ba] [:value {:ok false, :error "disabled"}] [:ref :app.feedback/_fb-honeypot?] [:value {:ok true}] [:ref :app.feedback/_anon-c3ef1a18a2f94b2f] [:value {:ok false, :error "empty-text"}] [:value true] [:ref :app.feedback/_fb-after-ensure]]}]}}
 
   {:name :_fb-result-json
    :parent :to-json-string
-   :args {:data :_fb-result}}
+   :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}
+   :bind {:data [:ref :app.feedback/_fb-result]}}
 
   ;; --- intake: CORS-carrying response --------------------------------
 
   {:name :_fb-cors-json-content-type
    :description "Content-type axis for the intake response: JSON + `Access-Control-Allow-Origin: *` (the form posts from ANY instance's origin) + no-store. The wildcard is safe — the route is open, unauthenticated, and the response carries nothing private."
    :parent :ring-response
-   :args {:headers {"Content-Type" "application/json; charset=utf-8"
-                    "Access-Control-Allow-Origin" "*"
-                    "Cache-Control" "no-store"}}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {[:map :headers] [:value {"Content-Type" "application/json; charset=utf-8", "Access-Control-Allow-Origin" "*", "Cache-Control" "no-store"}]}
+   :public-names {[:map :map :status] :status}}
 
   {:name :feedback-handler
    :lambda-params [:request]
    :description "POST /api/feedback handler — accepts one feedback report `{category, text, email?, context?, website?}` (JSON, possibly sent as text/plain for CORS-simple-request reasons) and answers `{ok, error?}` with CORS headers. Armed only where GRAPHDEN_FEEDBACK_INTAKE is set; disabled instances answer `{ok:false, error:\"disabled\"}` and touch nothing."
    :parents [:_fb-cors-json-content-type :ok-response]
-   :args {:body :_fb-result-json}}]}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.feedback/_fb-result-json]}}]}

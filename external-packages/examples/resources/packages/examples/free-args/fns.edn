@@ -12,7 +12,7 @@
 ;; names — see examples.shared-vs-isolated.
 
 
-{:namespace "examples.free-args"
+{:input-format 2 :namespace "examples.free-args"
  :description "Free-arg propagation up through composition, plus `:as` rename. Shows how arg names become the fn-def's public interface."
  :fns
  [;; Free arg propagation: `:str-upper/:string` is left free here, so callers
@@ -20,10 +20,13 @@
   {:name :ex-shout
    :description "Upper-case + exclamation. `:str-upper`'s `:string` arg is unbound through `:_ex-shout-upper`, so it propagates up — callers must pass `:string`."
    :parent :str
-   :args {:parts [:_ex-shout-upper
-                  {:value "!"}]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :examples.free-args/_ex-shout-upper] [:value "!"]]}]}
+   :public-names {[:parts :item-0 :string] :string}}
 
-  {:name :_ex-shout-upper
+  {:input {:string {:type :text, :description "String to upper-case.", :required true}}
+   :bind {}
+   :name :_ex-shout-upper
    :parent :str-upper}
   ;; ↑ NO :args at all → `:string` is a free arg of `:_ex-shout-upper`,
   ;; propagating up to `:ex-shout`.
@@ -33,35 +36,38 @@
   {:name :ex-greet
    :description "Greeting template `\"Hello, <NAME>!\"`. The free `:string` arg of `:str-upper` is renamed to `:name` via `{:as :name}` — that's the public arg now."
    :parent :str
-   :args {:parts [{:value "Hello, "}
-                  :_ex-greet-name-up
-                  {:value "!"}]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Hello, "] [:ref :examples.free-args/_ex-greet-name-up] [:value "!"]]}]}
+   :public-names {[:parts :item-1 :name] :name}}
 
   {:name :_ex-greet-name-up
    :description "Rename point: `:str-upper/:string` → external `:name`. Anything referencing `:_ex-greet-name-up` sees a free arg called `:name`."
    :parent :str-upper
-   :args {:string {:as :name}}}
+   :input {:string {:type :text, :description "String to upper-case.", :required true}, :name {:type :text, :description nil, :required false}}
+   :bind {:string [:project [:name]]}}
 
   ;; Same fn-ref reused twice: both call-sites share the SAME free `:name`.
   {:name :ex-double-greet
    :description "References `:_ex-greet-name-up` TWICE. Both refs share the same free `:name`, so the caller passes `:name` once and it flows to both positions. Result is `\"<NAME> & <NAME>\"` — same value in both slots."
    :parent :str
-   :args {:parts [:_ex-greet-name-up
-                  {:value " & "}
-                  :_ex-greet-name-up]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :examples.free-args/_ex-greet-name-up] [:value " & "] [:ref :examples.free-args/_ex-greet-name-up]]}]}
+   :public-names {[:parts :item-0 :name] :name, [:parts :item-2 :name] [:project [:parts :item-0 :name]]}}
 
   ;; Multiple distinct free args via two different rename targets.
   {:name :ex-pair-greet
    :description "Two different free args — `:first` and `:second` — produced by two separate helper fn-defs. Each helper renames the underlying `:string` to a different external name."
    :parent :str
-   :args {:parts [:_ex-pair-first
-                  {:value " meets "}
-                  :_ex-pair-second]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :examples.free-args/_ex-pair-first] [:value " meets "] [:ref :examples.free-args/_ex-pair-second]]}]}
+   :public-names {[:parts :item-0 :first] :first, [:parts :item-2 :second] :second}}
 
   {:name :_ex-pair-first
    :parent :str-upper
-   :args {:string {:as :first}}}
+   :input {:string {:type :text, :description "String to upper-case.", :required true}, :first {:type :text, :description nil, :required false}}
+   :bind {:string [:project [:first]]}}
 
   {:name :_ex-pair-second
    :parent :str-upper
-   :args {:string {:as :second}}}]}
+   :input {:string {:type :text, :description "String to upper-case.", :required true}, :second {:type :text, :description nil, :required false}}
+   :bind {:string [:project [:second]]}}]}

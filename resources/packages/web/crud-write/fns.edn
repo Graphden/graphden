@@ -2,7 +2,79 @@
 ;; module layout and why the ids are unchanged.
 
 
-{:namespace "web.crud"
+{:private-fns [{:name :_anon-c47147b8911e89e3, :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}, :parent :core.logic/and, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-10578eebc1dd1fe1] [:ref :web.crud/_anon-1eb9c6e76aeab7aa]]}]}}
+   {:name :_anon-b1419c14739a915c, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-c79547514da4b22b]}}
+   {:name :_anon-535b0b89be09f344, :input {:type-str {:type :any, :description nil, :required false}, :a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "fn"], :a [:project [:type-str]]}}
+   {:name :_anon-80672eb5c76560e6, :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :core.collections/merge, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :web.crud/_update-base] [:ref :web.crud/_create-entity-data-or-error]]}]}}
+   {:name :_anon-d24e0f2f59bacda5, :input {:status {:type :any, :description nil, :required false}, :keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:project [:status] {:description "HTTP status code (e.g. 400, 409, 500)."}] [:value {"Content-Type" "text/html; charset=utf-8"}]]}], :keys [:list-builder {:tail :append-only, :items [[:value :status] [:value :headers]]}]}}
+   {:name :_anon-7e4b903911b4d7c9, :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :core.collections/merge, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :web.crud/_create-base] [:ref :web.crud/_anon-8bc2bd3da469878c]]}]}}
+   {:name :_anon-f88e7db2a46dcfd1, :input {:value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_create-apply-created-id]}, :public-names {[:value :result] :result}}
+   {:name :_anon-07fb315a81b2f5ff, :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}, :parent :core.collections/vec, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_create-svc-free-keys]}, :public-names {[:coll :map :fn-id :coll :parsed] :parsed}}
+   {:name :_anon-17827ecd098ef124, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-4fc19d6a63f390e7]}, :public-names {[:value :coll :coll :id :coll :parsed] :parsed}}
+   {:name :_anon-aea438fd8a0d5c22, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-e58904c282230c8a]}}
+   {:name :_anon-bf2f5802e1b5db25, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_create-apply-type-warnings]}, :public-names {[:value :result] :result}}
+   {:name :_anon-3541afe8f59c630b, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_parsed-entity-data]}, :public-names {[:value :parsed] :parsed}}
+   {:name :_anon-b49efeb70388bf7a, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_create-apply-ok-body-response], :default [:value {}], :key [:value :headers]}}
+   {:name :_anon-d30b6d87407cb188, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :type-str], :default [:value nil], :coll [:ref :web.crud/_create-extracted]}}
+   {:name :_anon-c057b36bf1196019, :input {:a {:type :any, :description "Left operand.", :required true}, :type-str {:type :any, :description nil, :required false}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "service"], :a [:project [:type-str]]}}
+   {:name :_anon-a0a75cf33ade7832, :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :core.collections/merge, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :web.crud/_create-base] [:ref :web.crud/_create-entity-data-or-error]]}]}}
+   {:name :_anon-074ffa9593a275f8, :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}, :parent :core.system/to-json-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:data [:ref :web.crud/_anon-7df3152c36995b41]}, :public-names {[:data :vals :item-1 :result] :result}}
+   {:name :_anon-91f64dd83ab2dfbd, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_update-id-str]}}
+   {:name :_anon-c19dbf6aa76bf462, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_parsed-entity-data]}, :public-names {[:value :parsed] :parsed}}
+   {:name :_anon-8aa46b8033e1ee51, :input {:value {:type :any, :description "Value to print.", :required true}}, :parent :core.strings/pr-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_create-payload-fn-row-name]}, :public-names {[:value :coll :id :coll :parsed] :parsed}}
+   {:name :_anon-5eab987d3da43e94, :input {:maps {:type :sequence, :description "Maps to merge in order; nil items are skipped.", :required true}, :form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description "Parsed form-data map; each per-field fragment looks up its key here.", :required false, :default nil}}, :parent :web.crud/parse-binding-from-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:form-data] {}}}
+   {:name :_anon-c79547514da4b22b, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :entity-type], :coll [:ref :web.crud/_create-extracted]}}
+   {:name :_anon-1eb9c6e76aeab7aa, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_update-id-uuid]}}
+   {:name :_anon-342be294d3b8cd06, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_create-form-data]}}
+   {:name :_anon-c70d9c9cfb8d7185, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :type-str], :coll [:ref :web.crud/_create-extracted]}}
+   {:name :_anon-fd70a6c75d3a9e30, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value ": "] [:ref :web.crud/_parsed-type-str]]}]}, :public-names {[:parts :item-1 :parsed] :parsed}}
+   {:name :_anon-4b5791f2859ed27f, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_create-fn-slot-slot-row]}, :public-names {[:value :id :coll :parsed] :parsed}}
+   {:name :_anon-18d4bdd89fe6e206, :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}, :parent :core.logic/not, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_create-svc-no-proc-has-process?]}, :public-names {[:value :fn-id :coll :parsed] :parsed}}
+   {:name :_anon-1194a07f8ac08da0, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_create-extracted], :default [:value nil], :key [:value :type-str]}}
+   {:name :_anon-ec9edb65db752c9c, :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :core.collections/merge, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-b49efeb70388bf7a] [:ref :web.crud/_anon-5f2ea75d5784263a]]}]}}
+   {:name :_anon-23b5d303708c555f, :input {:form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description nil, :required false, :default nil}, :maps {:type :sequence, :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :web.crud/parse-service-create-from-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:form-data] {}}}
+   {:name :_anon-fb9349fe305a535f, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:ref :web.crud/_create-extracted], :key [:value :entity-type]}}
+   {:name :_anon-dd83aff809ccccab, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_create-payload-fn-id]}, :public-names {[:value :coll :parsed] :parsed}}
+   {:name :_anon-3d3c01b0ce25924c, :input {:type-str {:type :any, :description nil, :required false}, :a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:project [:type-str]], :b [:value "binding-list-item"]}}
+   {:name :_anon-e7911af9dbb6a6fc, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_create-form-data]}}
+   {:name :_anon-962f9e34111e5888, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :entity-type], :default [:value nil], :coll [:ref :web.crud/_create-extracted]}}
+   {:name :_anon-46f6c6adea9fd4c9, :input {:entity-type {:type :text, :description "Canonical entity-name as text (`fn`, `slot`, `binding`, …).", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "Entity row to validate (the merged post-write view on update). Nullable at type level; validation upstream guarantees non-null at runtime.", :required true}}, :parent :web.crud/write-rej, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:entity-data [:ref :web.crud/_update-merged-data], :entity-type [:ref :web.crud/_parsed-type-str]}}
+   {:name :_anon-0103ffde1b31e64e, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :web.crud/_parsed-type-str], :b [:value "fn-slot"]}, :public-names {[:a :parsed] :parsed}}
+   {:name :_anon-28ee94325a38da62, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_create-fn-slot-slot-row-source-slot-id]}, :public-names {[:value :coll :id :coll :parsed] :parsed}}
+   {:name :_anon-ee0dad4477d0f0b3, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:value "Entity updated successfully"] [:ref :web.crud/_update-apply-type-warnings]]}], :keys [:list-builder {:tail :append-only, :items [[:value :message] [:value :type-warnings]]}]}, :public-names {[:vals :item-1 :result] :result}}
+   {:name :_anon-bcb7024adc694a87, :input {:form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description "Parsed form-data map; each per-field fragment looks up its key here.", :required false, :default nil}, :maps {:type :sequence, :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :web.crud/parse-binding-list-item-from-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:form-data] {}}}
+   {:name :_anon-4fc19d6a63f390e7, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_create-fn-slot-fn-row-parent-ids]}, :public-names {[:coll :coll :id :coll :parsed] :parsed}}
+   {:name :_anon-2b2573f67c38c710, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}, :parent :core.collections/contains?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :parse-error], :coll [:ref :web.crud/_create-entity-data-or-error]}}
+   {:name :_anon-5f2ea75d5784263a, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value "X-Graphden-Created-Id"]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-f88e7db2a46dcfd1]]}]}, :public-names {[:vals :item-0 :value :result] :result}}
+   {:name :_anon-3f55bfaaa0aaa1bd, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_update-apply-type-warnings]}, :public-names {[:value :result] :result}}
+   {:name :_anon-8bc2bd3da469878c, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_create-entity-data-or-error]]}], :keys [:list-builder {:tail :append-only, :items [[:value :entity-data]]}]}}
+   {:name :_anon-f22f06695ad09962, :input {:a {:type :any, :description "Left operand.", :required true}, :type-str {:type :any, :description nil, :required false}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "slot"], :a [:project [:type-str]]}}
+   {:name :_anon-6fc57f7af141ae61, :input {:a {:type :any, :description "Left operand.", :required true}, :type-str {:type :any, :description nil, :required false}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:project [:type-str]], :b [:value "binding"]}}
+   {:name :_anon-6f76c1da9d8681d5, :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :core.collections/merge, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :web.crud/_update-base] [:ref :web.crud/_anon-52b9686931afb00f]]}]}}
+   {:name :_anon-0fb5d89363f9e70d, :input {:a {:type :any, :description "Left operand.", :required true}, :type-str {:type :any, :description nil, :required false}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "ns"], :a [:project [:type-str]]}}
+   {:name :_anon-b30150761771c7ed, :input {:parsed {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :entity-type], :coll [:project [:parsed]], :default [:value nil]}}
+   {:name :_anon-3e89030cc628919a, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :result {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :http-status], :coll [:project [:result]], :default [:value nil]}}
+   {:name :_anon-10578eebc1dd1fe1, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-fb9349fe305a535f]}}
+   {:name :_anon-1c3921e9e21c2578, :input {:form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description "Parsed form-data map; each per-field fragment looks up its key here.", :required false, :default nil}, :maps {:type :sequence, :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :web.crud/parse-fn-slot-from-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:form-data] {}}}
+   {:name :_anon-f12a171dd1e7acf1, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_create-svc-free-keys]}, :public-names {[:coll :map :fn-id :coll :parsed] :parsed}}
+   {:name :_anon-71308a596e203089, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:ref :web.crud/_create-extracted], :key [:value :entity-type]}}
+   {:name :_anon-86ac0de8490978f4, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:ref :web.crud/_parsed-type-str], :b [:value "service"]}, :public-names {[:a :parsed] :parsed}}
+   {:name :_anon-ba0088ad784d7d70, :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}, :parent :core.system/to-json-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:data [:ref :web.crud/_anon-ee0dad4477d0f0b3]}, :public-names {[:data :vals :item-1 :result] :result}}
+   {:name :_anon-9396371d2dd748f4, :input {:form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description "Parsed application/x-www-form-urlencoded form-data map (`{field-name field-value}`). Each per-field fragment looks up its key here.", :required false, :default nil}, :maps {:type :sequence, :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :web.crud/parse-fn-from-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:form-data] {}}}
+   {:name :_anon-f63a0d07af38c294, :input {:form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description "Parsed form-data map; each per-field fragment looks up its key here.", :required false, :default nil}, :maps {:type :sequence, :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :web.crud/parse-ns-from-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:form-data] {}}}
+   {:name :_anon-0b258e3818f1f920, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :type-str], :coll [:ref :web.crud/_create-extracted], :default [:value nil]}}
+   {:name :_anon-971626f181556fc3, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_parsed-entity-data]}, :public-names {[:value :parsed] :parsed}}
+   {:name :_anon-1073d0541fa9892b, :input {:exception {:type :any, :description nil, :required false}, :ex {:type :any, :description "Throwable. nil-safe.", :required true}}, :parent :core.system/throwable-message, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:ex [:project [:exception]]}}
+   {:name :_anon-50d19b2435fa7784, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value 400], :value [:ref :web.crud/_anon-3e89030cc628919a]}, :public-names {[:value :result] :result}}
+   {:name :_anon-52b9686931afb00f, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_create-entity-data-or-error]]}], :keys [:list-builder {:tail :append-only, :items [[:value :entity-data]]}]}}
+   {:name :_anon-7df3152c36995b41, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :message] [:value :type-warnings]]}], :vals [:list-builder {:tail :append-only, :items [[:value "Entity created successfully"] [:ref :web.crud/_create-apply-type-warnings]]}]}, :public-names {[:vals :item-1 :result] :result}}
+   {:name :_anon-76b1be010a31d5c4, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_create-payload-fn-row]}, :public-names {[:value :id :coll :parsed] :parsed}}
+   {:name :_anon-3837bf2e9ab34b47, :input {:value {:type :any, :description "Value to print.", :required true}}, :parent :core.strings/pr-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_create-payload-fn-row-name]}, :public-names {[:value :coll :id :coll :parsed] :parsed}}
+   {:name :_anon-12643d6ab760f399, :input {:a {:type :any, :description "Left operand.", :required true}, :type-str {:type :any, :description nil, :required false}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "fn-slot"], :a [:project [:type-str]]}}
+   {:name :_anon-167297b319d1d391, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_parsed-type-str]}, :public-names {[:value :parsed] :parsed}}
+   {:name :_anon-e58904c282230c8a, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_create-extracted], :default [:value nil], :key [:value :entity-type]}}
+   {:name :_anon-25860fe2cbcec497, :input {:form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description "Parsed form-data map; each per-field fragment looks up its key here.", :required false, :default nil}, :maps {:type :sequence, :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :web.crud/parse-slot-from-form, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:form-data] {}}}]
+ :input-format 2 :namespace "web.crud"
  :description "Entity create / update: the parse → guard → apply pipeline, its rejection envelopes and the shared HTML error response."
  :fns
  [;; --- entity create / update pipeline primitives. The handlers
@@ -22,7 +94,9 @@
 
   {:name :_create-extracted
    :parent :extract-entity-params
-   :args {:request {:as :request}}}
+   :input {:request {:type {:uri :text}, :description nil, :required true}, :keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}
+   :bind {}
+   :configure {[:request] {}}}
 
   ;; Form-data: `:parse-form-body-kw` CHECKS
   ;; `Content-Type: application/x-www-form-urlencoded` (returns `{}`
@@ -31,19 +105,17 @@
   ;; `Content-Type: text/plain` with body `name=foo` would slip
   ;; through guard #2 and create the entity with the parsed fields.
 
-  {:name :_create-form-data
+  {:input {:m {:type :any, :description "Map whose keys to transform. Nil treated as empty.", :required true}, :f {:type [:fn {:value v} w :any :unknown], :description "Callable receiving each key under the convention name `:value`, returning the new key. If two old keys map to the same new key, the latter overrides.", :required true}}
+   :bind {}
+   :name :_create-form-data
    :description "Form-data with keyword keys. `{}` when no body OR wrong content-type — guard #2 (`:_create-form-data-empty?`) catches both via `:empty?`."
    :parent :parse-form-body-kw}
 
   {:name :_create-base
    :description "Static fields of the parsed shape — `:entity-type :type-str :form-data`. `:entity-data` / `:parse-error` get merged onto this if the per-type parser runs."
    :parent :zipmap
-   :args {:keys [{:value :entity-type} {:value :type-str} {:value :form-data}]
-          :vals [{:parent :get
-                  :args {:coll :_create-extracted :key {:value :entity-type} :default nil}}
-                 {:parent :get
-                  :args {:coll :_create-extracted :key {:value :type-str} :default nil}}
-                 :_create-form-data]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-71308a596e203089] [:ref :web.crud/_anon-d30b6d87407cb188] [:ref :web.crud/_create-form-data]]}], :keys [:list-builder {:tail :append-only, :items [[:value :entity-type] [:value :type-str] [:value :form-data]]}]}}
 
   ;; --- Per-type dispatch as a :cond chain. Lazy — only the matching
   ;; parser runs per request. Each clause's body captures the cond's
@@ -51,44 +123,33 @@
   {:name :_create-entity-data-by-type
    :description "Dispatch to the per-type parser based on `:type-str`."
    :parent :cond
-   :args {:clauses [{:parent :equal? :args {:a {:as :type-str} :b {:value "fn"}}}
-                    {:parent :parse-fn-from-form :args {:form-data {:as :form-data}}}
-                    {:parent :equal? :args {:a {:as :type-str} :b {:value "ns"}}}
-                    {:parent :parse-ns-from-form :args {:form-data {:as :form-data}}}
-                    {:parent :equal? :args {:a {:as :type-str} :b {:value "slot"}}}
-                    {:parent :parse-slot-from-form :args {:form-data {:as :form-data}}}
-                    {:parent :equal? :args {:a {:as :type-str} :b {:value "fn-slot"}}}
-                    {:parent :parse-fn-slot-from-form :args {:form-data {:as :form-data}}}
-                    {:parent :equal? :args {:a {:as :type-str} :b {:value "binding"}}}
-                    {:parent :parse-binding-from-form :args {:form-data {:as :form-data}}}
-                    {:parent :equal? :args {:a {:as :type-str} :b {:value "binding-list-item"}}}
-                    {:parent :parse-binding-list-item-from-form :args {:form-data {:as :form-data}}}
-                    {:parent :equal? :args {:a {:as :type-str} :b {:value "service"}}}
-                    {:parent :parse-service-create-from-form :args {:form-data {:as :form-data}}}
-                    {:value true}
-                    {:value nil}]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-535b0b89be09f344] [:ref :web.crud/_anon-9396371d2dd748f4] [:ref :web.crud/_anon-0fb5d89363f9e70d] [:ref :web.crud/_anon-f63a0d07af38c294] [:ref :web.crud/_anon-f22f06695ad09962] [:ref :web.crud/_anon-25860fe2cbcec497] [:ref :web.crud/_anon-12643d6ab760f399] [:ref :web.crud/_anon-1c3921e9e21c2578] [:ref :web.crud/_anon-6fc57f7af141ae61] [:ref :web.crud/_anon-5eab987d3da43e94] [:ref :web.crud/_anon-3d3c01b0ce25924c] [:ref :web.crud/_anon-bcb7024adc694a87] [:ref :web.crud/_anon-c057b36bf1196019] [:ref :web.crud/_anon-23b5d303708c555f] [:value true] [:value nil]]}]}}
 
   ;; --- :try-wrapped per-type call. On success returns the parsed
   ;; entity-data; on throw, returns `{:parse-error <message>}` for
   ;; downstream merge.
 
-  {:name :_create-entity-data-attempt
+  {:input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {}
+   :name :_create-entity-data-attempt
    :description "0-arg `:try` body — invokes the per-type dispatch. Captures the cond shared-args (`:form-data`, `:type-str`) for inner clauses."
    :parent :_create-entity-data-by-type}
 
   {:name :_create-parse-error-shape
    :description "`:try` on-throw branch — surfaces the exception message as `:parse-error` text."
    :parent :zipmap
-   :args {:keys [{:value :parse-error}]
-          :vals [{:parent :throwable-message :args {:ex {:as :exception}}}]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-1073d0541fa9892b]]}], :keys [:list-builder {:tail :append-only, :items [[:value :parse-error]]}]}
+   :public-names {[:vals :item-0 :exception] :exception}}
 
   {:name :_create-entity-data-or-error
    :description "Per-type parse attempt wrapped in `:try`. Success → entity-data map; throw → `{:parse-error msg}`."
    :parent :try
-   :args {:body :_create-entity-data-attempt
-          :on-throw :_create-parse-error-shape
-          :form-data :_create-form-data
-          :type-str {:parent :get :args {:coll :_create-extracted :key {:value :type-str} :default nil}}}}
+   :input {:body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}, :type-str {:type :any, :description nil, :required false}, :form-data {:type [:map [:union :keyword :text] :any], :description "Parsed application/x-www-form-urlencoded form-data map (`{field-name field-value}`). Each per-field fragment looks up its key here.", :required true}}
+   :bind {[:body :clauses :item-7 :form-data] [:project [:form-data]], [:body :clauses :item-1 :form-data] [:project [:form-data]], [:body :clauses :item-3 :form-data] [:project [:form-data]], [:body :clauses :item-5 :form-data] [:project [:form-data]], :on-throw [:ref :web.crud/_create-parse-error-shape], :form-data [:ref :web.crud/_create-form-data], [:body :clauses :item-9 :form-data] [:project [:form-data]], :type-str [:ref :web.crud/_anon-0b258e3818f1f920], [:body :clauses :item-13 :form-data] [:project [:form-data]], [:body :clauses :item-11 :form-data] [:project [:form-data]], :body [:ref :web.crud/_create-entity-data-attempt]}
+   :alias-sources {:form-data {:path [:body :clauses :item-1 :form-data], :shared true}}
+   :shared-order [:type-str :form-data]}
 
   ;; --- Merge layers: on success → `{base + :entity-data <result>}`;
   ;; on throw → `{base + :parse-error <message>}`; when entity-type or
@@ -97,37 +158,26 @@
   {:name :_create-can-dispatch?
    :description "Only run the per-type parser when both entity-type AND form-data are present."
    :parent :and
-   :args {:values [{:parent :some?
-                    :args {:value {:parent :get
-                                   :args {:coll :_create-extracted
-                                          :key {:value :entity-type}
-                                          :default nil}}}}
-                   {:parent :some? :args {:value :_create-form-data}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-b1419c14739a915c] [:ref :web.crud/_anon-342be294d3b8cd06]]}]}}
 
   {:name :_dispatched-merge
    :description "`:if` over the dispatched parse — `:then` merges the parse error, `:else` the entity data, into the handler's base map."
    :parent :if
-   :args {:test {:parent :contains?
-                 :args {:coll :_create-entity-data-or-error
-                        :key {:value :parse-error}}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-2b2573f67c38c710]}}
 
   {:name :_create-dispatched-merge
    :description "When :try succeeded, `:_create-entity-data-or-error` is the entity-data map; merge under `:entity-data`. When :try caught, it's `{:parse-error msg}` — `:merge` adds that key directly."
    :parent :_dispatched-merge
-   :args {:then {:parent :merge
-                 :args {:maps [:_create-base :_create-entity-data-or-error]}}
-          :else {:parent :merge
-                 :args {:maps [:_create-base
-                               {:parent :zipmap
-                                :args {:keys [{:value :entity-data}]
-                                       :vals [:_create-entity-data-or-error]}}]}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :web.crud/_anon-7e4b903911b4d7c9], :then [:ref :web.crud/_anon-a0a75cf33ade7832]}}
 
   {:name :_create-parsed
    :description "Stage 1 of create — URI entity-type + form-decoded body routed through the per-type parser. `{:entity-type :type-str :form-data :entity-data :parse-error}`."
    :parent :if
-   :args {:test :_create-can-dispatch?
-          :then :_create-dispatched-merge
-          :else :_create-base}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :web.crud/_create-base], :test [:ref :web.crud/_create-can-dispatch?], :then [:ref :web.crud/_create-dispatched-merge]}
    :return-type :_create-parsed-shape}
 
   ;; --- C22: stage 2 of create as a graph `:cond`.
@@ -147,52 +197,61 @@
 
   {:name :_parsed-entity-type
    :parent :get
-   :args {:coll {:as :parsed} :key {:value :entity-type} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :entity-type], :default [:value nil], :coll [:project [:parsed]]}}
 
   {:name :_parsed-type-str
    :parent :get
-   :args {:coll {:as :parsed} :key {:value :type-str} :default nil}}
+   :input {:parsed {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:parsed]], :key [:value :type-str], :default [:value nil]}}
 
   {:name :_parsed-form-data
    :parent :get
-   :args {:coll {:as :parsed} :key {:value :form-data} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :form-data], :coll [:project [:parsed]], :default [:value nil]}}
 
   {:name :_create-parsed-parse-error
    :parent :get
-   :args {:coll {:as :parsed} :key {:value :parse-error} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :parse-error], :coll [:project [:parsed]], :default [:value nil]}}
 
   ;; --- Guard 1: unknown entity type
   {:name :_create-entity-type-nil?
    :parent :nil?
-   :args {:value :_parsed-entity-type}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_parsed-entity-type]}
+   :public-names {[:value :parsed] :parsed}}
 
   {:name :_create-entity-type-suffix
    :description "': <type-str>' when the URI segment was supplied, else empty string. Lets the rejection cite the offending segment without leaking the literal `nil`."
    :parent :if
-   :args {:test {:parent :some? :args {:value :_parsed-type-str}}
-          :then {:parent :str
-                 :args {:parts [{:value ": "} :_parsed-type-str]}}
-          :else {:value ""}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-167297b319d1d391], :then [:ref :web.crud/_anon-fd70a6c75d3a9e30], :else [:value ""]}
+   :public-names {[:test :value :parsed] :parsed, [:then :parts :item-1 :parsed] [:project [:test :value :parsed]]}}
 
   {:name :_create-entity-type-reason
    :parent :str
-   :args {:parts [{:value "Unknown entity type"} :_create-entity-type-suffix]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Unknown entity type"] [:ref :web.crud/_create-entity-type-suffix]]}]}
+   :public-names {[:parts :item-1 :then :parts :item-1 :parsed] [:project [:parts :item-1 :test :value :parsed]], [:parts :item-1 :test :value :parsed] :parsed}}
 
   {:name :_create-entity-type-rej-data
    :parent :zipmap
-   :args {:keys [{:value :reason}] :vals [:_create-entity-type-reason]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :reason]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_create-entity-type-reason]]}]}
+   :public-names {[:vals :item-0 :parts :item-1 :then :parts :item-1 :parsed] [:project [:vals :item-0 :parts :item-1 :test :value :parsed]], [:vals :item-0 :parts :item-1 :test :value :parsed] :parsed}}
 
   {:name :_create-entity-type-rej
    :description "Guard 1 — URI segment didn't resolve to a known entity type. `{:reason \"Unknown entity type[: <segment>]\"}` or nil."
    :parent :if
-   :args {:test :_create-entity-type-nil?
-          :then :_create-entity-type-rej-data
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_create-entity-type-nil?], :then [:ref :web.crud/_create-entity-type-rej-data], :else [:value nil]}}
 
   {:name :_create-entity-type-rej?
    :description "True when guard 1 fired (`:some?` over `:_create-entity-type-rej`)."
    :parent :some?
-   :args {:value :_create-entity-type-rej}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_create-entity-type-rej]}}
 
   ;; --- Guard 2: empty / non-form body. `:empty?` catches both
   ;; the truly missing case (form-data = nil — no body / wrong
@@ -201,45 +260,56 @@
   ;; downstream apply create entities with zero fields).
   {:name :_create-form-data-empty?
    :parent :empty?
-   :args {:coll :_parsed-form-data}}
+   :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}
+   :bind {:coll [:ref :web.crud/_parsed-form-data]}
+   :public-names {[:coll :parsed] :parsed}}
 
   {:name :_create-form-data-rej-data
    :parent :const
-   :args {:value {:reason "Request body is empty (expected url-encoded form fields)"}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:reason "Request body is empty (expected url-encoded form fields)"}]}}
 
   {:name :_create-form-data-rej
    :description "Guard 2 — request body wasn't url-encoded form data (missing OR empty). Static reason."
    :parent :if
-   :args {:test :_create-form-data-empty?
-          :then :_create-form-data-rej-data
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_create-form-data-empty?], :else [:value nil], :then [:ref :web.crud/_create-form-data-rej-data]}
+   :public-names {[:test :coll :parsed] :parsed}}
 
   {:name :_create-form-data-rej?
    :description "True when guard 2 fired."
    :parent :some?
-   :args {:value :_create-form-data-rej}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_create-form-data-rej]}
+   :public-names {[:value :test :coll :parsed] :parsed}}
 
   ;; --- Guard 3: per-type parser surfaced a 400-grade error
   {:name :_create-parse-error-some?
    :parent :some?
-   :args {:value :_create-parsed-parse-error}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_create-parsed-parse-error]}
+   :public-names {[:value :parsed] :parsed}}
 
   {:name :_create-parse-error-rej-data
    :description "Passes the parser message verbatim as `:reason`."
    :parent :zipmap
-   :args {:keys [{:value :reason}] :vals [:_create-parsed-parse-error]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :reason]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_create-parsed-parse-error]]}]}
+   :public-names {[:vals :item-0 :parsed] :parsed}}
 
   {:name :_create-parse-error-rej
    :description "Guard 3 — per-type parser surfaced a 400-grade error (bad UUID / malformed JSON / etc.). Reason is the parser message verbatim."
    :parent :if
-   :args {:test :_create-parse-error-some?
-          :then :_create-parse-error-rej-data
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_create-parse-error-some?], :then [:ref :web.crud/_create-parse-error-rej-data], :else [:value nil]}
+   :public-names {[:then :vals :item-0 :parsed] [:project [:test :value :parsed]], [:test :value :parsed] :parsed}}
 
   {:name :_create-parse-error-rej?
    :description "True when guard 3 fired."
    :parent :some?
-   :args {:value :_create-parse-error-rej}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_create-parse-error-rej]}
+   :public-names {[:value :then :vals :item-0 :parsed] [:project [:value :test :value :parsed]], [:value :test :value :parsed] :parsed}}
 
   ;; --- Guard 4: `:fn-slot` creates only — a composed fn
   ;; can only own slots that rename an inherited one. Pure graph
@@ -250,77 +320,92 @@
   {:name :_create-payload-fn-id
    :description "`:fn-id` from the create payload — the owner fn for a fn-slot create, the target fn for a service create."
    :parent :get
-   :args {:coll :_parsed-entity-data :key {:value :fn-id} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :fn-id], :coll [:ref :web.crud/_parsed-entity-data]}
+   :public-names {[:coll :parsed] :parsed}}
 
   {:name :_create-fn-slot-slot-id
    :parent :get
-   :args {:coll :_parsed-entity-data :key {:value :slot-id} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :slot-id], :default [:value nil], :coll [:ref :web.crud/_parsed-entity-data]}
+   :public-names {[:coll :parsed] :parsed}}
 
   {:name :_create-payload-fn-row
    :description "The payload's fn row — the owner fn of a fn-slot create, the target fn of a service create (its name goes into the rejection message). Read lazily: the fn-slot side's `:_create-fn-slot-rename-fires?` `:and` and the service side's outer `:if` both short-circuit before this evaluates."
    :parent :get-entity
    :return-type :nullable-fn-row-shape
-   :args {:entity-type {:value "fn"} :id :_create-payload-fn-id}}
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :id {:type :uuid, :description "Entity UUID.", :required true}}
+   :bind {:entity-type [:value "fn"], :id [:ref :web.crud/_create-payload-fn-id]}
+   :public-names {[:id :coll :parsed] :parsed}}
 
   {:name :_create-fn-slot-slot-row
    :description "Slot row being attached. Read lazily — see `:_create-payload-fn-row`."
    :parent :get-entity
    :return-type [:union :null :slot-row-shape]
-   :args {:entity-type {:value "slot"} :id :_create-fn-slot-slot-id}}
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :id {:type :uuid, :description "Entity UUID.", :required true}}
+   :bind {:entity-type [:value "slot"], :id [:ref :web.crud/_create-fn-slot-slot-id]}
+   :public-names {[:id :coll :parsed] :parsed}}
 
   {:name :_create-payload-fn-row-name
    :parent :get
-   :args {:coll :_create-payload-fn-row :key {:value :name} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :name], :coll [:ref :web.crud/_create-payload-fn-row]}
+   :public-names {[:coll :id :coll :parsed] :parsed}}
 
   {:name :_create-fn-slot-fn-row-parent-ids
    :parent :get
-   :args {:coll :_create-payload-fn-row :key {:value :parent-ids} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :parent-ids], :coll [:ref :web.crud/_create-payload-fn-row]}
+   :public-names {[:coll :id :coll :parsed] :parsed}}
 
   {:name :_create-fn-slot-slot-row-source-slot-id
    :parent :get
-   :args {:coll :_create-fn-slot-slot-row :key {:value :source-slot-id} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :source-slot-id], :coll [:ref :web.crud/_create-fn-slot-slot-row]}
+   :public-names {[:coll :id :coll :parsed] :parsed}}
 
   {:name :_create-fn-slot-is-fn-slot-create?
    :description "Lazy short-circuit guard — only fire DB reads + checks when this is actually a `:fn-slot` create."
    :parent :and
-   :args {:values [{:parent :some? :args {:value :_parsed-entity-data}}
-                   {:parent :equal? :args {:a :_parsed-type-str :b {:value "fn-slot"}}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-3541afe8f59c630b] [:ref :web.crud/_anon-0103ffde1b31e64e]]}]}}
 
   {:name :_create-fn-slot-violation?
    :description "Both rows resolved AND the fn is composed AND the slot isn't a rename. Each clause is lazy via `:and`."
    :parent :and
-   :args {:values [{:parent :some? :args {:value :_create-payload-fn-row}}
-                   {:parent :some? :args {:value :_create-fn-slot-slot-row}}
-                   {:parent :not :args {:value {:parent :empty? :args {:coll :_create-fn-slot-fn-row-parent-ids}}}}
-                   {:parent :nil? :args {:value :_create-fn-slot-slot-row-source-slot-id}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-76b1be010a31d5c4] [:ref :web.crud/_anon-4b5791f2859ed27f] [:ref :web.crud/_anon-17827ecd098ef124] [:ref :web.crud/_anon-28ee94325a38da62]]}]}
+   :public-names {[:values :item-3 :value :coll :id :coll :parsed] [:project [:values :item-0 :value :id :coll :parsed]], [:values :item-2 :value :coll :coll :id :coll :parsed] [:project [:values :item-0 :value :id :coll :parsed]], [:values :item-1 :value :id :coll :parsed] [:project [:values :item-0 :value :id :coll :parsed]], [:values :item-0 :value :id :coll :parsed] :parsed}}
 
   {:name :_create-fn-slot-rename-fires?
    :parent :and
-   :args {:values [:_create-fn-slot-is-fn-slot-create?
-                   :_create-fn-slot-violation?]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_create-fn-slot-is-fn-slot-create?] [:ref :web.crud/_create-fn-slot-violation?]]}]}}
 
   {:name :_create-fn-slot-rename-reason
    :description "`Composed fn \":foo\" can only own slots that rename an inherited slot ...`"
    :parent :str
-   :args {:parts [{:value "Composed fn "}
-                  {:parent :pr-str :args {:value :_create-payload-fn-row-name}}
-                  {:value " can only own slots that rename an inherited slot (set :source-slot-id). To add a new arg create a new fn-def with this one as parent."}]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Composed fn "] [:ref :web.crud/_anon-3837bf2e9ab34b47] [:value " can only own slots that rename an inherited slot (set :source-slot-id). To add a new arg create a new fn-def with this one as parent."]]}]}
+   :public-names {[:parts :item-1 :value :coll :id :coll :parsed] :parsed}}
 
   {:name :_create-fn-slot-rename-rej-data
    :parent :zipmap
-   :args {:keys [{:value :reason}] :vals [:_create-fn-slot-rename-reason]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :reason]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_create-fn-slot-rename-reason]]}]}
+   :public-names {[:vals :item-0 :parts :item-1 :value :coll :id :coll :parsed] :parsed}}
 
   {:name :_create-fn-slot-rename-rej
    :description "Guard 4 (fn-slot creates only) — a composed fn (`parent-ids` non-empty) may only own a slot that renames an inherited one (`:source-slot-id` set). Direct HTTP-CRUD requests are the only path that lands here; internal flows bypass via `sp/create-entity`."
    :parent :if
-   :args {:test :_create-fn-slot-rename-fires?
-          :then :_create-fn-slot-rename-rej-data
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_create-fn-slot-rename-fires?], :then [:ref :web.crud/_create-fn-slot-rename-rej-data], :else [:value nil]}}
 
   {:name :_create-fn-slot-rename-rej?
    :description "True when guard 4 fired."
    :parent :some?
-   :args {:value :_create-fn-slot-rename-rej}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_create-fn-slot-rename-rej]}}
 
   ;; --- Guard 5: `:service` creates only — refuse if the
   ;; target fn has any free-arg slot. Pure graph composition over the
@@ -330,55 +415,64 @@
 
   {:name :_parsed-entity-data
    :parent :get
-   :args {:coll {:as :parsed} :key {:value :entity-data} :default nil}}
+   :input {:parsed {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:project [:parsed]], :key [:value :entity-data]}}
 
   {:name :_create-is-service-create?
    :description "True iff this request creates a `:service` row AND carries a target `:fn-id`."
    :parent :and
-   :args {:values [{:parent :some? :args {:value :_parsed-entity-data}}
-                   {:parent :equal? :args {:a :_parsed-type-str :b {:value "service"}}}
-                   {:parent :some? :args {:value :_create-payload-fn-id}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-971626f181556fc3] [:ref :web.crud/_anon-86ac0de8490978f4] [:ref :web.crud/_anon-dd83aff809ccccab]]}]}}
 
   {:name :_create-svc-free-args
    :description "`{name → slot-id}` of the target fn's free args that would BLOCK starting it as a service. Uses `:service-blocking-free-args` (not the full `:free-arg-slot-map`), so a listener/whole-app fn whose free args are all per-request callback args isn't falsely rejected, while a genuinely unstartable fn still is."
    :parent :service-blocking-free-args
-   :args {:fn-id :_create-payload-fn-id}}
+   :input {:fn-id {:type [:union :null :uuid], :description "Target fn-id; nil short-circuits to empty map.", :required true}}
+   :bind {:fn-id [:ref :web.crud/_create-payload-fn-id]}
+   :public-names {[:fn-id :coll :parsed] :parsed}}
 
   {:name :_create-svc-free-keys
    :parent :keys
-   :args {:map :_create-svc-free-args}}
+   :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}
+   :bind {:map [:ref :web.crud/_create-svc-free-args]}
+   :public-names {[:map :fn-id :coll :parsed] :parsed}}
 
   {:name :_create-svc-has-free-args?
    :description "True iff the target fn has at least one free-arg slot."
    :parent :not
-   :args {:value {:parent :empty? :args {:coll :_create-svc-free-keys}}}}
+   :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-f12a171dd1e7acf1]}
+   :public-names {[:value :coll :map :fn-id :coll :parsed] :parsed}}
 
   {:name :_create-svc-free-args-fires?
    :parent :and
-   :args {:values [:_create-is-service-create? :_create-svc-has-free-args?]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_create-is-service-create?] [:ref :web.crud/_create-svc-has-free-args?]]}]}}
 
   {:name :_create-svc-free-args-reason
    :description "`Cannot make a :service for a fn that has free args: [:foo :bar]. Create a derived fn-def...`"
    :parent :str
-   :args {:parts [{:value "Cannot make a :service for a fn that has free args: "}
-                  {:parent :vec :args {:coll :_create-svc-free-keys}}
-                  {:value ". Create a derived fn-def that binds them, then declare a :service for the derived fn."}]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Cannot make a :service for a fn that has free args: "] [:ref :web.crud/_anon-07fb315a81b2f5ff] [:value ". Create a derived fn-def that binds them, then declare a :service for the derived fn."]]}]}
+   :public-names {[:parts :item-1 :coll :map :fn-id :coll :parsed] :parsed}}
 
   {:name :_create-service-free-args-rej-data
    :parent :zipmap
-   :args {:keys [{:value :reason}] :vals [:_create-svc-free-args-reason]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_create-svc-free-args-reason]]}], :keys [:list-builder {:tail :append-only, :items [[:value :reason]]}]}
+   :public-names {[:vals :item-0 :parts :item-1 :coll :map :fn-id :coll :parsed] :parsed}}
 
   {:name :_create-service-free-args-rej
    :description "Guard 5 (`:service` creates only) — refuse if the target fn has any free arg slot. The supervisor invokes the service with empty args; a free slot would crash at startup."
    :parent :if
-   :args {:test :_create-svc-free-args-fires?
-          :then :_create-service-free-args-rej-data
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value nil], :test [:ref :web.crud/_create-svc-free-args-fires?], :then [:ref :web.crud/_create-service-free-args-rej-data]}}
 
   {:name :_create-service-free-args-rej?
    :description "True when guard 5 fired."
    :parent :some?
-   :args {:value :_create-service-free-args-rej}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_create-service-free-args-rej]}}
 
   ;; --- :chain-has-process-effect? — atomic graph-traversal primitive.
   ;; True iff `fn-id` or any ancestor declares the `:process` effect.
@@ -386,7 +480,7 @@
   ;; and stays inside the Clojure primitive. False for nil fn-id.
   {:name :chain-has-process-effect?
    :description "True iff `fn-id` or any ancestor (via `parent-ids`) declares the `:process` effect in its rich-type entry. False for nil fn-id."
-   :args {:fn-id {:type :nullable-uuid :description "Target fn-id; nil short-circuits to false."}}
+   :input {:fn-id {:type :nullable-uuid :description "Target fn-id; nil short-circuits to false."}}
    :return-type :bool
    :effects #{:db}}
 
@@ -398,60 +492,58 @@
   {:name :_create-svc-no-proc-has-process?
    :description "Lazy DB lookup; gated by the outer `:and` so it only fires for `:service` creates."
    :parent :chain-has-process-effect?
-   :args {:fn-id :_create-payload-fn-id}}
+   :input {:fn-id {:type [:union :null :uuid], :description "Target fn-id; nil short-circuits to false.", :required true}}
+   :bind {:fn-id [:ref :web.crud/_create-payload-fn-id]}
+   :public-names {[:fn-id :coll :parsed] :parsed}}
 
   {:name :_create-svc-no-proc-fires?
    :parent :and
-   :args {:values [:_create-is-service-create?
-                   {:parent :not :args {:value :_create-svc-no-proc-has-process?}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_create-is-service-create?] [:ref :web.crud/_anon-18d4bdd89fe6e206]]}]}}
 
   ;; For the dynamic message we cite the fn's NAME, not the id.
   {:name :_create-svc-no-proc-reason
    :description "`Cannot make a :service for fn \":foo\" — neither it nor any ancestor declares the :process effect ...`"
    :parent :str
-   :args {:parts [{:value "Cannot make a :service for fn "}
-                  {:parent :pr-str :args {:value :_create-payload-fn-row-name}}
-                  {:value " — neither it nor any ancestor declares the :process effect. :service is reserved for fns that spawn supervised background work (long-running listeners, scheduled loops, etc.). Either add `:effects #{:process …}` to the fn-def if it really does spawn a background process, or wrap a one-shot fn in :schedule to get cron-style execution."}]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Cannot make a :service for fn "] [:ref :web.crud/_anon-8aa46b8033e1ee51] [:value " — neither it nor any ancestor declares the :process effect. :service is reserved for fns that spawn supervised background work (long-running listeners, scheduled loops, etc.). Either add `:effects #{:process …}` to the fn-def if it really does spawn a background process, or wrap a one-shot fn in :schedule to get cron-style execution."]]}]}
+   :public-names {[:parts :item-1 :value :coll :id :coll :parsed] :parsed}}
 
   {:name :_create-service-no-process-rej-data
    :parent :zipmap
-   :args {:keys [{:value :reason}] :vals [:_create-svc-no-proc-reason]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :reason]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_create-svc-no-proc-reason]]}]}
+   :public-names {[:vals :item-0 :parts :item-1 :value :coll :id :coll :parsed] :parsed}}
 
   {:name :_create-service-no-process-rej
    :description "Guard 6 (`:service` creates only) — `:service` is reserved for fns whose own (or any ancestor's) declared effects include `:process`. The chain walk lets composed fn-defs with a missing rich-type entry still pass when an ancestor declares the effect."
    :parent :if
-   :args {:test :_create-svc-no-proc-fires?
-          :then :_create-service-no-process-rej-data
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_create-svc-no-proc-fires?], :then [:ref :web.crud/_create-service-no-process-rej-data], :else [:value nil]}}
 
   {:name :_create-service-no-process-rej?
    :description "True when guard 6 fired."
    :parent :some?
-   :args {:value :_create-service-no-process-rej}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_create-service-no-process-rej]}}
 
   {:name :_create-write-rej
    :description "Guard 7 — generic cycle / MI / value-override / `:list-closed` write-time checks via `:write-rej`. Reuses the same primitive `:_update-validation` does. Server-only enforcement: editor pre-runs the cycle / MI subset, other API consumers don't."
    :parent :write-rej
-   :args {:entity-type :_parsed-type-str
-          :entity-data :_parsed-entity-data}}
+   :input {:entity-type {:type :text, :description "Canonical entity-name as text (`fn`, `slot`, `binding`, …).", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "Entity row to validate (the merged post-write view on update). Nullable at type level; validation upstream guarantees non-null at runtime.", :required true}}
+   :bind {:entity-type [:ref :web.crud/_parsed-type-str], :entity-data [:ref :web.crud/_parsed-entity-data]}}
 
   {:name :_create-write-rej?
    :description "True when guard 7 fired."
    :parent :some?
-   :args {:value :_create-write-rej}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_create-write-rej]}}
 
   {:name :_create-validation
    :description "Stage 2 of create — seven STRUCTURAL write-time guards wired as a flat `:cond`. Returns the rejection `{:reason …}` from the first matching guard, or `nil` (`{:value nil}` clause) when the create may proceed. Error-tolerance Phase 2: the former guard 8 (pre-write binding TYPE-check) is gone — type validity is no longer a write gate; the post-write `type-check-fn-after-mutation!` inside `:try-apply-create` records failures as per-branch diagnostics and the response carries them as `:type-warnings`."
    :parent :cond
-   :args {:clauses [:_create-entity-type-rej?        :_create-entity-type-rej
-                    :_create-form-data-rej?          :_create-form-data-rej
-                    :_create-parse-error-rej?        :_create-parse-error-rej
-                    :_create-fn-slot-rename-rej?     :_create-fn-slot-rename-rej
-                    :_create-service-free-args-rej?  :_create-service-free-args-rej
-                    :_create-service-no-process-rej? :_create-service-no-process-rej
-                    :_create-write-rej?              :_create-write-rej
-                    {:value true}                    {:value nil}]
-          :parsed :_create-parsed}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}, :parsed {:type :any, :description nil, :required false}}
+   :bind {:parsed [:ref :web.crud/_create-parsed], :clauses [:list-builder {:tail :append-only, :items [[:ref :web.crud/_create-entity-type-rej?] [:ref :web.crud/_create-entity-type-rej] [:ref :web.crud/_create-form-data-rej?] [:ref :web.crud/_create-form-data-rej] [:ref :web.crud/_create-parse-error-rej?] [:ref :web.crud/_create-parse-error-rej] [:ref :web.crud/_create-fn-slot-rename-rej?] [:ref :web.crud/_create-fn-slot-rename-rej] [:ref :web.crud/_create-service-free-args-rej?] [:ref :web.crud/_create-service-free-args-rej] [:ref :web.crud/_create-service-no-process-rej?] [:ref :web.crud/_create-service-no-process-rej] [:ref :web.crud/_create-write-rej?] [:ref :web.crud/_create-write-rej] [:value true] [:value nil]]}]}}
 
   ;; Success branch of POST /api/entities/:type as graph composition.
   ;; The §3.3 transactional unit
@@ -464,34 +556,38 @@
   {:name :_create-apply
    :description "Stage 3 of create — atomic-create-with-rollback + invalidate + notify + 200, or 400 with the error message."
    :parent :if
-   :args {:test :_create-apply-error?
-          :then :_apply-err-response
-          :else :_create-apply-success
-          :result :_create-apply-result}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type :any, :description nil, :required false}}
+   :bind {:then [:ref :web.crud/_apply-err-response], :else [:ref :web.crud/_create-apply-success], :test [:ref :web.crud/_create-apply-error?], :result [:ref :web.crud/_create-apply-result]}}
 
   {:name :_create-apply-result
    :description "Outcome of the atomic create unit. `{:created <id>}` on success (plus `:type-warnings [<diagnostic> …]` when the write landed but the owning fn now fails the aggregate type-check — error-tolerance Phase 2 keeps the row and records a per-branch diagnostic), `{:error <human-msg>}` on capability-rej / write-failure."
    :parent :try-apply-create
-   :args {:entity-type :_apply-entity-type-str
-          :entity-data :_parsed-entity-data
-          :type-str :_parsed-type-str
-          :form-data :_parsed-form-data}}
+   :input {:type-str {:type :text, :description nil, :required true}, :value {:type :any, :description "Value to validate; never included in error data.", :required true}, :entity-type {:type :text, :description nil, :required true}, :type {:type :any, :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description nil, :required true}, :form-data {:type [:union :null [:map :keyword :any]], :description nil, :required true}, :parsed {:type :any, :description nil, :required false}}
+   :bind {:entity-data [:ref :web.crud/_parsed-entity-data], :form-data [:ref :web.crud/_parsed-form-data], :type-str [:ref :web.crud/_parsed-type-str], :entity-type [:ref :web.crud/_apply-entity-type-str], [:type-str :parsed] [:project [:parsed]], [:entity-type :value :parsed] [:project [:parsed]], [:form-data :parsed] [:project [:parsed]], [:entity-data :parsed] [:project [:parsed]]}
+   :configure {[:entity-data] {:type :core.refinements/nullable-keyword-map}, [:form-data] {:type :core.refinements/nullable-keyword-map}, [:type-str] {:type :text}, [:entity-type] {:type :text}}
+   :alias-sources {:parsed {:path [:entity-data :parsed], :shared true}}}
 
   {:name :_apply-entity-type-str
    :parent :name
-   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :entity-type} :default nil}}}}
+   :input {:value {:type :any, :description "Keyword, string, or nil.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-b30150761771c7ed]}
+   :public-names {[:value :parsed] :parsed}}
 
   {:name :_create-apply-error?
    :parent :some?
-   :args {:value :_apply-error-msg}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_apply-error-msg]}
+   :public-names {[:value :result] :result}}
 
   {:name :_apply-error-msg
    :parent :get
-   :args {:coll {:as :result} :key {:value :error} :default nil}}
+   :input {:result {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:project [:result]], :key [:value :error]}}
 
   {:name :_create-apply-created-id
    :parent :get
-   :args {:coll {:as :result} :key {:value :created} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :result {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:result]], :key [:value :created], :default [:value nil]}}
 
   ;; Shared by every entity-write apply stage (create / update here,
   ;; sequence append / update / move in crud-seq): the error response takes
@@ -502,49 +598,41 @@
   {:name :_apply-err-response
    :description "Error response for an entity-write apply stage — status from the result's :http-status (central web.errors mapping: 403 package-owned / capability, 409 name/position collisions, 404 missing row, 500 storage-internal) with 400 as the malformed-input default."
    :parent :html-error-response
-   :args {:status {:parent :coalesce
-                   :args {:value {:parent :get
-                                  :args {:coll {:as :result}
-                                         ;; :literal? — the keyword
-                                         ;; collides with the
-                                         ;; :http-status TYPE-ROW name
-                                         ;; and would parse as a
-                                         ;; fn-ref, excluding half the
-                                         ;; app from compile (no impl
-                                         ;; on a type-row).
-                                         :key {:value :http-status
-                                               :literal? true}
-                                         :default nil}}
-                          :default 400}}
-          :reason :_apply-error-msg}}
+   :input ;; :literal? — the keyword
+   ;; collides with the
+   ;; :http-status TYPE-ROW name
+   ;; and would parse as a
+   ;; fn-ref, excluding half the
+   ;; app from compile (no impl
+   ;; on a type-row).
+   {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :status {:type :any, :description "HTTP status code (e.g. 400, 409, 500). Flows into the response's `:status` field.", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :reason {:type :any, :description "Human-readable failure reason — rendered inside the `<p class=\"error\">…</p>` body.", :required false, :default nil}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:reason [:ref :web.crud/_apply-error-msg], :status [:ref :web.crud/_anon-50d19b2435fa7784]}}
 
   ;; Success: invalidate cache → emit NOTIFY → 200 response. `:do :steps`
   ;; sequences the side effects left-to-right.
   {:name :_create-apply-success
    :parent :do
-   :args {:steps [:_create-apply-do-invalidate
-                  :_create-apply-do-notify
-                  :_create-apply-ok-response]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :web.crud/_create-apply-do-invalidate] [:ref :web.crud/_create-apply-do-notify] [:ref :web.crud/_create-apply-ok-response]]}]}}
 
   ;; Payload for invalidate / notify: the just-created id assoc'd back
   ;; into the original entity-data so seed-derivation sees the row's
   ;; FKs (binding-list-item needs `:binding-id`).
   {:name :_create-apply-success-payload
    :parent :assoc
-   :args {:map :_parsed-entity-data
-          :key {:value :id}
-          :value :_create-apply-created-id}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :web.crud/_create-apply-created-id], :map [:ref :web.crud/_parsed-entity-data], :key [:value :id]}
+   :public-names {[:value :result] :result, [:map :parsed] :parsed}}
 
   {:name :_create-apply-do-invalidate
    :parent :invalidate-after-write
-   :args {:entity-type :_apply-entity-type-str
-          :entity-data :_create-apply-success-payload}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation).", :required true}}
+   :bind {:entity-data [:ref :web.crud/_create-apply-success-payload], :entity-type [:ref :web.crud/_apply-entity-type-str]}}
 
   {:name :_create-apply-do-notify
    :parent :notify-after-write
-   :args {:entity-type :_apply-entity-type-str
-          :op {:value "write"}
-          :entity-data :_create-apply-success-payload}}
+   :input {:entity-type {:type :text, :description "Entity table name.", :required true}, :op {:type :text, :description "CRUD op kind — `\"write\"` or `\"delete\"`.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "Entity payload — incl. `:id` and FKs for seed derivation.", :required true}}
+   :bind {:entity-type [:ref :web.crud/_apply-entity-type-str], :op [:value "write"], :entity-data [:ref :web.crud/_create-apply-success-payload]}}
 
   ;; 200 response. Legacy HTML body when the write is fully clean;
   ;; when the atomic unit reports `:type-warnings` (error-tolerance
@@ -555,33 +643,26 @@
   ;; unaffected.
   {:name :_create-apply-type-warnings
    :parent :get
-   :args {:coll {:as :result} :key {:value :type-warnings} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :result {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:result]], :key [:value :type-warnings], :default [:value nil]}}
 
   {:name :_create-apply-ok-response
    :description "Successful create response retains the committed row UUID for clients that track their own creations. HTML and warning bodies remain unchanged."
    :parent :assoc
-   :args {:map :_create-apply-ok-body-response :key {:value :headers}
-          :value {:parent :merge
-                  :args {:maps [{:parent :get :args {:coll :_create-apply-ok-body-response
-                                                     :key {:value :headers} :default {}}}
-                                {:parent :zipmap
-                                 :args {:keys [{:value "X-Graphden-Created-Id"}]
-                                        :vals [{:parent :to-str :args {:value :_create-apply-created-id}}]}}]}}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :web.crud/_create-apply-ok-body-response], :value [:ref :web.crud/_anon-ec9edb65db752c9c], :key [:value :headers]}}
 
   {:name :_create-apply-ok-body-response
    :parent :if
-   :args {:test {:parent :some? :args {:value :_create-apply-type-warnings}}
-          :then :_create-apply-ok-warn-response
-          :else {:value {:status 200 :body "<p>Entity created successfully</p>"}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_create-apply-ok-warn-response], :else [:value {:body "<p>Entity created successfully</p>", :status 200}], :test [:ref :web.crud/_anon-bf2f5802e1b5db25]}}
 
   {:name :_create-apply-ok-warn-response
    :description "200 JSON success-with-warnings envelope — `{\"message\": \"Entity created successfully\", \"type-warnings\": [...]}`."
    :parent :json-ok-response
-   :args {:body {:parent :to-json-string
-                 :args {:data {:parent :zipmap
-                               :args {:keys [{:value :message} {:value :type-warnings}]
-                                      :vals [{:value "Entity created successfully"}
-                                             :_create-apply-type-warnings]}}}}}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :web.crud/_anon-074ffa9593a275f8]}
+   :public-names {[:body :data :vals :item-1 :result] :result}}
 
   ;; --- :_update-parsed. Mirrors :_create-parsed plus
   ;; (a) `:id-str` + `:id-uuid` from the URI, (b) `:pre-existing` row
@@ -591,11 +672,13 @@
 
   {:name :_update-id-str
    :parent :get
-   :args {:coll :_create-extracted :key {:value :id-str} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :web.crud/_create-extracted], :default [:value nil], :key [:value :id-str]}}
 
   {:name :_update-id-uuid
    :parent :parse-uuid
-   :args {:string :_update-id-str}}
+   :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}
+   :bind {:string [:ref :web.crud/_update-id-str]}}
 
   ;; Pre-existing row read — guarded by entity-type + id-uuid both
   ;; present. When entity-type is nil OR id-uuid didn't parse, return
@@ -603,70 +686,41 @@
   {:name :_update-pre-existing-fetched
    :description "Read the pre-existing row by type + id. Only executed under the `:_update-pre-existing` `:if`-guard that asserts both are non-nil, so the `:type` overrides on the bindings strip the nullable surface from `:_create-extracted.get` / `:parse-uuid` — without them the type-checker correctly rejects nullable values flowing into `:get-entity`'s strict slots. The return-type stays the unrefined `:nullable-keyword-map` from `:get-entity` — at this site the entity-type is dynamic (parsed from form body) so we can't pin a specific entity-shape alias without lying about non-`:fn` callers."
    :parent :get-entity
-   :args {:entity-type {:parent :get
-                        :type :text
-                        :args {:coll :_create-extracted
-                               :key {:value :type-str}
-                               :default nil}}
-          :id {:ref :_update-id-uuid :type :uuid}}}
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :id {:type :uuid, :description "Entity UUID.", :required true}}
+   :bind {:id [:ref :web.crud/_update-id-uuid], :entity-type [:ref :web.crud/_anon-1194a07f8ac08da0]}
+   :configure {[:id] {:type :uuid}, [:entity-type] {:type :text}}}
 
   {:name :_update-pre-existing
    :description "Pre-read of the existing row when entity-type AND id-uuid are both resolved; nil otherwise. The return-type stays the unrefined `:nullable-keyword-map` because the entity-type is dynamic (parsed from request body) — see `:_update-pre-existing-fetched` for the same rationale."
    :parent :if
-   :args {:test {:parent :and
-                 :args {:values [{:parent :some?
-                                  :args {:value {:parent :get
-                                                 :args {:coll :_create-extracted
-                                                        :key {:value :entity-type}
-                                                        :default nil}}}}
-                                 {:parent :some? :args {:value :_update-id-uuid}}]}}
-          :then :_update-pre-existing-fetched
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-c47147b8911e89e3], :else [:value nil], :then [:ref :web.crud/_update-pre-existing-fetched]}}
 
   ;; Update-side base — `:_create-base` extended with id-str, id-uuid,
   ;; pre-existing.
   {:name :_update-base
    :parent :zipmap
-   :args {:keys [{:value :entity-type} {:value :type-str} {:value :id-str}
-                 {:value :id-uuid} {:value :form-data} {:value :pre-existing}]
-          :vals [{:parent :get
-                  :args {:coll :_create-extracted :key {:value :entity-type} :default nil}}
-                 {:parent :get
-                  :args {:coll :_create-extracted :key {:value :type-str} :default nil}}
-                 :_update-id-str
-                 :_update-id-uuid
-                 :_create-form-data
-                 :_update-pre-existing]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-962f9e34111e5888] [:ref :web.crud/_anon-c70d9c9cfb8d7185] [:ref :web.crud/_update-id-str] [:ref :web.crud/_update-id-uuid] [:ref :web.crud/_create-form-data] [:ref :web.crud/_update-pre-existing]]}], :keys [:list-builder {:tail :append-only, :items [[:value :entity-type] [:value :type-str] [:value :id-str] [:value :id-uuid] [:value :form-data] [:value :pre-existing]]}]}}
 
   ;; Update dispatch gate — entity-type AND id-str AND form-data.
   {:name :_update-can-dispatch?
    :parent :and
-   :args {:values [{:parent :some?
-                    :args {:value {:parent :get
-                                   :args {:coll :_create-extracted
-                                          :key {:value :entity-type}
-                                          :default nil}}}}
-                   {:parent :some? :args {:value :_update-id-str}}
-                   {:parent :some? :args {:value :_create-form-data}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-aea438fd8a0d5c22] [:ref :web.crud/_anon-91f64dd83ab2dfbd] [:ref :web.crud/_anon-e7911af9dbb6a6fc]]}]}}
 
   ;; Reuse the create-side per-type :try result. Same dispatch, same
   ;; parse-error shape.
   {:name :_update-dispatched-merge
    :parent :_dispatched-merge
-   :args {:then {:parent :merge
-                 :args {:maps [:_update-base :_create-entity-data-or-error]}}
-          :else {:parent :merge
-                 :args {:maps [:_update-base
-                               {:parent :zipmap
-                                :args {:keys [{:value :entity-data}]
-                                       :vals [:_create-entity-data-or-error]}}]}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-80672eb5c76560e6], :else [:ref :web.crud/_anon-6f76c1da9d8681d5]}}
 
   {:name :_update-parsed
    :description "Stage 1 of update — like `:_create-parsed` plus the `:id` segment and a pre-read of the existing row."
    :parent :if
-   :args {:test :_update-can-dispatch?
-          :then :_update-dispatched-merge
-          :else :_update-base}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_update-dispatched-merge], :test [:ref :web.crud/_update-can-dispatch?], :else [:ref :web.crud/_update-base]}
    :return-type :_update-parsed-shape}
 
   ;; --- :write-rej — atomic §3.1 boundary over the §3.3 validator: the
@@ -675,7 +729,7 @@
   ;; aggregate check records them as per-branch diagnostics.)
   {:name :write-rej
    :description "Stage-2 write-time validation for create/update flows. Returns `{:reason …}` rejection or nil."
-   :args {:entity-type {:type :text :description "Canonical entity-name as text (`fn`, `slot`, `binding`, …)."}
+   :input {:entity-type {:type :text :description "Canonical entity-name as text (`fn`, `slot`, `binding`, …)."}
           :entity-data {:type :nullable-keyword-map :description "Entity row to validate (the merged post-write view on update). Nullable at type level; validation upstream guarantees non-null at runtime."}}
    :return-type :_rejection-shape
    :effects #{:db}}
@@ -698,56 +752,56 @@
 
   {:name :_update-parsed-id-str
    :parent :get
-   :args {:coll {:as :parsed} :key {:value :id-str} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :id-str], :coll [:project [:parsed]], :default [:value nil]}}
 
   {:name :_update-parsed-id-uuid
    :parent :get
-   :args {:coll {:as :parsed} :key {:value :id-uuid} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:parsed]], :default [:value nil], :key [:value :id-uuid]}}
 
   {:name :_update-parsed-pre-existing
    :parent :get
-   :args {:coll {:as :parsed} :key {:value :pre-existing} :default nil}}
+   :input {:parsed {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :pre-existing], :coll [:project [:parsed]], :default [:value nil]}}
 
   ;; --- Guard: id-str missing in the URI.
   {:name :_update-id-str-nil?
    :parent :nil?
-   :args {:value :_update-parsed-id-str}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_update-parsed-id-str]}
+   :public-names {[:value :parsed] :parsed}}
 
   {:name :_update-err-id-required
    :parent :const
-   :args {:value {:reason "Missing entity id in URI"}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:reason "Missing entity id in URI"}]}}
 
   ;; --- :else branch — merged-data → write-rej → optional binding-type-rej.
   {:name :_update-id-as-map
    :description "`{:id <id-uuid>}` fragment to inject into the merged view so write-time validators see the canonical id."
    :parent :zipmap
-   :args {:keys [{:value :id}] :vals [:_update-parsed-id-uuid]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :id]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_update-parsed-id-uuid]]}]}
+   :public-names {[:vals :item-0 :parsed] :parsed}}
 
   {:name :_update-merged-data
    :description "`(merge pre-existing entity-data {:id id-uuid})` — the post-write picture that write-time validators check, and that invalidate / notify receive after the write."
    :parent :merge
-   :args {:maps [:_update-parsed-pre-existing
-                 :_parsed-entity-data
-                 :_update-id-as-map]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :web.crud/_update-parsed-pre-existing] [:ref :web.crud/_parsed-entity-data] [:ref :web.crud/_update-id-as-map]]}]}}
 
   {:name :_update-write-rej-result
    :description "Generic write-time check against the merged view. nil when entity-data was empty (no actual update)."
    :parent :if
-   :args {:test {:parent :some? :args {:value :_parsed-entity-data}}
-          :then {:parent :write-rej
-                 :args {:entity-type :_parsed-type-str
-                        :entity-data :_update-merged-data}}
-          :else nil}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_anon-46f6c6adea9fd4c9], :test [:ref :web.crud/_anon-c19dbf6aa76bf462], :else [:value nil]}}
 
   {:name :_update-validation
    :description "Stage 2 of update — `:cond` over the 4 simple guards (3 of which reuse the create-side rej-builders) then the tail `write-rej` structural check against the merged post-write view. Returns the first rejection `{:reason …}` or nil. Error-tolerance Phase 2: the former binding-type-rej tail is gone — type validity no longer gates the write."
    :parent :cond
-   :args {:clauses [:_create-entity-type-rej?        :_create-entity-type-rej
-                    :_update-id-str-nil?             :_update-err-id-required
-                    :_create-form-data-rej?          :_create-form-data-rej
-                    :_create-parse-error-rej?        :_create-parse-error-rej
-                    {:value true}                    :_update-write-rej-result]
-          :parsed :_update-parsed}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}, :parsed {:type :any, :description nil, :required false}}
+   :bind {:parsed [:ref :web.crud/_update-parsed], :clauses [:list-builder {:tail :append-only, :items [[:ref :web.crud/_create-entity-type-rej?] [:ref :web.crud/_create-entity-type-rej] [:ref :web.crud/_update-id-str-nil?] [:ref :web.crud/_update-err-id-required] [:ref :web.crud/_create-form-data-rej?] [:ref :web.crud/_create-form-data-rej] [:ref :web.crud/_create-parse-error-rej?] [:ref :web.crud/_create-parse-error-rej] [:value true] [:ref :web.crud/_update-write-rej-result]]}]}}
 
   ;; Success branch of PUT /api/entities/:type/:id as graph composition.
   ;; `:try-apply-update` is the atomic write unit (sp/update-entity +
@@ -758,29 +812,27 @@
   {:name :_update-apply
    :description "Stage 3 of update — atomic update + invalidate + notify + 200, or the error message with the core's status (403 package-owned, 409 collision, 404 missing row, 400 default)."
    :parent :if
-   :args {:test :_update-apply-error?
-          :then :_apply-err-response
-          :else :_update-apply-success
-          :result :_update-apply-result}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :result {:type :any, :description nil, :required false}}
+   :bind {:test [:ref :web.crud/_update-apply-error?], :result [:ref :web.crud/_update-apply-result], :else [:ref :web.crud/_update-apply-success], :then [:ref :web.crud/_apply-err-response]}}
 
   {:name :_update-apply-result
    :description "Outcome of the atomic update unit. `{:updated <id>}` on success (plus `:type-warnings [<diagnostic> …]` when a binding-shaped write landed but the owning fn now fails the aggregate type-check), `{:error <msg>}` on write failure."
    :parent :try-apply-update
-   :args {:entity-type :_apply-entity-type-str
-          :id-uuid :_update-parsed-id-uuid
-          :entity-data :_parsed-entity-data
-          :type-str :_parsed-type-str
-          :form-data :_parsed-form-data}}
+   :input {:entity-type {:type :text, :description nil, :required true}, :value {:type :any, :description "Value to validate; never included in error data.", :required true}, :id-uuid {:type :uuid, :description nil, :required true}, :type {:type :any, :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description nil, :required true}, :type-str {:type :text, :description nil, :required true}, :form-data {:type [:union :null [:map :keyword :any]], :description nil, :required true}, :parsed {:type :any, :description nil, :required false}}
+   :bind {:entity-type [:ref :web.crud/_apply-entity-type-str], [:id-uuid :parsed] [:project [:parsed]], :entity-data [:ref :web.crud/_parsed-entity-data], :form-data [:ref :web.crud/_parsed-form-data], [:type-str :parsed] [:project [:parsed]], :type-str [:ref :web.crud/_parsed-type-str], :id-uuid [:ref :web.crud/_update-parsed-id-uuid], [:entity-data :parsed] [:project [:parsed]], [:entity-type :value :parsed] [:project [:parsed]], [:form-data :parsed] [:project [:parsed]]}
+   :configure {[:type-str] {:type :text}, [:form-data] {:type :core.refinements/nullable-keyword-map}, [:id-uuid] {:type :uuid}, [:entity-data] {:type :core.refinements/nullable-keyword-map}, [:entity-type] {:type :text}}
+   :alias-sources {:parsed {:path [:id-uuid :parsed], :shared true}}}
 
   {:name :_update-apply-error?
    :parent :some?
-   :args {:value :_apply-error-msg}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_apply-error-msg]}
+   :public-names {[:value :result] :result}}
 
   {:name :_update-apply-success
    :parent :do
-   :args {:steps [:_update-apply-do-invalidate
-                  :_update-apply-do-notify
-                  :_update-apply-ok-response]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :web.crud/_update-apply-do-invalidate] [:ref :web.crud/_update-apply-do-notify] [:ref :web.crud/_update-apply-ok-response]]}]}}
 
   ;; Invalidate / notify payload = `:_update-merged-data`, the same
   ;; merged view the validation stage checked (pre-existing row +
@@ -788,41 +840,39 @@
   ;; pre-update FKs and any updated FKs — one computation, two readers.
   {:name :_update-apply-do-invalidate
    :parent :invalidate-after-write
-   :args {:entity-type :_apply-entity-type-str
-          :entity-data :_update-merged-data}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation).", :required true}}
+   :bind {:entity-data [:ref :web.crud/_update-merged-data], :entity-type [:ref :web.crud/_apply-entity-type-str]}}
 
   {:name :_update-apply-do-notify
    :parent :notify-after-write
-   :args {:entity-type :_apply-entity-type-str
-          :op {:value "write"}
-          :entity-data :_update-merged-data}}
+   :input {:entity-type {:type :text, :description "Entity table name.", :required true}, :op {:type :text, :description "CRUD op kind — `\"write\"` or `\"delete\"`.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "Entity payload — incl. `:id` and FKs for seed derivation.", :required true}}
+   :bind {:entity-type [:ref :web.crud/_apply-entity-type-str], :entity-data [:ref :web.crud/_update-merged-data], :op [:value "write"]}}
 
   ;; 200 response — same warning-aware split as the create side:
   ;; legacy HTML body when clean, JSON `{message, type-warnings}` when
   ;; the kept write carries recorded type diagnostics.
   {:name :_update-apply-type-warnings
    :parent :get
-   :args {:coll {:as :result} :key {:value :type-warnings} :default nil}}
+   :input {:result {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :type-warnings], :coll [:project [:result]], :default [:value nil]}}
 
   {:name :_update-apply-ok-response
    :parent :if
-   :args {:test {:parent :some? :args {:value :_update-apply-type-warnings}}
-          :then :_update-apply-ok-warn-response
-          :else {:value {:status 200 :body "<p>Entity updated successfully</p>"}}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_anon-3f55bfaaa0aaa1bd], :else [:value {:body "<p>Entity updated successfully</p>", :status 200}], :then [:ref :web.crud/_update-apply-ok-warn-response]}}
 
   {:name :_update-apply-ok-warn-response
    :description "200 JSON success-with-warnings envelope — `{\"message\": \"Entity updated successfully\", \"type-warnings\": [...]}`."
    :parent :json-ok-response
-   :args {:body {:parent :to-json-string
-                 :args {:data {:parent :zipmap
-                               :args {:keys [{:value :message} {:value :type-warnings}]
-                                      :vals [{:value "Entity updated successfully"}
-                                             :_update-apply-type-warnings]}}}}}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :web.crud/_anon-ba0088ad784d7d70]}
+   :public-names {[:body :data :vals :item-1 :result] :result}}
 
   {:name :rejected?
    :description "True when a `validate-*` stage produced a rejection. `:some? :validation`."
    :parent :some?
-   :args {:value {:as :validation}}}
+   :input {:validation {:type :any, :description nil, :required false}, :value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:project [:validation]]}}
 
   ;; --- C25: `:_rejection-response` was a `defbase` whose body was
   ;; literally `{:status 400 :body (str "<p class=\"error\">"
@@ -834,23 +884,23 @@
   {:name :_rejection-reason
    :description "Pull the `:reason` text out of a `validate-*` rejection map."
    :parent :get
-   :args {:coll {:as :validation :type :_rejection-shape
-                 :description "The `{:reason …}` rejection map."}
-          :key {:value :reason}}}
+   :input {:validation {:type {:reason :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :reason], :coll [:project [:validation]]}
+   :configure {[:coll] {:type :web.crud/_rejection-shape, :description "The `{:reason …}` rejection map."}}}
 
   {:name :_rejection-response-body
    :description "Wrap the rejection reason in a `<p class=\"error\">` paragraph — the HTML body of the 400."
    :parent :str
-   :args {:parts [{:value "<p class=\"error\">"}
-                  :_rejection-reason
-                  {:value "</p>"}]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "<p class=\"error\">"] [:ref :web.crud/_rejection-reason] [:value "</p>"]]}]}
+   :public-names {[:parts :item-1 :default] :default, [:parts :item-1 :validation] :validation}}
 
   {:name :_rejection-response
    :description "Render a `validate-*` rejection as a 400 partial Ring response. Pure graph composition over `:assoc` + `:str` + `:get` — the free arg `:validation` propagates up from `:_rejection-reason`."
    :parent :assoc
-   :args {:map {:value {:status 400}}
-          :key {:value :body}
-          :value :_rejection-response-body}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:value {:status 400}], :value [:ref :web.crud/_rejection-response-body], :key [:value :body]}
+   :public-names {[:value :parts :item-1 :default] :default, [:value :parts :item-1 :validation] :validation}
    :return-type :_partial-response-shape}
 
   ;; --- :html-error-response — reusable Ring-response builder with
@@ -866,21 +916,14 @@
   {:name :_html-error-body
    :description "Wrap `:reason` in `<p class=\"error\">…</p>` for the response body."
    :parent :str
-   :args {:parts [{:value "<p class=\"error\">"}
-                  {:as :reason :type :text :description "Human-readable error reason for the 4xx/5xx response body."}
-                  {:value "</p>"}]}}
+   :input {:reason {:type :any, :description nil, :required false}, :parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "<p class=\"error\">"] [:project [:reason] {:description "Human-readable error reason for the 4xx/5xx response body."}] [:value "</p>"]]}]}}
 
   {:name :html-error-response
    :description "Build a Ring partial response with `<p class=\"error\">…</p>` body and `text/html; charset=utf-8` content-type. Owns `:status` and `:reason` as explicit free pins — concrete error responses inherit them via parent-ids and bind them to specific values."
    :parent :assoc
-   :args {:map {:parent :zipmap
-                :args {:keys [{:value :status} {:value :headers}]
-                       :vals [{:as :status :type :int :description "HTTP status code (e.g. 400, 409, 500)."}
-                              {:value {"Content-Type" "text/html; charset=utf-8"}}]}}
-          :key {:value :body}
-          :value :_html-error-body
-          :status {:type :int
-                   :description "HTTP status code (e.g. 400, 409, 500). Flows into the response's `:status` field."}
-          :reason {:type :text
-                   :description "Human-readable failure reason — rendered inside the `<p class=\"error\">…</p>` body."}}
+   :input {:status {:type :any, :description "HTTP status code (e.g. 400, 409, 500). Flows into the response's `:status` field.", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :reason {:type :any, :description "Human-readable failure reason — rendered inside the `<p class=\"error\">…</p>` body.", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :web.crud/_anon-d24e0f2f59bacda5], :key [:value :body], :value [:ref :web.crud/_html-error-body], [:value :reason] [:project [:reason]], [:map :status] [:project [:status]]}
+   :alias-order [:status :reason]
+   :alias-sources {:status {:path [:map :status], :type :int}, :reason {:path [:value :reason], :type :text}}
    :return-type {:status :int :headers :text-map :body :text}}]}

@@ -7,7 +7,7 @@
 ;; assembles full paths itself.
 
 
-{:namespace "app.routes.groups"
+{:input-format 2 :namespace "app.routes.groups"
  :description "The `:all` route bundle — the top-level nested-tree input to reitit's router."
  :fns
  [{:name :all
@@ -18,68 +18,5 @@
    ;; remnants never got a version row, so they stayed invisible) is fixed
    ;; in versioning/storage/core's batch update path, pinned by
    ;; `upsert-onto-versionless-identity-writes-a-version-test`.
-   :args {:items [:favicon
-                  :auth-me-fallback
-                  :editor
-                  :editor-js-asset
-                  :api-routes-js-asset
-                  :graphden-runtime-js-asset
-                  :htmx-js-asset
-                  :htmx-sse-js-asset
-                  :codemirror-js-asset
-                  :editor-css-asset
-                  :graphden-components-css-asset
-                  :partial-inheritance-intent
-                  :partial-effect
-                  :partial-branch-verification
-                  :partial-auth-form
-                  :partial-fn-versions
-                  :partial-fn-version-executions
-                  :partial-execute-history
-                  :partial-stats
-                  :partial-assets-panel
-                  :partial-asset-edit
-                  :partial-queue-message
-                  :partial-queues-panel
-                  :partial-queues-requeue
-                  :partial-queues-delete
-                  :partial-inspector-lint-suppress
-                  :partial-inspector-lint-restore
-                  :partial-execute-history-ack
-                  :partial-inspector-test-run
-                  :partial-tests-stream
-                  :partial-execute-trace
-                  :partial-debug-catch
-                  :partial-merge-conflicts
-                  :partial-execute-result-effects
-                  :partial-mismatch-explainer
-                  :partial-provenance
-                  :partial-return-type-rule
-                  :partial-inspector-detail
-                  :partial-inspector-overview
-                  :partial-settings-build
-                  :partial-settings-access
-                  :partial-fn-picker-incompat
-                  :partial-execute-popover
-                  :partial-type-name-datalist
-                  :partial-compatible-type-options
-                  :partial-expects-effects-form
-                  :partial-execute-result
-                  :partial-execute-result-inline
-                  :partial-branch-popover
-                  :partial-service-popover
-                  :partial-service-instances
-                  :partial-http-host-popover
-                  :partial-secret-create-form
-                  :partial-secret-rotate-form
-                  :partial-row-actions
-                  :preview-page
-                  :demo-contact
-                  :demo-contact-clock
-                  :ui-preview-page-route
-                  :ui-preview-plan-route
-                  :health
-                  :metrics
-                  :metrics-prometheus
-                  :version
-                  :api-routes]}}]}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.routes/favicon] [:ref :app.routes/auth-me-fallback] [:ref :app.routes/editor] [:ref :app.routes/editor-js-asset] [:ref :app.routes/api-routes-js-asset] [:ref :app.routes/graphden-runtime-js-asset] [:ref :app.routes/htmx-js-asset] [:ref :app.routes/htmx-sse-js-asset] [:ref :app.routes/codemirror-js-asset] [:ref :app.routes/editor-css-asset] [:ref :app.routes/graphden-components-css-asset] [:ref :app.routes/partial-inheritance-intent] [:ref :app.routes/partial-effect] [:ref :app.routes/partial-branch-verification] [:ref :app.routes/partial-auth-form] [:ref :app.routes/partial-fn-versions] [:ref :app.routes/partial-fn-version-executions] [:ref :app.routes/partial-execute-history] [:ref :app.routes/partial-stats] [:ref :app.routes/partial-assets-panel] [:ref :app.routes/partial-asset-edit] [:ref :app.routes/partial-queue-message] [:ref :app.routes/partial-queues-panel] [:ref :app.routes/partial-queues-requeue] [:ref :app.routes/partial-queues-delete] [:ref :app.routes/partial-inspector-lint-suppress] [:ref :app.routes/partial-inspector-lint-restore] [:ref :app.routes/partial-execute-history-ack] [:ref :app.routes/partial-inspector-test-run] [:ref :app.routes/partial-tests-stream] [:ref :app.routes/partial-execute-trace] [:ref :app.routes/partial-debug-catch] [:ref :app.routes/partial-merge-conflicts] [:ref :app.routes/partial-execute-result-effects] [:ref :app.routes/partial-mismatch-explainer] [:ref :app.routes/partial-provenance] [:ref :app.routes/partial-return-type-rule] [:ref :app.routes/partial-inspector-detail] [:ref :app.routes/partial-inspector-overview] [:ref :app.routes/partial-settings-build] [:ref :app.routes/partial-settings-access] [:ref :app.routes/partial-fn-picker-incompat] [:ref :app.routes/partial-execute-popover] [:ref :app.routes/partial-type-name-datalist] [:ref :app.routes/partial-compatible-type-options] [:ref :app.routes/partial-expects-effects-form] [:ref :app.routes/partial-execute-result] [:ref :app.routes/partial-execute-result-inline] [:ref :app.routes/partial-branch-popover] [:ref :app.routes/partial-service-popover] [:ref :app.routes/partial-service-instances] [:ref :app.routes/partial-http-host-popover] [:ref :app.routes/partial-secret-create-form] [:ref :app.routes/partial-secret-rotate-form] [:ref :app.routes/partial-row-actions] [:ref :app.routes/preview-page] [:ref :app.contact-demo/demo-contact] [:ref :app.contact-demo/demo-contact-clock] [:ref :app.ui-preview/ui-preview-page-route] [:ref :app.ui-preview/ui-preview-plan-route] [:ref :app.routes/health] [:ref :app.routes/metrics] [:ref :app.routes/metrics-prometheus] [:ref :app.routes/version] [:ref :app.routes/api-routes]]}]}}]}

@@ -27,7 +27,20 @@
 ;; kept complete on purpose, and each component is named in lesson 10.
 
 
-{:namespace "web.components"
+{:private-fns [{:name :_anon-b4243a5ef50c995b, :input {:maps {:type :sequence, :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :web.runtime/dispatch-custom, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:maps :item-1 :body] {:type :core.refinements/js-source, :description "JavaScript body executed on click."}}}
+   {:name :_anon-0e18628cac2773a9, :input {:href {:type :text, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:value {}], :value [:project [:href]], :key [:value :data-href]}, :configure {[:value] {:type :text, :description "URL the navigate handler sets `window.location.href` to."}}}
+   {:name :_anon-52a08973ab8458ef, :input {:href {:type :text, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:href]], :map [:value {}], :key [:value :href]}, :configure {[:value] {:type :text, :description "Anchor target URL."}}}
+   {:name :_anon-97f6ae040e499038, :input {:level {:type [:refine :int [:in [1 2 3 4 5 6]]], :description nil, :required false}, :value {:type :any, :description "Value to stringify.", :required true}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:level]]}, :configure {[:value] {:type :web.components/heading-level, :description "Heading depth — 1 (largest) to 6 (smallest)."}}}
+   {:name :_anon-40ec4feafce68b8c, :input {:alt {:type :text, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:alt]], :map [:value {}], :key [:value :alt]}, :configure {[:value] {:type :text, :description "Accessibility alt text — use empty string for purely decorative images."}}}
+   {:name :_anon-61ea742fc46bf305, :input {:extras {:type :any, :description nil, :required false}, :maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}, :parent :core.collections/merge, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :web.components/_anon-b4243a5ef50c995b] [:project [:extras] {:description "Extra attrs (`:class` / `:type` / per-handler `:data-*` / …).", :required false}]]}]}, :public-names {[:maps :item-0 :maps :item-1 :body] :body}}
+   {:name :_anon-087e3a294dcf55f1, :input {:action {:type [:refine :text [:matches "\\S"]], :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :web.runtime/dispatch-action, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:action [:value "navigate"]}}
+   {:name :_anon-773cbda89e6f0d9a, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :action {:type [:refine :text [:matches "\\S"]], :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :web.runtime/dispatch-action, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:action [:value "submit-form"]}}
+   {:name :_anon-5061244ee022c387, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :action {:type [:refine :text [:matches "\\S"]], :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :web.runtime/dispatch-action, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:action] {:type :core.refinements/non-blank-text, :description "Registered handler name (see graphden-runtime.js `registerActionHandler` calls)."}}}
+   {:name :_anon-2c205b942c4d6b34, :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}, :extras {:type :any, :description nil, :required false}}, :parent :core.collections/merge, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :web.components/_anon-773cbda89e6f0d9a] [:value {:type "submit"}] [:project [:extras] {:description "Extra attrs merged onto the button (`:class` / `:data-target` / `:id` / …).", :required false}]]}]}}
+   {:name :_anon-0c16e03c581f9fcf, :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}, :extras {:type :any, :description nil, :required false}}, :parent :core.collections/merge, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :web.components/_anon-5061244ee022c387] [:project [:extras] {:description "Extra attrs merged onto the button (`:class` / per-handler `:data-*` / …).", :required false}]]}]}, :public-names {[:maps :item-0 :action] :action}}
+   {:name :_anon-23b381b974f3f230, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :src {:type :text, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :src], :map [:value {}], :value [:project [:src]]}, :configure {[:value] {:type :text, :description "Image source URL."}}}
+   {:name :_anon-81ddc65ddd651810, :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}, :extras {:type :any, :description nil, :required false}}, :parent :core.collections/merge, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:maps [:list-builder {:tail :append-only, :items [[:ref :web.components/_anon-087e3a294dcf55f1] [:ref :web.components/_anon-0e18628cac2773a9] [:project [:extras] {:description "Extra attrs (`:class` / `:type` / `:id` / …).", :required false}]]}]}, :public-names {[:maps :item-1 :href] :href}}]
+ :input-format 2 :namespace "web.components"
  :description "Starter component library for user-built sites. Composable hiccup wrappers with optional event-handler attrs via :dispatch-action."
  :fns
  [;; :button — `<button [attrs]>label</button>`.
@@ -48,9 +61,8 @@
   {:name :button
    :description "Standard button component — renders `<button [attrs]>label</button>`. Slot `:label` is the visible button text; slot `:attrs` is an optional hiccup attrs map (typically built by `:dispatch-action`) merged onto the tag."
    :parent :hiccup
-   :args {:tag {:value "button"}
-          :children [{:as :label :type :text
-                      :description "Visible button text."}]}}
+   :input {:label {:type :text, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "button"], :children [:list-builder {:tail :append-only, :items [[:project [:label] {:description "Visible button text."}]]}]}}
 
   ;; Form-input set. Each is a thin fn-def over `:hiccup`
   ;; exposing slots specific to the form element. The `:attrs` slot is
@@ -68,8 +80,8 @@
   {:name :input
    :description "HTML `<input [attrs]/>` — self-closing form input. Bind the inherited `:attrs` slot to a map containing `:type` / `:name` / `:placeholder` / etc."
    :parent :hiccup
-   :args {:tag {:value "input"}
-          :children {:value []}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:children [:value []], :tag [:value "input"]}}
 
   ;; `<textarea attrs>content</textarea>` — `:content` is the initial
   ;; textarea body. Example:
@@ -81,18 +93,16 @@
   {:name :textarea
    :description "HTML `<textarea [attrs]>content</textarea>`. Slot `:content` is the initial body text; `:attrs` (inherited) typically carries `:name` and `:rows`/`:cols`."
    :parent :hiccup
-   :args {:tag {:value "textarea"}
-          :children [{:as :content :type :text
-                      :description "Initial textarea body text."}]}}
+   :input {:content {:type :text, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "textarea"], :children [:list-builder {:tail :append-only, :items [[:project [:content] {:description "Initial textarea body text."}]]}]}}
 
   ;; `<option [attrs]>label</option>` — building block for `:select`.
   ;; `:attrs` (inherited) typically carries `:value` / `:selected`.
   {:name :option
    :description "HTML `<option [attrs]>label</option>` — typically supplied as one of `:select`'s `:options`."
    :parent :hiccup
-   :args {:tag {:value "option"}
-          :children [{:as :label :type :text
-                      :description "Visible option text."}]}}
+   :input {:label {:type :text, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "option"], :children [:list-builder {:tail :append-only, :items [[:project [:label] {:description "Visible option text."}]]}]}}
 
   ;; `<select attrs>options...</select>` — `:options` is a list of
   ;; `:option` hiccup nodes. Example:
@@ -107,9 +117,9 @@
   {:name :select
    :description "HTML `<select [attrs]>options...</select>`. Slot `:options` is a list of `:option` hiccup nodes (or any hiccup-node list, but `:option` is the conventional element)."
    :parent :hiccup
-   :args {:tag {:value "select"}
-          :children {:as :options :type [:list :hiccup-node]
-                     :description "List of option hiccup nodes — typically built via `:option`."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :options {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description nil, :required false}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "select"], :children [:project [:options]]}
+   :configure {[:children] {:type [:list :web.html/hiccup-node], :description "List of option hiccup nodes — typically built via `:option`."}}}
 
   ;; `<input type="checkbox" [attrs]/>` — convenience over `:input`
   ;; that pre-merges `:type "checkbox"` so the caller doesn't have to
@@ -122,16 +132,15 @@
   {:name :_checkbox-attrs
    :description "Internal — merges `:type \"checkbox\"` onto the caller's optional `:attrs` map; gives `:checkbox` its `<input type=\"checkbox\">` shape without locking the rest of the attrs."
    :parent :merge
-   :args {:maps [{:value {:type "checkbox"}}
-                 {:as :attrs :required false
-                  :description "Extra attrs (`:name` / `:id` / `:checked` / …)."}]}}
+   :input {:attrs {:type :any, :description nil, :required false}, :maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:value {:type "checkbox"}] [:project [:attrs] {:description "Extra attrs (`:name` / `:id` / `:checked` / …).", :required false}]]}]}}
 
   {:name :checkbox
    :description "HTML `<input type=\"checkbox\" [attrs]/>`. The `type=\"checkbox\"` attr is merged in automatically; bind `:attrs` to add `:name` / `:id` / `:checked`."
    :parent :hiccup
-   :args {:tag {:value "input"}
-          :attrs :_checkbox-attrs
-          :children {:value []}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "input"], :children [:value []], :attrs [:ref :web.components/_checkbox-attrs]}
+   :public-names {[:attrs :attrs] :attrs}}
 
   ;; `<form attrs>children...</form>` — `:children` is the list of
   ;; form fields + buttons. Example:
@@ -146,9 +155,9 @@
   {:name :form
    :description "HTML `<form [attrs]>children...</form>`. Slot `:children` is the list of form fields + buttons; `:attrs` (inherited) typically carries `:method` / `:action`."
    :parent :hiccup
-   :args {:tag {:value "form"}
-          :children {:as :children :type [:list :hiccup-node]
-                     :description "Form fields, labels, and submit buttons in render order."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "form"]}
+   :configure {[:children] {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description "Form fields, labels, and submit buttons in render order."}}}
 
   ;; Layout/content set. `:link`, `:image`, `:card`.
   ;; Each pre-merges the structurally-required attrs (`:href` for
@@ -162,21 +171,16 @@
   {:name :_link-attrs
    :description "Internal — merges `{:href <href>}` onto the caller's optional `:attrs` map; gives `:link` its `<a href=...>` shape."
    :parent :merge
-   :args {:maps [{:as :attrs :required false
-                  :description "Extra attrs (`:target` / `:rel` / …)."}
-                 {:parent :assoc
-                  :args {:map {:value {}}
-                         :key {:value :href}
-                         :value {:as :href :type :text
-                                 :description "Anchor target URL."}}}]}}
+   :input {:attrs {:type :any, :description nil, :required false}, :maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:project [:attrs] {:description "Extra attrs (`:target` / `:rel` / …).", :required false}] [:ref :web.components/_anon-52a08973ab8458ef]]}]}
+   :public-names {[:maps :item-1 :href] :href}}
 
   {:name :link
    :description "HTML `<a href=\"...\" [attrs]>label</a>`. Slot `:href` is the link target (required); `:label` is the visible text; `:attrs` (optional) carries `:target` / `:rel` / etc."
    :parent :hiccup
-   :args {:tag {:value "a"}
-          :attrs :_link-attrs
-          :children [{:as :label :type :text
-                      :description "Visible link text."}]}}
+   :input {:label {:type :text, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "a"], :attrs [:ref :web.components/_link-attrs], :children [:list-builder {:tail :append-only, :items [[:project [:label] {:description "Visible link text."}]]}]}
+   :public-names {[:attrs :attrs] :attrs, [:attrs :maps :item-1 :href] :href}}
 
   ;; `<img src="..." alt="..." [extra-attrs]/>`. Same pattern as
   ;; `:link` — required platform attrs win on conflict. The image
@@ -184,25 +188,16 @@
   {:name :_image-attrs
    :description "Internal — assembles `<img>` attrs from caller's `:attrs` plus the required `:src` + `:alt` slots."
    :parent :merge
-   :args {:maps [{:as :attrs :required false
-                  :description "Extra attrs (`:width` / `:height` / `:loading` / …)."}
-                 {:parent :assoc
-                  :args {:map {:value {}}
-                         :key {:value :src}
-                         :value {:as :src :type :text
-                                 :description "Image source URL."}}}
-                 {:parent :assoc
-                  :args {:map {:value {}}
-                         :key {:value :alt}
-                         :value {:as :alt :type :text
-                                 :description "Accessibility alt text — use empty string for purely decorative images."}}}]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}, :attrs {:type :any, :description nil, :required false}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:project [:attrs] {:description "Extra attrs (`:width` / `:height` / `:loading` / …).", :required false}] [:ref :web.components/_anon-23b381b974f3f230] [:ref :web.components/_anon-40ec4feafce68b8c]]}]}
+   :public-names {[:maps :item-1 :src] :src, [:maps :item-2 :alt] :alt}}
 
   {:name :image
    :description "HTML `<img src=\"...\" alt=\"...\" [attrs]/>`. Slots `:src` and `:alt` are required (alt may be the empty string for decorative images); `:attrs` (optional) carries `:width`/`:height`/`:loading`."
    :parent :hiccup
-   :args {:tag {:value "img"}
-          :attrs :_image-attrs
-          :children {:value []}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "img"], :children [:value []], :attrs [:ref :web.components/_image-attrs]}
+   :public-names {[:attrs :maps :item-1 :src] :src, [:attrs :maps :item-2 :alt] :alt, [:attrs :attrs] :attrs}}
 
   ;; `<div class="card" [extra-attrs]>children...</div>`. Pre-merges
   ;; `class="card"` so dropping a `:card` into a graph gives a
@@ -211,17 +206,16 @@
   {:name :_card-attrs
    :description "Internal — pre-merges `{:class \"card\"}` onto the caller's optional `:attrs` map; merge order makes caller's class override the default."
    :parent :merge
-   :args {:maps [{:value {:class "card"}}
-                 {:as :attrs :required false
-                  :description "Extra attrs (`:id` / `:role` / extra `:class`)."}]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}, :attrs {:type :any, :description nil, :required false}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:value {:class "card"}] [:project [:attrs] {:description "Extra attrs (`:id` / `:role` / extra `:class`).", :required false}]]}]}}
 
   {:name :card
    :description "HTML `<div class=\"card\" [attrs]>children...</div>` — generic surface container. `:children` is the list of hiccup nodes inside the card; `:attrs` (optional) overrides or extends the default class."
    :parent :hiccup
-   :args {:tag {:value "div"}
-          :attrs :_card-attrs
-          :children {:as :children :type [:list :hiccup-node]
-                     :description "Card body hiccup nodes."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :web.components/_card-attrs], :tag [:value "div"]}
+   :configure {[:children] {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description "Card body hiccup nodes."}}
+   :public-names {[:attrs :attrs] :attrs}}
 
   ;; ---------------------------------------------------------------------------
   ;; TEXT + LAYOUT SET
@@ -241,26 +235,25 @@
   {:name :_heading-tag
    :description "Internal — computes the `h1`..`h6` tag string from the `:level` slot."
    :parent :str
-   :args {:parts [{:value "h"}
-                  {:parent :to-str
-                   :args {:value {:as :level :type :heading-level
-                                  :description "Heading depth — 1 (largest) to 6 (smallest)."}}}]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "h"] [:ref :web.components/_anon-97f6ae040e499038]]}]}
+   :public-names {[:parts :item-1 :level] :level}}
 
   {:name :heading
    :description "HTML `<h1>`..`<h6>` — slot `:level` (1-6) picks the tag, `:content` is the heading text, `:attrs` (optional) extends the element."
    :parent :hiccup
-   :args {:tag :_heading-tag
-          :children [{:as :content :type :text
-                      :description "Heading text."}]}}
+   :input {:content {:type :text, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:ref :web.components/_heading-tag], :children [:list-builder {:tail :append-only, :items [[:project [:content] {:description "Heading text."}]]}]}
+   :public-names {[:tag :parts :item-1 :level] :level}}
 
   ;; `<p attrs>children...</p>` — children (not a single text slot) so
   ;; inline markup (`:link`, `<code>` spans, …) composes in.
   {:name :paragraph
    :description "HTML `<p [attrs]>children...</p>`. Slot `:children` is a list of hiccup nodes (plain strings or inline elements like `:link`)."
    :parent :hiccup
-   :args {:tag {:value "p"}
-          :children {:as :children :type [:list :hiccup-node]
-                     :description "Paragraph content — strings and inline hiccup nodes."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "p"]}
+   :configure {[:children] {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description "Paragraph content — strings and inline hiccup nodes."}}}
 
   ;; Flex containers. `.stack` = vertical column, `.row` = horizontal
   ;; wrap-enabled row — the two 90%-case layouts. Class pre-merged like
@@ -268,94 +261,91 @@
   {:name :_stack-attrs
    :description "Internal — pre-merges `{:class \"stack\"}` onto the caller's optional `:attrs` map."
    :parent :merge
-   :args {:maps [{:value {:class "stack"}}
-                 {:as :attrs :required false
-                  :description "Extra attrs (`:id` / extra `:class` / …)."}]}}
+   :input {:maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}, :attrs {:type :any, :description nil, :required false}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:value {:class "stack"}] [:project [:attrs] {:description "Extra attrs (`:id` / extra `:class` / …).", :required false}]]}]}}
 
   {:name :plain-div
    :description "A bare `<div>` around `:children` — no class, no attrs; the block to reach for when a wrapper is all that is needed."
    :parent :hiccup
-   :args {:tag {:value "div"}
-          :attrs {:value {}}
-          :children {:as :children :type [:list :hiccup-node]
-                     :description "Wrapped hiccup nodes."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:value {}], :tag [:value "div"]}
+   :configure {[:children] {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description "Wrapped hiccup nodes."}}}
 
   {:name :stack
    :description "Vertical flex container — `<div class=\"stack\" [attrs]>children...</div>` (column, gap from graphden-components.css). Slot `:children` is the stacked content."
    :parent :hiccup
-   :args {:tag {:value "div"}
-          :attrs :_stack-attrs
-          :children {:as :children :type [:list :hiccup-node]
-                     :description "Stacked hiccup nodes, top to bottom."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "div"], :attrs [:ref :web.components/_stack-attrs]}
+   :configure {[:children] {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description "Stacked hiccup nodes, top to bottom."}}
+   :public-names {[:attrs :attrs] :attrs}}
 
   {:name :_row-attrs
    :description "Internal — pre-merges `{:class \"row\"}` onto the caller's optional `:attrs` map."
    :parent :merge
-   :args {:maps [{:value {:class "row"}}
-                 {:as :attrs :required false
-                  :description "Extra attrs (`:id` / extra `:class` / …)."}]}}
+   :input {:attrs {:type :any, :description nil, :required false}, :maps {:type [:list [:union :null [:map :any :any]]], :description "Maps to merge in order; nil items are skipped.", :required true}}
+   :bind {:maps [:list-builder {:tail :append-only, :items [[:value {:class "row"}] [:project [:attrs] {:description "Extra attrs (`:id` / extra `:class` / …).", :required false}]]}]}}
 
   {:name :row
    :description "Horizontal flex container — `<div class=\"row\" [attrs]>children...</div>` (wrap-enabled row, gap from graphden-components.css). Slot `:children` is the row content."
    :parent :hiccup
-   :args {:tag {:value "div"}
-          :attrs :_row-attrs
-          :children {:as :children :type [:list :hiccup-node]
-                     :description "Row hiccup nodes, left to right."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :web.components/_row-attrs], :tag [:value "div"]}
+   :configure {[:children] {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description "Row hiccup nodes, left to right."}}
+   :public-names {[:attrs :attrs] :attrs}}
 
   ;; `<nav attrs>children...</nav>` — named `:nav-bar` because `nav`
   ;; is taken as an editor concept; children are typically `:link`s.
   {:name :nav-bar
    :description "HTML `<nav [attrs]>children...</nav>` — site navigation container; `:children` is typically a list of `:link`s."
    :parent :hiccup
-   :args {:tag {:value "nav"}
-          :children {:as :children :type [:list :hiccup-node]
-                     :description "Navigation content — typically `:link` nodes."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "nav"]}
+   :configure {[:children] {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description "Navigation content — typically `:link` nodes."}}}
 
   ;; Lists.
   {:name :unordered-list
    :description "HTML `<ul [attrs]>children...</ul>`. Slot `:children` is a list of `:list-item` nodes."
    :parent :hiccup
-   :args {:tag {:value "ul"}
-          :children {:as :children :type [:list :hiccup-node]
-                     :description "List items — typically built via `:list-item`."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "ul"]}
+   :configure {[:children] {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description "List items — typically built via `:list-item`."}}}
 
   {:name :list-item
    :description "HTML `<li [attrs]>children...</li>` — one entry of an `:unordered-list`."
    :parent :hiccup
-   :args {:tag {:value "li"}
-          :children {:as :children :type [:list :hiccup-node]
-                     :description "Item content — strings and inline hiccup nodes."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "li"]}
+   :configure {[:children] {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description "Item content — strings and inline hiccup nodes."}}}
 
   ;; Tables — structural components; a data-driven table composes
   ;; these with `:map` over the row data.
   {:name :table
    :description "HTML `<table [attrs]>children...</table>`. Slot `:children` is the list of `:table-row` nodes (wrap header rows' cells in `:table-header-cell`)."
    :parent :hiccup
-   :args {:tag {:value "table"}
-          :children {:as :children :type [:list :hiccup-node]
-                     :description "Table rows — typically built via `:table-row`."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "table"]}
+   :configure {[:children] {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description "Table rows — typically built via `:table-row`."}}}
 
   {:name :table-row
    :description "HTML `<tr [attrs]>children...</tr>` — one row; `:children` is a list of `:table-cell` / `:table-header-cell` nodes."
    :parent :hiccup
-   :args {:tag {:value "tr"}
-          :children {:as :children :type [:list :hiccup-node]
-                     :description "Row cells — `:table-cell` or `:table-header-cell` nodes."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "tr"]}
+   :configure {[:children] {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description "Row cells — `:table-cell` or `:table-header-cell` nodes."}}}
 
   {:name :table-cell
    :description "HTML `<td [attrs]>children...</td>` — one data cell of a `:table-row`."
    :parent :hiccup
-   :args {:tag {:value "td"}
-          :children {:as :children :type [:list :hiccup-node]
-                     :description "Cell content."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "td"]}
+   :configure {[:children] {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description "Cell content."}}}
 
   {:name :table-header-cell
    :description "HTML `<th [attrs]>children...</th>` — one header cell of a `:table-row`."
    :parent :hiccup
-   :args {:tag {:value "th"}
-          :children {:as :children :type [:list :hiccup-node]
-                     :description "Header cell content."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "th"]}
+   :configure {[:children] {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description "Header cell content."}}}
 
   ;; `<label attrs>children...</label>` — named `:field-label` because
   ;; `label` clashes with the `:label` SLOT convention used across the
@@ -363,9 +353,9 @@
   {:name :field-label
    :description "HTML `<label [attrs]>children...</label>` — form-field label; bind `:attrs {:for \"<input-id>\"}` to associate it with a control."
    :parent :hiccup
-   :args {:tag {:value "label"}
-          :children {:as :children :type [:list :hiccup-node]
-                     :description "Label content."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:tag [:value "label"]}
+   :configure {[:children] {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description "Label content."}}}
 
   ;; ---------------------------------------------------------------------------
   ;; CONVENIENCE BUTTON TEMPLATES
@@ -401,50 +391,34 @@
   {:name :submit-button
    :description "`<button data-action=\"submit-form\" type=\"submit\" [extras]>label</button>`. Wires the runtime's `submit-form` handler so the enclosing `<form>` is POSTed via fetch on click; bind `:extras :data-target \"#some-selector\"` to swap the response into a specific element. Free args: `:label`, `:extras` (optional)."
    :parent :button
-   :args {:attrs {:parent :merge
-                  :args {:maps [{:parent :dispatch-action
-                                 :args {:action {:value "submit-form"}}}
-                                {:value {:type "submit"}}
-                                {:as :extras :required false
-                                 :description "Extra attrs merged onto the button (`:class` / `:data-target` / `:id` / …)."}]}}}}
+   :input {:label {:type :text, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :web.components/_anon-2c205b942c4d6b34]}
+   :public-names {[:attrs :extras] :extras}}
 
   ;; Generic click-action button — caller picks the handler name.
   {:name :click-button
    :description "`<button data-action=\"<action>\" [extras]>label</button>`. Wires the runtime to invoke the registered handler for `:action` on click. Free args: `:label`, `:action` (registered handler name), `:extras` (optional attrs)."
    :parent :button
-   :args {:attrs {:parent :merge
-                  :args {:maps [{:parent :dispatch-action
-                                 :args {:action {:as :action :type :non-blank-text
-                                                 :description "Registered handler name (see graphden-runtime.js `registerActionHandler` calls)."}}}
-                                {:as :extras :required false
-                                 :description "Extra attrs merged onto the button (`:class` / per-handler `:data-*` / …)."}]}}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :label {:type :text, :description nil, :required false}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :web.components/_anon-0c16e03c581f9fcf]}
+   :public-names {[:attrs :extras] :extras, [:attrs :maps :item-0 :action] :action}}
 
   ;; Navigate-on-click button — like a styled link but as a button.
   {:name :navigate-button
    :description "`<button data-action=\"navigate\" data-href=\"<href>\" [extras]>label</button>`. The runtime's `navigate` handler sets `window.location.href = href` on click. Free args: `:label`, `:href` (target URL), `:extras` (optional attrs)."
    :parent :button
-   :args {:attrs {:parent :merge
-                  :args {:maps [{:parent :dispatch-action
-                                 :args {:action {:value "navigate"}}}
-                                {:parent :assoc
-                                 :args {:map {:value {}}
-                                        :key {:value :data-href}
-                                        :value {:as :href :type :text
-                                                :description "URL the navigate handler sets `window.location.href` to."}}}
-                                {:as :extras :required false
-                                 :description "Extra attrs (`:class` / `:type` / `:id` / …)."}]}}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :label {:type :text, :description nil, :required false}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :web.components/_anon-81ddc65ddd651810]}
+   :public-names {[:attrs :maps :item-1 :href] :href, [:attrs :extras] :extras}}
 
   ;; Custom-handler button — inline JS body evaluated on click.
   ;; The body has `btn`, `event`, `host` in scope.
   {:name :custom-button
    :description "`<button data-action=\"custom\" data-custom-handler=\"<body>\" [extras]>label</button>`. The runtime's `custom` handler evaluates the body as `(btn, event, host) => …` on click. Free args: `:label`, `:body` (JS source), `:extras` (optional attrs)."
    :parent :button
-   :args {:attrs {:parent :merge
-                  :args {:maps [{:parent :dispatch-custom
-                                 :args {:body {:as :body :type :js-source
-                                               :description "JavaScript body executed on click."}}}
-                                {:as :extras :required false
-                                 :description "Extra attrs (`:class` / `:type` / per-handler `:data-*` / …)."}]}}}}
+   :input {:label {:type :text, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:attrs [:ref :web.components/_anon-61ea742fc46bf305]}
+   :public-names {[:attrs :extras] :extras, [:attrs :maps :item-0 :maps :item-1 :body] :body}}
 
   ;; Escape hatch. When the platform components can't
   ;; express the behaviour the user needs (a custom hover effect,
@@ -479,14 +453,16 @@
    :description "Named holder for a JavaScript source body. Compose with `:wrap-custom-script` to render as `<script>body</script>`, or with `:dispatch-custom` to attach as a button's `data-custom-handler` attr."
    :parent :const
    :return-type :js-source
-   :args {:value {:as :body :type :js-source
-                  :description "JavaScript source code (any valid JS body — runtime parser is the validator)."}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}, :body {:type :text, :description nil, :required false}}
+   :bind {:value [:project [:body]]}
+   :configure {[:value] {:type :core.refinements/js-source, :description "JavaScript source code (any valid JS body — runtime parser is the validator)."}}}
 
   {:name :wrap-custom-script
    :description "Render a JS body as `<script>body</script>` hiccup for inclusion in a page's `:scripts` list."
    :parent :wrap-script
-   :args {:content {:as :body :type :js-source
-                    :description "JavaScript source body — wrapped verbatim inside `<script>…</script>`."}}}
+   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :content {:type :any, :description nil, :required false}, :body {:type :text, :description nil, :required false}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:body [:project [:content]]}
+   :configure {[:body] {:type :core.refinements/js-source, :description "JavaScript source body — wrapped verbatim inside `<script>…</script>`."}}}
 
   ;; CSS escape hatch — the stylesheet twin of `:custom-script`.
   ;; Two use-sites:
@@ -498,11 +474,13 @@
    :description "Named holder for a CSS source body. Compose with `:wrap-custom-style` for an inline `<style>` in a page's `:head`, or serve it via `:stylesheet-route` (app.page) and `<link>` it."
    :parent :const
    :return-type :css-source
-   :args {:value {:as :body :type :css-source
-                  :description "CSS source (any valid stylesheet body)."}}}
+   :input {:body {:type :text, :description nil, :required false}, :value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:project [:body]]}
+   :configure {[:value] {:type :core.refinements/css-source, :description "CSS source (any valid stylesheet body)."}}}
 
   {:name :wrap-custom-style
    :description "Render a CSS body as `<style>body</style>` hiccup for inclusion in a page's `:head` list."
    :parent :wrap-style
-   :args {:content {:as :body :type :css-source
-                    :description "CSS source body — wrapped verbatim inside `<style>…</style>`."}}}]}
+   :input {:content {:type :any, :description nil, :required false}, :body {:type :text, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
+   :bind {:body [:project [:content]]}
+   :configure {[:body] {:type :core.refinements/css-source, :description "CSS source body — wrapped verbatim inside `<style>…</style>`."}}}]}

@@ -2,7 +2,47 @@
 ;; module layout and why the ids are unchanged.
 
 
-{:namespace "web.crud"
+{:private-fns [{:name :_anon-4a4e7943e8b5698f, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :id-str], :coll [:ref :web.crud/_entity-route-params]}}
+   {:name :_anon-9a0c33bb5d78c054, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_ref-owner-item-cand-ids]]}], :keys [:list-builder {:tail :append-only, :items [[:value :id]]}]}, :public-names {[:vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id]], [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id}}
+   {:name :_anon-7a3436992bab8d36, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-8081de8faa4c956d]}, :public-names {[:value :parsed] :parsed}}
+   {:name :_anon-8081de8faa4c956d, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:parsed]], :key [:value :id]}}
+   {:name :_anon-2c4d4cf3fba3c537, :input {:request {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:request]], :key [:value :query-string]}}
+   {:name :_anon-3671109b57b24fbc, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_ref-owner-bind-cand-ids]]}], :keys [:list-builder {:tail :append-only, :items [[:value :id]]}]}, :public-names {[:vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id]], [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id}}
+   {:name :_anon-cc0822f97efac5e3, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-fn-parent-owners]}, :public-names {[:coll :pred :value :b :parsed] [:project [:coll :coll :target-id :parsed]], [:coll :coll :target-id :parsed] :parsed}}
+   {:name :_anon-f3c9d404b1c1ac35, :input {:uri {:type [:union :null :text], :description nil, :required true}}, :parent :web.crud/_entity-uri-params, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:uri [:ref :web.crud/_anon-ce24e4606c47c75a]}, :public-names {[:uri :request] :request}}
+   {:name :_anon-1da5422e5ddf54aa, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-ns-child-fns]}, :public-names {[:coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
+   {:name :_anon-5a21ff44613c3935, :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}, :parent :core.collections/distinct, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-9b4df4b483d257d6]}}
+   {:name :_anon-91aee2582567e211, :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:item]], :key [:value :name]}}
+   {:name :_anon-235614d9e5d62dd4, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:ref :web.crud/_entity-route-params], :key [:value :id]}}
+   {:name :_anon-9cd56df5aa4b8d2d, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :web.crud/_ref-owner-get-fn-id], :coll [:ref :web.crud/_ref-owner-item-owner-resolved]}}
+   {:name :_anon-42be1d7c101d70de, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]], :default [:value nil], :key [:value :resolver-fn-id]}}
+   {:name :_anon-6c41102d6e255d23, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-8d0bd8343cde05d3]}, :public-names {[:value :parsed] :parsed}}
+   {:name :_anon-a593d1bdddb34659, :input {:string {:type [:union :null :text], :description "String to convert (nil-safe).", :required true}, :param-name {:type :text, :description nil, :required false}}, :parent :core.strings/str-to-keyword, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:param-name]]}, :configure {[:string] {:type :text}}}
+   {:name :_anon-9b4df4b483d257d6, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_ref-owner-item-matched], :func [:ref :web.crud/_ref-owner-get-binding-id]}}
+   {:name :_anon-20c4494e64c02b85, :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :ref-fn-id], :coll [:project [:item]], :default [:value nil]}}
+   {:name :_anon-f1511b56953faddf, :input {:owner-fn-ids {:type :any, :description nil, :required false}, :keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:project [:owner-fn-ids]]]}], :keys [:list-builder {:tail :append-only, :items [[:value :id]]}]}}
+   {:name :_anon-00cd2dfffce282e6, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :web.crud/_ref-owner-get-fn-id], :coll [:ref :web.crud/_ref-owner-bind-matched]}}
+   {:name :_anon-ce24e4606c47c75a, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :request {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :uri], :default [:value nil], :coll [:project [:request]]}}
+   {:name :_anon-360a9eb749f1e465, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Entity not found: "] [:ref :web.crud/_delete-apply-entity-type-str] [:value " "] [:ref :web.crud/_delete-target-id]]}]}}
+   {:name :_anon-b1f77549cc0cd83e, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-parsed-extracted], :default [:value nil], :key [:value :id-str]}}
+   {:name :_anon-6b9c4cf40660b4dc, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_entity-route-params], :key [:value :type-str], :default [:value nil]}}
+   {:name :_anon-7010e1974c3b8275, :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}, :parent :core.collections/distinct, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-9cd56df5aa4b8d2d]}}
+   {:name :_anon-dcd39cd9f1046cda, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Nothing to revive: "] [:ref :web.crud/_delete-apply-entity-type-str] [:value " "] [:ref :web.crud/_delete-target-id] [:value " is live, never existed, or its tombstone was already purged"]]}]}}
+   {:name :_anon-8d0bd8343cde05d3, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :entity-type], :coll [:project [:parsed]]}}
+   {:name :_anon-a633af7498eb5552, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :id]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_ref-owner-item-owner-ids]]}]}}
+   {:name :_anon-67ff8507ca0aaef6, :input {:type-str {:type [:union :null :text], :description nil, :required true}}, :parent :web.crud/_entity-type-from-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type-str [:ref :web.crud/_entity-type-str]}}
+   {:name :_anon-935d9d8fb43b08f8, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-b1f77549cc0cd83e]}}
+   {:name :_anon-07c253940d11e7c1, :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}, :parent :core.collections/distinct, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-b77468242c3ee50a]}}
+   {:name :_anon-f1d3edda24f3f903, :input {:request {:type {:uri :text}, :description nil, :required false}, :map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}, :parent :core.collections/get-in, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:project [:request]], :default [:value nil], :path [:list-builder {:tail :append-only, :items [[:value :path-params]]}]}, :configure {[:map] {:type {:uri :text}}}}
+   {:name :_anon-b49fc7dd65c18498, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_query-param-keyword-key], :default [:ref :web.crud/_query-param-fallback]}}
+   {:name :_anon-59648290ea39ae10, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :type], :coll [:ref :web.crud/_entity-route-params]}}
+   {:name :_anon-4d214daaffb42458, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :id]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_resolver-owner-bind-cand-ids]]}]}, :public-names {[:vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id]], [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id}}
+   {:name :_anon-8872ee6262718226, :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}, :parent :core.collections/distinct, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-00cd2dfffce282e6]}}
+   {:name :_anon-ae2c48760f47d834, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-parsed-extracted], :key [:value :entity-type], :default [:value nil]}}
+   {:name :_anon-799d78d4ebd8617e, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-ns-child-ns-rows]}, :public-names {[:coll :coll :storage-query] :storage-query, [:coll :coll :arg :value :coll :item-2 :parsed] :parsed}}
+   {:name :_anon-b77468242c3ee50a, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :web.crud/_ref-owner-get-fn-id], :coll [:ref :web.crud/_resolver-owner-bind-matched]}}
+   {:name :_anon-c9a3dae4aac596e6, :input {:a {:type :any, :description "Left operand.", :required true}, :item {:type :any, :description nil, :required false}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:project [:item]], :b [:ref :web.crud/_delete-target-id]}, :public-names {[:b :parsed] :parsed}}]
+ :input-format 2 :namespace "web.crud"
  :description "Entity delete: the parsed shape, the reverse-reference scans (`_ref-owner` / `_resolver-owner` / list-item) and the fn / ns / secret delete chains."
  :fns
  [;; --- delete-entity primitives. The handler
@@ -14,84 +54,70 @@
   ;; The URI and live-schema checks are native boundaries. The
   ;; enriched-request precedence and result projection are graph policy.
   {:name :_entity-uri-params
-   :args {:uri {:type :nullable-text}}
+   :input {:uri {:type :nullable-text}}
    :return-type :nullable-keyword-map}
 
   {:name :_entity-type-from-string
-   :args {:type-str {:type :nullable-text}}
+   :input {:type-str {:type :nullable-text}}
    :return-type :nullable-keyword}
 
   {:name :_entity-route-params
    :parent :coalesce
-   :args {:value {:parent :get-in
-                  :args {:map {:as :request :type {:uri :text}}
-                         :path [{:value :path-params}] :default nil}}
-          :default {:parent :_entity-uri-params
-                    :args {:uri {:parent :get
-                                 :args {:coll {:as :request}
-                                        :key {:value :uri} :default nil}}}}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:default [:ref :web.crud/_anon-f3c9d404b1c1ac35], :value [:ref :web.crud/_anon-f1d3edda24f3f903]}}
 
   {:name :_entity-type-str
    :parent :coalesce
-   :args {:value {:parent :get
-                  :args {:coll :_entity-route-params :key {:value :type} :default nil}}
-          :default {:parent :get
-                    :args {:coll :_entity-route-params :key {:value :type-str} :default nil}}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-59648290ea39ae10], :default [:ref :web.crud/_anon-6b9c4cf40660b4dc]}}
 
   {:name :_entity-id-str
    :parent :coalesce
-   :args {:value {:parent :get
-                  :args {:coll :_entity-route-params :key {:value :id} :default nil}}
-          :default {:parent :get
-                    :args {:coll :_entity-route-params :key {:value :id-str} :default nil}}}}
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-235614d9e5d62dd4], :default [:ref :web.crud/_anon-4a4e7943e8b5698f]}}
 
   {:name :extract-entity-params
    :description "Project a delete route's type/id after enriched path-params or raw URI selection; unknown entity types stay nil."
    :parent :zipmap
-   :args {:request {:type {:uri :text}}
-          :keys [{:value :type-str} {:value :id-str} {:value :entity-type}]
-          :vals [:_entity-type-str
-                 :_entity-id-str
-                 {:parent :_entity-type-from-string
-                  :args {:type-str :_entity-type-str}}]}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :request {:type {:uri :text}, :description nil, :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {[:vals :item-1 :default :coll :default :uri :request] [:project [:request]], [:vals :item-1 :value :coll :default :uri :request] [:project [:request]], [:vals :item-2 :type-str :default :coll :default :uri :request] [:project [:request]], [:vals :item-2 :type-str :default :coll :value :request] [:project [:request]], [:vals :item-1 :default :coll :value :request] [:project [:request]], [:vals :item-2 :type-str :value :coll :value :request] [:project [:request]], [:vals :item-0 :default :coll :default :uri :request] [:project [:request]], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_entity-type-str] [:ref :web.crud/_entity-id-str] [:ref :web.crud/_anon-67ff8507ca0aaef6]]}], [:vals :item-2 :type-str :value :coll :default :uri :request] [:project [:request]], [:vals :item-0 :value :coll :default :uri :request] [:project [:request]], [:vals :item-1 :value :coll :value :request] [:project [:request]], [:vals :item-0 :value :coll :value :request] [:project [:request]], :keys [:list-builder {:tail :append-only, :items [[:value :type-str] [:value :id-str] [:value :entity-type]]}], [:vals :item-0 :default :coll :value :request] [:project [:request]]}
    :return-type {:type-str :nullable-text :id-str :nullable-text :entity-type :nullable-keyword}}
 
   ;; Query parameter precedence is graph policy over one soft raw codec.
   {:name :_query-param-raw
    :description "Read and URL-decode one parameter from a raw query string; malformed escapes remain raw."
-   :args {:query-string {:type :nullable-text}
+   :input {:query-string {:type :nullable-text}
           :param-name {:type :text}}
    :return-type :nullable-text}
 
   {:name :_query-param-string-key
    :parent :get-in
-   :args {:map {:as :request :type :ring-request-shape}
-          :path [{:value :query-params} {:as :param-name :type :text}]
-          :default nil}}
+   :input {:map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :param-name {:type :text, :description nil, :required false}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false}, :default {:type :any, :description "Returned when the path is absent.", :required false}}
+   :bind {:map [:project [:request]], :default [:value nil], :path [:list-builder {:tail :append-only, :items [[:value :query-params] [:project [:param-name]]]}]}
+   :configure {[:map] {:type [:union :null :web.ring-adapter/ring-request-shape]}}
+   :alias-order [:param-name :request]}
 
   {:name :_query-param-keyword-key
    :parent :get-in
-   :args {:map {:as :request :type :ring-request-shape}
-          :path [{:value :query-params}
-                 {:parent :str-to-keyword :args {:string {:as :param-name :type :text}}}]
-          :default nil}}
+   :input {:map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}
+   :bind {:map [:project [:request]], :default [:value nil], :path [:list-builder {:tail :append-only, :items [[:value :query-params] [:ref :web.crud/_anon-a593d1bdddb34659]]}]}
+   :configure {[:map] {:type [:union :null :web.ring-adapter/ring-request-shape]}}
+   :public-names {[:path :item-1 :param-name] :param-name}}
 
   {:name :_query-param-fallback
    :parent :_query-param-raw
-   :args {:query-string {:parent :get
-                         :args {:coll {:as :request} :key {:value :query-string}
-                                :default nil}}
-          :param-name {:as :param-name :type :text}}}
+   :input {:query-string {:type [:union :null :text], :description nil, :required true}, :param-name {:type :text, :description nil, :required true}}
+   :bind {:query-string [:ref :web.crud/_anon-2c4d4cf3fba3c537]}
+   :configure {[:param-name] {:type :text}}
+   :public-names {[:query-string :request] :request}}
 
   {:name :query-param
    :description "Read a named query-string parameter from a Ring request. Returns nil when absent."
    :parent :coalesce
-   :args {:request {:type :ring-request-shape}
-          :param-name {:type :text}
-          :value :_query-param-string-key
-          :default {:parent :coalesce
-                    :args {:value :_query-param-keyword-key
-                           :default :_query-param-fallback}}}
+   :input {:request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}, :value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}, :param-name {:type :text, :description nil, :required true}}
+   :bind {:value [:ref :web.crud/_query-param-string-key], :default [:ref :web.crud/_anon-b49fc7dd65c18498], [:value :param-name] [:project [:param-name]], [:default :value :path :item-1 :param-name] [:project [:param-name]], [:default :default :query-string :request] [:project [:request]], [:default :default :param-name] [:project [:param-name]], [:value :request] [:project [:request]], [:default :value :request] [:project [:request]]}
+   :alias-order [:request :param-name]
+   :alias-sources {:param-name {:path [:value :param-name], :type :text}, :request {:path [:value :request], :type :web.ring-adapter/ring-request-shape}}
    :return-type :nullable-text}
 
   ;; --- :_delete-parsed — graph composition:
@@ -100,28 +126,22 @@
   ;; try/catch collapse is needed.
   {:name :_delete-parsed-extracted
    :parent :extract-entity-params
-   :args {:request {:as :request}}}
+   :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :request {:type {:uri :text}, :description nil, :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}}
+   :bind {}
+   :configure {[:request] {}}}
 
   {:name :_delete-parsed
    :description "Parse `DELETE /api/entities/:type/:id` into `{:entity-type <kw|nil> :id <uuid|nil>}`."
    :parent :zipmap
-   :args {:keys [{:value :entity-type} {:value :id}]
-          :vals [{:parent :get
-                  :args {:coll :_delete-parsed-extracted
-                         :key {:value :entity-type}
-                         :default nil}}
-                 {:parent :parse-uuid
-                  :args {:string {:parent :get
-                                  :args {:coll :_delete-parsed-extracted
-                                         :key {:value :id-str}
-                                         :default nil}}}}]}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :entity-type] [:value :id]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-ae2c48760f47d834] [:ref :web.crud/_anon-935d9d8fb43b08f8]]}]}
    :return-type :_delete-parsed-shape}
 
   {:name :_delete-request-invalid?
    :description "Guard #1 — entity-type or id is missing / malformed in the URL. `:or [nil? :entity-type] [nil? :id]`."
    :parent :or
-   :args {:values [{:parent :nil? :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :entity-type} :default nil}}}}
-                   {:parent :nil? :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :id} :default nil}}}}]}}
+   :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_anon-6c41102d6e255d23] [:ref :web.crud/_anon-7a3436992bab8d36]]}]}}
 
   ;; The secret-shape guard as a graph composition. Three parts:
   ;;   1. entity-type = :fn AND id present (cheap gate)
@@ -133,51 +153,61 @@
   {:name :_delete-fn-is-secret?
    :description "Guard #2 — the targeted entity is a secret-shaped fn-def (`:vault-get` / `:secret-leaf`). Bounce to `DELETE /api/secrets/:fn-id` so OpenBao stays in sync."
    :parent :and
-   :args {:values [:_delete-is-fn?
-                   :_delete-id-present?
-                   :_delete-target-has-secret-shape?]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-is-fn?] [:ref :web.crud/_delete-id-present?] [:ref :web.crud/_delete-target-has-secret-shape?]]}]}}
 
   {:name :_delete-target-id
    :parent :get
-   :args {:coll {:as :parsed} :key {:value :id} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:project [:parsed]], :key [:value :id]}}
 
   {:name :_delete-is-fn?
    :parent :equal?
-   :args {:a :_parsed-entity-type :b {:value :fn}}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value :fn], :a [:ref :web.crud/_parsed-entity-type]}
+   :public-names {[:a :parsed] :parsed}}
 
   {:name :_delete-id-present?
    :parent :some?
-   :args {:value :_delete-target-id}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_delete-target-id]}
+   :public-names {[:value :parsed] :parsed}}
 
   {:name :_delete-target-fn-row
    :parent :get-entity
    :return-type :nullable-fn-row-shape
-   :args {:entity-type {:value "fn"} :id :_delete-target-id}}
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :id {:type :uuid, :description "Entity UUID.", :required true}}
+   :bind {:id [:ref :web.crud/_delete-target-id], :entity-type [:value "fn"]}
+   :public-names {[:id :parsed] :parsed}}
 
   {:name :_delete-target-parent-ids
    :parent :get
-   :args {:coll :_delete-target-fn-row :key {:value :parent-ids} :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :parent-ids], :coll [:ref :web.crud/_delete-target-fn-row]}
+   :public-names {[:coll :id :parsed] :parsed}}
 
   {:name :_delete-target-has-secret-shape?
    :description "True iff `parent-ids` is exactly `[<secret-leaf-fn-id>]` — pure secret, no MI siblings."
    :parent :equal?
-   :args {:a :_delete-target-parent-ids
-          :b :_delete-secret-leaf-parent-vec}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :web.crud/_delete-target-parent-ids], :b [:ref :web.crud/_delete-secret-leaf-parent-vec]}}
 
   ;; Secret-leaf id discovered via `:fn-names-with-tag` so changing
   ;; the "secret-shape" tag declaration in `web/vault/fns.edn` flows
   ;; through here automatically.
   {:name :_delete-secret-leaf-names
    :parent :fn-names-with-tag
-   :args {:tag {:value "secret-shape"}}}
+   :input {:tag {:type :text, :description "Tag keyword as text, e.g. \"secret-shape\" / \"admin-only-vault\".", :required true}}
+   :bind {:tag [:value "secret-shape"]}}
 
   {:name :_delete-secret-leaf-name
-   :parent :first :args {:coll :_delete-secret-leaf-names}}
+   :parent :first :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+                  :bind {:coll [:ref :web.crud/_delete-secret-leaf-names]}}
 
   {:name :_delete-secret-leaf-rows
    :parent :resolve-fn-rows
-   :args {:identities :_delete-secret-leaf-identities
-          :branch-chain :current-branch-chain}}
+   :input {:identities {:type [:list :jsonb], :description nil, :required true}, :pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :version-rows {:type [:list :jsonb], :description nil, :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :branch-chain {:type [:list :uuid], :description nil, :required true}, :version-id-field {:type :keyword, :description nil, :required true}, :version-data-fields {:type [:list :keyword], :description nil, :required true}}
+   :bind {:identities [:ref :web.crud/_delete-secret-leaf-identities], :branch-chain [:ref :storage.branches/current-branch-chain]}}
 
   ;; Filter the fn identities by name in SQL — resolve ~1 row, not the
   ;; whole fn table. An empty `:where` here scanned + version-resolved
@@ -189,32 +219,38 @@
   ;; leak into it.
   {:name :_delete-secret-leaf-where
    :parent :assoc-empty
-   :args {:key {:value :name} :value :_delete-secret-leaf-name}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :name], :value [:ref :web.crud/_delete-secret-leaf-name]}}
 
   {:name :_delete-secret-leaf-identities
    :parent :storage-query-identities
-   :args {:entity-type {:value "fn"} :where :_delete-secret-leaf-where}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :bind {:entity-type [:value "fn"], :where [:ref :web.crud/_delete-secret-leaf-where]}}
 
   {:name :_delete-secret-leaf-filtered
    :parent :filter
-   :args {:pred :_delete-secret-leaf-name-eq?
-          :coll :_delete-secret-leaf-rows}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :web.crud/_delete-secret-leaf-rows], :pred [:ref :web.crud/_delete-secret-leaf-name-eq?]}}
 
   {:name :_delete-secret-leaf-name-eq?
    :parent :equal?
-   :args {:a {:parent :get :args {:coll {:as :item} :key {:value :name} :default nil}}
-          :b :_delete-secret-leaf-name}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :web.crud/_anon-91aee2582567e211], :b [:ref :web.crud/_delete-secret-leaf-name]}
+   :public-names {[:a :item] :item}}
 
   {:name :_delete-secret-leaf-row
-   :parent :first :args {:coll :_delete-secret-leaf-filtered}}
+   :parent :first :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+                  :bind {:coll [:ref :web.crud/_delete-secret-leaf-filtered]}}
 
   {:name :_delete-secret-leaf-id
-   :parent :get :args {:coll :_delete-secret-leaf-row :key {:value :id} :default nil}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:default [:value nil], :coll [:ref :web.crud/_delete-secret-leaf-row], :key [:value :id]}}
 
   {:name :_delete-secret-leaf-parent-vec
    :description "Single-element vec `[<secret-leaf-id>]` used as the comparison target for `:parent-ids`. nil id ⇒ `[nil]` which never matches a real `:parent-ids` row."
    :parent :vec
-   :args {:coll [:_delete-secret-leaf-id]}}
+   :input {:coll {:type [:list a], :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-secret-leaf-id]]}]}}
 
   ;; In-use reason as graph composition
   ;; over three storage queries. Counts:
@@ -226,42 +262,45 @@
   {:name :_delete-fn-in-use-reason
    :description "Compute the human-readable reason when a fn-def delete is rejected for being referenced; nil otherwise. Shared by the predicate + the dynamic-reason error builder."
    :parent :if
-   :args {:test :_delete-fn-in-use-gate?
-          :then :_delete-fn-in-use-conditional-message
-          :else {:value nil}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.crud/_delete-fn-in-use-conditional-message], :test [:ref :web.crud/_delete-fn-in-use-gate?], :else [:value nil]}}
 
   {:name :_delete-fn-in-use-gate?
    :description "Cheap gate — short-circuit when target isn't a :fn delete with a present id."
    :parent :and
-   :args {:values [:_delete-is-fn?
-                   :_delete-id-present?]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-is-fn?] [:ref :web.crud/_delete-id-present?]]}]}}
 
   ;; Conditional final message.
   {:name :_delete-fn-in-use-conditional-message
    :parent :if
-   :args {:test :_delete-fn-has-dependents?
-          :then :_delete-fn-in-use-message
-          :else {:value nil}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_delete-fn-has-dependents?], :else [:value nil], :then [:ref :web.crud/_delete-fn-in-use-message]}}
 
   ;; Three reverse-reference queries.
   {:name :_delete-fn-parent-owners-all
    :parent :query-ref-many-owners
-   :args {:entity-type {:value "fn"}
-          :ref-many-field {:value "parent-ids"}
-          :target-id :_delete-target-id}}
+   :input {:entity-type {:type :text, :description "Entity name as text.", :required true}, :ref-many-field {:type :text, :description "Ref-many field name as text.", :required true}, :target-id {:type :uuid, :description "Target id to find in the ref-many vectors.", :required true}}
+   :bind {:target-id [:ref :web.crud/_delete-target-id], :entity-type [:value "fn"], :ref-many-field [:value "parent-ids"]}
+   :public-names {[:target-id :parsed] :parsed}}
 
   ;; Drop the target itself so a self-ref isn't counted as a dependent.
   {:name :_delete-fn-parent-owners
    :parent :filter
-   :args {:pred :_delete-fn-not-self?
-          :coll :_delete-fn-parent-owners-all}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :web.crud/_delete-fn-parent-owners-all], :pred [:ref :web.crud/_delete-fn-not-self?]}
+   :public-names {[:pred :value :b :parsed] [:project [:coll :target-id :parsed]], [:coll :target-id :parsed] :parsed}}
 
   {:name :_delete-fn-not-self?
    :parent :not
-   :args {:value {:parent :equal? :args {:a {:as :item} :b :_delete-target-id}}}}
+   :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-c9a3dae4aac596e6]}
+   :public-names {[:value :item] :item, [:value :b :parsed] :parsed}}
 
   {:name :_delete-fn-used-as-parent-count
-   :parent :count :args {:coll :_delete-fn-parent-owners}}
+   :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                  :bind {:coll [:ref :web.crud/_delete-fn-parent-owners]}
+                  :public-names {[:coll :pred :value :b :parsed] [:project [:coll :coll :target-id :parsed]], [:coll :coll :target-id :parsed] :parsed}}
 
   ;; =====================================================================
   ;; Reusable version-aware reverse-ref (free arg :target-fn-id)
@@ -277,69 +316,91 @@
   ;; Consumers: web/crud DELETE-fn ref-check + app/secrets find-fn-usages.
   {:name :_ref-owner-where
    :parent :assoc-empty
-   :args {:key {:value :ref-fn-id}
-          :value {:as :target-fn-id :type :nullable-uuid
-                  :description "Fn-id whose referrers to find."}}}
+   :input {:target-fn-id {:type [:union :null :uuid], :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :ref-fn-id], :value [:project [:target-fn-id]]}
+   :configure {[:value] {:type :core.refinements/nullable-uuid, :description "Fn-id whose referrers to find."}}}
 
   {:name :_ref-owner-get-id
-   :parent :get :args {:coll {:as :item} :key {:value :id} :default nil}}
+   :parent :get :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:key [:value :id], :default [:value nil], :coll [:project [:item]]}}
 
   {:name :_ref-owner-get-binding-id
-   :parent :get :args {:coll {:as :item} :key {:value :binding-id} :default nil}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:key [:value :binding-id], :coll [:project [:item]], :default [:value nil]}}
 
   {:name :_ref-owner-get-item-id
-   :parent :get :args {:coll {:as :item} :key {:value :item-id} :default nil}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:default [:value nil], :key [:value :item-id], :coll [:project [:item]]}}
 
   {:name :_ref-owner-eq?
    :parent :equal?
-   :args {:a {:parent :get :args {:coll {:as :item} :key {:value :ref-fn-id} :default nil}}
-          :b {:as :target-fn-id}}}
+   :input {:target-fn-id {:type :any, :description nil, :required false}, :a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:project [:target-fn-id]], :a [:ref :web.crud/_anon-20c4494e64c02b85]}
+   :public-names {[:a :item] :item}}
 
   ;; --- binding variant ---
   {:name :_ref-owner-bind-id-rows
    :parent :storage-query-identities
-   :args {:entity-type {:value "binding"} :where :_ref-owner-where}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :bind {:entity-type [:value "binding"], :where [:ref :web.crud/_ref-owner-where]}
+   :public-names {[:where :target-fn-id] :target-fn-id}}
 
   {:name :_ref-owner-bind-id-ids
-   :parent :map :args {:func :_ref-owner-get-id :coll :_ref-owner-bind-id-rows}}
+   :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+                :bind {:coll [:ref :web.crud/_ref-owner-bind-id-rows], :func [:ref :web.crud/_ref-owner-get-id]}
+                :public-names {[:coll :where :target-fn-id] :target-fn-id}}
 
   {:name :_ref-owner-bind-ver-rows
    :parent :storage-query-identities
-   :args {:entity-type {:value "binding-version"} :where :_ref-owner-where}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :bind {:where [:ref :web.crud/_ref-owner-where], :entity-type [:value "binding-version"]}
+   :public-names {[:where :target-fn-id] :target-fn-id}}
 
   {:name :_ref-owner-bind-ver-ids
-   :parent :map :args {:func :_ref-owner-get-binding-id :coll :_ref-owner-bind-ver-rows}}
+   :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+                :bind {:coll [:ref :web.crud/_ref-owner-bind-ver-rows], :func [:ref :web.crud/_ref-owner-get-binding-id]}
+                :public-names {[:coll :where :target-fn-id] :target-fn-id}}
 
   {:name :_ref-owner-bind-concat
-   :parent :concat :args {:colls [:_ref-owner-bind-id-ids :_ref-owner-bind-ver-ids]}}
+   :parent :concat :input {:colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}}
+                   :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.crud/_ref-owner-bind-id-ids] [:ref :web.crud/_ref-owner-bind-ver-ids]]}]}
+                   :public-names {[:colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:colls :item-1 :coll :where :target-fn-id] [:project [:colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_ref-owner-bind-distinct
-   :parent :distinct :args {:coll :_ref-owner-bind-concat}}
+   :parent :distinct :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}
+                     :bind {:coll [:ref :web.crud/_ref-owner-bind-concat]}
+                     :public-names {[:coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_ref-owner-bind-cand-ids
-   :parent :vec :args {:coll :_ref-owner-bind-distinct}}
+   :parent :vec :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}
+                :bind {:coll [:ref :web.crud/_ref-owner-bind-distinct]}
+                :public-names {[:coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :coll :colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_ref-owner-bind-empty?
-   :parent :empty? :args {:coll :_ref-owner-bind-cand-ids}}
+   :parent :empty? :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}, :$lexical-7d0d148a-e1c8-59cc-a4c2-f7bc31f19898 {:type :sequence, :required false}, :target-fn-id {:type [:union :null :uuid], :description nil, :required false}}
+                   :bind {:$lexical-7d0d148a-e1c8-59cc-a4c2-f7bc31f19898 [:ref :web.crud/_ref-owner-bind-cand-ids], :coll [:project [:$lexical-7d0d148a-e1c8-59cc-a4c2-f7bc31f19898]], [:$lexical-7d0d148a-e1c8-59cc-a4c2-f7bc31f19898 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]], [:$lexical-7d0d148a-e1c8-59cc-a4c2-f7bc31f19898 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]]}}
 
   {:name :_ref-owner-bind-cand-identities
    :parent :storage-query-identities
-   :args {:entity-type {:value "binding"}
-          :where {:parent :zipmap
-                  :args {:keys [{:value :id}] :vals [:_ref-owner-bind-cand-ids]}}}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :bind {:where [:ref :web.crud/_anon-3671109b57b24fbc], :entity-type [:value "binding"]}
+   :public-names {[:where :vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:where :vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:where :vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_ref-owner-bind-cand-resolved
    :parent :resolve-binding-rows
-   :args {:identities :_ref-owner-bind-cand-identities :branch-chain :current-branch-chain}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :identities {:type [:list :jsonb], :description nil, :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :version-rows {:type [:list :jsonb], :description nil, :required true}, :branch-chain {:type [:list :uuid], :description nil, :required true}, :version-id-field {:type :keyword, :description nil, :required true}, :version-data-fields {:type [:list :keyword], :description nil, :required true}}
+   :bind {:identities [:ref :web.crud/_ref-owner-bind-cand-identities], :branch-chain [:ref :storage.branches/current-branch-chain]}}
 
   {:name :_ref-owner-bind-resolved
    :parent :if
-   :args {:test :_ref-owner-bind-empty? :then {:value []} :else :_ref-owner-bind-cand-resolved}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :web.crud/_ref-owner-bind-cand-resolved], :test [:ref :web.crud/_ref-owner-bind-empty?], :then [:value []]}}
 
   {:name :_ref-owner-bind-matched
    :description "Resolved binding rows whose :ref-fn-id is the target — BEFORE the live-owner filter below."
    :parent :filter
-   :args {:pred :_ref-owner-eq? :coll :_ref-owner-bind-resolved}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:pred [:ref :web.crud/_ref-owner-eq?], :coll [:ref :web.crud/_ref-owner-bind-resolved]}}
 
   ;; =====================================================================
   ;; Live-owner filter — a reverse-ref answers WHO POINTED HERE, never
@@ -361,56 +422,62 @@
   ;; those owners against this branch and keep the living.
   ;; =====================================================================
   {:name :_ref-owner-get-fn-id
-   :parent :get :args {:coll {:as :item} :key {:value :fn-id} :default nil}}
+   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+                :bind {:key [:value :fn-id], :default [:value nil], :coll [:project [:item]]}}
 
   {:name :_owner-fn-ids-empty?
    :parent :empty?
-   :args {:coll {:as :owner-fn-ids :type [:list :uuid]
-                 :description "Owner fn-ids to test for liveness on this branch."}}}
+   :input {:owner-fn-ids {:type [:list :uuid], :description nil, :required false}, :coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}
+   :bind {:coll [:project [:owner-fn-ids]]}
+   :configure {[:coll] {:type [:list :uuid], :description "Owner fn-ids to test for liveness on this branch."}}}
 
   {:name :_owner-fn-identities
    :parent :storage-query-identities
-   :args {:entity-type {:value "fn"}
-          :where {:parent :zipmap
-                  :args {:keys [{:value :id}] :vals [{:as :owner-fn-ids}]}}}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :bind {:where [:ref :web.crud/_anon-f1511b56953faddf], :entity-type [:value "fn"]}
+   :public-names {[:where :owner-fn-ids] :owner-fn-ids}}
 
   {:name :_owner-fn-resolved-all
    :parent :resolve-fn-rows
-   :args {:identities :_owner-fn-identities :branch-chain :current-branch-chain}}
+   :input {:identities {:type [:list :jsonb], :description nil, :required true}, :pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :version-rows {:type [:list :jsonb], :description nil, :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :branch-chain {:type [:list :uuid], :description nil, :required true}, :version-id-field {:type :keyword, :description nil, :required true}, :version-data-fields {:type [:list :keyword], :description nil, :required true}}
+   :bind {:branch-chain [:ref :storage.branches/current-branch-chain], :identities [:ref :web.crud/_owner-fn-identities]}}
 
   {:name :_owner-fn-resolved
    :parent :if
-   :args {:test :_owner-fn-ids-empty? :then {:value []} :else :_owner-fn-resolved-all}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value []], :else [:ref :web.crud/_owner-fn-resolved-all], :test [:ref :web.crud/_owner-fn-ids-empty?]}}
 
   {:name :owner-live-fn-index
    :description "`{fn-id → [row]}` over the `:owner-fn-ids` that STILL resolve live on this branch — tombstoned fns are absent. Membership index for the `:_owner-alive?` predicate."
    :parent :group-by
-   :args {:key-fn :_ref-owner-get-id :coll :_owner-fn-resolved}}
+   :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the grouping key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to group.", :required true}}
+   :bind {:coll [:ref :web.crud/_owner-fn-resolved], :key-fn [:ref :web.crud/_ref-owner-get-id]}}
 
   {:name :_owner-alive?
    :description "HOF pred over rows carrying `:fn-id` — true iff the owning fn is in `:owner-index`."
    :parent :contains?
-   :args {:coll {:as :owner-index :type [:map :uuid :any]
-                 :description "Live-owner index from `:owner-live-fn-index`."}
-          :key :_ref-owner-get-fn-id}}
+   :input {:owner-index {:type [:map :uuid :any], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}
+   :bind {:key [:ref :web.crud/_ref-owner-get-fn-id], :coll [:project [:owner-index]]}
+   :configure {[:coll] {:type [:map :uuid :any], :description "Live-owner index from `:owner-live-fn-index`."}}
+   :public-names {[:key :item] :item}}
 
   {:name :_ref-owner-bind-owner-ids
    :parent :vec
-   :args {:coll {:parent :distinct
-                 :args {:coll {:parent :map
-                               :args {:func :_ref-owner-get-fn-id
-                                      :coll :_ref-owner-bind-matched}}}}}}
+   :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:ref :web.crud/_anon-8872ee6262718226]}}
 
   {:name :_ref-owner-bind-owner-index
    :parent :owner-live-fn-index
-   :args {:owner-fn-ids :_ref-owner-bind-owner-ids}}
+   :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the grouping key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to group.", :required true}, :owner-fn-ids {:type :sequence, :description nil, :required false}}
+   :bind {:owner-fn-ids [:ref :web.crud/_ref-owner-bind-owner-ids], [:coll :else :identities :where :owner-fn-ids] [:project [:owner-fn-ids]]}}
 
   {:name :ref-owner-bindings
    :description "RESOLVED binding rows whose :ref-fn-id is :target-fn-id AND whose owning fn is still live on this branch (version-aware; see the section header)."
    :parent :filter
-   :args {:pred :_owner-alive?
-          :coll :_ref-owner-bind-matched
-          :owner-index :_ref-owner-bind-owner-index}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :owner-index {:type [:map :uuid :any], :description nil, :required false}, :target-fn-id {:type [:union :null :uuid], :description nil, :required false, :default nil}}
+   :bind {[:coll :pred :target-fn-id] [:project [:target-fn-id]], [:owner-index :owner-fn-ids :coll :coll :coll :pred :target-fn-id] [:project [:target-fn-id]], :pred [:ref :web.crud/_owner-alive?], [:owner-index :owner-fn-ids :coll :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]], :coll [:ref :web.crud/_ref-owner-bind-matched], [:owner-index :owner-fn-ids :coll :coll :coll :coll :test :target-fn-id] [:project [:target-fn-id]], [:pred :owner-index] [:project [:owner-index]], [:coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]], [:owner-index :owner-fn-ids :coll :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]], [:coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]], :owner-index [:ref :web.crud/_ref-owner-bind-owner-index], [:coll :coll :test :target-fn-id] [:project [:target-fn-id]]}
+   :alias-sources {:target-fn-id {:path [:coll :pred :target-fn-id], :shared true}}
+   :shared-order [:owner-index :target-fn-id]}
 
   ;; --- resolver variant: bindings whose :resolver-fn-id is the target.
   ;; A resolver runs at the owner's arg-resolution time, so deleting an
@@ -419,121 +486,158 @@
   ;; the binding variant above keyed on :resolver-fn-id.
   {:name :_resolver-owner-where
    :parent :assoc-empty
-   :args {:key {:value :resolver-fn-id}
-          :value {:as :target-fn-id :type :nullable-uuid
-                  :description "Fn-id whose resolver-consumers to find."}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :target-fn-id {:type [:union :null :uuid], :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:project [:target-fn-id]], :key [:value :resolver-fn-id]}
+   :configure {[:value] {:type :core.refinements/nullable-uuid, :description "Fn-id whose resolver-consumers to find."}}}
 
   {:name :_resolver-owner-bind-id-rows
    :parent :storage-query-identities
-   :args {:entity-type {:value "binding"} :where :_resolver-owner-where}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :bind {:where [:ref :web.crud/_resolver-owner-where], :entity-type [:value "binding"]}
+   :public-names {[:where :target-fn-id] :target-fn-id}}
 
   {:name :_resolver-owner-bind-id-ids
-   :parent :map :args {:func :_ref-owner-get-id :coll :_resolver-owner-bind-id-rows}}
+   :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+                :bind {:coll [:ref :web.crud/_resolver-owner-bind-id-rows], :func [:ref :web.crud/_ref-owner-get-id]}
+                :public-names {[:coll :where :target-fn-id] :target-fn-id}}
 
   {:name :_resolver-owner-bind-ver-rows
    :parent :storage-query-identities
-   :args {:entity-type {:value "binding-version"} :where :_resolver-owner-where}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :bind {:where [:ref :web.crud/_resolver-owner-where], :entity-type [:value "binding-version"]}
+   :public-names {[:where :target-fn-id] :target-fn-id}}
 
   {:name :_resolver-owner-bind-ver-ids
-   :parent :map :args {:func :_ref-owner-get-binding-id :coll :_resolver-owner-bind-ver-rows}}
+   :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+                :bind {:coll [:ref :web.crud/_resolver-owner-bind-ver-rows], :func [:ref :web.crud/_ref-owner-get-binding-id]}
+                :public-names {[:coll :where :target-fn-id] :target-fn-id}}
 
   {:name :_resolver-owner-bind-concat
-   :parent :concat :args {:colls [:_resolver-owner-bind-id-ids :_resolver-owner-bind-ver-ids]}}
+   :parent :concat :input {:colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}}
+                   :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.crud/_resolver-owner-bind-id-ids] [:ref :web.crud/_resolver-owner-bind-ver-ids]]}]}
+                   :public-names {[:colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:colls :item-1 :coll :where :target-fn-id] [:project [:colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_resolver-owner-bind-distinct
-   :parent :distinct :args {:coll :_resolver-owner-bind-concat}}
+   :parent :distinct :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}
+                     :bind {:coll [:ref :web.crud/_resolver-owner-bind-concat]}
+                     :public-names {[:coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_resolver-owner-bind-cand-ids
-   :parent :vec :args {:coll :_resolver-owner-bind-distinct}}
+   :parent :vec :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}
+                :bind {:coll [:ref :web.crud/_resolver-owner-bind-distinct]}
+                :public-names {[:coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :coll :colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_resolver-owner-bind-empty?
-   :parent :empty? :args {:coll :_resolver-owner-bind-cand-ids}}
+   :parent :empty? :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}, :$lexical-feeae2f0-846c-5306-ad00-2d0f70c730b3 {:type :sequence, :required false}, :target-fn-id {:type [:union :null :uuid], :description nil, :required false}}
+                   :bind {:coll [:project [:$lexical-feeae2f0-846c-5306-ad00-2d0f70c730b3]], :$lexical-feeae2f0-846c-5306-ad00-2d0f70c730b3 [:ref :web.crud/_resolver-owner-bind-cand-ids], [:$lexical-feeae2f0-846c-5306-ad00-2d0f70c730b3 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]], [:$lexical-feeae2f0-846c-5306-ad00-2d0f70c730b3 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]]}}
 
   {:name :_resolver-owner-bind-cand-identities
    :parent :storage-query-identities
-   :args {:entity-type {:value "binding"}
-          :where {:parent :zipmap
-                  :args {:keys [{:value :id}] :vals [:_resolver-owner-bind-cand-ids]}}}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :bind {:where [:ref :web.crud/_anon-4d214daaffb42458], :entity-type [:value "binding"]}
+   :public-names {[:where :vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:where :vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id]], [:where :vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id}}
 
   {:name :_resolver-owner-bind-cand-resolved
    :parent :resolve-binding-rows
-   :args {:identities :_resolver-owner-bind-cand-identities :branch-chain :current-branch-chain}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :identities {:type [:list :jsonb], :description nil, :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :version-rows {:type [:list :jsonb], :description nil, :required true}, :branch-chain {:type [:list :uuid], :description nil, :required true}, :version-id-field {:type :keyword, :description nil, :required true}, :version-data-fields {:type [:list :keyword], :description nil, :required true}}
+   :bind {:identities [:ref :web.crud/_resolver-owner-bind-cand-identities], :branch-chain [:ref :storage.branches/current-branch-chain]}}
 
   {:name :_resolver-owner-bind-resolved
    :parent :if
-   :args {:test :_resolver-owner-bind-empty? :then {:value []} :else :_resolver-owner-bind-cand-resolved}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value []], :test [:ref :web.crud/_resolver-owner-bind-empty?], :else [:ref :web.crud/_resolver-owner-bind-cand-resolved]}}
 
   {:name :_resolver-owner-eq?
    :parent :equal?
-   :args {:a {:parent :get :args {:coll {:as :item} :key {:value :resolver-fn-id} :default nil}}
-          :b {:as :target-fn-id}}}
+   :input {:target-fn-id {:type :any, :description nil, :required false}, :a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:a [:ref :web.crud/_anon-42be1d7c101d70de], :b [:project [:target-fn-id]]}
+   :public-names {[:a :item] :item}}
 
   {:name :_resolver-owner-bind-matched
    :parent :filter
-   :args {:pred :_resolver-owner-eq? :coll :_resolver-owner-bind-resolved}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:pred [:ref :web.crud/_resolver-owner-eq?], :coll [:ref :web.crud/_resolver-owner-bind-resolved]}}
 
   {:name :_resolver-owner-bind-owner-ids
    :parent :vec
-   :args {:coll {:parent :distinct
-                 :args {:coll {:parent :map
-                               :args {:func :_ref-owner-get-fn-id
-                                      :coll :_resolver-owner-bind-matched}}}}}}
+   :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:ref :web.crud/_anon-07c253940d11e7c1]}}
 
   {:name :_resolver-owner-bind-owner-index
    :parent :owner-live-fn-index
-   :args {:owner-fn-ids :_resolver-owner-bind-owner-ids}}
+   :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the grouping key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to group.", :required true}, :owner-fn-ids {:type :sequence, :description nil, :required false}}
+   :bind {:owner-fn-ids [:ref :web.crud/_resolver-owner-bind-owner-ids], [:coll :else :identities :where :owner-fn-ids] [:project [:owner-fn-ids]]}}
 
   {:name :resolver-owner-bindings
    :description "RESOLVED binding rows whose :resolver-fn-id is :target-fn-id and whose owning fn is still live (version-aware; twin of :ref-owner-bindings)."
    :parent :filter
-   :args {:pred :_owner-alive?
-          :coll :_resolver-owner-bind-matched
-          :owner-index :_resolver-owner-bind-owner-index}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :owner-index {:type [:map :uuid :any], :description nil, :required false}, :target-fn-id {:type [:union :null :uuid], :description nil, :required false, :default nil}}
+   :bind {[:coll :pred :target-fn-id] [:project [:target-fn-id]], [:owner-index :owner-fn-ids :coll :coll :coll :pred :target-fn-id] [:project [:target-fn-id]], :pred [:ref :web.crud/_owner-alive?], [:owner-index :owner-fn-ids :coll :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]], :coll [:ref :web.crud/_resolver-owner-bind-matched], [:owner-index :owner-fn-ids :coll :coll :coll :coll :test :target-fn-id] [:project [:target-fn-id]], [:pred :owner-index] [:project [:owner-index]], [:coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]], [:owner-index :owner-fn-ids :coll :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]], [:coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]], :owner-index [:ref :web.crud/_resolver-owner-bind-owner-index], [:coll :coll :test :target-fn-id] [:project [:target-fn-id]]}
+   :alias-sources {:target-fn-id {:path [:coll :pred :target-fn-id], :shared true}}
+   :shared-order [:owner-index :target-fn-id]}
 
   ;; --- list-item variant (FK to identity is :item-id) ---
   {:name :_ref-owner-item-id-rows
    :parent :storage-query-identities
-   :args {:entity-type {:value "binding-list-item"} :where :_ref-owner-where}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :bind {:where [:ref :web.crud/_ref-owner-where], :entity-type [:value "binding-list-item"]}
+   :public-names {[:where :target-fn-id] :target-fn-id}}
 
   {:name :_ref-owner-item-id-ids
-   :parent :map :args {:func :_ref-owner-get-id :coll :_ref-owner-item-id-rows}}
+   :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+                :bind {:coll [:ref :web.crud/_ref-owner-item-id-rows], :func [:ref :web.crud/_ref-owner-get-id]}
+                :public-names {[:coll :where :target-fn-id] :target-fn-id}}
 
   {:name :_ref-owner-item-ver-rows
    :parent :storage-query-identities
-   :args {:entity-type {:value "binding-list-item-version"} :where :_ref-owner-where}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :bind {:entity-type [:value "binding-list-item-version"], :where [:ref :web.crud/_ref-owner-where]}
+   :public-names {[:where :target-fn-id] :target-fn-id}}
 
   {:name :_ref-owner-item-ver-ids
-   :parent :map :args {:func :_ref-owner-get-item-id :coll :_ref-owner-item-ver-rows}}
+   :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+                :bind {:coll [:ref :web.crud/_ref-owner-item-ver-rows], :func [:ref :web.crud/_ref-owner-get-item-id]}
+                :public-names {[:coll :where :target-fn-id] :target-fn-id}}
 
   {:name :_ref-owner-item-concat
-   :parent :concat :args {:colls [:_ref-owner-item-id-ids :_ref-owner-item-ver-ids]}}
+   :parent :concat :input {:colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}}
+                   :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.crud/_ref-owner-item-id-ids] [:ref :web.crud/_ref-owner-item-ver-ids]]}]}
+                   :public-names {[:colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:colls :item-1 :coll :where :target-fn-id] [:project [:colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_ref-owner-item-distinct
-   :parent :distinct :args {:coll :_ref-owner-item-concat}}
+   :parent :distinct :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}
+                     :bind {:coll [:ref :web.crud/_ref-owner-item-concat]}
+                     :public-names {[:coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_ref-owner-item-cand-ids
-   :parent :vec :args {:coll :_ref-owner-item-distinct}}
+   :parent :vec :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}
+                :bind {:coll [:ref :web.crud/_ref-owner-item-distinct]}
+                :public-names {[:coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :coll :colls :item-0 :coll :where :target-fn-id]], [:coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id}}
 
   {:name :_ref-owner-item-empty?
-   :parent :empty? :args {:coll :_ref-owner-item-cand-ids}}
+   :parent :empty? :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}, :$lexical-b113014a-e4e7-581e-8f31-7e0fc6153853 {:type :sequence, :required false}, :target-fn-id {:type [:union :null :uuid], :description nil, :required false}}
+                   :bind {:$lexical-b113014a-e4e7-581e-8f31-7e0fc6153853 [:ref :web.crud/_ref-owner-item-cand-ids], :coll [:project [:$lexical-b113014a-e4e7-581e-8f31-7e0fc6153853]], [:$lexical-b113014a-e4e7-581e-8f31-7e0fc6153853 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]], [:$lexical-b113014a-e4e7-581e-8f31-7e0fc6153853 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]]}}
 
   {:name :_ref-owner-item-cand-identities
    :parent :storage-query-identities
-   :args {:entity-type {:value "binding-list-item"}
-          :where {:parent :zipmap
-                  :args {:keys [{:value :id}] :vals [:_ref-owner-item-cand-ids]}}}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :bind {:entity-type [:value "binding-list-item"], :where [:ref :web.crud/_anon-9a0c33bb5d78c054]}
+   :public-names {[:where :vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:where :vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:where :vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_ref-owner-item-cand-resolved
    :parent :resolve-binding-list-item-rows
-   :args {:identities :_ref-owner-item-cand-identities :branch-chain :current-branch-chain}}
+   :input {:identities {:type [:list :jsonb], :description nil, :required true}, :pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :version-rows {:type [:list :jsonb], :description nil, :required true}, :branch-chain {:type [:list :uuid], :description nil, :required true}, :version-id-field {:type :keyword, :description nil, :required true}, :version-data-fields {:type [:list :keyword], :description nil, :required true}}
+   :bind {:identities [:ref :web.crud/_ref-owner-item-cand-identities], :branch-chain [:ref :storage.branches/current-branch-chain]}}
 
   {:name :_ref-owner-item-resolved
    :parent :if
-   :args {:test :_ref-owner-item-empty? :then {:value []} :else :_ref-owner-item-cand-resolved}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value []], :else [:ref :web.crud/_ref-owner-item-cand-resolved], :test [:ref :web.crud/_ref-owner-item-empty?]}}
 
   {:name :_ref-owner-item-matched
    :parent :filter
-   :args {:pred :_ref-owner-eq? :coll :_ref-owner-item-resolved}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :web.crud/_ref-owner-item-resolved], :pred [:ref :web.crud/_ref-owner-eq?]}}
 
   ;; A list item's owner is a BINDING, and that binding's owner is a fn —
   ;; so the item survives the live-owner filter only if BOTH still resolve.
@@ -541,185 +645,191 @@
   ;; its fn's deletion needs the fn-index check, same as above.)
   {:name :_ref-owner-item-owner-ids
    :parent :vec
-   :args {:coll {:parent :distinct
-                 :args {:coll {:parent :map
-                               :args {:func :_ref-owner-get-binding-id
-                                      :coll :_ref-owner-item-matched}}}}}}
+   :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:ref :web.crud/_anon-5a21ff44613c3935]}}
 
   {:name :_ref-owner-item-owner-empty?
-   :parent :empty? :args {:coll :_ref-owner-item-owner-ids}}
+   :parent :empty? :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}
+                   :bind {:coll [:ref :web.crud/_ref-owner-item-owner-ids]}}
 
   {:name :_ref-owner-item-owner-identities
    :parent :storage-query-identities
-   :args {:entity-type {:value "binding"}
-          :where {:parent :zipmap
-                  :args {:keys [{:value :id}] :vals [:_ref-owner-item-owner-ids]}}}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :bind {:where [:ref :web.crud/_anon-a633af7498eb5552], :entity-type [:value "binding"]}}
 
   {:name :_ref-owner-item-owner-resolved-all
    :parent :resolve-binding-rows
-   :args {:identities :_ref-owner-item-owner-identities :branch-chain :current-branch-chain}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :identities {:type [:list :jsonb], :description nil, :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :version-rows {:type [:list :jsonb], :description nil, :required true}, :branch-chain {:type [:list :uuid], :description nil, :required true}, :version-id-field {:type :keyword, :description nil, :required true}, :version-data-fields {:type [:list :keyword], :description nil, :required true}}
+   :bind {:identities [:ref :web.crud/_ref-owner-item-owner-identities], :branch-chain [:ref :storage.branches/current-branch-chain]}}
 
   {:name :_ref-owner-item-owner-resolved
    :parent :if
-   :args {:test :_ref-owner-item-owner-empty?
-          :then {:value []} :else :_ref-owner-item-owner-resolved-all}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value []], :else [:ref :web.crud/_ref-owner-item-owner-resolved-all], :test [:ref :web.crud/_ref-owner-item-owner-empty?]}}
 
   {:name :_ref-owner-item-owner-fn-ids
    :parent :vec
-   :args {:coll {:parent :distinct
-                 :args {:coll {:parent :map
-                               :args {:func :_ref-owner-get-fn-id
-                                      :coll :_ref-owner-item-owner-resolved}}}}}}
+   :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:ref :web.crud/_anon-7010e1974c3b8275]}}
 
   {:name :_ref-owner-item-owner-fn-index
    :parent :owner-live-fn-index
-   :args {:owner-fn-ids :_ref-owner-item-owner-fn-ids}}
+   :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the grouping key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to group.", :required true}, :owner-fn-ids {:type :sequence, :description nil, :required false}}
+   :bind {:owner-fn-ids [:ref :web.crud/_ref-owner-item-owner-fn-ids], [:coll :else :identities :where :owner-fn-ids] [:project [:owner-fn-ids]]}}
 
   {:name :_ref-owner-item-owner-live
    :parent :filter
-   :args {:pred :_owner-alive?
-          :coll :_ref-owner-item-owner-resolved
-          :owner-index :_ref-owner-item-owner-fn-index}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :owner-index {:type [:map :uuid :any], :description nil, :required false}}
+   :bind {:coll [:ref :web.crud/_ref-owner-item-owner-resolved], :owner-index [:ref :web.crud/_ref-owner-item-owner-fn-index], :pred [:ref :web.crud/_owner-alive?]}}
 
   {:name :_ref-owner-item-owner-index
    :parent :group-by
-   :args {:key-fn :_ref-owner-get-id :coll :_ref-owner-item-owner-live}}
+   :input {:key-fn {:type [:fn {:item a} b #{} :unknown], :description "Pure callable producing the grouping key per item.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to group.", :required true}}
+   :bind {:key-fn [:ref :web.crud/_ref-owner-get-id], :coll [:ref :web.crud/_ref-owner-item-owner-live]}}
 
   {:name :_item-owner-alive?
    :description "HOF pred over list-item rows — true iff the owning binding is still live."
    :parent :contains?
-   :args {:coll {:as :item-owner-index :type [:map :uuid :any]
-                 :description "Live owning-binding index."}
-          :key :_ref-owner-get-binding-id}}
+   :input {:item-owner-index {:type [:map :uuid :any], :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Collection to test. Nil treated as empty.", :required true}, :key {:type :any, :description "Key (or index) to look up.", :required true}}
+   :bind {:coll [:project [:item-owner-index]], :key [:ref :web.crud/_ref-owner-get-binding-id]}
+   :configure {[:coll] {:type [:map :uuid :any], :description "Live owning-binding index."}}
+   :public-names {[:key :item] :item}}
 
   {:name :ref-owner-list-items
    :description "RESOLVED binding-list-item rows whose :ref-fn-id is :target-fn-id and whose owning binding (and its fn) are still live (version-aware)."
    :parent :filter
-   :args {:pred :_item-owner-alive?
-          :coll :_ref-owner-item-matched
-          :item-owner-index :_ref-owner-item-owner-index}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :item-owner-index {:type [:map :uuid :any], :description nil, :required false}, :target-fn-id {:type [:union :null :uuid], :description nil, :required false, :default nil}}
+   :bind {[:item-owner-index :coll :owner-index :owner-fn-ids :coll :coll :coll :test :coll :coll :coll :coll :coll :test :target-fn-id] [:project [:target-fn-id]], [:coll :pred :target-fn-id] [:project [:target-fn-id]], [:item-owner-index :coll :coll :test :coll :coll :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]], [:pred :item-owner-index] [:project [:item-owner-index]], [:item-owner-index :coll :owner-index :owner-fn-ids :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]], [:item-owner-index :coll :coll :test :coll :coll :coll :coll :pred :target-fn-id] [:project [:target-fn-id]], [:item-owner-index :coll :owner-index :owner-fn-ids :coll :coll :coll :test :coll :coll :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]], :pred [:ref :web.crud/_item-owner-alive?], [:item-owner-index :coll :owner-index :owner-fn-ids :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]], [:item-owner-index :coll :owner-index :owner-fn-ids :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :coll :pred :target-fn-id] [:project [:target-fn-id]], [:item-owner-index :coll :coll :test :coll :coll :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]], :coll [:ref :web.crud/_ref-owner-item-matched], [:item-owner-index :coll :owner-index :owner-fn-ids :coll :coll :coll :test :coll :coll :coll :coll :pred :target-fn-id] [:project [:target-fn-id]], :item-owner-index [:ref :web.crud/_ref-owner-item-owner-index], [:coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]], [:item-owner-index :coll :coll :test :coll :coll :coll :coll :coll :test :target-fn-id] [:project [:target-fn-id]], [:item-owner-index :coll :coll :else :identities :where :vals :item-0 :coll :coll :coll :pred :target-fn-id] [:project [:target-fn-id]], [:item-owner-index :coll :coll :else :identities :where :vals :item-0 :coll :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]], [:coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]], [:item-owner-index :coll :owner-index :owner-fn-ids :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :coll :coll :test :target-fn-id] [:project [:target-fn-id]], [:item-owner-index :coll :owner-index :owner-fn-ids :coll :coll :coll :test :coll :coll :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]], [:coll :coll :test :target-fn-id] [:project [:target-fn-id]], [:item-owner-index :coll :coll :else :identities :where :vals :item-0 :coll :coll :coll :coll :test :target-fn-id] [:project [:target-fn-id]], [:item-owner-index :coll :coll :else :identities :where :vals :item-0 :coll :coll :coll :coll :else :identities :where :vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]]}
+   :alias-sources {:target-fn-id {:path [:coll :pred :target-fn-id], :shared true}}
+   :shared-order [:item-owner-index :target-fn-id]}
 
   ;; Bindings referencing the delete target — the shared version-aware
   ;; primitive, bound to this delete's target id.
   {:name :_delete-fn-ref-bindings
    :parent :ref-owner-bindings
-   :args {:target-fn-id :_delete-target-id}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :target-fn-id {:type [:union :null :uuid], :description nil, :required false, :default nil}}
+   :bind {:target-fn-id [:ref :web.crud/_delete-target-id]}}
 
   {:name :_delete-fn-ref-bindings-count
-   :parent :count :args {:coll :_delete-fn-ref-bindings}}
+   :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                  :bind {:coll [:ref :web.crud/_delete-fn-ref-bindings]}}
 
   ;; List-items referencing the delete target — shared primitive.
   {:name :_delete-fn-ref-items
    :parent :ref-owner-list-items
-   :args {:target-fn-id :_delete-target-id}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :target-fn-id {:type [:union :null :uuid], :description nil, :required false, :default nil}}
+   :bind {:target-fn-id [:ref :web.crud/_delete-target-id]}}
 
   {:name :_delete-fn-ref-items-count
-   :parent :count :args {:coll :_delete-fn-ref-items}}
+   :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                  :bind {:coll [:ref :web.crud/_delete-fn-ref-items]}}
 
   ;; Bindings consuming the target as their RESOLVER — execution
   ;; breaks if it goes away, so they gate the delete like plain refs.
   {:name :_delete-fn-resolver-bindings
    :parent :resolver-owner-bindings
-   :args {:target-fn-id :_delete-target-id}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :target-fn-id {:type [:union :null :uuid], :description nil, :required false, :default nil}}
+   :bind {:target-fn-id [:ref :web.crud/_delete-target-id]}}
 
   {:name :_delete-fn-resolver-bindings-count
-   :parent :count :args {:coll :_delete-fn-resolver-bindings}}
+   :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                  :bind {:coll [:ref :web.crud/_delete-fn-resolver-bindings]}}
 
   {:name :_delete-fn-refs-total
    :description "Sum of binding-ref + list-item-ref + resolver-consumer counts."
    :parent :add
-   :args {:nums [:_delete-fn-ref-bindings-count :_delete-fn-ref-items-count
-                 :_delete-fn-resolver-bindings-count]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers to add.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-fn-ref-bindings-count] [:ref :web.crud/_delete-fn-ref-items-count] [:ref :web.crud/_delete-fn-resolver-bindings-count]]}]}}
 
   ;; Predicates over the counts.
   {:name :_delete-fn-has-dependents?
    :parent :or
-   :args {:values [:_delete-fn-has-parent-owners?
-                   :_delete-fn-has-refs?]}}
+   :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-fn-has-parent-owners?] [:ref :web.crud/_delete-fn-has-refs?]]}]}}
 
   {:name :_delete-fn-has-parent-owners?
    :parent :not
-   :args {:value {:parent :empty? :args {:coll :_delete-fn-parent-owners}}}}
+   :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-cc0822f97efac5e3]}
+   :public-names {[:value :coll :pred :value :b :parsed] [:project [:value :coll :coll :target-id :parsed]], [:value :coll :coll :target-id :parsed] :parsed}}
 
   {:name :_delete-fn-has-refs?
    :parent :gt
-   :args {:nums [:_delete-fn-refs-total {:value 0}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-fn-refs-total] [:value 0]]}]}}
 
   ;; Message build, e.g.:
   ;;   "Graph is a parent of N other graph(s) and referenced by M binding(s) — remove the dependents first."
   {:name :_delete-fn-in-use-message
    :parent :str
-   :args {:parts ["Graph is "
-                  :_delete-fn-parent-clause
-                  :_delete-fn-and-clause
-                  :_delete-fn-refs-clause
-                  " — remove the dependents first."]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Graph is "] [:ref :web.crud/_delete-fn-parent-clause] [:ref :web.crud/_delete-fn-and-clause] [:ref :web.crud/_delete-fn-refs-clause] [:value " — remove the dependents first."]]}]}}
 
   {:name :_delete-fn-parent-clause
    :parent :if
-   :args {:test :_delete-fn-has-parent-owners?
-          :then :_delete-fn-parent-clause-text
-          :else {:value ""}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value ""], :test [:ref :web.crud/_delete-fn-has-parent-owners?], :then [:ref :web.crud/_delete-fn-parent-clause-text]}
+   :public-names {[:then :parts :item-3 :test :nums :item-0 :coll :pred :value :b :parsed] [:project [:test :value :coll :coll :target-id :parsed]], [:test :value :coll :pred :value :b :parsed] [:project [:test :value :coll :coll :target-id :parsed]], [:then :parts :item-1 :coll :pred :value :b :parsed] [:project [:test :value :coll :coll :target-id :parsed]], [:test :value :coll :coll :target-id :parsed] :parsed, [:then :parts :item-1 :coll :coll :target-id :parsed] [:project [:test :value :coll :coll :target-id :parsed]], [:then :parts :item-3 :test :nums :item-0 :coll :coll :target-id :parsed] [:project [:test :value :coll :coll :target-id :parsed]]}}
 
   {:name :_delete-fn-parent-clause-text
    :parent :str
-   :args {:parts ["a parent of "
-                  :_delete-fn-used-as-parent-count
-                  " other graph"
-                  :_delete-fn-parent-clause-plural]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "a parent of "] [:ref :web.crud/_delete-fn-used-as-parent-count] [:value " other graph"] [:ref :web.crud/_delete-fn-parent-clause-plural]]}]}
+   :public-names {[:parts :item-1 :coll :coll :target-id :parsed] :parsed, [:parts :item-1 :coll :pred :value :b :parsed] [:project [:parts :item-1 :coll :coll :target-id :parsed]], [:parts :item-3 :test :nums :item-0 :coll :pred :value :b :parsed] [:project [:parts :item-1 :coll :coll :target-id :parsed]], [:parts :item-3 :test :nums :item-0 :coll :coll :target-id :parsed] [:project [:parts :item-1 :coll :coll :target-id :parsed]]}}
 
   {:name :_delete-fn-parent-clause-plural
    :parent :if
-   :args {:test :_delete-fn-parent-multi?
-          :then {:value "s"} :else {:value ""}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_delete-fn-parent-multi?], :else [:value ""], :then [:value "s"]}
+   :public-names {[:test :nums :item-0 :coll :coll :target-id :parsed] :parsed, [:test :nums :item-0 :coll :pred :value :b :parsed] [:project [:test :nums :item-0 :coll :coll :target-id :parsed]]}}
 
   {:name :_delete-fn-parent-multi?
    :parent :gt
-   :args {:nums [:_delete-fn-used-as-parent-count {:value 1}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-fn-used-as-parent-count] [:value 1]]}]}
+   :public-names {[:nums :item-0 :coll :coll :target-id :parsed] :parsed, [:nums :item-0 :coll :pred :value :b :parsed] [:project [:nums :item-0 :coll :coll :target-id :parsed]]}}
 
   {:name :_delete-fn-and-clause
    :parent :if
-   :args {:test :_delete-fn-both-deps?
-          :then {:value " and "}
-          :else {:value ""}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value ""], :then [:value " and "], :test [:ref :web.crud/_delete-fn-both-deps?]}}
 
   {:name :_delete-fn-both-deps?
    :parent :and
-   :args {:values [:_delete-fn-has-parent-owners?
-                   :_delete-fn-has-refs?]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-fn-has-parent-owners?] [:ref :web.crud/_delete-fn-has-refs?]]}]}}
 
   {:name :_delete-fn-refs-clause
    :parent :if
-   :args {:test :_delete-fn-has-refs?
-          :then :_delete-fn-refs-clause-text
-          :else {:value ""}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value ""], :then [:ref :web.crud/_delete-fn-refs-clause-text], :test [:ref :web.crud/_delete-fn-has-refs?]}}
 
   {:name :_delete-fn-refs-clause-text
    :parent :str
-   :args {:parts ["referenced by "
-                  :_delete-fn-refs-total
-                  " binding"
-                  :_delete-fn-refs-clause-plural]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "referenced by "] [:ref :web.crud/_delete-fn-refs-total] [:value " binding"] [:ref :web.crud/_delete-fn-refs-clause-plural]]}]}}
 
   {:name :_delete-fn-refs-clause-plural
    :parent :if
-   :args {:test :_delete-fn-refs-multi?
-          :then {:value "s"} :else {:value ""}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_delete-fn-refs-multi?], :else [:value ""], :then [:value "s"]}}
 
   {:name :_delete-fn-refs-multi?
    :parent :gt
-   :args {:nums [:_delete-fn-refs-total {:value 1}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-fn-refs-total] [:value 1]]}]}}
 
   {:name :_delete-fn-in-use?
    :description "Guard #3 — the fn-in-use reason is non-nil."
    :parent :some?
-   :args {:value {:as :fn-in-use-reason}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}, :fn-in-use-reason {:type :any, :description nil, :required false}}
+   :bind {:value [:project [:fn-in-use-reason]]}}
 
   {:name :_delete-err-fn-in-use
    :description "Wrap the precomputed in-use reason in a 409 partial response. Reuses `:html-error-response`; the `:reason → :fn-in-use-reason` rename captures the cond's `:fn-in-use-reason` shared-arg."
    :parent :html-error-response
-   :args {:status {:value 409}
-          :reason {:as :fn-in-use-reason}}}
+   :input {:status {:type :any, :description "HTTP status code (e.g. 400, 409, 500). Flows into the response's `:status` field.", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :fn-in-use-reason {:type [:union :null :text], :description nil, :required false}, :reason {:type :any, :description "Human-readable failure reason — rendered inside the `<p class=\"error\">…</p>` body.", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:status [:value 409], :reason [:project [:fn-in-use-reason]]}}
 
   ;; Ns-non-empty reason as pure graph
   ;; composition. Counts child :ns + :fn rows under the target ns-id,
@@ -736,71 +846,88 @@
   {:name :_delete-ns-non-empty-reason
    :description "Compute the human-readable reason when a namespace delete is rejected for being non-empty; nil otherwise."
    :parent :if
-   :args {:test :_delete-ns-non-empty-gate?
-          :then :_delete-ns-non-empty-conditional-message
-          :else {:value nil}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value nil], :then [:ref :web.crud/_delete-ns-non-empty-conditional-message], :test [:ref :web.crud/_delete-ns-non-empty-gate?]}}
 
   {:name :_delete-ns-non-empty-gate?
    :description "Cheap gate — short-circuit when target isn't a :ns delete with a present id."
    :parent :and
-   :args {:values [:_delete-ns-target-is-ns?
-                   :_delete-id-present?]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-ns-target-is-ns?] [:ref :web.crud/_delete-id-present?]]}]}}
 
   {:name :_delete-ns-target-is-ns?
    :parent :equal?
-   :args {:a :_parsed-entity-type :b {:value :ns}}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
+   :bind {:b [:value :ns], :a [:ref :web.crud/_parsed-entity-type]}
+   :public-names {[:a :parsed] :parsed}}
 
   ;; Conditional message: nil when no children, the human-readable
   ;; string otherwise.
   {:name :_delete-ns-non-empty-conditional-message
    :parent :if
-   :args {:test :_delete-ns-has-children?
-          :then :_delete-ns-non-empty-message
-          :else {:value nil}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value nil], :then [:ref :web.crud/_delete-ns-non-empty-message], :test [:ref :web.crud/_delete-ns-has-children?]}
+   :public-names {[:then :parts :item-1 :then :parts :item-0 :coll :coll :arg :value :coll :item-2 :parsed] [:project [:test :values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed]], [:test :values :item-0 :value :coll :coll :storage-query] :storage-query, [:then :parts :item-2 :test :values :item-1 :value :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] [:project [:test :values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed]], [:then :parts :item-2 :test :values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed] [:project [:test :values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed]], [:then :parts :item-1 :test :value :coll :coll :storage-query] [:project [:test :values :item-0 :value :coll :coll :storage-query]], [:then :parts :item-3 :then :parts :item-2 :test :nums :item-0 :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] [:project [:test :values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed]], [:then :parts :item-1 :then :parts :item-2 :test :nums :item-0 :coll :coll :storage-query] [:project [:test :values :item-0 :value :coll :coll :storage-query]], [:then :parts :item-3 :then :parts :item-0 :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] [:project [:test :values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed]], [:then :parts :item-1 :test :value :coll :coll :arg :value :coll :item-2 :parsed] [:project [:test :values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed]], [:then :parts :item-1 :then :parts :item-0 :coll :coll :storage-query] [:project [:test :values :item-0 :value :coll :coll :storage-query]], [:test :values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed] :parsed, [:test :values :item-1 :value :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] [:project [:test :values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed]], [:then :parts :item-2 :test :values :item-0 :value :coll :coll :storage-query] [:project [:test :values :item-0 :value :coll :coll :storage-query]], [:then :parts :item-1 :then :parts :item-2 :test :nums :item-0 :coll :coll :arg :value :coll :item-2 :parsed] [:project [:test :values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed]], [:then :parts :item-3 :test :value :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] [:project [:test :values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed]]}}
 
   {:name :_delete-ns-has-children?
    :parent :or
-   :args {:values [:_delete-ns-has-child-ns?
-                   :_delete-ns-has-child-fns?]}}
+   :input {:values {:type :sequence, :description "Vector of values to OR.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-ns-has-child-ns?] [:ref :web.crud/_delete-ns-has-child-fns?]]}]}
+   :public-names {[:values :item-0 :value :coll :coll :storage-query] :storage-query, [:values :item-1 :value :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] [:project [:values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed]], [:values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-has-child-ns?
    :parent :not
-   :args {:value {:parent :empty? :args {:coll :_delete-ns-child-ns-rows}}}}
+   :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-799d78d4ebd8617e]}
+   :public-names {[:value :coll :coll :arg :value :coll :item-2 :parsed] :parsed, [:value :coll :coll :storage-query] :storage-query}}
 
   {:name :_delete-ns-has-child-fns?
    :parent :not
-   :args {:value {:parent :empty? :args {:coll :_delete-ns-child-fns}}}}
+   :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}
+   :bind {:value [:ref :web.crud/_anon-1da5422e5ddf54aa]}
+   :public-names {[:value :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
 
   ;; Counts (used by the message; cached once via shared refs).
   {:name :_delete-ns-child-ns-count
-   :parent :count :args {:coll :_delete-ns-child-ns-rows}}
+   :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                  :bind {:coll [:ref :web.crud/_delete-ns-child-ns-rows]}
+                  :public-names {[:coll :coll :storage-query] :storage-query, [:coll :coll :arg :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-child-fns-count
-   :parent :count :args {:coll :_delete-ns-child-fns}}
+   :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
+                  :bind {:coll [:ref :web.crud/_delete-ns-child-fns]}
+                  :public-names {[:coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
 
   ;; `:ns` row lookup: non-versioned, raw pg-query.
   {:name :_delete-ns-child-ns-rows
    :parent :map
-   :args {:func :_delete-ns-child-ns-decode :coll :_delete-ns-child-ns-raw}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :web.crud/_delete-ns-child-ns-raw], :func [:ref :web.crud/_delete-ns-child-ns-decode]}
+   :public-names {[:coll :storage-query] :storage-query, [:coll :arg :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-child-ns-raw
    :parent :storage-query-call
-   :args {:arg :_delete-ns-child-ns-hsql}}
+   :input {:func {:type [:fn {:arg a} b :any :unknown], :description "Fn-graph to wrap into a callable. Single-arg slot; positional unify (the callee's leftover free-arg name is alpha-equivalent).", :required true}, :storage-query {:type [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown], :description nil, :required false}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:arg [:ref :web.crud/_delete-ns-child-ns-hsql]}
+   :public-names {[:arg :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-child-ns-hsql
    :parent :assoc
-   :args {:map {:value {:select [:*] :from :ns}}
-          :key {:value :where}
-          :value :_delete-ns-child-ns-hsql-where}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :web.crud/_delete-ns-child-ns-hsql-where], :map [:value {:from :ns, :select [:*]}], :key [:value :where]}
+   :public-names {[:value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-child-ns-hsql-where
    :parent :vec
-   :args {:coll [{:value :=} {:value :parent-id} :_delete-target-id]}}
+   :input {:coll {:type [:list a], :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:list-builder {:tail :append-only, :items [[:value :=] [:value :parent-id] [:ref :web.crud/_delete-target-id]]}]}
+   :public-names {[:coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-child-ns-decode
    :parent :decode-row
    :return-type :ns-row-shape
-   :args {:row {:as :item} :entity-type {:value "ns"}}}
+   :input {:row {:type :any, :description "Raw row map with undecoded values and snake_case keyword or text column labels. Pass nil when the query has no matching row.", :required true}, :item {:type [:union :null [:map [:union :keyword :text] :any]], :description nil, :required false}, :entity-type {:type :text, :description "Entity table name (e.g. `\"service\"`, `\"fn\"`). Used to look up field-specs for decoding.", :required true}}
+   :bind {:row [:project [:item]], :entity-type [:value "ns"]}}
 
   ;; `:fn` rows — CROSS-BRANCH liveness. A namespace delete is GLOBAL
   ;; (the `ns` row is NON-versioned) and columnar `:ref` fields carry no
@@ -822,147 +949,166 @@
   {:name :_delete-ns-child-fns
    :description "Distinct ids of fns in the target namespace that are live on at least one branch. Non-empty ⇒ deleting the (global, non-versioned) namespace would orphan a live fn on some branch."
    :parent :distinct
-   :args {:coll :_delete-ns-live-fn-ids}}
+   :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}
+   :bind {:coll [:ref :web.crud/_delete-ns-live-fn-ids]}
+   :public-names {[:coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-live-fn-ids
    :parent :map
-   :args {:func :_delete-ns-fn-version-fn-id
-          :coll :_delete-ns-live-fn-versions}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :web.crud/_delete-ns-live-fn-versions], :func [:ref :web.crud/_delete-ns-fn-version-fn-id]}
+   :public-names {[:coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-fn-version-fn-id
    :description "HOF map-fn: the `:fn-id` of a per-(fn,branch) latest version row."
    :parent :get
-   :args {:coll {:as :item} :key {:value :fn-id} :default nil}}
+   :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :fn-id], :coll [:project [:item]]}}
 
   {:name :_delete-ns-live-fn-versions
    :description "Per-(fn,branch) latest versions filtered to the live (non-tombstone) ones."
    :parent :filter
-   :args {:pred :_delete-ns-fn-version-live?
-          :coll :_delete-ns-latest-fn-versions}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :web.crud/_delete-ns-latest-fn-versions], :pred [:ref :web.crud/_delete-ns-fn-version-live?]}
+   :public-names {[:coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-fn-version-live?
    :description "HOF filter-pred: true when the version row is live (nil `:deleted-at`)."
    :parent :nil?
-   :args {:value :_delete-ns-fn-version-deleted-at}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.crud/_delete-ns-fn-version-deleted-at]}
+   :public-names {[:value :item] :item}}
 
   {:name :_delete-ns-fn-version-deleted-at
    :parent :get
-   :args {:coll {:as :item} :key {:value :deleted-at} :default nil}}
+   :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :deleted-at], :coll [:project [:item]]}}
 
   {:name :_delete-ns-latest-fn-versions
    :parent :map
-   :args {:func :_delete-ns-fn-version-decode
-          :coll :_delete-ns-latest-fn-versions-raw}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:ref :web.crud/_delete-ns-fn-version-decode], :coll [:ref :web.crud/_delete-ns-latest-fn-versions-raw]}
+   :public-names {[:coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-fn-version-decode
    :parent :decode-row
    :return-type :fn-version-row-shape
-   :args {:row {:as :item} :entity-type {:value "fn-version"}}}
+   :input {:row {:type :any, :description "Raw row map with undecoded values and snake_case keyword or text column labels. Pass nil when the query has no matching row.", :required true}, :item {:type [:union :null [:map [:union :keyword :text] :any]], :description nil, :required false}, :entity-type {:type :text, :description "Entity table name (e.g. `\"service\"`, `\"fn\"`). Used to look up field-specs for decoding.", :required true}}
+   :bind {:entity-type [:value "fn-version"], :row [:project [:item]]}}
 
   {:name :_delete-ns-latest-fn-versions-raw
    :parent :pg-query
-   :args {:hsql :_delete-ns-latest-fn-versions-hsql}}
+   :input {:hsql {:type [:map :keyword :any], :description "HoneySQL map, e.g. `{:select [:id :name] :from :users :where [:= :id ?]}`. See honeysql docs for the full vocabulary.", :required true}}
+   :bind {:hsql [:ref :web.crud/_delete-ns-latest-fn-versions-hsql]}
+   :public-names {[:hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
 
   ;; DISTINCT ON (fn-id, branch-id) * FROM fn-version
   ;;   WHERE fn-id IN (SELECT id FROM fn WHERE namespace-id = <target>)
   ;;   ORDER BY fn-id, branch-id, created-at DESC
   {:name :_delete-ns-latest-fn-versions-hsql
    :parent :assoc
-   :args {:map {:value {:select-distinct-on [[:fn-id :branch-id] :*]
-                        :from :fn-version
-                        :order-by [:fn-id :branch-id [:created-at :desc]]}}
-          :key {:value :where}
-          :value :_delete-ns-latest-fn-versions-where}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :where], :value [:ref :web.crud/_delete-ns-latest-fn-versions-where], :map [:value {:from :fn-version, :order-by [:fn-id :branch-id [:created-at :desc]], :select-distinct-on [[:fn-id :branch-id] :*]}]}
+   :public-names {[:value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-latest-fn-versions-where
    :parent :vec
-   :args {:coll [{:value :in} {:value :fn-id} :_delete-ns-child-fn-id-subquery]}}
+   :input {:coll {:type [:list a], :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:list-builder {:tail :append-only, :items [[:value :in] [:value :fn-id] [:ref :web.crud/_delete-ns-child-fn-id-subquery]]}]}
+   :public-names {[:coll :item-2 :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-child-fn-id-subquery
    :parent :assoc
-   :args {:map {:value {:select [:id] :from :fn}}
-          :key {:value :where}
-          :value :_delete-ns-child-fn-id-subquery-where}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :web.crud/_delete-ns-child-fn-id-subquery-where], :key [:value :where], :map [:value {:from :fn, :select [:id]}]}
+   :public-names {[:value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-child-fn-id-subquery-where
    :parent :vec
-   :args {:coll [{:value :=} {:value :namespace-id} :_delete-target-id]}}
+   :input {:coll {:type [:list a], :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:list-builder {:tail :append-only, :items [[:value :=] [:value :namespace-id] [:ref :web.crud/_delete-target-id]]}]}
+   :public-names {[:coll :item-2 :parsed] :parsed}}
 
   ;; Message build. Mirrors the original:
   ;;   "Namespace contains <ns-clause><and><fns-clause> — remove the contents first."
   ;; Each clause is "" when its count is zero so the join stays tidy.
   {:name :_delete-ns-non-empty-message
    :parent :str
-   :args {:parts ["Namespace contains "
-                  :_delete-ns-ns-clause
-                  :_delete-ns-and-clause
-                  :_delete-ns-fns-clause
-                  " — remove the contents first."]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Namespace contains "] [:ref :web.crud/_delete-ns-ns-clause] [:ref :web.crud/_delete-ns-and-clause] [:ref :web.crud/_delete-ns-fns-clause] [:value " — remove the contents first."]]}]}
+   :public-names {[:parts :item-3 :test :value :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] [:project [:parts :item-1 :test :value :coll :coll :arg :value :coll :item-2 :parsed]], [:parts :item-1 :test :value :coll :coll :storage-query] :storage-query, [:parts :item-3 :then :parts :item-2 :test :nums :item-0 :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] [:project [:parts :item-1 :test :value :coll :coll :arg :value :coll :item-2 :parsed]], [:parts :item-3 :then :parts :item-0 :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] [:project [:parts :item-1 :test :value :coll :coll :arg :value :coll :item-2 :parsed]], [:parts :item-1 :test :value :coll :coll :arg :value :coll :item-2 :parsed] :parsed, [:parts :item-1 :then :parts :item-0 :coll :coll :arg :value :coll :item-2 :parsed] [:project [:parts :item-1 :test :value :coll :coll :arg :value :coll :item-2 :parsed]], [:parts :item-1 :then :parts :item-2 :test :nums :item-0 :coll :coll :storage-query] [:project [:parts :item-1 :test :value :coll :coll :storage-query]], [:parts :item-2 :test :values :item-1 :value :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] [:project [:parts :item-1 :test :value :coll :coll :arg :value :coll :item-2 :parsed]], [:parts :item-1 :then :parts :item-2 :test :nums :item-0 :coll :coll :arg :value :coll :item-2 :parsed] [:project [:parts :item-1 :test :value :coll :coll :arg :value :coll :item-2 :parsed]], [:parts :item-2 :test :values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed] [:project [:parts :item-1 :test :value :coll :coll :arg :value :coll :item-2 :parsed]], [:parts :item-1 :then :parts :item-0 :coll :coll :storage-query] [:project [:parts :item-1 :test :value :coll :coll :storage-query]], [:parts :item-2 :test :values :item-0 :value :coll :coll :storage-query] [:project [:parts :item-1 :test :value :coll :coll :storage-query]]}}
 
   {:name :_delete-ns-ns-clause
    :parent :if
-   :args {:test :_delete-ns-has-child-ns?
-          :then :_delete-ns-ns-clause-text
-          :else {:value ""}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value ""], :test [:ref :web.crud/_delete-ns-has-child-ns?], :then [:ref :web.crud/_delete-ns-ns-clause-text]}
+   :public-names {[:then :parts :item-0 :coll :coll :arg :value :coll :item-2 :parsed] [:project [:test :value :coll :coll :arg :value :coll :item-2 :parsed]], [:then :parts :item-2 :test :nums :item-0 :coll :coll :arg :value :coll :item-2 :parsed] [:project [:test :value :coll :coll :arg :value :coll :item-2 :parsed]], [:then :parts :item-2 :test :nums :item-0 :coll :coll :storage-query] [:project [:test :value :coll :coll :storage-query]], [:then :parts :item-0 :coll :coll :storage-query] [:project [:test :value :coll :coll :storage-query]], [:test :value :coll :coll :storage-query] :storage-query, [:test :value :coll :coll :arg :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-ns-clause-text
    :parent :str
-   :args {:parts [:_delete-ns-child-ns-count
-                  " sub-namespace"
-                  :_delete-ns-ns-clause-plural]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-ns-child-ns-count] [:value " sub-namespace"] [:ref :web.crud/_delete-ns-ns-clause-plural]]}]}
+   :public-names {[:parts :item-0 :coll :coll :storage-query] :storage-query, [:parts :item-2 :test :nums :item-0 :coll :coll :storage-query] [:project [:parts :item-0 :coll :coll :storage-query]], [:parts :item-0 :coll :coll :arg :value :coll :item-2 :parsed] :parsed, [:parts :item-2 :test :nums :item-0 :coll :coll :arg :value :coll :item-2 :parsed] [:project [:parts :item-0 :coll :coll :arg :value :coll :item-2 :parsed]]}}
 
   {:name :_delete-ns-ns-clause-plural
    :parent :if
-   :args {:test :_delete-ns-ns-multi?
-          :then {:value "s"}
-          :else {:value ""}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_delete-ns-ns-multi?], :then [:value "s"], :else [:value ""]}
+   :public-names {[:test :nums :item-0 :coll :coll :storage-query] :storage-query, [:test :nums :item-0 :coll :coll :arg :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-ns-multi?
    :parent :gt
-   :args {:nums [:_delete-ns-child-ns-count {:value 1}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-ns-child-ns-count] [:value 1]]}]}
+   :public-names {[:nums :item-0 :coll :coll :storage-query] :storage-query, [:nums :item-0 :coll :coll :arg :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-and-clause
    :parent :if
-   :args {:test :_delete-ns-both-children?
-          :then {:value " and "}
-          :else {:value ""}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:value " and "], :else [:value ""], :test [:ref :web.crud/_delete-ns-both-children?]}
+   :public-names {[:test :values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed] :parsed, [:test :values :item-0 :value :coll :coll :storage-query] :storage-query, [:test :values :item-1 :value :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] [:project [:test :values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed]]}}
 
   {:name :_delete-ns-both-children?
    :parent :and
-   :args {:values [:_delete-ns-has-child-ns? :_delete-ns-has-child-fns?]}}
+   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
+   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-ns-has-child-ns?] [:ref :web.crud/_delete-ns-has-child-fns?]]}]}
+   :public-names {[:values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed] :parsed, [:values :item-1 :value :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] [:project [:values :item-0 :value :coll :coll :arg :value :coll :item-2 :parsed]], [:values :item-0 :value :coll :coll :storage-query] :storage-query}}
 
   {:name :_delete-ns-fns-clause
    :parent :if
-   :args {:test :_delete-ns-has-child-fns?
-          :then :_delete-ns-fns-clause-text
-          :else {:value ""}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:value ""], :then [:ref :web.crud/_delete-ns-fns-clause-text], :test [:ref :web.crud/_delete-ns-has-child-fns?]}
+   :public-names {[:test :value :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed, [:then :parts :item-2 :test :nums :item-0 :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] [:project [:test :value :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed]], [:then :parts :item-0 :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] [:project [:test :value :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed]]}}
 
   {:name :_delete-ns-fns-clause-text
    :parent :str
-   :args {:parts [:_delete-ns-child-fns-count
-                  " graph"
-                  :_delete-ns-fns-clause-plural]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-ns-child-fns-count] [:value " graph"] [:ref :web.crud/_delete-ns-fns-clause-plural]]}]}
+   :public-names {[:parts :item-0 :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed, [:parts :item-2 :test :nums :item-0 :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] [:project [:parts :item-0 :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed]]}}
 
   {:name :_delete-ns-fns-clause-plural
    :parent :if
-   :args {:test :_delete-ns-fns-multi?
-          :then {:value "s"}
-          :else {:value ""}}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:test [:ref :web.crud/_delete-ns-fns-multi?], :else [:value ""], :then [:value "s"]}
+   :public-names {[:test :nums :item-0 :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-fns-multi?
    :parent :gt
-   :args {:nums [:_delete-ns-child-fns-count {:value 1}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers in expected order.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-ns-child-fns-count] [:value 1]]}]}
+   :public-names {[:nums :item-0 :coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-non-empty?
    :description "Guard #4 — the ns-non-empty reason is non-nil."
    :parent :some?
-   :args {:value {:as :ns-non-empty-reason}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}, :ns-non-empty-reason {:type :any, :description nil, :required false}}
+   :bind {:value [:project [:ns-non-empty-reason]]}}
 
   {:name :_delete-err-ns-non-empty
    :description "Wrap the precomputed ns-non-empty reason in a 409 partial response. Reuses `:html-error-response`; the `:reason → :ns-non-empty-reason` rename captures the cond's `:ns-non-empty-reason` shared-arg."
    :parent :html-error-response
-   :args {:status {:value 409}
-          :reason {:as :ns-non-empty-reason}}}
+   :input {:ns-non-empty-reason {:type [:union :null :text], :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :status {:type :any, :description "HTTP status code (e.g. 400, 409, 500). Flows into the response's `:status` field.", :required false, :default nil}, :reason {:type :any, :description "Human-readable failure reason — rendered inside the `<p class=\"error\">…</p>` body.", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:status [:value 409], :reason [:project [:ns-non-empty-reason]]}}
 
   ;; Success branch of DELETE /api/entities/:type/:id as pure graph
   ;; composition:
@@ -982,33 +1128,31 @@
   {:name :_delete-apply
    :description "Success branch — pre-read the snapshot for invalidate seeds where the row's foreign keys are needed (`:binding-list-item` and others), delete, invalidate, return 200."
    :parent :if
-   :args {:test :_delete-apply-not-found?
-          :then :_delete-apply-err-not-found
-          :else :_delete-apply-success
-          :existing :_delete-apply-existing}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :existing {:type :any, :description nil, :required false}}
+   :bind {:existing [:ref :web.crud/_delete-apply-existing], :then [:ref :web.crud/_delete-apply-err-not-found], :else [:ref :web.crud/_delete-apply-success], :test [:ref :web.crud/_delete-apply-not-found?]}}
 
   {:name :_delete-apply-entity-type-str
    :description "Bare-identifier text form of the entity-type — `:fn` becomes `\"fn\"`. Used by the storage-facing slots (`:get-entity`/`:delete-entity`/`:invalidate-after-write`/`:notify-after-write`) which keyword the text via `keyword`."
    :parent :name
-   :args {:value :_parsed-entity-type}}
+   :input {:value {:type :any, :description "Keyword, string, or nil.", :required true}}
+   :bind {:value [:ref :web.crud/_parsed-entity-type]}
+   :public-names {[:value :parsed] :parsed}}
 
   {:name :_delete-apply-existing
    :description "Pre-read snapshot of the row about to be deleted. nil when no such row exists. The return-type stays the unrefined `:nullable-keyword-map` from `:get-entity` because the entity-type is dynamic (parsed from the URL) — every entity-type-shape alias would lie about non-matching callers."
    :parent :get-entity
-   :args {:entity-type {:ref :_delete-apply-entity-type-str :type :text}
-          :id :_delete-target-id}}
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :id {:type :uuid, :description "Entity UUID.", :required true}}
+   :bind {:entity-type [:ref :web.crud/_delete-apply-entity-type-str], :id [:ref :web.crud/_delete-target-id]}
+   :configure {[:entity-type] {:type :text}}}
 
   {:name :_delete-apply-not-found?
-   :parent :nil? :args {:value {:as :existing}}}
+   :parent :nil? :input {:existing {:type :any, :description nil, :required false}, :value {:type :any, :description "Value to test for nilness.", :required true}}
+                 :bind {:value [:project [:existing]]}}
 
   {:name :_delete-apply-err-not-found
    :parent :html-error-response
-   :args {:status {:value 404}
-          :reason {:parent :str
-                   :args {:parts ["Entity not found: "
-                                  :_delete-apply-entity-type-str
-                                  " "
-                                  :_delete-target-id]}}}}
+   :input {:status {:type :any, :description "HTTP status code (e.g. 400, 409, 500). Flows into the response's `:status` field.", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :reason {:type :any, :description "Human-readable failure reason — rendered inside the `<p class=\"error\">…</p>` body.", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:status [:value 404], :reason [:ref :web.crud/_anon-360a9eb749f1e465]}}
 
   ;; delete → 200. The `:delete-entity` base-fn already deletes the row,
   ;; invalidates the compiled registry (delta seed derived from the row's
@@ -1017,45 +1161,51 @@
   ;; repeat invalidate / notify; it just delegates and returns 200.
   {:name :_delete-apply-success
    :parent :do
-   :args {:steps [:_delete-apply-do-delete
-                  :_apply-ok-empty-response]}}
+   :input {:steps {:type :sequence, :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned.", :required true}}
+   :bind {:steps [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-apply-do-delete] [:ref :web.crud/_apply-ok-empty-response]]}]}}
 
   {:name :_delete-apply-do-delete
    :parent :delete-entity
-   :args {:entity-type {:ref :_delete-apply-entity-type-str :type :text}
-          :id :_delete-target-id}}
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :id {:type :uuid, :description "Entity UUID to delete.", :required true}}
+   :bind {:entity-type [:ref :web.crud/_delete-apply-entity-type-str], :id [:ref :web.crud/_delete-target-id]}
+   :configure {[:entity-type] {:type :text}}}
 
   {:name :_apply-ok-empty-response
    :parent :const
-   :args {:value {:status 200 :body ""}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:body "", :status 200}]}}
 
   {:name :_delete-err-invalid-request
    :parent :const
    :return-type :_partial-response-shape
-   :args {:value {:status 400 :body "<p class=\"error\">Invalid request</p>"}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:body "<p class=\"error\">Invalid request</p>", :status 400}]}}
 
   {:name :_delete-err-secret-fn
    :parent :const
    :return-type :_partial-response-shape
-   :args {:value {:status 409 :body "<p class=\"error\">Secret fn-defs must be deleted via DELETE /api/secrets/:fn-id (cleans up OpenBao alongside the row)</p>"}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:body "<p class=\"error\">Secret fn-defs must be deleted via DELETE /api/secrets/:fn-id (cleans up OpenBao alongside the row)</p>", :status 409}]}}
 
   ;; Package-guard clause pieces — mirror the fn-in-use pattern: the
   ;; reason computes once as a shared cond arg, the predicate + error
   ;; builder both consume it.
   {:name :_delete-pkg-guard-reason
    :parent :pkg-delete-guard-reason
-   :args {:entity-type {:ref :_delete-apply-entity-type-str :type :text}
-          :row :_delete-apply-existing}}
+   :input {:entity-type {:type :text, :description "Entity-type name (\"fn\", \"binding\", \"binding-list-item\", \"fn-slot\").", :required true}, :row {:type [:union :null [:map :keyword :any]], :description "The row about to be deleted (pre-read snapshot); nil short-circuits to nil.", :required true}}
+   :bind {:row [:ref :web.crud/_delete-apply-existing], :entity-type [:ref :web.crud/_delete-apply-entity-type-str]}
+   :configure {[:entity-type] {:type :text}}}
 
   {:name :_delete-pkg-guard?
    :description "Guard — the delete would damage a package-synced fn."
    :parent :some?
-   :args {:value {:as :pkg-guard-reason}}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}, :pkg-guard-reason {:type :any, :description nil, :required false}}
+   :bind {:value [:project [:pkg-guard-reason]]}}
 
   {:name :_delete-err-pkg-guard
    :parent :html-error-response
-   :args {:status {:value 403}
-          :reason {:as :pkg-guard-reason}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :status {:type :any, :description "HTTP status code (e.g. 400, 409, 500). Flows into the response's `:status` field.", :required false, :default nil}, :pkg-guard-reason {:type [:union :null :text], :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :reason {:type :any, :description "Human-readable failure reason — rendered inside the `<p class=\"error\">…</p>` body.", :required false, :default nil}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:reason [:project [:pkg-guard-reason]], :status [:value 403]}}
 
   ;; --- POST /api/entities/:type/:id/revive — the undo of a delete ---
   ;; Same parse as the delete (reitit's :path-params carry :type + :id;
@@ -1063,71 +1213,62 @@
   {:name :_revive-apply-result
    :description "The revived row, or nil when nothing was tombstoned to revive."
    :parent :revive-entity
-   :args {:entity-type :_delete-apply-entity-type-str
-          :id :_delete-target-id}}
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :id {:type :uuid, :description "Entity UUID to revive.", :required true}}
+   :bind {:id [:ref :web.crud/_delete-target-id], :entity-type [:ref :web.crud/_delete-apply-entity-type-str]}
+   :configure {[:entity-type] {:type :text}}}
 
   {:name :_revive-nothing?
-   :parent :nil? :args {:value {:as :revived}}}
+   :parent :nil? :input {:value {:type :any, :description "Value to test for nilness.", :required true}, :revived {:type :any, :description nil, :required false}}
+                 :bind {:value [:project [:revived]]}}
 
   {:name :_revive-err-nothing
    :parent :html-error-response
-   :args {:status {:value 404}
-          :reason {:parent :str
-                   :args {:parts ["Nothing to revive: "
-                                  :_delete-apply-entity-type-str
-                                  " "
-                                  :_delete-target-id
-                                  " is live, never existed, or its tombstone was already purged"]}}}}
+   :input {:status {:type :any, :description "HTTP status code (e.g. 400, 409, 500). Flows into the response's `:status` field.", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :reason {:type :any, :description "Human-readable failure reason — rendered inside the `<p class=\"error\">…</p>` body.", :required false, :default nil}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:status [:value 404], :reason [:ref :web.crud/_anon-dcd39cd9f1046cda]}}
 
   {:name :_revive-apply
    :parent :if
-   :args {:test :_revive-nothing?
-          :then :_revive-err-nothing
-          :else :_apply-ok-empty-response
-          :revived :_revive-apply-result}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :revived {:type :any, :description nil, :required false}}
+   :bind {:test [:ref :web.crud/_revive-nothing?], :revived [:ref :web.crud/_revive-apply-result], :else [:ref :web.crud/_apply-ok-empty-response], :then [:ref :web.crud/_revive-err-nothing], [:test :revived] [:project [:revived]]}}
 
   {:name :process-revive-entity
    :description "POST /api/entities/:type/:id/revive — `[invalid-request? → 400, true → revive]`; the revive answers 404 when nothing was tombstoned, 409 (via the shared error mapping) when the fn's name was reused since, 200 otherwise. The undo of a user-facing delete."
    :parent :cond
-   :args {:clauses [:_delete-request-invalid? :_delete-err-invalid-request
-                    {:value true}             :_revive-apply]
-          :parsed :_delete-parsed}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}, :parsed {:type :any, :description nil, :required false}}
+   :bind {:parsed [:ref :web.crud/_delete-parsed], :clauses [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-request-invalid?] [:ref :web.crud/_delete-err-invalid-request] [:value true] [:ref :web.crud/_revive-apply]]}], [:clauses :item-0 :values :item-0 :value :parsed] [:project [:parsed]], [:clauses :item-3 :then :reason :parts :item-3 :parsed] [:project [:parsed]], [:clauses :item-0 :values :item-1 :value :parsed] [:project [:parsed]], [:clauses :item-3 :then :reason :parts :item-1 :value :parsed] [:project [:parsed]], [:clauses :item-3 :revived :id :parsed] [:project [:parsed]], [:clauses :item-3 :revived :entity-type :value :parsed] [:project [:parsed]]}
+   :alias-sources {:parsed {:path [:clauses :item-0 :values :item-0 :value :parsed], :shared true}}}
 
   {:name :parse-fn-delete-receipts
    :description "Validate 1–1000 distinct exact function receipts before a compound delete. No storage reads."
-   :args {:input {:type :jsonb}}
+   :input {:input {:type :jsonb}}
    :return-type [:list {:id :uuid :name :text :namespace-id :uuid}]}
 
   {:name :delete-fn-receipts
    :description "Atomically validate fresh identities, write authorization and external usages, then tombstone the exact set. Publishes one local delta after commit. Receipt names never select identities."
-   :args {:receipts {:type [:list {:id :uuid :name :text :namespace-id :uuid}]}}
+   :input {:receipts {:type [:list {:id :uuid :name :text :namespace-id :uuid}]}}
    :return-type {:deleted [:list :uuid] :already-absent [:list :uuid]}
    :effects #{:db}}
 
   {:name :_delete-batch-receipts
    :parent :parse-fn-delete-receipts
-   :args {:input :parse-json-body}}
+   :input {:input {:type :jsonb, :description nil, :required true}, :request {:type :any, :required false}}
+   :bind {:input [:ref :web.crud/parse-json-body], [:input :request] [:project [:request]]}}
 
   {:name :_delete-batch-result
    :parent :delete-fn-receipts
-   :args {:receipts :_delete-batch-receipts}}
+   :input {:receipts {:type :sequence, :description nil, :required true}, :request {:type :any, :required false}}
+   :bind {:receipts [:ref :web.crud/_delete-batch-receipts], [:receipts :request] [:project [:request]]}}
 
   {:name :delete-fn-batch-handler
    :description "POST exact-receipt cleanup. Parsing, atomic mutation and JSON rendering are ordinary graph composition."
    :parent :json-envelope-response
    :lambda-params [:request]
-   :args {:envelope :_delete-batch-result}}
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :envelope {:type [:union :null [:map :keyword :any]], :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type).", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :request {:type :any, :required false}}
+   :bind {:envelope [:ref :web.crud/_delete-batch-result], [:envelope :request] [:project [:request]]}}
 
   {:name :process-delete-entity
    :description "DELETE /api/entities/:type/:id — flat `:cond` of `[invalid-request? → 400, secret-fn? → 409, pkg-owned? → 403, fn-in-use? → 409, ns-non-empty? → 409, true → apply]`. `:cond` is lazy, so the delete + invalidate (and the secret-shape DB lookup) only run when every guard up to that point passes. `parsed`, `pkg-guard-reason`, `fn-in-use-reason`, `ns-non-empty-reason` are shared sub-results bound once at the `:cond` fn-def — the dynamic-reason error builders consume the same reason their predicate observed."
    :parent :cond
-   :args {:clauses [:_delete-request-invalid? :_delete-err-invalid-request
-                    :_delete-fn-is-secret?    :_delete-err-secret-fn
-                    :_delete-pkg-guard?       :_delete-err-pkg-guard
-                    :_delete-fn-in-use?       :_delete-err-fn-in-use
-                    :_delete-ns-non-empty?    :_delete-err-ns-non-empty
-                    {:value true}             :_delete-apply]
-          :parsed :_delete-parsed
-          :pkg-guard-reason :_delete-pkg-guard-reason
-          :fn-in-use-reason :_delete-fn-in-use-reason
-          :ns-non-empty-reason :_delete-ns-non-empty-reason}}]}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}, :pkg-guard-reason {:type :any, :description nil, :required false}, :parsed {:type :any, :description nil, :required false}, :fn-in-use-reason {:type :any, :description nil, :required false}, :ns-non-empty-reason {:type :any, :description nil, :required false}}
+   :bind {:pkg-guard-reason [:ref :web.crud/_delete-pkg-guard-reason], :ns-non-empty-reason [:ref :web.crud/_delete-ns-non-empty-reason], :fn-in-use-reason [:ref :web.crud/_delete-fn-in-use-reason], :parsed [:ref :web.crud/_delete-parsed], :clauses [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-request-invalid?] [:ref :web.crud/_delete-err-invalid-request] [:ref :web.crud/_delete-fn-is-secret?] [:ref :web.crud/_delete-err-secret-fn] [:ref :web.crud/_delete-pkg-guard?] [:ref :web.crud/_delete-err-pkg-guard] [:ref :web.crud/_delete-fn-in-use?] [:ref :web.crud/_delete-err-fn-in-use] [:ref :web.crud/_delete-ns-non-empty?] [:ref :web.crud/_delete-err-ns-non-empty] [:value true] [:ref :web.crud/_delete-apply]]}]}
+   :shared-order [:pkg-guard-reason :parsed :fn-in-use-reason :ns-non-empty-reason]}]}

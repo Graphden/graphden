@@ -14,15 +14,15 @@
 ;; uses 2-arg reducer callables which are slightly fiddlier).
 
 
-{:namespace "examples.hof"
+{:input-format 2 :namespace "examples.hof"
  :description "`:map`/`:filter` with and without collections, `:comp` over transducers."
  :fns
  [;; Eager :map — supplies :coll, gets a lazy seq materialised by execute.
   {:name :ex-upper-each
    :description "`(map str-upper [\"a\" \"b\" \"c\"])` — eager. The `:func` is a fn-ref; the executor hof-wraps it as a one-arg callable around `:str-upper/:string`."
    :parent :map
-   :args {:func :str-upper
-          :coll ["alpha" "beta" "gamma"]}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:func [:ref :core.strings/str-upper], :coll [:list-builder {:tail :append-only, :items [[:value "alpha"] [:value "beta"] [:value "gamma"]]}]}}
 
   ;; Transducer form — dedicated `:map-xf` primitive (split from
   ;; `:map` so the eager-with-coll path can't silently return a
@@ -30,7 +30,8 @@
   {:name :ex-upper-xf
    :description "`(map str-upper)` — `:map-xf` returns a TRANSDUCER object (Clojure stateful). Use it as input to `:transduce` or `:comp`. Counterpart to `:ex-upper`'s eager form."
    :parent :map-xf
-   :args {:func :str-upper}}
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item under the transducer.", :required true}}
+   :bind {:func [:ref :core.strings/str-upper]}}
 
   ;; :filter with a built-in predicate (`:some?` is `value → bool`).
   ;; KNOWN LIMIT: the
@@ -44,30 +45,32 @@
   {:name :ex-only-some
    :description "Drop nils from a vector. `:some?` is the predicate; hof-wrapped over its single `:value` arg."
    :parent :filter
-   :args {:pred :some?
-          :coll [1 nil 2 nil 3]}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:pred [:ref :core.logic/some?], :coll [:list-builder {:tail :append-only, :items [[:value 1] [:value nil] [:value 2] [:value nil] [:value 3]]}]}}
 
   ;; :filter with a custom predicate built by partial-binding :str-starts-with?.
   {:name :ex-starts-with-a
    :description "Keep strings starting with \"a\". The predicate `:_ex-starts-with-a` is a fn-graph with `:prefix` already bound, leaving `:string` free — exactly the shape needed for `:filter`'s 1-arg predicate."
    :parent :filter
-   :args {:pred :_ex-starts-with-a
-          :coll ["alpha" "beta" "apple" "cherry"]}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:pred [:ref :examples.hof/_ex-starts-with-a], :coll [:list-builder {:tail :append-only, :items [[:value "alpha"] [:value "beta"] [:value "apple"] [:value "cherry"]]}]}}
 
   {:name :_ex-starts-with-a
    :description "Predicate template — `:str-starts-with?` with `:prefix` fixed to \"a\". Free arg `:string` becomes the call-site input when hof-wrapped."
    :parent :str-starts-with?
-   :args {:prefix "a"}}
+   :input {:string {:type [:union :null :text], :description "String to test (nil → returns false).", :required true}, :prefix {:type :text, :description "Required leading substring.", :required true}}
+   :bind {:prefix [:value "a"]}}
 
   ;; :comp of two transducers — produces a single transducer that runs both.
   ;; Demonstrates that transducers are first-class values usable in :comp.
   {:name :ex-pipeline-xf
    :description "Compose two transducers — filter-`a`-prefix THEN upper-case. `:comp` composes right-to-left, so the filter runs first on each item, then the upper-case. Result is itself a transducer; combine with a coll via a separate `:transduce` invocation."
    :parent :comp
-   :args {:functions [:_ex-filter-a-xf
-                      :ex-upper-xf]}}
+   :input {:functions {:type :sequence, :description "Callables; rightmost is applied first. Each item may be a literal callable or a fn-ref.", :required true}}
+   :bind {:functions [:list-builder {:tail :append-only, :items [[:ref :examples.hof/_ex-filter-a-xf] [:ref :examples.hof/ex-upper-xf]]}]}}
 
   {:name :_ex-filter-a-xf
    :description "Transducer form of `:filter` with the `a`-prefix predicate; mirrors `:ex-upper-xf` but for filtering. Uses `:filter-xf` (the dedicated transducer-form primitive)."
    :parent :filter-xf
-   :args {:pred :_ex-starts-with-a}}]}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable used by the transducer.", :required true}}
+   :bind {:pred [:ref :examples.hof/_ex-starts-with-a]}}]}

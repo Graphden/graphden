@@ -1,260 +1,418 @@
-{:namespace "app.ui-config"
+{:input-format 2 :namespace "app.ui-config"
  :description "Pure shared editor configuration and a protected authenticated metadata resolver. No component body copies or per-user selector table."
  :fns
  [{:name :_editor-bootstrap-result :type {:legacy :bool :account-menu :app.ui-account-menu/root-component :account-methods :app.ui-account/account-methods-root-component :account-security :app.ui-account/account-security-root-component :publish-form :app.ui-publish/publish-root-component :org-switcher :app.ui-org-switcher/org-switcher-root-component :authoring :app.ui-authoring/authoring-root-component :recents :app.ui-recents/root-component :fn-picker :app.ui-fn-picker/root-component :tutorial-catalog :app.ui-tutorial-catalog/root-component :execution-status :app.ui-execution/status-component :execution-path :app.ui-execution/path-component :feedback :app.ui-feedback/feedback-component :keymap :app.ui-keymap/keymap-root-component :appearance :app.ui-appearance/appearance-root-component}}
   {:name :legacy-editor-root :parent :const
    :description "Explicit adapter retaining the editor hosts not yet selected through root callable records."
    :return-type {:legacy :bool} :lambda-params []
-   :args {:value {:value {:legacy true}}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:legacy true}]}}
   {:name :_root-account-menu :parent :assoc
-   :args {:map :legacy-editor-root :key {:value :account-menu} :value :app.ui-account-menu/account-menu-component}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :account-menu], :value [:ref :app.ui-account-menu/account-menu-component], :map [:ref :app.ui-config/legacy-editor-root]}}
   {:name :_root-account-methods :parent :assoc
-   :args {:map :_root-account-menu :key {:value :account-methods} :value :app.ui-account/account-methods-component}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-account/account-methods-component], :key [:value :account-methods], :map [:ref :app.ui-config/_root-account-menu]}}
   {:name :_root-account-security :parent :assoc
-   :args {:map :_root-account-methods :key {:value :account-security} :value :app.ui-account/account-security-component}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :account-security], :map [:ref :app.ui-config/_root-account-methods], :value [:ref :app.ui-account/account-security-component]}}
   {:name :_root-publish-form :parent :assoc
-   :args {:map :_root-account-security :key {:value :publish-form} :value :app.ui-publish/publish-form-component}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :app.ui-config/_root-account-security], :key [:value :publish-form], :value [:ref :app.ui-publish/publish-form-component]}}
   {:name :_root-org-switcher :parent :assoc
-   :args {:map :_root-publish-form :key {:value :org-switcher} :value :app.ui-org-switcher/org-switcher-component}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :app.ui-config/_root-publish-form], :value [:ref :app.ui-org-switcher/org-switcher-component], :key [:value :org-switcher]}}
   {:name :_root-authoring :parent :assoc
-   :args {:map :_root-org-switcher :key {:value :authoring} :value :app.ui-authoring/authoring-component}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:map [:ref :app.ui-config/_root-org-switcher], :key [:value :authoring], :value [:ref :app.ui-authoring/authoring-component]}}
   {:name :_root-recents :parent :assoc
-   :args {:map :_root-authoring :key {:value :recents} :value :app.ui-recents/recents-component}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-recents/recents-component], :map [:ref :app.ui-config/_root-authoring], :key [:value :recents]}}
   {:name :_root-fn-picker :parent :assoc
-   :args {:map :_root-recents :key {:value :fn-picker} :value :app.ui-fn-picker/picker-component}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :fn-picker], :value [:ref :app.ui-fn-picker/picker-component], :map [:ref :app.ui-config/_root-recents]}}
   {:name :_root-tutorial-catalog :parent :assoc
-   :args {:map :_root-fn-picker :key {:value :tutorial-catalog} :value :app.ui-tutorial-catalog/catalog-component}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :tutorial-catalog], :map [:ref :app.ui-config/_root-fn-picker], :value [:ref :app.ui-tutorial-catalog/catalog-component]}}
   {:name :_root-execution-status :parent :assoc
-   :args {:map :_root-tutorial-catalog :key {:value :execution-status} :value :app.ui-execution/execution-status-component}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-execution/execution-status-component], :map [:ref :app.ui-config/_root-tutorial-catalog], :key [:value :execution-status]}}
   {:name :_root-execution-path :parent :assoc
-   :args {:map :_root-execution-status :key {:value :execution-path} :value :app.ui-execution/execution-path-component}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :execution-path], :map [:ref :app.ui-config/_root-execution-status], :value [:ref :app.ui-execution/execution-path-component]}}
   {:name :_root-feedback :parent :assoc
-   :args {:map :_root-execution-path :key {:value :feedback} :value :app.ui-feedback/feedback-component-value}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-feedback/feedback-component-value], :key [:value :feedback], :map [:ref :app.ui-config/_root-execution-path]}}
   {:name :_root-keymap :parent :assoc
-   :args {:map :_root-feedback :key {:value :keymap} :value :app.ui-keymap/keymap-component}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:key [:value :keymap], :value [:ref :app.ui-keymap/keymap-component], :map [:ref :app.ui-config/_root-feedback]}}
   {:name :component-editor-root :parent :assoc :lambda-params []
    :return-type :_editor-bootstrap-result
-   :args {:map :_root-keymap :key {:value :appearance} :value :app.ui-appearance/appearance-component}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-appearance/appearance-component], :key [:value :appearance], :map [:ref :app.ui-config/_root-keymap]}}
   {:name :editor-root :parent :call
    :description "Ordinary browser root invocation with an explicit legacy editor adapter."
    :return-type :_editor-bootstrap-result
-   :args {:func {:ref :component-editor-root} :arg {:as :inputs :type :keyword-map}}}
+   :input {:inputs {:type [:map :keyword :any], :description nil, :required false}, :func {:type [:fn {:arg a} b :any :unknown], :description "Fn-graph to wrap into a callable. Single-arg slot; positional unify (the callee's leftover free-arg name is alpha-equivalent).", :required true}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:func [:ref :app.ui-config/component-editor-root], :arg [:project [:inputs]]}
+   :configure {[:arg] {:type :core.refinements/keyword-map}}}
   {:name :_component-entry :type {:role :keyword :fn-id :uuid}}
   {:name :_component-entries :list :_component-entry}
   {:name :_component-descriptor :type {:component-id :uuid :entries :_component-entries}}
   {:name :_account-menu-initial-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-account-menu/account-menu-initial :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-account-menu/account-menu-initial]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_account-menu-initial-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :initial} :_account-menu-initial-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :initial] [:ref :app.ui-config/_account-menu-initial-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_account-menu-update-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-account-menu/account-menu-update :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-account-menu/account-menu-update]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_account-menu-update-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :update} :_account-menu-update-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :update] [:ref :app.ui-config/_account-menu-update-id]]}]}}
   {:name :_account-menu-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-account-menu/account-menu-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-account-menu/account-menu-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_account-menu-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_account-menu-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_account-menu-view-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_account-menu-entries :parent :list :return-type :_component-entries
-   :args {:items [:_account-menu-initial-entry :_account-menu-update-entry :_account-menu-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_account-menu-initial-entry] [:ref :app.ui-config/_account-menu-update-entry] [:ref :app.ui-config/_account-menu-view-entry]]}]}}
   {:name :_fn-picker-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-fn-picker/picker-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-fn-picker/picker-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_fn-picker-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_fn-picker-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_fn-picker-view-id]]}]}}
   {:name :_fn-picker-entries :parent :list :return-type :_component-entries
-   :args {:items [:_fn-picker-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_fn-picker-view-entry]]}]}}
   {:name :_recents-initial-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-recents/recents-initial :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-recents/recents-initial]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_recents-initial-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :initial} :_recents-initial-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :initial] [:ref :app.ui-config/_recents-initial-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_recents-update-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-recents/recents-update :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-recents/recents-update]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_recents-update-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :update} :_recents-update-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :update] [:ref :app.ui-config/_recents-update-id]]}]}}
   {:name :_recents-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-recents/recents-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-recents/recents-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_recents-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_recents-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_recents-view-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_recents-entries :parent :list :return-type :_component-entries
-   :args {:items [:_recents-initial-entry :_recents-update-entry :_recents-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_recents-initial-entry] [:ref :app.ui-config/_recents-update-entry] [:ref :app.ui-config/_recents-view-entry]]}]}}
   {:name :_inspector-initial-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-inspector/inspector-initial :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-inspector/inspector-initial]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_inspector-initial-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :initial} :_inspector-initial-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :initial] [:ref :app.ui-config/_inspector-initial-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_inspector-update-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-inspector/inspector-update :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-inspector/inspector-update]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_inspector-update-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :update} :_inspector-update-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :update] [:ref :app.ui-config/_inspector-update-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_inspector-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-inspector/inspector-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-inspector/inspector-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_inspector-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_inspector-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_inspector-view-id]]}]}}
   {:name :_inspector-entries :parent :list :return-type :_component-entries
-   :args {:items [:_inspector-initial-entry :_inspector-update-entry :_inspector-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_inspector-initial-entry] [:ref :app.ui-config/_inspector-update-entry] [:ref :app.ui-config/_inspector-view-entry]]}]}}
   {:name :_explorer-initial-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-explorer/explorer-toolbar-initial :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-explorer/explorer-toolbar-initial]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_explorer-initial-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :initial} :_explorer-initial-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :initial] [:ref :app.ui-config/_explorer-initial-id]]}]}}
   {:name :_explorer-update-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-explorer/explorer-toolbar-update :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-explorer/explorer-toolbar-update]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_explorer-update-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :update} :_explorer-update-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :update] [:ref :app.ui-config/_explorer-update-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_explorer-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-explorer/explorer-toolbar-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-explorer/explorer-toolbar-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_explorer-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_explorer-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_explorer-view-id]]}]}}
   {:name :_explorer-entries :parent :list :return-type :_component-entries
-   :args {:items [:_explorer-initial-entry :_explorer-update-entry :_explorer-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_explorer-initial-entry] [:ref :app.ui-config/_explorer-update-entry] [:ref :app.ui-config/_explorer-view-entry]]}]}}
   {:name :_tutorial-catalog-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-tutorial-catalog/catalog-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-tutorial-catalog/catalog-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_tutorial-catalog-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_tutorial-catalog-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_tutorial-catalog-view-id]]}]}}
   {:name :_tutorial-catalog-query-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-tutorial-catalog/catalog-query :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-tutorial-catalog/catalog-query]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_tutorial-catalog-query-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :query} :_tutorial-catalog-query-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :query] [:ref :app.ui-config/_tutorial-catalog-query-id]]}]}}
   {:name :_tutorial-catalog-entries :parent :list :return-type :_component-entries
-   :args {:items [:_tutorial-catalog-view-entry :_tutorial-catalog-query-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_tutorial-catalog-view-entry] [:ref :app.ui-config/_tutorial-catalog-query-entry]]}]}}
   {:name :_execution-status-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-execution/status-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-execution/status-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_execution-status-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_execution-status-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_execution-status-view-id]]}]}}
   {:name :_execution-status-entries :parent :list :return-type :_component-entries
-   :args {:items [:_execution-status-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_execution-status-view-entry]]}]}}
   {:name :_execution-path-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-execution/path-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-execution/path-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_execution-path-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_execution-path-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_execution-path-view-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_execution-path-entries :parent :list :return-type :_component-entries
-   :args {:items [:_execution-path-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_execution-path-view-entry]]}]}}
   {:name :_feedback-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-feedback/feedback-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-feedback/feedback-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_feedback-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_feedback-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_feedback-view-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_feedback-entries :parent :list :return-type :_component-entries
-   :args {:items [:_feedback-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_feedback-view-entry]]}]}}
   {:name :_keymap-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-keymap/keymap-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-keymap/keymap-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_keymap-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_keymap-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_keymap-view-id]]}]}}
   {:name :_keymap-entries :parent :list :return-type :_component-entries
-   :args {:items [:_keymap-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_keymap-view-entry]]}]}}
   {:name :_account-methods-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-account/account-methods-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-account/account-methods-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_account-methods-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_account-methods-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_account-methods-view-id]]}]}}
   {:name :_account-methods-entries :parent :list :return-type :_component-entries
-   :args {:items [:_account-methods-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_account-methods-view-entry]]}]}}
   {:name :_account-security-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-account/account-security-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-account/account-security-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_account-security-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_account-security-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_account-security-view-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_account-security-entries :parent :list :return-type :_component-entries
-   :args {:items [:_account-security-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_account-security-view-entry]]}]}}
   {:name :_publish-form-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-publish/publish-form-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-publish/publish-form-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_publish-form-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_publish-form-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_publish-form-view-id]]}]}}
   {:name :_publish-form-entries :parent :list :return-type :_component-entries
-   :args {:items [:_publish-form-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_publish-form-view-entry]]}]}}
   {:name :_org-switcher-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-org-switcher/org-switcher-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-org-switcher/org-switcher-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_org-switcher-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_org-switcher-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_org-switcher-view-id]]}]}}
   {:name :_org-switcher-entries :parent :list :return-type :_component-entries
-   :args {:items [:_org-switcher-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_org-switcher-view-entry]]}]}}
   {:name :_authoring-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-authoring/authoring-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-authoring/authoring-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_authoring-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_authoring-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_authoring-view-id]]}]}}
   {:name :_authoring-entries :parent :list :return-type :_component-entries
-   :args {:items [:_authoring-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_authoring-view-entry]]}]}}
   {:name :_appearance-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-appearance/appearance-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-appearance/appearance-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_appearance-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_appearance-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_appearance-view-id]]}]}}
   {:name :_appearance-entries :parent :list :return-type :_component-entries
-   :args {:items [:_appearance-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_appearance-view-entry]]}]}}
   {:name :_canvas-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-canvas/canvas-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-canvas/canvas-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_canvas-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_canvas-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_canvas-view-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_canvas-entries :parent :list :return-type :_component-entries
-   :args {:items [:_canvas-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_canvas-view-entry]]}]}}
   {:name :_canvas-values-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-canvas-values/canvas-values-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-canvas-values/canvas-values-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_canvas-values-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_canvas-values-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_canvas-values-view-id]]}]}}
   {:name :_canvas-values-entries :parent :list :return-type :_component-entries
-   :args {:items [:_canvas-values-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_canvas-values-view-entry]]}]}}
   {:name :_canvas-inheritance-initial-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-canvas-inheritance/inheritance-initial :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-canvas-inheritance/inheritance-initial]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_canvas-inheritance-initial-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :initial} :_canvas-inheritance-initial-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :initial] [:ref :app.ui-config/_canvas-inheritance-initial-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_canvas-inheritance-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-canvas-inheritance/inheritance-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-canvas-inheritance/inheritance-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_canvas-inheritance-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_canvas-inheritance-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_canvas-inheritance-view-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_canvas-inheritance-entries :parent :list :return-type :_component-entries
-   :args {:items [:_canvas-inheritance-initial-entry :_canvas-inheritance-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_canvas-inheritance-initial-entry] [:ref :app.ui-config/_canvas-inheritance-view-entry]]}]}}
   {:name :_canvas-metadata-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-canvas-metadata/metadata-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-canvas-metadata/metadata-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_canvas-metadata-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_canvas-metadata-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_canvas-metadata-view-id]]}]}}
   {:name :_canvas-metadata-entries :parent :list :return-type :_component-entries
-   :args {:items [:_canvas-metadata-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_canvas-metadata-view-entry]]}]}}
   {:name :_canvas-type-structure-initial-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-canvas-type-structure/type-structure-initial :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-canvas-type-structure/type-structure-initial]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_canvas-type-structure-initial-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :initial} :_canvas-type-structure-initial-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :initial] [:ref :app.ui-config/_canvas-type-structure-initial-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_canvas-type-structure-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-canvas-type-structure/type-structure-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-canvas-type-structure/type-structure-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_canvas-type-structure-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_canvas-type-structure-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_canvas-type-structure-view-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_canvas-type-structure-entries :parent :list :return-type :_component-entries
-   :args {:items [:_canvas-type-structure-initial-entry :_canvas-type-structure-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_canvas-type-structure-initial-entry] [:ref :app.ui-config/_canvas-type-structure-view-entry]]}]}}
   {:name :_canvas-bindings-view-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-canvas-bindings/bindings-view :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-canvas-bindings/bindings-view]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_canvas-bindings-initial-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :app.ui-canvas-bindings/bindings-initial :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-canvas-bindings/bindings-initial]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :_canvas-bindings-initial-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :initial} :_canvas-bindings-initial-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}], :vals [:list-builder {:tail :append-only, :items [[:value :initial] [:ref :app.ui-config/_canvas-bindings-initial-id]]}]}}
   {:name :_canvas-bindings-view-entry :parent :zipmap :return-type :_component-entry
-   :args {:keys [{:value :role} {:value :fn-id}] :vals [{:value :view} :_canvas-bindings-view-id]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:value :view] [:ref :app.ui-config/_canvas-bindings-view-id]]}], :keys [:list-builder {:tail :append-only, :items [[:value :role] [:value :fn-id]]}]}}
   {:name :_canvas-bindings-entries :parent :list :return-type :_component-entries
-   :args {:items [:_canvas-bindings-initial-entry :_canvas-bindings-view-entry]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_canvas-bindings-initial-entry] [:ref :app.ui-config/_canvas-bindings-view-entry]]}]}}
   {:name :editor-defaults :parent :zipmap
    :description "Shared editor defaults. Personal ordinary graphs may reference these entries or override exposed constructor slots without copying their component bodies."
-   :args {:keys [:_account-menu-view-id :_account-methods-view-id :_account-security-view-id :_publish-form-view-id :_org-switcher-view-id :_authoring-view-id :_fn-picker-view-id :_recents-view-id :_inspector-view-id :_explorer-view-id :_tutorial-catalog-view-id :_execution-status-view-id :_execution-path-view-id :_feedback-view-id :_keymap-view-id :_appearance-view-id :_canvas-view-id :_canvas-values-view-id :_canvas-inheritance-view-id :_canvas-metadata-view-id :_canvas-type-structure-view-id :_canvas-bindings-view-id]
-          :vals [:_account-menu-entries :_account-methods-entries :_account-security-entries :_publish-form-entries :_org-switcher-entries :_authoring-entries :_fn-picker-entries :_recents-entries :_inspector-entries :_explorer-entries :_tutorial-catalog-entries :_execution-status-entries :_execution-path-entries :_feedback-entries :_keymap-entries :_appearance-entries :_canvas-entries :_canvas-values-entries :_canvas-inheritance-entries :_canvas-metadata-entries :_canvas-type-structure-entries :_canvas-bindings-entries]}}
+   :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
+   :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_account-menu-entries] [:ref :app.ui-config/_account-methods-entries] [:ref :app.ui-config/_account-security-entries] [:ref :app.ui-config/_publish-form-entries] [:ref :app.ui-config/_org-switcher-entries] [:ref :app.ui-config/_authoring-entries] [:ref :app.ui-config/_fn-picker-entries] [:ref :app.ui-config/_recents-entries] [:ref :app.ui-config/_inspector-entries] [:ref :app.ui-config/_explorer-entries] [:ref :app.ui-config/_tutorial-catalog-entries] [:ref :app.ui-config/_execution-status-entries] [:ref :app.ui-config/_execution-path-entries] [:ref :app.ui-config/_feedback-entries] [:ref :app.ui-config/_keymap-entries] [:ref :app.ui-config/_appearance-entries] [:ref :app.ui-config/_canvas-entries] [:ref :app.ui-config/_canvas-values-entries] [:ref :app.ui-config/_canvas-inheritance-entries] [:ref :app.ui-config/_canvas-metadata-entries] [:ref :app.ui-config/_canvas-type-structure-entries] [:ref :app.ui-config/_canvas-bindings-entries]]}], :keys [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_account-menu-view-id] [:ref :app.ui-config/_account-methods-view-id] [:ref :app.ui-config/_account-security-view-id] [:ref :app.ui-config/_publish-form-view-id] [:ref :app.ui-config/_org-switcher-view-id] [:ref :app.ui-config/_authoring-view-id] [:ref :app.ui-config/_fn-picker-view-id] [:ref :app.ui-config/_recents-view-id] [:ref :app.ui-config/_inspector-view-id] [:ref :app.ui-config/_explorer-view-id] [:ref :app.ui-config/_tutorial-catalog-view-id] [:ref :app.ui-config/_execution-status-view-id] [:ref :app.ui-config/_execution-path-view-id] [:ref :app.ui-config/_feedback-view-id] [:ref :app.ui-config/_keymap-view-id] [:ref :app.ui-config/_appearance-view-id] [:ref :app.ui-config/_canvas-view-id] [:ref :app.ui-config/_canvas-values-view-id] [:ref :app.ui-config/_canvas-inheritance-view-id] [:ref :app.ui-config/_canvas-metadata-view-id] [:ref :app.ui-config/_canvas-type-structure-view-id] [:ref :app.ui-config/_canvas-bindings-view-id]]}]}}
   {:name :_descriptor-component-id :parent :get
-   :args {:coll {:as :item :type :_component-descriptor} :key {:value :component-id} :default {:value nil}}}
+   :input {:item {:type {:component-id :uuid, :entries [:list {:role :keyword, :fn-id :uuid}]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :key [:value :component-id], :coll [:project [:item]]}
+   :configure {[:coll] {:type :app.ui-config/_component-descriptor}}}
   {:name :_descriptor-entries :parent :get
-   :args {:coll {:as :item :type :_component-descriptor} :key {:value :entries} :default {:value []}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type {:component-id :uuid, :entries [:list {:role :keyword, :fn-id :uuid}]}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:item]], :default [:value []], :key [:value :entries]}
+   :configure {[:coll] {:type :app.ui-config/_component-descriptor}}}
   {:name :_descriptor-pair :parent :list :lambda-params [:item]
-   :args {:items [:_descriptor-component-id :_descriptor-entries]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.ui-config/_descriptor-component-id] [:ref :app.ui-config/_descriptor-entries]]}]}}
   {:name :_legacy-menu-initial :parent :get :return-type :uuid
-   :args {:coll {:as :legacy :type :app.ui-components/_ui-components-identities}
-          :key {:value :menu-initial} :default {:value nil}}}
+   :input {:legacy {:type {:menu-initial :uuid, :menu-update :uuid, :menu-view :uuid, :picker-view :uuid}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:project [:legacy]], :key [:value :menu-initial], :default [:value nil]}
+   :configure {[:coll] {:type :app.ui-components/_ui-components-identities}}}
   {:name :_legacy-menu-update :parent :get :return-type :uuid
-   :args {:coll {:as :legacy :type :app.ui-components/_ui-components-identities}
-          :key {:value :menu-update} :default {:value nil}}}
+   :input {:legacy {:type {:menu-initial :uuid, :menu-update :uuid, :menu-view :uuid, :picker-view :uuid}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:project [:legacy]], :key [:value :menu-update]}
+   :configure {[:coll] {:type :app.ui-components/_ui-components-identities}}}
   {:name :_legacy-menu-view :parent :get :return-type :uuid
-   :args {:coll {:as :legacy :type :app.ui-components/_ui-components-identities}
-          :key {:value :menu-view} :default {:value nil}}}
+   :input {:legacy {:type {:menu-initial :uuid, :menu-update :uuid, :menu-view :uuid, :picker-view :uuid}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :menu-view], :coll [:project [:legacy]], :default [:value nil]}
+   :configure {[:coll] {:type :app.ui-components/_ui-components-identities}}}
   {:name :_legacy-picker-view :parent :get :return-type :uuid
-   :args {:coll {:as :legacy :type :app.ui-components/_ui-components-identities}
-          :key {:value :picker-view} :default {:value nil}}}
+   :input {:legacy {:type {:menu-initial :uuid, :menu-update :uuid, :menu-view :uuid, :picker-view :uuid}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :picker-view], :coll [:project [:legacy]], :default [:value nil]}
+   :configure {[:coll] {:type :app.ui-components/_ui-components-identities}}}
   {:name :_editor-discovery :parent :web.graph-metadata/find-function
-   :args {:name "editor"}}
+   :input {:namespace-path {:type :any, :description nil, :required true}, :name {:type :text, :description nil, :required true}, :principal-id {:type :text, :description nil, :required true}, :org {:type :text, :description nil, :required true}, :branch-id {:type :uuid, :description nil, :required true}}
+   :bind {:name [:value "editor"]}}
   {:name :_editor-defaults-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :editor-defaults :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-config/editor-defaults]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :editor-resolver :parent :get
    :description "Protected identity selection: authenticated exact home/name discovery, otherwise shared ordinary defaults. Discovery grants no access to the chosen configuration or its component bodies."
-   :args {:coll :_editor-discovery :key {:value :fn-id} :default :_editor-defaults-id}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :fn-id], :coll [:ref :app.ui-config/_editor-discovery], :default [:ref :app.ui-config/_editor-defaults-id]}}
   {:name :_editor-root-discovery :parent :web.graph-metadata/find-function
-   :args {:name "editor-root"}}
+   :input {:namespace-path {:type :any, :description nil, :required true}, :name {:type :text, :description nil, :required true}, :principal-id {:type :text, :description nil, :required true}, :org {:type :text, :description nil, :required true}, :branch-id {:type :uuid, :description nil, :required true}}
+   :bind {:name [:value "editor-root"]}}
   {:name :_editor-root-default-id :parent :const :return-type :fn-ref
-   :args {:value {:ref :editor-root :type :fn-ref}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:ref :app.ui-config/editor-root]}
+   :configure {[:value] {:type :fn-ref}}}
   {:name :editor-root-resolver :parent :get
    :description "Protected identity selection for the browser root HOF. A personal editor-root in the authenticated home takes precedence over the shipped root."
-   :args {:coll :_editor-root-discovery :key {:value :fn-id} :default :_editor-root-default-id}}]}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :app.ui-config/_editor-root-discovery], :default [:ref :app.ui-config/_editor-root-default-id], :key [:value :fn-id]}}]}

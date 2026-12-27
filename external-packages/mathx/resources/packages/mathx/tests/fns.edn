@@ -5,35 +5,40 @@
 ;; that loads mathx and run by graphden's `packages.platform-tests-test`
 ;; anchor when the package is on the bundle under test.
 
-{:namespace "mathx.tests"
+{:private-fns [{:name :_anon-6abe7f06f73a19a5, :input {:a {:type :int, :description "First integer.", :required true}, :b {:type :int, :description "Second integer.", :required true}}, :parent :mathx.ops/gcd-with-12, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value 8]}}
+   {:name :_anon-fe8cb9ff02c248ef, :input {:a {:type :int, :description "First integer.", :required true}, :b {:type :int, :description "Second integer.", :required true}}, :parent :mathx.ops/gcd, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:value 12], :b [:value 18]}}
+   {:name :_anon-8f8b7cc2b06f3b5c, :input {:a {:type :int, :description "First integer.", :required true}, :b {:type :int, :description "Second integer.", :required true}}, :parent :mathx.ops/gcd, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value 12], :a [:value -8]}}
+   {:name :_anon-1559b1b72482ba4e, :input {:a {:type :int, :description "First integer.", :required true}, :b {:type :int, :description "Second integer.", :required true}}, :parent :mathx.ops/gcd, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value 0], :a [:value 7]}}
+   {:name :_anon-70f426fbc51c941a, :input {:a {:type :int, :description "First integer.", :required true}, :b {:type :int, :description "Second integer.", :required true}}, :parent :mathx.ops/gcd, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value 28], :a [:value 9]}}]
+ :input-format 2 :namespace "mathx.tests"
  :description "Self-tests for the mathx package — the :gcd base-fn and the :gcd-with-12 composition."
  :fns
  [{:name :gcd-of-12-and-18-is-6
    :description "Euclid on a plain pair: gcd(12, 18) = 6."
    :parent :assert-eq
-   :args {:actual {:parent :gcd :args {:a 12 :b 18}}
-          :expected 6}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :mathx.tests/_anon-fe8cb9ff02c248ef], :expected [:value 6]}}
 
   {:name :gcd-with-zero-is-the-other-operand
    :description "gcd(7, 0) = 7 — the loop stops on the zero remainder immediately."
    :parent :assert-eq
-   :args {:actual {:parent :gcd :args {:a 7 :b 0}}
-          :expected 7}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value 7], :actual [:ref :mathx.tests/_anon-1559b1b72482ba4e]}}
 
   {:name :gcd-ignores-sign
    :description "gcd(-8, 12) = 4 — operands are taken by absolute value."
    :parent :assert-eq
-   :args {:actual {:parent :gcd :args {:a -8 :b 12}}
-          :expected 4}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :mathx.tests/_anon-8f8b7cc2b06f3b5c], :expected [:value 4]}}
 
   {:name :gcd-of-coprimes-is-1
    :description "gcd(9, 28) = 1."
    :parent :assert-eq
-   :args {:actual {:parent :gcd :args {:a 9 :b 28}}
-          :expected 1}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :mathx.tests/_anon-70f426fbc51c941a], :expected [:value 1]}}
 
   {:name :gcd-with-12-seeds-a-and-leaves-b-free
    :description "The composed fn-def: gcd-with-12 bound at b = 8 is 4."
    :parent :assert-eq
-   :args {:actual {:parent :gcd-with-12 :args {:b 8}}
-          :expected 4}}]}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :mathx.tests/_anon-6abe7f06f73a19a5], :expected [:value 4]}}]}

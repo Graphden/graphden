@@ -33,7 +33,7 @@
 ;;   ex-format-err   → "ERR: division by zero"
 
 
-{:namespace "examples.types-variants"
+{:input-format 2 :namespace "examples.types-variants"
  :description "Discriminated unions (tagged variants) — Result-style {:tag :ok|:err :value …} maps with predicate + accessor sugar from core.variants."
  :fns
  [;; --- constructors ---
@@ -47,12 +47,14 @@
   {:name :ex-result-ok
    :description "An OK variant carrying the string \"computed!\". Shape: `{:tag :ok :value \"computed!\"}`. The outer `{:value <map>}` keeps the whole map opaque so the inner `:value` key isn't mistaken for an arg-spec."
    :parent :const
-   :args {:value {:value {:tag :ok :value "computed!"}}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:tag :ok, :value "computed!"}]}}
 
   {:name :ex-result-err
    :description "An ERR variant carrying a human-readable error message. Same shape, different :tag. Discrimination at the :cond branch later picks this branch on `:tag = :err`."
    :parent :const
-   :args {:value {:value {:tag :err :value "division by zero"}}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:tag :err, :value "division by zero"}]}}
 
   ;; --- accessors ---
   ;;
@@ -63,12 +65,14 @@
   {:name :ex-tag-of-ok
    :description "Read the :tag of `:ex-result-ok` — produces the keyword `:ok` at runtime. Demonstrates the :variant-tag sugar over `(:get coll v :key :tag)`."
    :parent :variant-tag
-   :args {:coll :ex-result-ok}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :examples.types-variants/ex-result-ok]}}
 
   {:name :ex-value-of-ok
    :description "Read the :value of `:ex-result-ok` — produces the string \"computed!\". Mirrors :ex-tag-of-ok but for the payload."
    :parent :variant-value
-   :args {:coll :ex-result-ok}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :examples.types-variants/ex-result-ok]}}
 
   ;; --- predicate ---
   ;;
@@ -77,14 +81,16 @@
   {:name :ex-ok?
    :description "Is `:ex-result-ok` tagged :ok? Runtime: `true`. Same accessor under the hood as :variant-tag, lifted into a boolean via :equal?."
    :parent :variant-is?
-   :args {:coll :ex-result-ok
-          :tag {:value :ok}}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :tag {:type :any, :description nil, :required false}, :b {:type :any, :description "Right operand.", :required true}, :$lexical-5f83f519-eb84-5b88-a73c-a654e990ba5f {:type :any, :required false}}
+   :bind {:$lexical-5f83f519-eb84-5b88-a73c-a654e990ba5f [:ref :examples.types-variants/ex-result-ok], :tag [:value :ok], [:a :coll] [:project [:$lexical-5f83f519-eb84-5b88-a73c-a654e990ba5f]]}
+   :public-names {[:a :default] :default}}
 
   {:name :ex-err?
    :description "Is `:ex-result-ok` tagged :err? Runtime: `false`. Demonstrates that :variant-is? returns the bool directly — no need to wrap in :not for the negative case."
    :parent :variant-is?
-   :args {:coll :ex-result-ok
-          :tag {:value :err}}}
+   :input {:a {:type :any, :description "Left operand.", :required true}, :tag {:type :any, :description nil, :required false}, :b {:type :any, :description "Right operand.", :required true}, :$lexical-0cdd5472-41a7-51c9-a982-0f02f827b836 {:type :any, :required false}}
+   :bind {:$lexical-0cdd5472-41a7-51c9-a982-0f02f827b836 [:ref :examples.types-variants/ex-result-ok], :tag [:value :err], [:a :coll] [:project [:$lexical-0cdd5472-41a7-51c9-a982-0f02f827b836]]}
+   :public-names {[:a :default] :default}}
 
   ;; --- end-to-end discrimination via :cond ---
   ;;
@@ -98,59 +104,75 @@
   {:name :ex-format-ok
    :description "Pattern-match `:ex-result-ok`: returns `\"OK: computed!\"`. Flat `:cond` — `[is-ok? ok-msg is-err? err-msg]`."
    :parent :cond
-   :args {:clauses [:_ex-fmt-is-ok-on-ok  :_ex-fmt-ok-msg-on-ok
-                    :_ex-fmt-is-err-on-ok :_ex-fmt-err-msg-on-ok]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :examples.types-variants/_ex-fmt-is-ok-on-ok] [:ref :examples.types-variants/_ex-fmt-ok-msg-on-ok] [:ref :examples.types-variants/_ex-fmt-is-err-on-ok] [:ref :examples.types-variants/_ex-fmt-err-msg-on-ok]]}]}
+   :public-names {[:clauses :item-2 :a :default] [:project [:clauses :item-0 :a :default]], [:clauses :item-3 :parts :item-1 :default] [:project [:clauses :item-0 :a :default]], [:clauses :item-0 :a :default] :default, [:clauses :item-1 :parts :item-1 :default] [:project [:clauses :item-0 :a :default]]}}
 
   {:name :ex-format-err
    :description "Same shape as `:ex-format-ok` but discriminates against `:ex-result-err`: returns `\"ERR: division by zero\"`. `:cond` picks the :err branch when :variant-is? :ok fails."
    :parent :cond
-   :args {:clauses [:_ex-fmt-is-ok-on-err  :_ex-fmt-ok-msg-on-err
-                    :_ex-fmt-is-err-on-err :_ex-fmt-err-msg-on-err]}}
+   :input {:clauses {:type :sequence, :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref.", :required true}}
+   :bind {:clauses [:list-builder {:tail :append-only, :items [[:ref :examples.types-variants/_ex-fmt-is-ok-on-err] [:ref :examples.types-variants/_ex-fmt-ok-msg-on-err] [:ref :examples.types-variants/_ex-fmt-is-err-on-err] [:ref :examples.types-variants/_ex-fmt-err-msg-on-err]]}]}
+   :public-names {[:clauses :item-0 :a :default] :default, [:clauses :item-2 :a :default] [:project [:clauses :item-0 :a :default]], [:clauses :item-3 :parts :item-1 :default] [:project [:clauses :item-0 :a :default]], [:clauses :item-1 :parts :item-1 :default] [:project [:clauses :item-0 :a :default]]}}
 
   ;; --- test / result fns for ex-format-ok (variant = :ex-result-ok) ---
 
   {:name :_ex-fmt-is-ok-on-ok
    :parent :variant-is?
-   :args {:coll :ex-result-ok
-          :tag {:value :ok}}}
+   :input {:tag {:type :any, :description nil, :required false}, :a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}, :$lexical-e9762392-3c35-54f3-a7de-1bf61f0f01ef {:type :any, :required false}}
+   :bind {:tag [:value :ok], :$lexical-e9762392-3c35-54f3-a7de-1bf61f0f01ef [:ref :examples.types-variants/ex-result-ok], [:a :coll] [:project [:$lexical-e9762392-3c35-54f3-a7de-1bf61f0f01ef]]}
+   :public-names {[:a :default] :default}}
 
   {:name :_ex-fmt-is-err-on-ok
    :parent :variant-is?
-   :args {:coll :ex-result-ok
-          :tag {:value :err}}}
+   :input {:tag {:type :any, :description nil, :required false}, :a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}, :$lexical-6c9e9056-80ab-55eb-a654-c787bc02fe68 {:type :any, :required false}}
+   :bind {:$lexical-6c9e9056-80ab-55eb-a654-c787bc02fe68 [:ref :examples.types-variants/ex-result-ok], :tag [:value :err], [:a :coll] [:project [:$lexical-6c9e9056-80ab-55eb-a654-c787bc02fe68]]}
+   :public-names {[:a :default] :default}}
 
   {:name :_ex-fmt-ok-msg-on-ok
    :parent :str
-   :args {:parts [{:value "OK: "} :_ex-fmt-extract-value-on-ok]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "OK: "] [:ref :examples.types-variants/_ex-fmt-extract-value-on-ok]]}]}
+   :public-names {[:parts :item-1 :default] :default}}
 
   {:name :_ex-fmt-err-msg-on-ok
    :parent :str
-   :args {:parts [{:value "ERR: "} :_ex-fmt-extract-value-on-ok]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "ERR: "] [:ref :examples.types-variants/_ex-fmt-extract-value-on-ok]]}]}
+   :public-names {[:parts :item-1 :default] :default}}
 
   {:name :_ex-fmt-extract-value-on-ok
    :parent :variant-value
-   :args {:coll :ex-result-ok}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :examples.types-variants/ex-result-ok]}}
 
   ;; --- test / result fns for ex-format-err (variant = :ex-result-err) ---
 
   {:name :_ex-fmt-is-ok-on-err
    :parent :variant-is?
-   :args {:coll :ex-result-err
-          :tag {:value :ok}}}
+   :input {:tag {:type :any, :description nil, :required false}, :a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}, :$lexical-b728e807-f01a-53db-a0a1-b0c236f42183 {:type :any, :required false}}
+   :bind {:tag [:value :ok], :$lexical-b728e807-f01a-53db-a0a1-b0c236f42183 [:ref :examples.types-variants/ex-result-err], [:a :coll] [:project [:$lexical-b728e807-f01a-53db-a0a1-b0c236f42183]]}
+   :public-names {[:a :default] :default}}
 
   {:name :_ex-fmt-is-err-on-err
    :parent :variant-is?
-   :args {:coll :ex-result-err
-          :tag {:value :err}}}
+   :input {:tag {:type :any, :description nil, :required false}, :a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}, :$lexical-7985afaf-e763-5a97-bb16-bb7fe4179170 {:type :any, :required false}}
+   :bind {:tag [:value :err], :$lexical-7985afaf-e763-5a97-bb16-bb7fe4179170 [:ref :examples.types-variants/ex-result-err], [:a :coll] [:project [:$lexical-7985afaf-e763-5a97-bb16-bb7fe4179170]]}
+   :public-names {[:a :default] :default}}
 
   {:name :_ex-fmt-ok-msg-on-err
    :parent :str
-   :args {:parts [{:value "OK: "} :_ex-fmt-extract-value-on-err]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "OK: "] [:ref :examples.types-variants/_ex-fmt-extract-value-on-err]]}]}
+   :public-names {[:parts :item-1 :default] :default}}
 
   {:name :_ex-fmt-err-msg-on-err
    :parent :str
-   :args {:parts [{:value "ERR: "} :_ex-fmt-extract-value-on-err]}}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value "ERR: "] [:ref :examples.types-variants/_ex-fmt-extract-value-on-err]]}]}
+   :public-names {[:parts :item-1 :default] :default}}
 
   {:name :_ex-fmt-extract-value-on-err
    :parent :variant-value
-   :args {:coll :ex-result-err}}]}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :examples.types-variants/ex-result-err]}}]}

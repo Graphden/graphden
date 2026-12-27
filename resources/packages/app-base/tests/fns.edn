@@ -11,24 +11,97 @@
 ;; binding comes back keyword-keyed from the JSONB round-trip and would
 ;; never `=` a string-keyed runtime map.
 
-{:namespace "app.common.tests"
+{:private-fns [{:name :_anon-a3ccca5f06b37f2a, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.common.tests/_anon-a2b4879907d54fab], :default [:value nil], :key [:value "post"]}}
+   {:name :_anon-5bd84fa71cc0ec6f, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :$lexical-5e77d9ab-19f2-53b1-a476-b6638b49fb42 {:type :sequence, :required false}}, :parent :app.common.tests/_t-method-data, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-5e77d9ab-19f2-53b1-a476-b6638b49fb42 [:ref :app.common.tests/_t-get-route], [:coll :route] [:project [:$lexical-5e77d9ab-19f2-53b1-a476-b6638b49fb42]]}}
+   {:name :_anon-46b7b502c7ce5515, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :$lexical-03c79d15-6a1c-53a8-876f-078498b73f45 {:type :sequence, :required false}}, :parent :app.common.tests/_t-method-data, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-03c79d15-6a1c-53a8-876f-078498b73f45 [:ref :app.common.tests/_anon-c02a4e9f57059216], [:coll :route] [:project [:$lexical-03c79d15-6a1c-53a8-876f-078498b73f45]]}}
+   {:name :_anon-897f7ce75d6cf39a, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :$lexical-f398e1b2-4544-5204-bcbd-9f5a838cf627 {:type :sequence, :required false}}, :parent :app.common.tests/_t-method-data, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-f398e1b2-4544-5204-bcbd-9f5a838cf627 [:ref :app.common.tests/_anon-a8a6c7c1b5c52a94], [:coll :route] [:project [:$lexical-f398e1b2-4544-5204-bcbd-9f5a838cf627]]}}
+   {:name :_anon-62eec58f578b0121, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :$lexical-f685eab2-96af-5d14-82ac-e79bcdd0dcd0 {:type :sequence, :required false}}, :parent :app.common.tests/_t-method-data, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-f685eab2-96af-5d14-82ac-e79bcdd0dcd0 [:ref :app.common.tests/_anon-9a1f359c899bcd51], [:coll :route] [:project [:$lexical-f685eab2-96af-5d14-82ac-e79bcdd0dcd0]]}}
+   {:name :_anon-3ed3d3e086d54ed2, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.common.tests/_anon-d5ddda3848a936fb]}}
+   {:name :_anon-569d8e81b031ece0, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.common.tests/_anon-897f7ce75d6cf39a], :default [:value nil], :key [:value "middleware"]}}
+   {:name :_anon-4840a3bee078a4fc, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.common.tests/_anon-a3ccca5f06b37f2a]}}
+   {:name :_anon-5119df68a7ce2316, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :$lexical-df8aac8e-209c-543e-aef8-77116e6d6fdc {:type :sequence, :required false}}, :parent :app.common.tests/_t-method-data, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-df8aac8e-209c-543e-aef8-77116e6d6fdc [:ref :app.common.tests/_anon-5e95cbb8fa16119d], [:coll :route] [:project [:$lexical-df8aac8e-209c-543e-aef8-77116e6d6fdc]]}}
+   {:name :_anon-d115b2f5be92fbfe, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.common.tests/_anon-5119df68a7ce2316]}}
+   {:name :_anon-44ecd96a9fa1f70a, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :$lexical-02a19c23-7853-544d-abf7-88bbbd821c87 {:type :sequence, :required false}}, :parent :app.common.tests/_t-method-data, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-02a19c23-7853-544d-abf7-88bbbd821c87 [:ref :app.common.tests/_t-get-route-mw], [:coll :route] [:project [:$lexical-02a19c23-7853-544d-abf7-88bbbd821c87]]}}
+   {:name :_anon-d98e8c7fa56b96dc, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :$lexical-98366391-8ef9-5686-a91e-d755bea7e28e {:type :sequence, :required false}}, :parent :app.common.tests/_t-method-data, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-98366391-8ef9-5686-a91e-d755bea7e28e [:ref :app.common.tests/_anon-53f143422f0262ff], [:coll :route] [:project [:$lexical-98366391-8ef9-5686-a91e-d755bea7e28e]]}}
+   {:name :_anon-77ddf0bbcd01ec8c, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :app.prefs/pref-key-known?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:substring :pref-key] [:value ""]}}
+   {:name :_anon-af8801079f83f559, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :$lexical-0e6471f4-cf6d-5474-a974-562ea5b6c6fd {:type :sequence, :required false}}, :parent :app.common.tests/_t-method-data, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-0e6471f4-cf6d-5474-a974-562ea5b6c6fd [:ref :app.common.tests/_t-get-route-mw], [:coll :route] [:project [:$lexical-0e6471f4-cf6d-5474-a974-562ea5b6c6fd]]}}
+   {:name :_anon-a324934d9b4b2f2a, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value :absent], :key [:value "middleware"], :coll [:ref :app.common.tests/_anon-62eec58f578b0121]}}
+   {:name :_anon-ae8733ca4252b57f, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.common.tests/_anon-569d8e81b031ece0]}}
+   {:name :_anon-5e95cbb8fa16119d, :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-b2367dc0-c883-5dff-9909-24cd166d0323 {:type [:fn {:arg b} c :any :unknown], :required false}}, :parent :app.routes.method/post-route-with-middleware, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:path [:value "/p"], :$lexical-b2367dc0-c883-5dff-9909-24cd166d0323 [:ref :app.common.tests/_t-echo-handler], :middleware [:list-builder {:tail :append-only, :items []}], [:items :item-1 :map :value :handler] [:project [:$lexical-b2367dc0-c883-5dff-9909-24cd166d0323]]}}
+   {:name :_anon-d5ddda3848a936fb, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :$lexical-36c19461-1b8e-5c32-b62d-3495738085da {:type :sequence, :required false}}, :parent :app.common.tests/_t-method-data, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-36c19461-1b8e-5c32-b62d-3495738085da [:ref :app.common.tests/_anon-3c279aaa3b4f8862], [:coll :route] [:project [:$lexical-36c19461-1b8e-5c32-b62d-3495738085da]]}}
+   {:name :_anon-5595be4a52c6f9a7, :input {:value {:type :any, :description "Value to return as-is.", :required true}}, :parent :core.logic/const, :description "Synthetic — extracted from an inline anon fn-def.", :return-type :any, :bind {:value [:value "const"]}}
+   {:name :_anon-1d13fab477bd6f68, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :app.prefs/pref-key-known?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:substring :pref-key] [:value "theme"]}}
+   {:name :_anon-58ed5c8bbee7dbf0, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.common.tests/_anon-c6ce1291eb39231d]}}
+   {:name :_anon-adde3a308f6edb4e, :input {:coll {:type [:union [:list a] [:set a]], :description "List to sort.", :required true}}, :parent :core.collections/sort, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.common.tests/_anon-3ed3d3e086d54ed2]}}
+   {:name :_anon-8ade5307a1474dcc, :input {:coll {:type [:union [:list a] [:set a]], :description "List to sort.", :required true}}, :parent :core.collections/sort, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.common.tests/_anon-d115b2f5be92fbfe]}}
+   {:name :_anon-a17808b414a56122, :input {:coll {:type [:union [:list a] [:set a]], :description "List to sort.", :required true}}, :parent :core.collections/sort, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.common.tests/_anon-c55b3dc7d28a792f]}}
+   {:name :_anon-3edf4bc8e6b95a89, :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}, :parent :core.system/to-json-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:data [:ref :app.common.tests/_anon-71754f654edfafc9]}}
+   {:name :_anon-a2bb56dac96e0ebf, :input {:coll {:type [:union :null [:list a]], :description "List to take the rest of.", :required true}, :route {:type [:union :null [:list :any]], :description nil, :required false, :default nil}}, :parent :core.collections/rest, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:route]]}}
+   {:name :_anon-d2fd8bbfd8820584, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value "middleware"], :coll [:ref :app.common.tests/_anon-af8801079f83f559]}}
+   {:name :_anon-343d41cf0b881e6d, :input {:map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}, :parent :core.collections/get-in, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.common.tests/_anon-e5dc39145f35d9de], :default [:value nil], :path [:list-builder {:tail :append-only, :items [[:value "get"]]}]}}
+   {:name :_anon-89566c829245275a, :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}, :item {:type :any, :description nil, :required false}}, :parent :app.common/named-fn-def?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:item [:value {:parent :const}], [:values :item-0 :item] [:project [:item]], [:values :item-1 :value :item] [:project [:item]]}, :alias-sources {:item {:path [:values :item-0 :item], :shared true}}}
+   {:name :_anon-a60545d901293fb4, :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}, :item {:type :any, :description nil, :required false}}, :parent :app.common/named-fn-def?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:item [:value {:name :x, :parent :const}], [:values :item-0 :item] [:project [:item]], [:values :item-1 :value :item] [:project [:item]]}, :alias-sources {:item {:path [:values :item-0 :item], :shared true}}}
+   {:name :_anon-d2c24a2c3cae9a84, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.common.tests/_anon-d98e8c7fa56b96dc]}}
+   {:name :_anon-a772e85e917b18f5, :input {:coll {:type [:union [:list a] [:set a]], :description "List to sort.", :required true}}, :parent :core.collections/sort, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.common.tests/_anon-688bf2c27d59f793]}}
+   {:name :_anon-ad5d57b6a0846193, :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}, :parent :core.system/to-json-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:data [:ref :app.common.tests/_anon-bfee3cbe00e415c8]}}
+   {:name :_anon-46282734e8f5e353, :input {:data {:type :jsonb, :description "Any JSON-encodable value.", :required true}}, :parent :core.system/to-json-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:data [:ref :app.common/health-status-base]}}
+   {:name :_anon-71754f654edfafc9, :input {:timestamp {:type :any, :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :app.common/assoc-timestamp, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:timestamp [:value 5], :map [:value {"a" 1}]}}
+   {:name :_anon-59a0990a01951adc, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.common.tests/_anon-321dee9a5af77eb1]}}
+   {:name :_anon-ef16e825b1346907, :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}, :item {:type :any, :description nil, :required false}}, :parent :app.common/named-fn-def?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:item [:ref :app.common.tests/_anon-5595be4a52c6f9a7], [:values :item-1 :value :item] [:project [:item]], [:values :item-0 :item] [:project [:item]]}, :alias-sources {:item {:path [:values :item-0 :item], :shared true}}}
+   {:name :_anon-c1602387017da3d5, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :app.prefs/pref-key-known?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:substring :pref-key] [:value "components"]}}
+   {:name :_anon-214f84fe1a7381fb, :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-0374c18b-b083-5f0e-b792-1fc4c6981ee9 {:type [:fn {:arg b} c :any :unknown], :required false}}, :parent :app.routes.method/delete-route-with-middleware, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-0374c18b-b083-5f0e-b792-1fc4c6981ee9 [:ref :app.common.tests/_t-echo-handler], :path [:value "/p"], :middleware [:list-builder {:tail :append-only, :items []}], [:items :item-1 :map :value :handler] [:project [:$lexical-0374c18b-b083-5f0e-b792-1fc4c6981ee9]]}}
+   {:name :_anon-c55b3dc7d28a792f, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.common.tests/_anon-9fd10d8e183a26a1]}}
+   {:name :_anon-d0fbcec296e46c8d, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.common.tests/_anon-46b7b502c7ce5515]}}
+   {:name :_anon-9ba03998e039ffa7, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}, :parent :core.collections/first, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.common.tests/_t-get-route]}}
+   {:name :_anon-9a1f359c899bcd51, :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-81c5fc30-0f1d-5ac0-ba4a-e52ccb15a37c {:type [:fn {:arg b} c :any :unknown], :required false}}, :parent :app.routes.method/get-route-with-middleware, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-81c5fc30-0f1d-5ac0-ba4a-e52ccb15a37c [:ref :app.common.tests/_t-echo-handler], :path [:value "/p"], :middleware [:list-builder {:tail :append-only, :items []}], [:items :item-1 :map :value :handler] [:project [:$lexical-81c5fc30-0f1d-5ac0-ba4a-e52ccb15a37c]]}}
+   {:name :_anon-c23e8eec23b78aca, :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}, :item {:type :any, :description nil, :required false}}, :parent :app.common/named-fn-def?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:item [:value {:name nil}], [:values :item-1 :value :item] [:project [:item]], [:values :item-0 :item] [:project [:item]]}, :alias-sources {:item {:path [:values :item-0 :item], :shared true}}}
+   {:name :_anon-c6ce1291eb39231d, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :method {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}, :$lexical-62c5a7c8-d960-5574-ac26-51e2dfa1da96 {:type [:fn {:arg b} c :any :unknown], :required false}}, :parent :app.common/method-map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-62c5a7c8-d960-5574-ac26-51e2dfa1da96 [:ref :app.common.tests/_t-echo-handler], :method [:value "get"], [:value :handler] [:project [:$lexical-62c5a7c8-d960-5574-ac26-51e2dfa1da96]]}}
+   {:name :_anon-3c279aaa3b4f8862, :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-10c66f0c-946a-53df-bcd3-0599d69d3a72 {:type [:fn {:arg b} c :any :unknown], :required false}}, :parent :app.routes.auth/get-auth-required, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:path [:value "/a"], :$lexical-10c66f0c-946a-53df-bcd3-0599d69d3a72 [:ref :app.common.tests/_t-echo-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-10c66f0c-946a-53df-bcd3-0599d69d3a72]]}}
+   {:name :_anon-321dee9a5af77eb1, :input {:map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}, :parent :core.collections/get-in, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :map [:ref :app.common.tests/_anon-44ecd96a9fa1f70a], :path [:list-builder {:tail :append-only, :items [[:value "get"]]}]}}
+   {:name :_anon-5e08678d6fe565ff, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :$lexical-62df5ff3-331e-531e-a647-c72f0a59bfdf {:type :sequence, :required false}}, :parent :app.common.tests/_t-method-data, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-62df5ff3-331e-531e-a647-c72f0a59bfdf [:ref :app.common.tests/_anon-214f84fe1a7381fb], [:coll :route] [:project [:$lexical-62df5ff3-331e-531e-a647-c72f0a59bfdf]]}}
+   {:name :_anon-53d4d05cdd8ef35a, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.common.tests/_anon-343d41cf0b881e6d]}}
+   {:name :_anon-35ae2f3d42a4aa49, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :app.prefs/pref-key-known?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:substring :pref-key] [:value "them"]}}
+   {:name :_anon-bfee3cbe00e415c8, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :status {:type :any, :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :app.common/assoc-status, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:status [:value "ok"]}}
+   {:name :_anon-f317f4ec7711bd36, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.common.tests/_anon-3679d0966bd8bb59]}}
+   {:name :_anon-c02a4e9f57059216, :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-288b56bd-5876-5c34-889d-af7039d5f84b {:type [:fn {:arg b} c :any :unknown], :required false}}, :parent :app.routes.method/post-route, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-288b56bd-5876-5c34-889d-af7039d5f84b [:ref :app.common.tests/_t-echo-handler], :path [:value "/p"], [:items :item-1 :value :handler] [:project [:$lexical-288b56bd-5876-5c34-889d-af7039d5f84b]]}}
+   {:name :_anon-9fd10d8e183a26a1, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :$lexical-5c00d8f6-983e-5d28-a76e-06e593b26ee4 {:type :sequence, :required false}}, :parent :app.common.tests/_t-method-data, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-5c00d8f6-983e-5d28-a76e-06e593b26ee4 [:ref :app.common.tests/_t-get-route-mw], [:coll :route] [:project [:$lexical-5c00d8f6-983e-5d28-a76e-06e593b26ee4]]}}
+   {:name :_anon-a1c563004e8e82ab, :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-43ab0c0d-c975-5ffb-a30b-635af46e1654 {:type [:fn {:arg b} c :any :unknown], :required false}}, :parent :app.routes.method/put-route-with-middleware, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:path [:value "/p"], :$lexical-43ab0c0d-c975-5ffb-a30b-635af46e1654 [:ref :app.common.tests/_t-echo-handler], :middleware [:list-builder {:tail :append-only, :items []}], [:items :item-1 :map :value :handler] [:project [:$lexical-43ab0c0d-c975-5ffb-a30b-635af46e1654]]}}
+   {:name :_anon-a2b4879907d54fab, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :method {:type :any, :description nil, :required false}, :value {:type :any, :description "Value to write.", :required true}, :$lexical-74e01b68-2a0a-54c5-8e9d-eb67ba2ad987 {:type [:fn {:arg b} c :any :unknown], :required false}}, :parent :app.common/method-map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:method [:value "post"], :$lexical-74e01b68-2a0a-54c5-8e9d-eb67ba2ad987 [:ref :app.common.tests/_t-echo-handler], [:value :handler] [:project [:$lexical-74e01b68-2a0a-54c5-8e9d-eb67ba2ad987]]}}
+   {:name :_anon-9de9b946bedd654c, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.common.tests/_anon-cce452a0a5b3cc82]}}
+   {:name :_anon-035d7ef659fc40e5, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}, :parent :core.collections/first, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.common.tests/_t-get-route-mw]}}
+   {:name :_anon-cce452a0a5b3cc82, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :handler {:type [:fn {:arg b} c :any :unknown], :description nil, :required false}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :app.common/assoc-handler, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:handler [:ref :app.common.tests/_t-echo-handler]}}
+   {:name :_anon-3679d0966bd8bb59, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :$lexical-c43b0726-8d70-5c1d-b31f-2a7acfd3acf7 {:type :sequence, :required false}}, :parent :app.common.tests/_t-method-data, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-c43b0726-8d70-5c1d-b31f-2a7acfd3acf7 [:ref :app.common.tests/_anon-a1c563004e8e82ab], [:coll :route] [:project [:$lexical-c43b0726-8d70-5c1d-b31f-2a7acfd3acf7]]}}
+   {:name :_anon-5e0c761600bc1846, :input {:coll {:type [:union [:list a] [:set a]], :description "List to sort.", :required true}}, :parent :core.collections/sort, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.common.tests/_anon-f317f4ec7711bd36]}}
+   {:name :_anon-a8a6c7c1b5c52a94, :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-bf1b0a88-9046-5ef7-9e49-f1b72c26ae77 {:type [:fn {:arg b} c :any :unknown], :required false}}, :parent :app.routes.auth/get-auth-required, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:path [:value "/a"], :$lexical-bf1b0a88-9046-5ef7-9e49-f1b72c26ae77 [:ref :app.common.tests/_t-echo-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-bf1b0a88-9046-5ef7-9e49-f1b72c26ae77]]}}
+   {:name :_anon-bf806e309bcf282c, :input {:coll {:type [:union [:list a] [:set a]], :description "List to sort.", :required true}}, :parent :core.collections/sort, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.common.tests/_anon-d2c24a2c3cae9a84]}}
+   {:name :_anon-c5c3054f1bdedb0e, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.common.tests/_anon-5bd84fa71cc0ec6f]}}
+   {:name :_anon-df86949a1afa3732, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :app.prefs/pref-key-known?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:substring :pref-key] [:value "keymap"]}}
+   {:name :_anon-688bf2c27d59f793, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.common.tests/_anon-5e08678d6fe565ff]}}
+   {:name :_anon-e5dc39145f35d9de, :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}, :$lexical-45d2de30-036c-5b0f-a47f-6bcf2105c05b {:type :sequence, :required false}}, :parent :app.common.tests/_t-method-data, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:$lexical-45d2de30-036c-5b0f-a47f-6bcf2105c05b [:ref :app.common.tests/_t-get-route], [:coll :route] [:project [:$lexical-45d2de30-036c-5b0f-a47f-6bcf2105c05b]]}}
+   {:name :_anon-6c9dcac268721a04, :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}, :parent :core.collections/count, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.common.tests/_t-get-route]}}
+   {:name :_anon-3166f66562384075, :input {:string {:type [:union :null :text], :description "String to search (nil → returns false).", :required true}, :substring {:type :text, :description "Substring to find.", :required true}}, :parent :app.prefs/pref-key-known?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {[:substring :pref-key] [:value "font"]}}
+   {:name :_anon-53f143422f0262ff, :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-bd4b89eb-a3ae-5237-94b1-43e021970bae {:type [:fn {:arg b} c :any :unknown], :required false}}, :parent :app.routes.auth/post, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:path [:value "/a"], :$lexical-bd4b89eb-a3ae-5237-94b1-43e021970bae [:ref :app.common.tests/_t-echo-handler], [:items :item-1 :map :value :handler] [:project [:$lexical-bd4b89eb-a3ae-5237-94b1-43e021970bae]]}}]
+ :input-format 2 :namespace "app.common.tests"
  :description "Platform self-tests for app-base: route templates (plain / with-middleware / auth presets), method-map + assoc-handler shapes, health-status helpers, named-fn-def?, and the preference-key vocabulary."
  :fns
  [{:name :_t-echo-handler
    :description "Test handler — a Ring callable that returns the request it was given."
    :lambda-params [:request]
    :parent :const
-   :args {:value {:as :request}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}, :request {:type :any, :description nil, :required false}}
+   :bind {:value [:project [:request]]}}
 
   {:name :_t-get-route
    :description "Subject: a concrete `:get-route` mounted at `/t` over the echo handler."
    :parent :get-route
-   :args {:path "/t" :handler :_t-echo-handler}}
+   :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}, :$lexical-dedf8ec8-6c55-5feb-8092-a3eeb62f8c07 {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-dedf8ec8-6c55-5feb-8092-a3eeb62f8c07 [:ref :app.common.tests/_t-echo-handler], :path [:value "/t"], [:items :item-1 :value :handler] [:project [:$lexical-dedf8ec8-6c55-5feb-8092-a3eeb62f8c07]]}}
 
   {:name :_t-get-route-mw
    :description "Subject: a concrete `:get-route-with-middleware` at `/t` with a placeholder middleware list."
    :parent :get-route-with-middleware
-   :args {:path "/t" :handler :_t-echo-handler :middleware ["mw-a" "mw-b"]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}, :$lexical-2e524adb-dd0a-5827-8e1a-d955fe1a3b2e {:type [:fn {:arg b} c :any :unknown], :required false}}
+   :bind {:$lexical-2e524adb-dd0a-5827-8e1a-d955fe1a3b2e [:ref :app.common.tests/_t-echo-handler], :path [:value "/t"], :middleware [:list-builder {:tail :append-only, :items [[:value "mw-a"] [:value "mw-b"]]}], [:items :item-1 :map :value :handler] [:project [:$lexical-2e524adb-dd0a-5827-8e1a-d955fe1a3b2e]]}}
 
   ;; `:named-fn-def?`'s `:item` slot is a union of the shapes an upsert
   ;; payload entry can take; the REJECT case feeds it a bare string, which
@@ -42,203 +115,209 @@
    :parent :first
    :return-type :any
    :return-type-wide? true
-   :args {:coll {:parent :rest :args {:coll {:as :route}}}}}
+   :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
+   :bind {:coll [:ref :app.common.tests/_anon-a2bb56dac96e0ebf]}
+   :public-names {[:coll :route] :route}}
 
   ;; --- assoc-status / assoc-timestamp / health ---
   {:name :assoc-status-builds-status-map
    :description "`:assoc-status` puts `:status` under the string key \"status\" of a fresh map."
    :parent :assert-eq
-   :args {:actual {:parent :to-json-string :args {:data {:parent :assoc-status :args {:status "ok"}}}}
-          :expected "{\"status\":\"ok\"}"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "{\"status\":\"ok\"}"], :actual [:ref :app.common.tests/_anon-ad5d57b6a0846193]}}
 
   {:name :health-status-base-is-healthy
    :description "`:health-status-base` is exactly `{\"status\" \"healthy\"}`."
    :parent :assert-eq
-   :args {:actual {:parent :to-json-string :args {:data :health-status-base}}
-          :expected "{\"status\":\"healthy\"}"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.common.tests/_anon-46282734e8f5e353], :expected [:value "{\"status\":\"healthy\"}"]}}
 
   {:name :assoc-timestamp-adds-timestamp-key
    :description "`:assoc-timestamp` adds \"timestamp\" and keeps the map's other entries."
    :parent :assert-eq
-   :args {:actual {:parent :to-json-string :args {:data {:parent :assoc-timestamp :args {:map {:value {"a" 1}} :timestamp 5}}}}
-          :expected "{\"a\":1,\"timestamp\":5}"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.common.tests/_anon-3edf4bc8e6b95a89], :expected [:value "{\"a\":1,\"timestamp\":5}"]}}
 
   ;; --- named-fn-def? ---
   {:name :named-fn-def-accepts-map-with-name
    :description "A map carrying `:name` is an addressable fn-def."
    :parent :assert
-   :args {:value {:parent :named-fn-def? :args {:item {:value {:name :x :parent :const}}}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.common.tests/_anon-a60545d901293fb4]}}
 
   {:name :named-fn-def-rejects-map-without-name
    :description "A map with no `:name` (an anonymous top-level def) is rejected."
    :parent :assert-eq
-   :args {:actual {:parent :named-fn-def? :args {:item {:value {:parent :const}}}}
-          :expected false}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.common.tests/_anon-89566c829245275a], :expected [:value false]}}
 
   {:name :named-fn-def-rejects-nil-name
    :description "`:name nil` counts as absent."
    :parent :assert-eq
-   :args {:actual {:parent :named-fn-def? :args {:item {:value {:name nil}}}}
-          :expected false}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.common.tests/_anon-c23e8eec23b78aca], :expected [:value false]}}
 
   {:name :named-fn-def-rejects-non-map
    :description "A bare string is not a fn-def map — `:and` short-circuits on the `:is-a? :map` guard."
    :parent :assert-eq
-   :args {:actual {:parent :named-fn-def? :args {:item {:parent :const :return-type :any :return-type-wide? true :args {:value "const"}}}}
-          :expected false}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value false], :actual [:ref :app.common.tests/_anon-ef16e825b1346907]}}
 
   ;; --- prefs vocabulary ---
   {:name :pref-keys-are-theme-keymap-and-components
    :description "The editor's preference vocabulary is exactly `theme`, `keymap`, and `components`, in that order."
    :parent :assert-eq
-   :args {:actual :pref-keys
-          :expected ["theme" "keymap" "components"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value ["theme" "keymap" "components"]], :actual [:ref :app.prefs/pref-keys]}}
 
   {:name :pref-key-known-accepts-theme
    :description "`theme` is a known preference key."
    :parent :assert
-   :args {:value {:parent :pref-key-known? :args {:pref-key "theme"}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.common.tests/_anon-1d13fab477bd6f68]}}
 
   {:name :pref-key-known-accepts-keymap
    :description "`keymap` is a known preference key."
    :parent :assert
-   :args {:value {:parent :pref-key-known? :args {:pref-key "keymap"}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.common.tests/_anon-df86949a1afa3732]}}
 
   {:name :pref-key-known-accepts-components
    :description "`components` persists personal menu/picker graph identities and is a known preference key."
    :parent :assert
-   :args {:value {:parent :pref-key-known? :args {:pref-key "components"}}}}
+   :input {:value {:type :any, :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result.", :required true}}
+   :bind {:value [:ref :app.common.tests/_anon-c1602387017da3d5]}}
 
   {:name :pref-key-known-rejects-unknown-key
    :description "A key outside the vocabulary is rejected."
    :parent :assert-eq
-   :args {:actual {:parent :pref-key-known? :args {:pref-key "font"}}
-          :expected false}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.common.tests/_anon-3166f66562384075], :expected [:value false]}}
 
   {:name :pref-key-known-rejects-prefix-of-a-key
    :description "The membership test is whole-key (`|`-delimited): `them` is not `theme`."
    :parent :assert-eq
-   :args {:actual {:parent :pref-key-known? :args {:pref-key "them"}}
-          :expected false}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value false], :actual [:ref :app.common.tests/_anon-35ae2f3d42a4aa49]}}
 
   {:name :pref-key-known-rejects-empty-key
    :description "The empty string is not a preference key."
    :parent :assert-eq
-   :args {:actual {:parent :pref-key-known? :args {:pref-key ""}}
-          :expected false}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value false], :actual [:ref :app.common.tests/_anon-77ddf0bbcd01ec8c]}}
 
   ;; --- route vocabulary: shapes ---
   {:name :assoc-handler-builds-handler-map
    :description "`:assoc-handler` yields a one-entry map keyed \"handler\"."
    :parent :assert-eq
-   :args {:actual {:parent :keys :args {:map {:parent :assoc-handler :args {:handler :_t-echo-handler}}}}
-          :expected ["handler"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.common.tests/_anon-9de9b946bedd654c], :expected [:value ["handler"]]}}
 
   {:name :method-map-keys-by-method
    :description "`:method-map` is a one-entry map keyed by the HTTP method string."
    :parent :assert-eq
-   :args {:actual {:parent :keys :args {:map {:parent :method-map :args {:method "get" :handler :_t-echo-handler}}}}
-          :expected ["get"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.common.tests/_anon-58ed5c8bbee7dbf0], :expected [:value ["get"]]}}
 
   {:name :method-map-nests-handler-under-method
    :description "Under the method key sits the `{\"handler\" h}` map reitit reads."
    :parent :assert-eq
-   :args {:actual {:parent :keys :args {:map {:parent :get :args {:coll {:parent :method-map :args {:method "post" :handler :_t-echo-handler}} :key "post" :default nil}}}}
-          :expected ["handler"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.common.tests/_anon-4840a3bee078a4fc], :expected [:value ["handler"]]}}
 
   {:name :route-is-path-then-method-data
    :description "A `:route` is the 2-vector `[path method-data]`."
    :parent :assert-eq
-   :args {:actual {:parent :count :args {:coll :_t-get-route}}
-          :expected 2}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.common.tests/_anon-6c9dcac268721a04], :expected [:value 2]}}
 
   {:name :route-first-item-is-path
    :description "The route's 0th item is the bound `:path`."
    :parent :assert-eq
-   :args {:actual {:parent :first :args {:coll :_t-get-route}}
-          :expected "/t"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "/t"], :actual [:ref :app.common.tests/_anon-9ba03998e039ffa7]}}
 
   {:name :get-route-binds-get-method
    :description "`:get-route` fixes the method key to \"get\"."
    :parent :assert-eq
-   :args {:actual {:parent :keys :args {:map {:parent :_t-method-data :args {:route :_t-get-route}}}}
-          :expected ["get"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value ["get"]], :actual [:ref :app.common.tests/_anon-c5c3054f1bdedb0e]}}
 
   {:name :post-route-binds-post-method
    :description "`:post-route` fixes the method key to \"post\"."
    :parent :assert-eq
-   :args {:actual {:parent :keys :args {:map {:parent :_t-method-data :args {:route {:parent :post-route :args {:path "/p" :handler :_t-echo-handler}}}}}}
-          :expected ["post"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value ["post"]], :actual [:ref :app.common.tests/_anon-d0fbcec296e46c8d]}}
 
   {:name :route-method-data-has-only-handler
    :description "A plain route's method data carries just \"handler\" — no middleware key."
    :parent :assert-eq
-   :args {:actual {:parent :keys :args {:map {:parent :get-in :args {:map {:parent :_t-method-data :args {:route :_t-get-route}} :path ["get"] :default nil}}}}
-          :expected ["handler"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.common.tests/_anon-53d4d05cdd8ef35a], :expected [:value ["handler"]]}}
 
   {:name :route-with-middleware-carries-middleware-list
    :description "`:route-with-middleware` stores the bound list under a route-data-level \"middleware\" key (beside the method entry — reitit composes it around the handler)."
    :parent :assert-eq
-   :args {:actual {:parent :get :args {:coll {:parent :_t-method-data :args {:route :_t-get-route-mw}} :key "middleware" :default nil}}
-          :expected ["mw-a" "mw-b"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value ["mw-a" "mw-b"]], :actual [:ref :app.common.tests/_anon-d2fd8bbfd8820584]}}
 
   {:name :route-with-middleware-method-data-keys
    :description "The middleware route's method data has exactly the method key and \"middleware\"."
    :parent :assert-eq
-   :args {:actual {:parent :sort :args {:coll {:parent :keys :args {:map {:parent :_t-method-data :args {:route :_t-get-route-mw}}}}}}
-          :expected ["get" "middleware"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value ["get" "middleware"]], :actual [:ref :app.common.tests/_anon-a17808b414a56122]}}
 
   {:name :route-with-middleware-keeps-handler-under-method
    :description "Under the method key the middleware route still carries just `{\"handler\" h}` — the middleware is NOT nested there."
    :parent :assert-eq
-   :args {:actual {:parent :keys :args {:map {:parent :get-in :args {:map {:parent :_t-method-data :args {:route :_t-get-route-mw}} :path ["get"] :default nil}}}}
-          :expected ["handler"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value ["handler"]], :actual [:ref :app.common.tests/_anon-59a0990a01951adc]}}
 
   {:name :route-with-middleware-first-item-is-path
    :description "The middleware route keeps the `[path method-data]` shape."
    :parent :assert-eq
-   :args {:actual {:parent :first :args {:coll :_t-get-route-mw}}
-          :expected "/t"}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value "/t"], :actual [:ref :app.common.tests/_anon-035d7ef659fc40e5]}}
 
   {:name :post-route-with-middleware-binds-post
    :description "`:post-route-with-middleware` fixes the method key to \"post\" (beside the route-level \"middleware\")."
    :parent :assert-eq
-   :args {:actual {:parent :sort :args {:coll {:parent :keys :args {:map {:parent :_t-method-data :args {:route {:parent :post-route-with-middleware :args {:path "/p" :handler :_t-echo-handler :middleware []}}}}}}}}
-          :expected ["middleware" "post"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.common.tests/_anon-8ade5307a1474dcc], :expected [:value ["middleware" "post"]]}}
 
   {:name :put-route-with-middleware-binds-put
    :description "`:put-route-with-middleware` fixes the method key to \"put\" (beside the route-level \"middleware\")."
    :parent :assert-eq
-   :args {:actual {:parent :sort :args {:coll {:parent :keys :args {:map {:parent :_t-method-data :args {:route {:parent :put-route-with-middleware :args {:path "/p" :handler :_t-echo-handler :middleware []}}}}}}}}
-          :expected ["middleware" "put"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value ["middleware" "put"]], :actual [:ref :app.common.tests/_anon-5e0c761600bc1846]}}
 
   {:name :delete-route-with-middleware-binds-delete
    :description "`:delete-route-with-middleware` fixes the method key to \"delete\" (beside the route-level \"middleware\")."
    :parent :assert-eq
-   :args {:actual {:parent :sort :args {:coll {:parent :keys :args {:map {:parent :_t-method-data :args {:route {:parent :delete-route-with-middleware :args {:path "/p" :handler :_t-echo-handler :middleware []}}}}}}}}
-          :expected ["delete" "middleware"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.common.tests/_anon-a772e85e917b18f5], :expected [:value ["delete" "middleware"]]}}
 
   {:name :empty-middleware-list-is-kept
    :description "An empty `:middleware` binding still writes the key (reitit sees `[]`, not absence)."
    :parent :assert-eq
-   :args {:actual {:parent :get :args {:coll {:parent :_t-method-data :args {:route {:parent :get-route-with-middleware :args {:path "/p" :handler :_t-echo-handler :middleware []}}}} :key "middleware" :default {:value :absent}}}
-          :expected []}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value []], :actual [:ref :app.common.tests/_anon-a324934d9b4b2f2a]}}
 
   ;; --- auth-required presets (app.routes.auth) ---
   {:name :auth-post-preset-binds-post
    :description "`app.routes.auth/post` is a POST route carrying route-level middleware."
    :parent :assert-eq
-   :args {:actual {:parent :sort :args {:coll {:parent :keys :args {:map {:parent :_t-method-data :args {:route {:parent :app.routes.auth/post :args {:path "/a" :handler :_t-echo-handler}}}}}}}}
-          :expected ["middleware" "post"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value ["middleware" "post"]], :actual [:ref :app.common.tests/_anon-bf806e309bcf282c]}}
 
   {:name :auth-get-preset-binds-get
    :description "`:get-auth-required` is a GET route carrying route-level middleware."
    :parent :assert-eq
-   :args {:actual {:parent :sort :args {:coll {:parent :keys :args {:map {:parent :_t-method-data :args {:route {:parent :get-auth-required :args {:path "/a" :handler :_t-echo-handler}}}}}}}}
-          :expected ["get" "middleware"]}}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:actual [:ref :app.common.tests/_anon-adde3a308f6edb4e], :expected [:value ["get" "middleware"]]}}
 
   {:name :auth-preset-carries-one-middleware
    :description "The auth presets attach exactly one middleware entry — `:auth-required-middleware`."
    :parent :assert-eq
-   :args {:actual {:parent :count :args {:coll {:parent :get :args {:coll {:parent :_t-method-data :args {:route {:parent :get-auth-required :args {:path "/a" :handler :_t-echo-handler}}}} :key "middleware" :default nil}}}}
-          :expected 1}}]}
+   :input {:actual {:type :any, :description "Computed value under test.", :required true}, :expected {:type :any, :description "Expected value (same type as `actual`).", :required true}}
+   :bind {:expected [:value 1], :actual [:ref :app.common.tests/_anon-ae8733ca4252b57f]}}]}

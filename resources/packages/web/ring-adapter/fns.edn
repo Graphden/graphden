@@ -22,7 +22,7 @@
 ;; `:auth-required-middleware` below) — no pre-router path-gating layer.
 
 
-{:namespace "web.ring-adapter"
+{:input-format 2 :namespace "web.ring-adapter"
  :description "Ring request → router → response pipeline, plus bearer-token auth middleware. The `:router-ring-response` fn-def is the canonical shape bound to `:http-server.handler`."
  :fns
  [;; =============================================================================
@@ -81,7 +81,9 @@
   {:name :ring-request
    :description "Single holder for the inbound Ring request — a `:const` rename that exposes `:value` as the free arg `:request`. All field extractors below source from this one fn so each request flows through it once."
    :parent :const
-   :args {:value {:as :request :type :ring-request-shape}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required false}}
+   :bind {:value [:project [:request]]}
+   :configure {[:value] {:type :web.ring-adapter/ring-request-shape}}}
 
   ;; Shared `:coll :ring-request` lookup — factor out the common binding so
   ;; each field extractor below just names the key it wants. Pinning
@@ -91,35 +93,43 @@
   {:name :ring-request-field
    :description "Helper that binds `:coll :ring-request` once. Children name the field they want via `:key` instead of repeating the request binding."
    :parent :get
-   :args {:coll {:ref :ring-request :type :ring-request-shape}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:coll [:ref :web.ring-adapter/ring-request]}
+   :configure {[:coll] {:type :web.ring-adapter/ring-request-shape}}
+   :public-names {[:coll :request] :request}}
 
   {:name :ring-method
    :description "HTTP method keyword from the Ring request (e.g. `:get`, `:post`)."
    :parent :ring-request-field
    :return-type :keyword
-   :args {:key {:value :request-method}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :request-method]}}
 
   {:name :ring-uri
    :description "Path portion of the request URI (e.g. `\"/api/entities\"`)."
    :parent :ring-request-field
    :return-type :text
-   :args {:key {:value :uri}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :uri]}}
 
   {:name :ring-query-string
    :description "Raw query string from the request (without leading `?`), nil if absent."
    :parent :ring-request-field
    :return-type :nullable-text
-   :args {:key {:value :query-string}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :query-string]}}
 
   {:name :ring-headers
    :description "Header map from the Ring request — string keys, lower-cased per Ring convention."
    :parent :ring-request-field
-   :args {:key {:value :headers}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :headers]}}
 
   {:name :ring-body-input-stream
    :description "Raw body InputStream from the Ring request — feed into `:slurp` to get a string, or directly into a parser."
    :parent :ring-request-field
-   :args {:key {:value :body}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :body]}}
 
   ;; =============================================================================
   ;; URI SEGMENT EXTRACTION — pure graph composition over :str-split /
@@ -132,96 +142,112 @@
   {:name :_uri-split
    :description "Raw `:str-split` of the request URI on `/`. Result includes leading-slash empties; `:_uri-segments` filters them out."
    :parent :str-split
-   :args {:string :ring-uri
-          :separator {:value "/"}}}
+   :input {:string {:type :text, :description "String to split.", :required true}, :separator {:type :text, :description "Regex pattern that delimits parts.", :required true}, :limit {:type [:union :int :null], :description "Maximum number of parts. Non-positive / nil → no limit (default).", :required false}}
+   :bind {:separator [:value "/"], :string [:ref :web.ring-adapter/ring-uri]}
+   :public-names {[:string :default] :default, [:string :coll :request] :request}}
 
   {:name :_uri-filtered-segments
    :description "Lazy-seq of non-blank URI segments — `:filter :non-blank?` over `:_uri-split`. Uses the required-slot `:non-blank?` primitive (NOT `:blank?`, whose `:required false` slot would make the HOF wrap as variadic-ignore, keeping every element)."
    :parent :filter
-   :args {:pred :non-blank?
-          :coll :_uri-split}}
+   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:pred [:ref :core.strings/non-blank?], :coll [:ref :web.ring-adapter/_uri-split]}
+   :public-names {[:coll :string :default] :default, [:coll :string :coll :request] :request, [:coll :limit] :limit}}
 
   {:name :_uri-segments
    :description "Non-blank path segments of the Ring request URI as a vector — `vec(filter non-blank? (str/split (:uri request) #\"/\"))`."
    :parent :vec
-   :args {:coll :_uri-filtered-segments}}
+   :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}
+   :bind {:coll [:ref :web.ring-adapter/_uri-filtered-segments]}
+   :public-names {[:coll :coll :limit] :limit, [:coll :coll :string :default] :default, [:coll :coll :string :coll :request] :request}}
 
   {:name :_uri-marker-pos
    :description "Index of `:marker` in the URI segments, or nil when absent."
    :parent :position-in
-   :args {:coll :_uri-segments
-          :value {:as :marker}}}
+   :input {:coll {:type :sequence, :description "Collection to search. Lazy seqs are realised.", :required true}, :marker {:type :any, :description nil, :required false}, :value {:type :any, :description "Element to look for (Clojure `=` equality).", :required true}, :$lexical-00234c70-bf69-5bc9-87b7-287eb75774b7 {:type :sequence, :required false}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :limit {:type [:union :int :null], :description "Maximum number of parts. Non-positive / nil → no limit (default).", :required false}}
+   :bind {:coll [:project [:$lexical-00234c70-bf69-5bc9-87b7-287eb75774b7]], :$lexical-00234c70-bf69-5bc9-87b7-287eb75774b7 [:ref :web.ring-adapter/_uri-segments], :value [:project [:marker]], [:$lexical-00234c70-bf69-5bc9-87b7-287eb75774b7 :coll :coll :limit] [:project [:limit]], [:$lexical-00234c70-bf69-5bc9-87b7-287eb75774b7 :coll :coll :string :default] [:project [:default]], [:$lexical-00234c70-bf69-5bc9-87b7-287eb75774b7 :coll :coll :string :coll :request] [:project [:request]]}}
 
   {:name :_uri-marker-found?
    :description "True iff the marker was found in the URI segments."
    :parent :some?
-   :args {:value :_uri-marker-pos}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.ring-adapter/_uri-marker-pos]}
+   :public-names {[:value :request] :request, [:value :default] :default, [:value :marker] :marker, [:value :limit] :limit}}
 
   {:name :_uri-marker-next-pos
    :description "Index of the segment AFTER the marker (`marker-pos + 1`). Only computed when `:_uri-marker-found?` is true — `:add` doesn't tolerate a nil position. The `:type :int` override on the ref strips `:_uri-marker-pos`'s nullable surface (the caller `:uri-segment-after`'s `:if` already gates on `:_uri-marker-found?` = `(:some? :_uri-marker-pos)`)."
    :parent :add
-   :args {:nums [{:ref :_uri-marker-pos :type :int} {:value 1}]}}
+   :input {:nums {:type [:list :numeric], :description "Vector of numbers to add.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :web.ring-adapter/_uri-marker-pos {:type :int}] [:value 1]]}]}
+   :public-names {[:nums :item-0 :request] :request, [:nums :item-0 :limit] :limit, [:nums :item-0 :marker] :marker, [:nums :item-0 :default] :default}}
 
   {:name :_uri-marker-next-segment
    :description "The URI segment at `marker-pos + 1`. Returns nil when the index is out of bounds (marker is the final segment)."
    :parent :get
-   :args {:coll :_uri-segments
-          :key :_uri-marker-next-pos
-          :default nil}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:ref :web.ring-adapter/_uri-marker-next-pos], :default [:value nil], :coll [:ref :web.ring-adapter/_uri-segments]}
+   :public-names {[:key :nums :item-0 :marker] :marker, [:key :nums :item-0 :request] :request, [:key :nums :item-0 :limit] [:project [:coll :coll :coll :limit]], [:coll :coll :coll :limit] :limit, [:coll :coll :coll :string :coll :request] [:project [:key :nums :item-0 :request]]}}
 
   {:name :uri-segment-after
    :description "Return the URI segment immediately following `:marker`, or nil if the marker is absent / final. Pure graph composition: split the URI on `/`, filter blanks, look up the marker index, return the next segment. Used by request parsers to read e.g. `:fn-id` from `/api/secrets/:fn-id` when reitit's `:path-params` aren't populated."
    :parent :if
-   :args {:test :_uri-marker-found?
-          :then :_uri-marker-next-segment
-          :else nil
-          :marker {:type :text
-                   :description "Path segment to search for — caller supplies the literal (e.g. `\"fns\"`, `\"branches\"`, `\"secrets\"`)."}}}
+   :input {:marker {:type :text, :description "Path segment to search for — caller supplies the literal (e.g. `\"fns\"`, `\"branches\"`, `\"secrets\"`).", :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.ring-adapter/_uri-marker-next-segment], :else [:value nil], :test [:ref :web.ring-adapter/_uri-marker-found?], [:then :key :nums :item-0 :marker] [:project [:marker]], [:test :value :marker] [:project [:marker]]}
+   :alias-sources {:marker {:path [:test :value :marker], :type :text, :via :membership}}}
 
   {:name :ring-method-entry
    :description "`[:request-method <method>]` entry for the internal-request map."
    :parent :list
-   :args {:items [{:value :request-method} :ring-method]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value :request-method] [:ref :web.ring-adapter/ring-method]]}]}
+   :public-names {[:items :item-1 :coll :request] :request, [:items :item-1 :default] :default}}
 
   {:name :ring-uri-entry
    :description "`[:uri <path>]` entry for the internal-request map."
    :parent :list
-   :args {:items [{:value :uri} :ring-uri]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value :uri] [:ref :web.ring-adapter/ring-uri]]}]}
+   :public-names {[:items :item-1 :coll :request] :request, [:items :item-1 :default] :default}}
 
   {:name :ring-query-string-entry
    :description "`[:query-string <qs>]` entry for the internal-request map."
    :parent :list
-   :args {:items [{:value :query-string} :ring-query-string]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value :query-string] [:ref :web.ring-adapter/ring-query-string]]}]}
+   :public-names {[:items :item-1 :coll :request] :request, [:items :item-1 :default] :default}}
 
   {:name :ring-headers-entry
    :description "`[:headers <headers>]` entry for the internal-request map."
    :parent :list
-   :args {:items [{:value :headers} :ring-headers]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value :headers] [:ref :web.ring-adapter/ring-headers]]}]}
+   :public-names {[:items :item-1 :coll :request] :request, [:items :item-1 :default] :default}}
 
   {:name :ring-body-entry
    :description "`[:body <input-stream>]` entry for the internal-request map. We pass the raw httpkit InputStream straight through (NOT pre-slurped via `:ring-body`) — slurping at this layer would consume the body before it reaches a handler that lives below an `:auth-required-middleware`, leaving downstream `(:body request)` reads with an empty string. Handlers slurp on demand via the `slurp-body` helper or pass directly to `json/parse-string` (which accepts InputStream)."
    :parent :list
-   :args {:items [{:value :body} :ring-body-input-stream]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value :body] [:ref :web.ring-adapter/ring-body-input-stream]]}]}
+   :public-names {[:items :item-1 :coll :request] :request, [:items :item-1 :default] :default}}
 
   {:name :_ring-async-channel
    :parent :ring-request-field
-   :args {:key {:value :async-channel}}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:key [:value :async-channel]}}
 
   {:name :ring-async-channel-entry
    :description "`[:async-channel <httpkit channel>]` entry for the internal-request map — carried through so a streaming handler (`:sse-stream`) can adopt the connection. nil off httpkit."
    :parent :list
-   :args {:items [{:value :async-channel} :_ring-async-channel]}}
+   :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:value :async-channel] [:ref :web.ring-adapter/_ring-async-channel]]}]}
+   :public-names {[:items :item-1 :default] :default, [:items :item-1 :coll :request] :request}}
 
   {:name :internal-request
    :description "Internal request map — `{:request-method :uri :query-string :headers :body :async-channel}` — fed to the router. All six field extractors plug into one `:pairs->map`, whose static field reconstruction rule proves the computed return IS this record (every entry is a `:list`-built pair with a literal key), so the declared `:return-type :ring-request-shape` is verified by subtyping, not merely asserted."
    :parent :pairs->map
    :return-type :ring-request-shape
-   :args {:entries [:ring-method-entry
-                    :ring-uri-entry
-                    :ring-query-string-entry
-                    :ring-headers-entry
-                    :ring-body-entry
-                    :ring-async-channel-entry]}}
+   :input {:entries {:type :sequence, :description "Sequence of two-element pairs.", :required true}}
+   :bind {:entries [:list-builder {:tail :append-only, :items [[:ref :web.ring-adapter/ring-method-entry] [:ref :web.ring-adapter/ring-uri-entry] [:ref :web.ring-adapter/ring-query-string-entry] [:ref :web.ring-adapter/ring-headers-entry] [:ref :web.ring-adapter/ring-body-entry] [:ref :web.ring-adapter/ring-async-channel-entry]]}]}
+   :public-names {[:entries :item-4 :items :item-1 :coll :request] [:project [:entries :item-0 :items :item-1 :coll :request]], [:entries :item-2 :items :item-1 :default] [:project [:entries :item-0 :items :item-1 :default]], [:entries :item-3 :items :item-1 :default] [:project [:entries :item-0 :items :item-1 :default]], [:entries :item-0 :items :item-1 :coll :request] :request, [:entries :item-0 :items :item-1 :default] :default, [:entries :item-4 :items :item-1 :default] [:project [:entries :item-0 :items :item-1 :default]], [:entries :item-3 :items :item-1 :coll :request] [:project [:entries :item-0 :items :item-1 :coll :request]], [:entries :item-1 :items :item-1 :default] [:project [:entries :item-0 :items :item-1 :default]], [:entries :item-2 :items :item-1 :coll :request] [:project [:entries :item-0 :items :item-1 :coll :request]], [:entries :item-1 :items :item-1 :coll :request] [:project [:entries :item-0 :items :item-1 :coll :request]], [:entries :item-5 :items :item-1 :default] [:project [:entries :item-0 :items :item-1 :default]], [:entries :item-5 :items :item-1 :coll :request] [:project [:entries :item-0 :items :item-1 :coll :request]]}}
 
   ;; =============================================================================
   ;; ROUTER INVOCATION + RESPONSE EXTRACTION
@@ -234,15 +260,19 @@
    :description "Ring-router invocation: feed the parsed `:internal-request` into `:func` and return whatever the router produced. The full `:func` contract — `[:fn {:arg :ring-request-shape} :ring-response-shape]` — is pinned at the slot, so consumers see the contract directly without reading downstream bindings. Non-Ring routers don't fit; for non-Ring single-arg calls extend `:invoke` directly instead of `:router-result`."
    :parent :invoke
    :return-type :ring-response-shape
-   :args {:arg  {:ref :internal-request :type :ring-request-shape}
-          :func {:type [:fn {:arg :ring-request-shape} :ring-response-shape]}}}
+   :input {:func {:type [:fn {:arg {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description nil, :required true}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:arg [:ref :web.ring-adapter/internal-request]}
+   :configure {[:arg] {:type :web.ring-adapter/ring-request-shape}}
+   :public-names {[:arg :entries :item-0 :items :item-1 :default] :default, [:arg :entries :item-0 :items :item-1 :coll :request] :request, [:arg :entries :item-5 :items :item-1 :coll :request] [:project [:arg :entries :item-0 :items :item-1 :coll :request]], [:arg :entries :item-4 :items :item-1 :default] [:project [:arg :entries :item-0 :items :item-1 :default]], [:arg :entries :item-5 :items :item-1 :default] [:project [:arg :entries :item-0 :items :item-1 :default]], [:arg :entries :item-4 :items :item-1 :coll :request] [:project [:arg :entries :item-0 :items :item-1 :coll :request]], [:arg :entries :item-2 :items :item-1 :default] [:project [:arg :entries :item-0 :items :item-1 :default]], [:arg :entries :item-1 :items :item-1 :default] [:project [:arg :entries :item-0 :items :item-1 :default]], [:arg :entries :item-1 :items :item-1 :coll :request] [:project [:arg :entries :item-0 :items :item-1 :coll :request]], [:arg :entries :item-2 :items :item-1 :coll :request] [:project [:arg :entries :item-0 :items :item-1 :coll :request]], [:arg :entries :item-3 :items :item-1 :default] [:project [:arg :entries :item-0 :items :item-1 :default]], [:arg :entries :item-3 :items :item-1 :coll :request] [:project [:arg :entries :item-0 :items :item-1 :coll :request]]}}
 
   {:name :router-result-or-nil
    :description "Invoke a fall-through Ring router with the parsed request. Return nil when it has no matching handler."
    :parent :invoke
    :return-type [:union :null :ring-response-shape]
-   :args {:arg {:ref :internal-request :type :ring-request-shape}
-          :func {:type [:fn {:arg :ring-request-shape} [:union :null :ring-response-shape]]}}}
+   :input {:func {:type [:fn {:arg {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} [:union :null {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any}] :any :unknown], :description nil, :required true}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required false}}
+   :bind {:arg [:ref :web.ring-adapter/internal-request], [:arg :entries :item-0 :items :item-1 :coll :request] [:project [:request]], [:arg :entries :item-5 :items :item-1 :coll :request] [:project [:request]], [:arg :entries :item-4 :items :item-1 :coll :request] [:project [:request]], [:arg :entries :item-3 :items :item-1 :coll :request] [:project [:request]], [:arg :entries :item-1 :items :item-1 :coll :request] [:project [:request]], [:arg :entries :item-2 :items :item-1 :coll :request] [:project [:request]]}
+   :configure {[:arg] {:type :web.ring-adapter/ring-request-shape}}
+   :public-names {[:arg :entries :item-3 :items :item-1 :default] [:project [:arg :entries :item-0 :items :item-1 :default]], [:arg :entries :item-4 :items :item-1 :default] [:project [:arg :entries :item-0 :items :item-1 :default]], [:arg :entries :item-0 :items :item-1 :default] :default, [:arg :entries :item-2 :items :item-1 :default] [:project [:arg :entries :item-0 :items :item-1 :default]], [:arg :entries :item-5 :items :item-1 :default] [:project [:arg :entries :item-0 :items :item-1 :default]], [:arg :entries :item-1 :items :item-1 :default] [:project [:arg :entries :item-0 :items :item-1 :default]]}}
 
   ;; Opinionated default security headers — merged into every response's
   ;; `:headers` map. Keyword-keyed because http-kit accepts both string
@@ -266,12 +296,8 @@
    :description "Default security-header map merged into every response — `X-Content-Type-Options`, `X-Frame-Options`, `X-XSS-Protection`, `Referrer-Policy`, `Content-Security-Policy`, `Strict-Transport-Security`."
    :parent :const
    :return-type :security-headers-shape
-   :args {:value {:X-Content-Type-Options    "nosniff"
-                  :X-Frame-Options           "DENY"
-                  :X-XSS-Protection          "0"
-                  :Referrer-Policy           "strict-origin-when-cross-origin"
-                  :Content-Security-Policy    "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
-                  :Strict-Transport-Security  "max-age=31536000; includeSubDomains"}}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value {:Referrer-Policy "strict-origin-when-cross-origin", :X-Frame-Options "DENY", :X-XSS-Protection "0", :X-Content-Type-Options "nosniff", :Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'self'", :Strict-Transport-Security "max-age=31536000; includeSubDomains"}]}}
 
   ;; Take the router-result (a Ring response map) and merge default
   ;; security headers into its `:headers`. One node, no re-assembly:
@@ -280,11 +306,10 @@
    :description "Run the router (`:func`) on the parsed `:internal-request` and merge default security headers into the response. The fn-graph bound to `:http-server.handler`."
    :parent :merge-in
    :return-type :ring-response-shape
-   :args {:m        :router-result
-          :path     [{:value :headers}]
-          :defaults :default-security-headers
-          :func     {:type [:fn {:arg :ring-request-shape} :ring-response-shape]
-                     :description "Concrete router callable invoked per request. Bound by the consumer (typically a `:router` descendant)."}}}
+   :input {:func {:type [:fn {:arg {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description "Concrete router callable invoked per request. Bound by the consumer (typically a `:router` descendant).", :required true}, :m {:type :any, :description "Map to update (nil treated as empty).", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :f {:type [:fn {:existing a} b :any :unknown], :description "Callable receiving the existing value at the path under the convention name `:existing` (alpha-equivalent for 1-arg callees), returning the new value.", :required true}, :defaults {:type :any, :description nil, :required false}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required false}}
+   :bind {:path [:list-builder {:tail :append-only, :items [[:value :headers]]}], [:m :arg :entries :item-4 :items :item-1 :coll :request] [:project [:request]], [:m :arg :entries :item-3 :items :item-1 :coll :request] [:project [:request]], [:m :arg :entries :item-1 :items :item-1 :coll :request] [:project [:request]], [:m :arg :entries :item-0 :items :item-1 :coll :request] [:project [:request]], [:m :arg :entries :item-2 :items :item-1 :coll :request] [:project [:request]], :m [:ref :web.ring-adapter/router-result], :defaults [:ref :web.ring-adapter/default-security-headers], [:m :func] [:project [:func]], [:f :defaults] [:project [:defaults]], [:m :arg :entries :item-5 :items :item-1 :coll :request] [:project [:request]]}
+   :alias-sources {:func {:path [:m :func], :type [:fn {:arg :ring-request-shape} :ring-response-shape]}}
+   :shared-order [:defaults :request]}
 
   ;; Same header-merge as :router-ring-response, but as a HANDLER WRAP
   ;; around an arbitrary :base-handler rather than around the main router.
@@ -300,18 +325,19 @@
   {:name :_secure-headers-handler-result
    :description "Runs :base-handler on the :request — the response the wrap will stamp headers onto. Named (not inline) so the HOF :call type-checks like :router-result does."
    :parent :call
-   :args {:func {:as :base-handler
-                 :type [:fn {:request :ring-request-shape} :ring-response-shape]}
-          :arg {:as :request}}
+   :input {:func {:type [:fn {:arg a} b :any :unknown], :description "Fn-graph to wrap into a callable. Single-arg slot; positional unify (the callee's leftover free-arg name is alpha-equivalent).", :required true}, :base-handler {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description nil, :required false}, :request {:type :any, :description nil, :required false}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}}
+   :bind {:func [:project [:base-handler]], :arg [:project [:request]]}
+   :configure {[:func] {:type [:fn {:request :ring-request-shape} :ring-response-shape]}}
+   :alias-order [:base-handler :request]
    :return-type :ring-response-shape}
 
   {:name :secure-headers-wrap
    :description "Handler wrap — runs :base-handler on the :request and merges :default-security-headers into the response's :headers (missing keys only; a handler's explicit header wins). Mount OUTSIDE branch/tenancy dispatch so responses that bypass :router-ring-response still carry the headers. Free args: :base-handler, :request."
    :parent :merge-in
    :return-type :ring-response-shape
-   :args {:m        :_secure-headers-handler-result
-          :path     [{:value :headers}]
-          :defaults :default-security-headers}}
+   :input {:m {:type :any, :description "Map to update (nil treated as empty).", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :f {:type [:fn {:existing a} b :any :unknown], :description "Callable receiving the existing value at the path under the convention name `:existing` (alpha-equivalent for 1-arg callees), returning the new value.", :required true}, :defaults {:type :any, :description nil, :required false}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required false}, :base-handler {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description nil, :required false}}
+   :bind {:m [:ref :web.ring-adapter/_secure-headers-handler-result], :defaults [:ref :web.ring-adapter/default-security-headers], :path [:list-builder {:tail :append-only, :items [[:value :headers]]}], [:m :base-handler] [:project [:base-handler]], [:m :request] [:project [:request]], [:f :defaults] [:project [:defaults]]}
+   :shared-order [:defaults :request :base-handler]}
 
   ;; =============================================================================
   ;; AUTH SEAM (docs/TENANCY_SEAM.md § Auth seam) — the authentication DECISION delegates
@@ -323,10 +349,12 @@
 
   {:name :authenticate-request
    :description "Authenticate the current request via the context's `:auth-provider` (single-token by default; session/JWT in the tenancy addon). Returns the principal — the CORE-visible contract is `{:authenticated? bool}`. A real provider also returns `:user`/`:org`, read by addon fn-defs that know that shape; core only contracts on `:authenticated?`."
-   :args {:request {:type :ring-request-shape :description "The Ring request (auth provider extracts creds from it)."}}
+   :input {:request {:type :ring-request-shape :description "The Ring request (auth provider extracts creds from it)."}}
    :return-type {:authenticated? :bool}}
 
-  {:name :_request-principal
+  {:input {:request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description "The Ring request (auth provider extracts creds from it).", :required true}}
+   :bind {}
+   :name :_request-principal
    :description "Principal map for the current request (free arg `:request` propagates up)."
    :parent :authenticate-request}
 
@@ -334,9 +362,11 @@
    :description "True iff the current request authenticated, provider-agnostic. The single seam both the auth middleware and `app.lookups/:request-authed?` read."
    :parent :get
    :return-type :bool
-   :args {:coll :_request-principal :key {:value :authenticated?} :default false}}
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value false], :key [:value :authenticated?], :coll [:ref :web.ring-adapter/_request-principal]}
+   :public-names {[:coll :request] :request}}
 
-  {:name :auth-active?
+  {:input {} :name :auth-active?
    :description "True iff authentication is turned ON for this deployment — i.e. an `:auth-provider` is wired on the context (the `auth` addon's single-token provider, or the tenancy addon's storage-token provider). No provider ⇒ auth OFF ⇒ `:auth-required-middleware` passes everything through, so a self-hosted instance runs with no login. The switch that makes the auth-required routes gate-when-on / open-when-off."
    :return-type :bool
    :effects #{}}
@@ -344,15 +374,16 @@
   ;; 401 response used by auth middleware on failure.
   {:name :_default-auth-fail-body
    :parent :ring-response
-   :args {:status 401
-          :headers {"Content-Type" "text/plain"}}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {[:map :map :status] [:value 401], [:map :headers] [:value {"Content-Type" "text/plain"}]}}
 
   {:name :default-auth-fail-response
    :description "Canonical 401 response used by `auth-required-middleware` when the bearer token is missing or wrong — `{:status 401 :body \"Unauthorized\"}` with text content-type."
    :parent :_default-auth-fail-body
    :return-type :ring-response-shape
    :return-type-wide? true
-   :args {:body "Unauthorized"}}
+   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :body {:type [:union :null :text], :description nil, :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:value "Unauthorized"]}}
 
   ;; =============================================================================
   ;; AUTH MIDDLEWARE
@@ -367,9 +398,8 @@
   ;; When auth is ACTIVE: authenticated → proceed; otherwise 401.
   {:name :_auth-enforce
    :parent :if
-   :args {:test :request-authenticated?
-          :then :proceed
-          :else :default-auth-fail-response}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:else [:ref :web.ring-adapter/default-auth-fail-response], :test [:ref :web.ring-adapter/request-authenticated?], :then [:ref :web.reitit/proceed]}}
 
   ;; Provider-aware gate. `:auth-active?` OFF (no provider wired) ⇒ pass through
   ;; (self-hosted with no auth package is fully open); ON ⇒ enforce. This lets
@@ -377,15 +407,14 @@
   ;; no-auth one, without a second set of route templates.
   {:name :_auth-required-body
    :parent :if
-   :args {:test :auth-active?
-          :then :_auth-enforce
-          :else :proceed}}
+   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
+   :bind {:then [:ref :web.ring-adapter/_auth-enforce], :test [:ref :web.ring-adapter/auth-active?], :else [:ref :web.reitit/proceed]}}
 
   {:name :auth-required-middleware
    :description "Provider-aware auth middleware. When auth is ACTIVE (an `:auth-provider` is wired) an authenticated request calls `:proceed` (next handler) and an unauthenticated one gets a 401; when auth is OFF (no provider) it always `:proceed`s — so the same protected routes are gated on an auth deployment and fully open on a no-auth self-hosted one. Attached per-route via `:middleware [:auth-required-middleware]`."
    :parent :middleware
-   :args {:name {:value :auth-required}
-          :body :_auth-required-body}}
+   :input {:name {:type [:union :keyword :text], :description "Identifier (keyword or string) shown in reitit's middleware chain log.", :required true}, :body {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :next-handler :any} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description "Ring-shaped fn-graph; receives `:request` and `:next-handler` as free args (2-arg map-callable). Names are load-bearing — they're how `hof-wrap` routes the inputs. `:next-handler` stays `:any` because the value flows through opaquely (reitit-supplied callable).", :required true}}
+   :bind {:body [:ref :web.ring-adapter/_auth-required-body], :name [:value :auth-required]}}
 
   ;; =============================================================================
   ;; ENTRY POINT

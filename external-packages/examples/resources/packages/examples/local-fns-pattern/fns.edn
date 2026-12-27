@@ -36,7 +36,7 @@
 ;; module's sidebar entry shows ONE row, not five.
 
 
-{:namespace "examples.local-fns-pattern"
+{:input-format 2 :namespace "examples.local-fns-pattern"
  :description "The `_*`-prefix convention for local fn-defs hidden from the sidebar tree. The runtime treats them identically to public fns; the prefix is purely a UI affordance."
  :fns
  [;; --- the only PUBLIC fn — the one a reader sees in the sidebar ---
@@ -48,9 +48,8 @@
   {:name :ex-public-formatter
    :description "Format a count as `\"<LABEL>: <count>\"` (e.g. `\"Items: 7\"`). PUBLIC entry point — appears in the sidebar tree under examples.local-fns-pattern. Free arg: :count :int."
    :parent :str
-   :args {:parts [:_ex-label
-                  {:value ": "}
-                  {:as :count}]}}
+   :input {:count {:type :any, :description nil, :required false}, :parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :examples.local-fns-pattern/_ex-label] [:value ": "] [:project [:count]]]}]}}
 
   ;; --- locals, hidden from the sidebar ---
   ;;
@@ -62,7 +61,8 @@
   {:name :_ex-label
    :description "Hard-coded report label. Hidden from the sidebar — its only consumer is `:ex-public-formatter`."
    :parent :const
-   :args {:value "Items"}}
+   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
+   :bind {:value [:value "Items"]}}
 
   ;; A local that ITSELF references another local. The reader of
   ;; the sidebar still sees one row (`:ex-public-formatter`); the
@@ -70,7 +70,8 @@
   {:name :_ex-doubled-count
    :description "Helper local — used by `:ex-doubled-formatter` below. Demonstrates that locals can compose with other locals freely; the prefix doesn't change call semantics."
    :parent :mul
-   :args {:nums [{:as :count} {:value 2}]}}
+   :input {:count {:type :any, :description nil, :required false}, :nums {:type [:list :numeric], :description "Vector of numbers to multiply.", :required true}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:project [:count]] [:value 2]]}]}}
 
   ;; A second public fn that consumes the doubled-count helper.
   ;; This is here just to show that one helper can serve multiple
@@ -79,6 +80,6 @@
   {:name :ex-doubled-formatter
    :description "Format the DOUBLE of :count (e.g. count=3 → \"Items: 6\"). PUBLIC. Shares `:_ex-label` with the simpler formatter and uses `:_ex-doubled-count` to do the doubling."
    :parent :str
-   :args {:parts [:_ex-label
-                  {:value ": "}
-                  :_ex-doubled-count]}}]}
+   :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :examples.local-fns-pattern/_ex-label] [:value ": "] [:ref :examples.local-fns-pattern/_ex-doubled-count]]}]}
+   :public-names {[:parts :item-2 :count] :count}}]}

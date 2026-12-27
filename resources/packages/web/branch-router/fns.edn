@@ -26,19 +26,19 @@
 ;;     is installed. Replace with a 503 builder, a retry, etc.
 
 
-{:namespace "web.branch-router"
+{:input-format 2 :namespace "web.branch-router"
  :description "Branch-aware Ring middleware — a graph fn-def chain over three router-state primitives."
  :fns
  [;; Three §3.1 boundary primitives over graphden.system.branch-router.
   {:name :current-branch-router
    :description "Read the currently-installed branch router (`@active-router`). Nil when no router has been installed yet — test paths, or the brief window before `:exec/branch-router` fires."
-   :args {}
+   :input {}
    :return-type :any
    :effects #{}}
 
   {:name :dispatch-to-branch
    :description "Delegate a Ring request to the appropriate per-branch handler resolved by `:router`. Reads `X-Graphden-Branch` / `?branch=` off the request, builds (or reuses) the per-branch ExecutionContext, and runs the compiled handler against it."
-   :args {:router {:type :any :description "BranchRouter instance from `:current-branch-router`."}
+   :input {:router {:type :any :description "BranchRouter instance from `:current-branch-router`."}
           :request {:type :ring-request-shape}}
    :return-type :ring-response-shape
    :effects #{:network}}
@@ -48,26 +48,27 @@
   {:name :branch-router-installed?
    :description "True iff a router has been installed. The handler-vs-fallback gate."
    :parent :some?
-   :args {:value :current-branch-router}}
+   :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
+   :bind {:value [:ref :web.branch-router/current-branch-router]}}
 
   {:name :_branch-dispatched
    :description "Branch-routed path — delegate to the installed router."
    :parent :dispatch-to-branch
-   :args {:router :current-branch-router
-          :request {:as :request}}}
+   :input {:router {:type :any, :description "BranchRouter instance from `:current-branch-router`.", :required true}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required true}}
+   :bind {:router [:ref :web.branch-router/current-branch-router]}
+   :configure {[:request] {}}}
 
   {:name :_base-handler-fallback
    :description "Single-branch fallback — call the base-handler directly with the current Ring request."
    :parent :call
-   :args {:func {:as :base-handler}
-          :arg {:as :request}}}
+   :input {:base-handler {:type [:fn {:arg a} b :any :unknown], :description nil, :required false}, :func {:type [:fn {:arg a} b :any :unknown], :description "Fn-graph to wrap into a callable. Single-arg slot; positional unify (the callee's leftover free-arg name is alpha-equivalent).", :required true}, :arg {:type :any, :description "Single argument passed to the callable.", :required true}, :request {:type :any, :description nil, :required false}}
+   :bind {:func [:project [:base-handler]], :arg [:project [:request]]}
+   :alias-order [:base-handler :request]}
 
   ;; The composed Ring middleware itself.
   {:name :branch-routing-wrap
    :description "Per-request branch dispatcher. Gated by `:branch-router-installed?`: on `:then` delegates to `:_branch-dispatched`, on `:else` falls back to the base-handler via `:_base-handler-fallback`. `:base-handler` is an own free pin; `:request` propagates from the rename chain inside the branches and is consumed by `:http-server`."
    :parent :if
-   :args {:test :branch-router-installed?
-          :then :_branch-dispatched
-          :else :_base-handler-fallback
-          :base-handler {:type [:fn {:request :ring-request-shape} :ring-response-shape]
-                         :description "Single-branch Ring fallback handler — invoked when no branch router is installed. Consumers (e.g. `:_branch-routed-handler`) bind this to their full app-level Ring handler."}}}]}
+   :input {:base-handler {:type [:fn {:request {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}} {:status [:refine :int [:and [:>= 100] [:<= 599]]], :headers [:union :null [:map :any :any]], :body :any} :any :unknown], :description "Single-branch Ring fallback handler — invoked when no branch router is installed. Consumers (e.g. `:_branch-routed-handler`) bind this to their full app-level Ring handler.", :required true}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}, :description nil, :required true}}
+   :bind {:then [:ref :web.branch-router/_branch-dispatched], :test [:ref :web.branch-router/branch-router-installed?], :else [:ref :web.branch-router/_base-handler-fallback], [:else :base-handler] [:project [:base-handler]], [:then :request] [:project [:request]], [:else :request] [:project [:request]]}
+   :alias-sources {:request {:path [:then :request], :shared true}, :base-handler {:path [:else :base-handler], :type [:fn {:request :ring-request-shape} :ring-response-shape]}}}]}

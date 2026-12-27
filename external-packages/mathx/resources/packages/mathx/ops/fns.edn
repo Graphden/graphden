@@ -2,12 +2,12 @@
 ;; (impl in ops/impls.clj) and one composed fn-def over it, to prove BOTH
 ;; halves (impl + fn-def) of an external Type-2 package load + run.
 
-{:namespace "mathx.ops"
+{:input-format 2 :namespace "mathx.ops"
  :description "Extra maths operations (external Type-2 demo package)."
  :fns
  [{:name :gcd
    :description "Greatest common divisor of two integers (Euclid)."
-   :args {:a {:type :int :description "First integer."}
+   :input {:a {:type :int :description "First integer."}
           :b {:type :int :description "Second integer."}}
    :return-type :int
    :effects #{}}
@@ -17,4 +17,5 @@
   {:name :gcd-with-12
    :description "gcd(12, n) — the external base-fn seeded with 12."
    :parent :gcd
-   :args {:a {:value 12}}}]}
+   :input {:a {:type :int, :description "First integer.", :required true}, :b {:type :int, :description "Second integer.", :required true}}
+   :bind {:a [:value 12]}}]}

@@ -1,6 +1,7 @@
 (ns graphden.input.repeated-call-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.guarded-lookup :as guarded]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.memo :as memo]
     [graphden.input.repeated-call :as repeated]))
@@ -164,3 +165,15 @@
       (let [field [(random-uuid)]
             q (update p :expressions merge {[left field] extra [right field] extra})]
         (is (empty? (repeated/groups q analysis)))))))
+
+
+(deftest a-concrete-sibling-does-not-narrow-a-polymorphic-operand
+  (let [address [[(random-uuid) []] [(random-uuid)]]
+        graph {:scopes {[] {:bindings {address {:expected-type :text :dispatch-type 'a
+                                                :reference {:mode :value :actual-type [:union :null :text]}}}}}}
+        pair [[(random-uuid) []] [(random-uuid) []]]]
+    (with-redefs-fn {#'guarded/selected-read (constantly pair)}
+      (fn []
+        (is (= graph (guarded/install graph [] {})))
+        (is (= pair (get-in (guarded/install (assoc-in graph [:scopes [] :bindings address :dispatch-type] :text) [] {})
+                            [::guarded/required address])))))))

@@ -85,6 +85,9 @@
   (reduce-kv
     (fn [result address {:keys [expected-type reference] :as binding}]
       (if-let [pair (when (and (#{:uuid :int :text} expected-type)
+                               ;; A polymorphic operand can acquire a concrete type from a sibling.
+                               ;; Only a non-null declaration needs this guard.
+                               (= expected-type (:dispatch-type binding))
                                (= :value (:mode reference))
                                (= #{:null expected-type} (set (types/union-members (:actual-type reference))))
                                (not (:guarded-read-type binding)))

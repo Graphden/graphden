@@ -143,7 +143,6 @@
     (check-compiled! ctx frozen roots)
     (and (= (count members) (count (:fn-slot groups)))
          (= (count bindings) (count (:input-binding groups)))
-         (empty? (sp/query-bounded-entities storage :binding {:fn-id (vec owners)} 1))
          (every? (fn [[kind expected]]
                    (every? (fn [item]
                              (let [row (row-data item)

@@ -9,7 +9,8 @@
     [clojure.edn :as edn]
     [clojure.java.io :as io]
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.test-setup :as setup]
+    [graphden.crud.structured-input-bind :as bind]
+    [graphden.input.access :as access]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.registry-fixture :as rf :refer [*bootstrap* publish-req storage]]
@@ -115,12 +116,8 @@
 
 
 (deftest already-materialized?-checks-completeness-not-just-identity
-  ;; A prior materialize that died mid-way leaves an orphaned :fn identity with
-  ;; no body (write-records! commits the :fn batch before the :binding batch,
-  ;; non-transactionally). Probing only the identity would report TRUE and make
-  ;; install SKIP the (idempotent) re-materialize, freezing the half-written
-  ;; version. The graph guard must verify bodies too; the setup uses the
-  ;; canonical identity/materialization helpers the golden bootstrap loaded.
+  ;; The same deterministic identity can survive removal of its input.
+  ;; A version must match its entire declared body to be considered installed.
   (let [st (storage)
         impls-ns 'graphden.packages.app.registry.impls
         materialize-fns! @(ns-resolve impls-ns 'materialize-fns!)
@@ -128,7 +125,7 @@
         ns-root "amat.demo"
         version "3.1.0"
         ;; :const carries a :value binding — the body row a mid-way write drops.
-        bundle [{:namespace ns-root :name :amat-leaf :parent :const :args {:value 42}}]
+        bundle [{:namespace ns-root :name :amat-leaf :parent :core.logic/const :bind {:value [:value 42]}}]
         complete? (fn [ns-root version bundle]
                     (rf/run-named "package-version-materialized?"
                                   {:ns-root ns-root :version version :fns bundle}))
@@ -138,12 +135,13 @@
     (materialize-fns! (:ctx *bootstrap*) ns-root version bundle)
     (testing "after a complete materialize → materialized"
       (is (true? (complete? ns-root version bundle)))
-      (is (seq (sp/query-entities st :binding {:fn-id fid})) "binding body present"))
+      (is (seq (sp/query-entities st :input-binding {:fn-id fid})) "binding body present"))
     (testing "identity kept but bindings dropped (mid-way write) → NOT materialized"
-      (doseq [b (sp/query-entities st :binding {:fn-id fid})]
-        (sp/delete-entity st :binding (:id b)))
+      (binding [vcore/*tombstone-delete?* true]
+        (doseq [b (sp/query-entities st :input-binding {:fn-id fid})]
+          (access/with-binding-write fid (:id b) #(sp/delete-entity st :input-binding (:id b)))))
       (is (seq (sp/query-entities st :fn {:id fid})) "identity row still present")
-      (is (empty? (sp/query-entities st :binding {:fn-id fid})) "bindings gone")
+      (is (empty? (sp/query-entities st :input-binding {:fn-id fid})) "bindings gone")
       (is (false? (complete? ns-root version bundle))
           "missing body → not complete, so install re-materializes"))))
 
@@ -361,15 +359,18 @@
     (sp/create-entity (storage) :package-version
                       {:name "bdep.pkg" :version "1.0.0" :ns-root "bdeppkg"
                        :fns [{:name :bdep-greeting :namespace "bdeppkg"
-                              :parent :const :args {:value "hi from B"}}]
-                       :dependencies [:const] :package-dependencies []
+                              :parent :core.strings/str-upper :bind {:string [:value "hi from B"]}}]
+                       :dependencies [:str-upper] :package-dependencies []
                        :content-hash "bdh"})
     (is (true? (:ok (install! "bdep.pkg" "1.0.0"))) "B installs")
     (is (seq (sp/query-entities (storage) :fn {:name "bdep-greeting"})) "B materialised")
 
-    ;; --- A: a fn parented to B's MATERIALISED fn, then publish A's namespace
-    (setup/sync-and-invalidate! ctx (storage)
-                                [{:name :adep-uses-b :namespace "adeppkg" :parent :bdep-greeting}])
+    ;; --- A: a fn referencing B's materialized function, then publish A's namespace
+    (bundle/install! (storage)
+                     {:namespace "adeppkg" :input-format 2
+                      :fns [{:name :adep-uses-b :parent :core.strings/str-upper
+                             :bind {:string [:ref (keyword "bdeppkg@1-0-0" "bdep-greeting")]}}]}
+                     ctx)
     (let [resp (rf/request! :publish-package-handler
                             (publish-req {:name "adep.pkg" :version "1.0.0"
                                           :ns-root "adeppkg"}))
@@ -391,7 +392,8 @@
     ;; recursive install of A must restore B's pin.
     (let [source (first (sp/query-entities (storage) :fn {:name "adep-uses-b"}))]
       (is (some? source))
-      (sp/delete-entity (storage) :fn (:id source)))
+      (binding [vcore/*tombstone-delete?* true]
+        (is (true? (sp/delete-entity (storage) :fn (:id source))))))
     (is (true? (:ok (installed/execute-with-named-args ctx remove-id
                                                        {:pkg-name "bdep.pkg"}))))
     (is (not (pinned? "bdep.pkg")) "B unpinned before installing A")
@@ -435,25 +437,26 @@
     (let [{:keys [all-name->id] st :storage} *bootstrap*
           install-id (get all-name->id :install-package)
           update-id  (get all-name->id :update-package-version)
-          fns [{:name :ubase :namespace "updemo" :parent :const :args {:value "b"}}
-               {:name :uwrap :namespace "updemo" :parent :map
-                :args {:func :ubase :coll {:value []}}}]]
+          fns [{:name :ubase :namespace "updemo" :parent :core.strings/str-upper :bind {:string [:value "b"]}}]
+          ctx (:ctx *bootstrap*)
+          consumer! (fn [path target]
+                      (let [[owner] (bundle/install! st {:namespace path :input-format 2
+                                                         :fns [{:name :consumer :parent :core.strings/str-upper :bind {}}]}
+                                                     ctx)
+                            command {:fn-id owner :path [:string] :ref-fn-id target}
+                            preview (bind/preview ctx command)]
+                        (:binding-id (bind/bind! ctx (assoc command :expected-state (:expected-state preview))))))]
       (doseq [v ["1.0.0" "2.0.0"]]
         (sp/create-entity st :package-version
                           {:name "updemo" :version v :ns-root "updemo"
-                           :fns fns :dependencies [:const :map] :package-dependencies [] :content-hash (str "uh-" v)}))
+                           :fns fns :dependencies [:str-upper] :package-dependencies [] :content-hash (str "uh-" v)}))
       (rf/execute *bootstrap* install-id {:pkg-name "updemo" :pkg-version "1.0.0"})
       (let [old-ubase (ids/fn-id "updemo@1-0-0" :ubase)
             new-ubase (ids/fn-id "updemo@2-0-0" :ubase)
-            ;; the package-INTERNAL ref uwrap@1 → ubase@1, created by materialize
-            internal (first (sp/query-entities st :binding {:ref-fn-id old-ubase}))
-            ;; a USER fn (owner OUTSIDE the package) referencing ubase@1
-            user-ns (sp/create-entity st :ns {:name "userland"})
-            consumer (sp/create-entity st :fn {:name "up-consumer" :namespace-id (:id user-ns)})
-            user-binding (sp/create-entity st :binding
-                                           {:fn-id (:id consumer) :slot-id (:slot-id internal)
-                                            :ref-fn-id old-ubase})]
-        (is (some? internal) "materialize created the package-internal uwrap→ubase ref")
+            internal (consumer! "updemo@1-0-0.private" old-ubase)
+            user-binding (consumer! "userland" old-ubase)]
+        (is (uuid? internal))
+        (is (uuid? user-binding))
         (testing "update to v2 rewrites exactly the one user ref"
           (let [r (rf/execute *bootstrap* update-id {:pkg-name "updemo" :pkg-version "2.0.0"})]
             (is (true? (:ok r)))
@@ -461,9 +464,9 @@
             (is (= "2.0.0" (:to r)))
             (is (= 1 (:rewritten-refs r)) "the user ref only — NOT the package-internal one")))
         (testing "the user's ref now points at v2"
-          (is (= new-ubase (:ref-fn-id (sp/read-entity st :binding (:id user-binding))))))
+          (is (= new-ubase (:ref-fn-id (sp/read-entity st :input-binding user-binding)))))
         (testing "the package-internal ref still points at v1 (versions never mixed)"
-          (is (= old-ubase (:ref-fn-id (sp/read-entity st :binding (:id internal))))))
+          (is (= old-ubase (:ref-fn-id (sp/read-entity st :input-binding internal)))))
         (testing "the pin now records v2"
           (is (= "2.0.0" (:version (first (sp/query-entities st :package-install
                                                              {:package-name "updemo"}))))))))))

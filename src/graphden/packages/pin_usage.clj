@@ -22,9 +22,7 @@
         graph {:fns fns
                :slots (sp/query-entities storage :slot {})
                :fn-slots (sp/query-entities storage :fn-slot {})
-               :bindings (concat (sp/query-entities storage :binding {})
-                                 (input-view/reference-bindings storage owners))
-               :list-items (sp/query-entities storage :binding-list-item {})}]
+               :bindings (input-view/reference-bindings storage owners)}]
     (boolean (some (fn [{:keys [fn-id target-id]}]
                      (and (contains? package-ids target-id)
                           (not (contains? package-ids fn-id))))

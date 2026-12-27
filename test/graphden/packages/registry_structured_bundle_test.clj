@@ -160,10 +160,11 @@
 
 
 (defn- consumer!
-  [ctx path]
-  (call ctx :fork-package-fns {:fns [{:namespace path :name :consumer
-                                      :parent :lessons.structured-input/lesson-profile :bind {}}]})
-  (ids/fn-id path :consumer))
+  ([ctx path] (consumer! ctx path {}))
+  ([ctx path bindings]
+   (call ctx :fork-package-fns {:fns [{:namespace path :name :consumer
+                                       :parent :lessons.structured-input/lesson-profile :bind bindings}]})
+   (ids/fn-id path :consumer)))
 
 
 (defn- exercise-rewrite!
@@ -177,9 +178,13 @@
         old-id (ids/fn-id "names@1-0-0" :label)
         new-id (ids/fn-id "names@2-0-0" :label)
         _ (doseq [source [old new changed]] (call ctx :materialize-package-receipt source))
-        internal (consumer! ctx "names@1-0-0.private")
+        _ (is (thrown? clojure.lang.ExceptionInfo
+                (consumer! ctx "missing" {:profile {:name [:ref :missing.source/absent]}})))
+        _ (is (nil? (sp/read-entity storage :fn (ids/fn-id "missing" :consumer))))
+        internal (consumer! ctx "names@1-0-0.private"
+                            {:profile {:name [:ref (keyword "names@1-0-0" "label")]}})
         [owner second-owner] (sort-by str [(consumer! ctx "project") (consumer! ctx "other")])
-        internal-ref (add-reference! ctx internal old-id)
+        internal-ref (:id (first (sp/query-entities storage :input-binding {:fn-id internal})))
         edge (add-reference! ctx owner old-id)
         second-edge (add-reference! ctx second-owner old-id)
         main storage

@@ -628,3 +628,44 @@
       (is (nil? (reads (assoc-in plan [:expressions entity :value] "other")))))
     (with-redefs [package-identity/known? #{}]
       (is (nil? (reads plan))))))
+
+
+(deftest asset-override-reads-share-only-the-same-request-and-filter
+  (let [owner (ids/fn-id "app.routes" :partial-asset-edit)
+        handler (ids/fn-id "app.editor" :_partial-asset-edit-handler)
+        query (ids/fn-id "web.crud" :query-entities)
+        callback [owner [(random-uuid)]]
+        request [callback [(random-uuid)]]
+        fields (mapv #(vector % [callback [(random-uuid)]]) method/request-keys)
+        [left right :as reads] (repeatedly 2 #(vector owner [(random-uuid)]))
+        paths (into {} (map #(vector % [(ids/slot-id query %)])) [:entity-type :where])
+        native {:target-id query :base-fn-id query :argument-paths paths
+                :root-entry {:fn-id query :namespace "web.crud" :name :query-entities :effects #{:db}
+                             :return [:list [:map :keyword :any]] :args {:entity-type :text :where [:map :keyword :any]}}}
+        analysis {:fn-id owner :scopes (zipmap (map second reads) (repeat {:signature-source native}))}
+        plan {:closures {callback {:returned-route-method? true :parameters [:request]
+                                   :call-sites (conj (mapv (fn [[k a]] {:address a :name k}) fields)
+                                                     {:name :request :address request})}}
+              :scopes (zipmap reads (repeat native))
+              :expressions (reduce (fn [m s]
+                                     (assoc m [s (:entity-type paths)] {:op :literal :value "resource-override"}
+                                            [s (:where paths)] {:op :record :fields fields}))
+                                   (assoc (zipmap (map second fields) (repeat {:op :supplied}))
+                                          callback {:target-id handler} request {:op :supplied}) reads)}
+        compile-reads #(memo/with-query-read-keys % analysis)]
+    (with-redefs [package-identity/known? #{query}]
+      (let [ir (compile-reads plan)
+            cell (delay nil)
+            read-key (fn [s anchor path]
+                       (memo/invocation-input-key
+                         {:ir ir :input-keys {s :ordinary}
+                          :cells {request anchor [s (:entity-type paths)] (delay "resource-override")
+                                  [s (:where paths)] (delay {:path path})}} s))]
+        (is (= request (get-in ir [:query-read-keys left :anchor])))
+        (is (= (read-key left cell "a") (read-key right cell "a")))
+        (is (not= (read-key left cell "a") (read-key right cell "b")))
+        (is (not= (read-key left cell "a") (read-key right (delay nil) "a"))))
+      (doseq [changed [(assoc-in plan [:expressions [left (:where paths)] :fields] (pop fields))
+                       (assoc-in plan [:scopes callback :root-entry :effects] #{:db})
+                       (assoc-in plan [:expressions [left (:entity-type paths)] :value] "other")]]
+        (is (empty? (:query-read-keys (compile-reads changed))))))))

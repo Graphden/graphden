@@ -215,7 +215,7 @@
                     native (get scopes scope)]
                 (case op
                   :literal #{}
-                  :supplied (when-let [anchor (anchors address)] #{anchor})
+                  (:supplied :record) (when-let [anchor (anchors address)] #{anchor})
                   :read (arguments source (dec depth))
                   :invoke (when (and (not resolver-call?) (= #{} (get-in native [:root-entry :effects]))
                                      (not-any? native [:record-constructor? :delayed-list?]))
@@ -226,6 +226,53 @@
                                     #{} (vals (:argument-paths native))))
                   nil))))]
     (arguments target 128)))
+
+
+(defn- request-record-anchors
+  [expressions sites]
+  (let [names (into {} (map (juxt :address :name)) sites)
+        records (for [[address {:keys [op fields]}] expressions
+                      :when (and (= :record op) (= (count method/request-keys) (count fields))
+                                 (= method/request-keys (set (map first fields)))
+                                 (every? (fn [[k field]]
+                                           (and (= k (names field)) (= :supplied (:op (expressions field)))))
+                                         fields))]
+                  address)
+        whole (keep #(when (and (= :request (:name %)) (empty? (:value-path %))) (:address %)) sites)]
+    (when-let [anchor (first (sort whole))]
+      (zipmap (concat records whole) (repeat anchor)))))
+
+
+(defn- override-reads
+  [{:keys [scopes closures expressions] :as plan} analysis]
+  (when (= (ids/fn-id "app.routes" :partial-asset-edit) (:fn-id analysis))
+    (let [handler (ids/fn-id "app.editor" :_partial-asset-edit-handler)
+          query (ids/fn-id "web.crud" :query-entities)
+          [callback & extra] (for [[address entry] closures
+                                   :when (and (:returned-route-method? entry)
+                                              (= handler (:target-id (expressions address)))
+                                              (= [:request] (:parameters entry)))] entry)
+          anchors (request-record-anchors expressions (:call-sites callback))
+          calls (for [[scope {:keys [target-id argument-paths base-fn-id]}] scopes
+                      :when (= query base-fn-id)
+                      :let [entity [scope (:entity-type argument-paths)]
+                            where [scope (:where argument-paths)]
+                            [anchor & more] (query-input-anchors plan anchors where)]]
+                  (when (and anchor (empty? more) (package-identity/known? target-id)
+                             (= {:op :literal :value "resource-override"}
+                                (select-keys (expressions entity) [:op :value]))
+                             (list-domain/native? analysis scopes scope query
+                                                  {:entity-type :text :where [:map :keyword :any]}
+                                                  [:list [:map :keyword :any]] #{:db}))
+                    [scope {:anchor anchor :arguments [entity where]}]))]
+      (when (and (seq anchors) (empty? extra)
+                 (every? (fn [{:keys [root-entry base-fn-id]}]
+                           (or (empty? (:effects root-entry)) (= query base-fn-id)
+                               (= (ids/fn-id "core.system" :read-resource-or-nil) base-fn-id)))
+                         (vals scopes))
+                 (= 2 (count calls)) (every? some? calls)
+                 (apply = (map #(get-in scopes [(first %) :target-id]) calls)))
+        (into {} calls)))))
 
 
 (def ^:private branch-handler (ids/fn-id "app.branches" :get-branch-handler))
@@ -609,7 +656,7 @@
                                 (method-request-anchors plan overview-method)))
         execution-anchors (execution-request-anchors plan)
         history-anchors (history-request-anchors plan analysis)
-        query-reads (or (branch-read-keys plan analysis) (usage-read-keys plan analysis))
+        query-reads (or (branch-read-keys plan analysis) (usage-read-keys plan analysis) (override-reads plan analysis))
         history-reads (when (= 1 (count history-anchors))
                         (execution-history/reads plan analysis (ffirst history-anchors)))
         branch-operations (or (branch-diff/reads plan analysis)

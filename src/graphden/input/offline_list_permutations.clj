@@ -115,6 +115,36 @@
        (simple-keyword? (:as value)) (= value {:as (:as value)})))
 
 
+(defn- lookup-port
+  [{:keys [graph root-branch binding-versions] :as ctx} owner edge item [start end]]
+  (let [reader (:ref-fn-id end)
+        lookup (ids/fn-id "core.collections" :get)
+        slot (ids/slot-id lookup :coll)
+        field (get-in start [:value :as])
+        port (when (uuid? reader) (optional-port ctx reader field (:created-at end)))
+        rows (get-in graph [:bindings-by-fn reader])
+        key (ids/slot-id lookup :key)
+        fallback (ids/slot-id lookup :default)]
+    (when (and port (= 0 (:position item))
+               (= [edge (:id item) 0] (mapv end [:binding-id :item-id :position]))
+               (revisions/single-root-event root-branch [end])
+               (not-any? end [:change-id :change-revision :value :literal])
+               (= [(ids/fn-id "web.html" :hiccup)] (get-in graph [:fn-map owner :parent-ids]))
+               (= [lookup] (get-in graph [:fn-map reader :parent-ids]))
+               (nil? (get-in graph [:fn-map reader :lambda-params]))
+               (= slot (get-in graph [:slot-map port :source-slot-id]))
+               (= 3 (count rows)) (= #{slot key fallback} (set (map :slot-id rows)))
+               (every? (fn [row]
+                         (let [event (revisions/single-root-event root-branch (binding-versions (:id row)))]
+                           (and event (not (pos? (compare (:created-at event) (:created-at end))))
+                                (= [reader (:slot-id row)] (mapv event [:fn-id :slot-id]))
+                                (not-any? event [:ref-fn-id :resolver-fn-id :type-override-fn-id :required :list-append :terminal :org-id])
+                                (= (not= slot (:slot-id row)) (:value-present event))
+                                (if (= key (:slot-id row)) (keyword? (:value event)) (nil? (:value event))))))
+                       rows))
+      port)))
+
+
 (defn- retired-port
   [{:keys [graph member-events root-branch item-versions] :as context}
    owner edge {:keys [id read-key value] :as item}]
@@ -122,14 +152,16 @@
         old (:as value)
         new (get-in end [:value :as])
         [parent & parents] (get-in graph [:fn-map owner :parent-ids])]
-    (when (and (empty? more) (every? #(marker-event? root-branch edge item %) [start end])
+    (when (and (empty? more) (marker-event? root-branch edge item start)
+               (or (marker-event? root-branch edge item end) (uuid? (:ref-fn-id end)))
                (= value (:value start)) (= [nil old] read-key) (not= old new)
                (uuid? parent) (empty? parents) (nil? (get-in graph [:fn-map owner :lambda-params]))
                (neg? (compare (:created-at start) (:created-at end))))
       (let [slot (ids/slot-id owner old)
             row (get-in graph [:slot-map slot])
-            replacement (optional-port context owner new (:created-at end))
-            link (when replacement (ids/fn-slot-id owner replacement))
+            lookup (when (:ref-fn-id end) (lookup-port context owner edge item [start end]))
+            replacement (if (:ref-fn-id end) lookup (optional-port context owner new (:created-at end)))
+            link (when new (ids/fn-slot-id owner replacement))
             input (:id (migration/input-type-record {:id owner}))
             member (ids/fn-slot-id input slot)
             ports (get-in graph [:fn-slots-by-fn parent])]
@@ -139,7 +171,7 @@
                    (empty? (member-events (ids/fn-slot-id owner slot)))
                    (not (get-in graph [:binding-by-fn-slot [owner slot]]))
                    (every? #(not= (name old) (get-in graph [:slot-map (:slot-id %) :name])) ports)
-                   (neg? (compare (:created-at start) (:created-at (first (member-events link))))))
+                   (or lookup (neg? (compare (:created-at start) (:created-at (first (member-events link)))))))
           {:start start :end end :replacement replacement
            :member {:kind :fn-slot :id member :fn-id input :slot-id slot
                     :position (inc (reduce max -1 (map :position ports)))}})))))
@@ -148,10 +180,14 @@
 (defn named-reader
   "An unlinked positional marker used its name until an explicit input
    replaced it. Keep the optional field only for that interval."
-  [context {:keys [fn-id id]} items]
+  [context {:keys [fn-id id slot-id]} items]
   (let [[item & more] (filter :read-key items)]
     (when (and item (empty? more) (nil? (first (:read-key item))))
-      (retired-port context fn-id id item))))
+      (when-let [reader (retired-port context fn-id id item)]
+        (when (or (nil? (get-in reader [:end :ref-fn-id]))
+                  (and (= 1 (count items))
+                       (= slot-id (ids/slot-id (ids/fn-id "web.html" :hiccup) :children))))
+          reader)))))
 
 
 (defn reader-history
@@ -160,9 +196,21 @@
                 (merge member (select-keys stamp [:created-at :branch-id :author-id :author-label])
                        {:kind :fn-slot-version :fn-slot-id (:id member)
                         :id (migration/derived-id :list-reader-member (:id member) (:id stamp))}))
-        operand (first (filter #(= (:item-id start) (:id %)) rows))]
-    [member (event start) (assoc (event end) :deleted-at (:created-at end))
-     (version (assoc operand :projection-path [replacement]) end (:id end))]))
+        operand (first (filter #(= (:item-id start) (:id %)) rows))
+        history [member (event start) (assoc (event end) :deleted-at (:created-at end))]]
+    (if-let [child (:ref-fn-id end)]
+      (let [owner (:fn-id operand)
+            via [(:binding-id end) (:item-id end)]
+            target [replacement]
+            label {:kind :input-binding :id (migration/derived-id :public-root owner via target)
+                   :fn-id owner :scope-path via :target-path target :public-root true
+                   :public-name (name (get-in start [:value :as])) :value-present false}
+            row (-> operand
+                    (dissoc :projection-scope-path :projection-path)
+                    (assoc :expression-kind "ref" :ref-fn-id child :required true))]
+        (conj history label (version label end (migration/derived-id :list-reader-version (:id label) (:id end)))
+              (version row end (:id end))))
+      (conj history (version (assoc operand :projection-path [replacement]) end (:id end))))))
 
 
 (defn- promoted-writer

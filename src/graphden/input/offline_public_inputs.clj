@@ -1427,3 +1427,61 @@
             current)
           current)))
     plan (:exceptions plan)))
+
+
+(defn- changed-item
+  [{:keys [target projected root]} [id events]]
+  (when (= 2 (count events))
+    (let [[start end] (sort-by :created-at events)
+          edge (:binding-id end)
+          row (get-in target [:by-id id])
+          owner (:fn-id row)
+          reader (:ref-fn-id end)
+          [old current & more] (sort-by :created-at (projected id))]
+      (when (and (= {:as :item} (:value start)) (uuid? reader)
+                 (= root (:branch-id start) (:branch-id end))
+                 (= [edge 0] ((juxt :binding-id :position) start) ((juxt :binding-id :position) end))
+                 (empty? more) (= [(:id start) "projection"] ((juxt :id :expression-kind) old))
+                 (= [(:id end) "ref" reader] ((juxt :id :expression-kind :ref-fn-id) current))
+                 (= [owner [edge] reader] ((juxt :fn-id :scope-path :ref-fn-id) row))
+                 (some #(= ["item" [edge id] [(ids/slot-id reader :item)]]
+                           (mapv % [:public-name :scope-path :target-path])) (get-in target [:bindings owner])))
+        [owner {:id id :stamp end :path [edge id]}]))))
+
+
+(defn- shared-item-frame
+  [{:keys [target graph timeline list-paths installed original]} {:keys [analyze add-frame]}
+   owner {:keys [id stamp path]}]
+  (let [lists (assoc @list-paths id {:path path})
+        entries (surface/public-free-entries owner graph)
+        sites (:item (wrapper-sites graph owner))
+        {:keys [cuts] at :graph} @timeline]
+    (when (and (installed owner) (migration/same-edn? (installed owner) (original owner))
+               (= [:item] (mapv :ext-name entries)) (some #(some #{id} (:uses %)) sites)
+               (every? #(= {:item sites} (wrapper-sites (at %) owner)) (subseq cuts >= (:created-at stamp))))
+      (let [rows (supplied-labels owner entries (analyze target owner) graph lists)]
+        (when (and (seq rows) (not-any? #(get-in target [:by-id (:id %)]) rows))
+          (let [frame {:owner owner :input (get-in target [:fns owner :input-type-fn-id])
+                       :routes rows :events [stamp] :adapter-stamps (zipmap (map :id rows) (repeat stamp))}
+                checked (analyze (add-frame target frame) owner)
+                source (get-in checked [:public-input :routes [:item] :address])
+                links (into {} (map (juxt :from :source)) (:projections checked))]
+            (when (and (= :checked (:status checked)) source
+                       (= [:item] (mapv :name (get-in checked [:public-input :root :fields])))
+                       (every? #(= source (paths/terminal links lists owner %)) sites))
+              frame)))))))
+
+
+(defn installed-item-readers
+  "Keep a list caller's item public when one child replaces its raw
+   item with a lookup. Earlier calls retain the original list layout."
+  [{:keys [target graph histories] :as ctx} plan {:keys [install] :as ops}]
+  (let [changed (into {} (keep (partial changed-item ctx)) (:item histories))
+        frames (when (seq changed)
+                 (keep (fn [[edge items]]
+                         (let [[reader & others] (keep #(changed (:ref-fn-id %)) items)
+                               owner (get-in target [:by-id edge :fn-id])]
+                           (when (and reader (empty? others) owner)
+                             (shared-item-frame ctx ops owner reader))))
+                       (sort-by key (:items-by-binding graph))))]
+    (if (seq frames) (install target plan frames []) plan)))

@@ -4,6 +4,7 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.list-records :as records]
+    [graphden.input.offline-list-permutations :as permutations]
     [graphden.input.offline-lists :as lists]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as types]))
@@ -585,3 +586,24 @@
                      (assoc first-end :id (:id second-end)) (dissoc first-end :deleted-at)
                      (assoc first-end :change-id (random-uuid))]]
       (is (thrown? clojure.lang.ExceptionInfo (replay (assoc-in history [:item-versions a 1] changed)))))))
+
+
+(deftest positional-reader-becomes-a-lookup-at-the-original-event
+  (let [[owner edge operand branch reader replacement slot] (repeatedly 7 random-uuid)
+        member {:id (random-uuid) :slot-id slot :fn-id (random-uuid) :position 3}
+        start {:id (random-uuid) :created-at (java.util.Date. 1) :branch-id branch
+               :item-id operand :binding-id edge :value {:as :item}}
+        end (assoc start :id (random-uuid) :created-at (java.util.Date. 2) :ref-fn-id reader :value nil)
+        history {:start start :end end :member member :replacement replacement}
+        item {:fn-id owner :id operand :scope-path [edge] :target-path [(random-uuid)]
+              :expression-kind "projection" :projection-scope-path [] :projection-path [slot]}
+        rows (permutations/reader-history history [item])
+        [_ birth retirement label label-version lookup] rows]
+    (is (= rows (permutations/reader-history history [item])))
+    (is (= (:created-at start) (:created-at birth)))
+    (is (= (:created-at end) (:deleted-at retirement) (:created-at label-version) (:created-at lookup)))
+    (is (= [owner [edge operand] [replacement] "item" true]
+           (mapv label [:fn-id :scope-path :target-path :public-name :public-root])))
+    (is (= (:id label) (:input-binding-id label-version)))
+    (is (= [(:id end) operand "ref" reader] (mapv lookup [:id :input-binding-id :expression-kind :ref-fn-id])))
+    (is (not-any? lookup [:projection-path :projection-scope-path :change-id :change-revision]))))

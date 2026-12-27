@@ -19,7 +19,6 @@
     [graphden.packages.loader :as loader]
     [graphden.packages.records :as records]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.sync :as pkg-sync]
     [graphden.storage.postgres.core :as pg]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.protocol.postgres-test-helpers :as pth]
@@ -403,64 +402,18 @@
       {:fn fn-rec :slots slots-map})))
 
 
-;; ============================================================================
-;; Graph-handler bootstrap — for tests that exercise `/api/*`-shaped
-;; graph fn-defs (`:process-create-entity` &c.) via the executor.
-;;
-;; `bootstrap-crud-graph!` runs the production package init chain
-;; against a fresh test storage and returns `{:storage :ctx
-;; :all-name->id}`. Use from a `:once` fixture so the heavy
-;; load+sync cost (~10s) is paid once per test JVM, NOT per deftest.
-;;
-;; `via-graph` is the test-side counterpart of the Ring handler — it
-;; calls `exec/execute-with-named-args` with the request bundled
-;; into `{:request <map>}`, the same path the production
-;; `:create-entity-handler` Ring handler reaches through its wrap chain.
-;; ============================================================================
-
-(defn bootstrap-crud-graph!
-  "Run the full production package bootstrap (sync namespaces, register
-   base-fn impls, sync base-fn rows, sync fn-defs, snapshot rich-types,
-   topological type-check, pre-compile registry) against `storage`.
-   Defaults to the full `[\"core\" \"web\" \"app\"]` package set so
-   `:process-create-entity` resolves all transitive parents (incl.
-   `:assoc-empty` from `app`). The `(cr/rebuild!)` pre-compile step
-   matches production's `:exec/compiled-registry` init-key — without
-   it, `cr/execute` falls back to on-the-fly compile which may exhibit
-   different HOF lambda-param wrapping than the production path.
-
-   Returns `{:storage :ctx :all-name->id :base-fns :fn-rows
-   :ns-id-map}`. Heavy (~10s) — call once per test ns from a `:once`
-   fixture, share across deftests via a delay/atom."
-  ([storage]
-   (bootstrap-crud-graph! storage ["core" "web" "app"]))
-  ([storage package-names]
-   ;; Tests skip the topological type-check sweep (~15 s saved per
-   ;; bootstrap). The sweep populates the editor's `:effects` strip
-   ;; + computed return-types; tests that exercise the type-API
-   ;; endpoints need to run it explicitly. Runtime behaviour
-   ;; (compile, execute, lazy semantics, branch routing) doesn't
-   ;; depend on the sweep — `record-rich-types!`'s seed pass is
-   ;; enough for compile-eager's `ref-produces-callable?`.
-   (let [bootstrap (pkg-sync/bootstrap-from-packages! storage package-names
-                                                      {:skip-type-check? true})
-         ctx (exec/create-context {:storage storage})]
-     (cr/rebuild! ctx)
-     (assoc bootstrap :storage storage :ctx ctx))))
-
-
 (defn install-test-graph!
-  "If pinned, install a fresh database and load the native generation.
+  "Install a fresh database and load the native generation.
    Use inside with-isolated-rich-types, without any pre-seeded primitives."
   [package-names]
-  (let [names (loader/resolve-dependencies package-names)]
-    (when-let [release (installed/release names)]
-      (assert registry-core/*rich-types-override* "Use with-isolated-rich-types")
-      (let [db (pristine-test-storage)
-            bootstrap (installed/install! db names release)
-            storage (vs/wrap-with-versioning db "main")
-            ctx (exec/create-context {:storage storage :base-fns (:base-fns bootstrap)})]
-        (assoc bootstrap :storage storage :ctx (installed/bind-context ctx storage bootstrap))))))
+  (assert registry-core/*rich-types-override* "Use with-isolated-rich-types")
+  (let [names (loader/resolve-dependencies package-names)
+        release (installed/require-release names)
+        db (pristine-test-storage)
+        bootstrap (installed/install! db names release)
+        storage (vs/wrap-with-versioning db "main")
+        ctx (exec/create-context {:storage storage :base-fns (:base-fns bootstrap)})]
+    (assoc bootstrap :storage storage :ctx (installed/bind-context ctx storage bootstrap))))
 
 
 (defn bootstrap-crud-graph-from-golden!*
@@ -468,7 +421,7 @@
    instead unless you have a namespace identity to pass explicitly.
 
    Fast bootstrap via the shared golden DB + `CREATE DATABASE …
-   TEMPLATE` clone. ~10× faster than `bootstrap-crud-graph!`: the
+   TEMPLATE` clone. ~10× faster than `install-test-graph!`: the
    first NS in the JVM pays the ~14 s golden bootstrap, every
    sibling pays only the ~100 ms file-clone + ~1 s ctx rebuild.
 
@@ -482,7 +435,7 @@
    the shared cluster. Different NSes get different DBs, so
    parallel runs don't trample each other's CRUD writes. Returns
    the same `{:storage :ctx :all-name->id :base-fns :fn-rows
-   :ns-id-map}` shape as `bootstrap-crud-graph!`.
+   :ns-id-map}` shape as `install-test-graph!`.
 
    Use when:
      - Test set uses the default `[\"core\" \"web\" \"app\"]` bundle
@@ -500,15 +453,10 @@
          config (cond-> db-config pool-size (assoc :pool-size pool-size))
          storage (sc/register-storage! (pg/create-storage config))
          versioned (vs/wrap-with-versioning storage "main")
-         options (cond-> {:storage versioned}
-                   auth-provider (assoc :auth-provider auth-provider)
-                   (:stock-catalog bootstrap) (assoc :base-fns (:base-fns bootstrap)))
+         options (cond-> {:storage versioned :base-fns (:base-fns bootstrap)}
+                   auth-provider (assoc :auth-provider auth-provider))
          ctx (exec/create-context options)]
-     (if (:stock-catalog bootstrap)
-       (assoc bootstrap :storage versioned :ctx (installed/bind-context ctx versioned bootstrap))
-       (do
-         (cr/rebuild! ctx)
-         (assoc bootstrap :storage versioned :ctx ctx))))))
+     (assoc bootstrap :storage versioned :ctx (installed/bind-context ctx versioned bootstrap)))))
 
 
 (defn bootstrap-application!

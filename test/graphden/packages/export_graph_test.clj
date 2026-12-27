@@ -70,7 +70,14 @@
 
 
 (deftest export-graph-bundle-shape
-  (let [bundle (export-graph-bundle*)]
+  (let [reads (atom 0)
+        export structured/export-whole-definitions
+        bundle (with-redefs [structured/export-whole-definitions
+                             (fn [ctx definitions rows paths]
+                               (swap! reads inc)
+                               (export ctx definitions rows paths))]
+                 (export-graph-bundle*))]
+    (is (= 1 @reads) "The manifest and exported functions share a single source snapshot")
     (testing "the migration bundle shape (incl. the always-present secret keys)"
       (is (= #{:fns :namespaces :secrets :secret-paths-included?}
              (set (keys bundle))))

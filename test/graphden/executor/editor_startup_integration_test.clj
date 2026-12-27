@@ -5,40 +5,18 @@
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.executor.checked-source-memo :as checker-memo]
     [graphden.executor.checked-source-runtime :as checker-runtime]
-    [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.interface :as exec]
     [graphden.executor.source-recipe-store :as recipes]
     [graphden.executor.test-setup :as setup]
-    [graphden.packages.sync :as sync]
-    [graphden.storage.postgres.core :as pg]
     [graphden.system.branch-router :as br]
     [graphden.system.branch-router.epoch :as epoch]
     [graphden.system.branch-router.recheck :as recheck]
     [graphden.test-infra.shared-bootstrap :as bootstrap]
     [graphden.test-infra.ui-operation-api :as ui-api]
-    [graphden.types.check :as check]
-    [graphden.versioning.storage.core :as versioned]))
+    [graphden.types.check :as check]))
 
 
 (def ^:dynamic *context* nil)
-
-
-(defn- reload-clone!
-  [packages]
-  (let [{:keys [db-config]} (bootstrap/ensure-ns-database-from-golden!
-                              "graphden.executor.editor-startup-integration-test" packages)
-        storage (versioned/wrap-with-versioning (pg/create-storage db-config) "main")]
-    (try
-      ;; Loading packages replaces native Var roots. Capture signatures with
-      ;; a fresh sweep, then build the context/cache from that SAME generation.
-      ;; Ordinary golden consumers keep their inexpensive shared sweep.
-      (sync/bootstrap-from-packages! storage packages {:skip-type-check? false})
-      (let [ctx (exec/create-context {:storage storage})]
-        (runtime/rebuild! ctx)
-        {:storage storage :ctx ctx})
-      (catch Exception e
-        (setup/close-graph! {:storage storage})
-        (throw e)))))
 
 
 (defn- frozen-runtime-fixture
@@ -46,7 +24,7 @@
   (let [packages ["core" "web" "app"]
         ;; Warm the shared snapshot before loading a fresh native generation.
         _ (bootstrap/ensure-swept-rich-types! packages)
-        graph (or (setup/install-test-graph! packages) (reload-clone! packages))]
+        graph (setup/install-test-graph! packages)]
     (try
       (binding [*context* (:ctx graph)] (f))
       (finally (setup/close-graph! graph)))))

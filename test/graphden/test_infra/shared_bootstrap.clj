@@ -1,25 +1,8 @@
 (ns graphden.test-infra.shared-bootstrap
   "JVM-wide one-shot bootstrap into a 'golden' PostgreSQL template DB.
 
-   Why this exists
-   ===============
-   `bootstrap-from-packages!` is heavy (~10–14 s with type-check off):
-   schema migration, primitive upsert, base-fn registration,
-   declarative fn-defs sync writing ~700 rows. Done in every
-   integration NS, the cost is N × 14 s — that's where the bulk of
-   `bb test :integration` wall time was sitting.
-
-   The bootstrap is also *pure on its inputs*: identical
-   `packages` produces a byte-identical schema + the same fn-def
-   rows. So we run it ONCE per JVM into a golden DB, then clone
-   per-NS DBs with `CREATE DATABASE … TEMPLATE \"<golden>\"` — a
-   ~100 ms filesystem copy. Combined with the process-wide
-   compile-all LRU, the per-NS bootstrap drops to ~1 s.
-
-   The in-memory state (`*default-registry*` base-fn impls, rich
-   types) is process-global, so registering once during the golden
-   bootstrap makes the impls visible to every later
-   `cr/rebuild!` / `cr/execute` call.
+   Install a verified release once per resolved package set. Each test
+   namespace clones its template and uses the same native generation.
 
    Per-package-set
    ===============
@@ -35,8 +18,6 @@
     [graphden.executor.registry :as registry]
     [graphden.executor.registry.core :as registry-core]
     [graphden.packages.loader :as loader]
-    [graphden.packages.records :as records]
-    [graphden.packages.sync :as pkg-sync]
     [graphden.storage.postgres.core :as pg]
     [graphden.storage.protocol.config :as sp-config]
     [graphden.storage.protocol.core :as sp]
@@ -44,7 +25,6 @@
     [graphden.test-infra.schemas :as schemas]
     [graphden.test-infra.shared-container :as sc]
     [graphden.util.counters :as counters]
-    [graphden.versioning.storage.core :as vs]
     [next.jdbc :as jdbc])
   (:import
     (java.sql
@@ -145,7 +125,7 @@
         storage (pg/create-storage config)]
     (try
       (sp/initialize storage (full-schema))
-      (if-let [release (installed/release packages)]
+      (let [release (installed/require-release packages)]
         (binding [registry/*registry-override* nil
                   registry-core/*rich-types-override* (atom (registry-core/snapshot-for-isolation))
                   sp-config/*max-batch-size* 100]
@@ -155,23 +135,7 @@
             (jdbc/execute! (:pool storage)
                            ["ANALYZE fn, fn_version, fn_parent_ids, slot, fn_slot, fn_slot_version,
                                      input_binding, input_binding_version"])
-            bootstrap))
-        (do
-          (sp/upsert-entities storage :fn
-                              (mapv #(dissoc % :kind)
-                                    (records/boot-primitive-records)))
-          (let [versioned (vs/wrap-with-versioning storage "main")]
-            ;; `*max-batch-size*` shrunk to 100: the bulk package sync MUST
-            ;; bind its own ceiling (`sync-fn-entities-from-packages!` /
-            ;; `register-base-fns-from-packages!`). The cloud graph once
-            ;; outgrew the global 10000 cap and every FRESH-DB boot died
-            ;; :batch-error/batch-too-large while incremental deployments
-            ;; kept working. Every golden is such a fresh boot, so any
-            ;; un-ceilinged batch path in the sync overflows here at once.
-            (binding [registry/*registry-override* nil
-                      sp-config/*max-batch-size* 100]
-              (pkg-sync/bootstrap-from-packages! versioned packages
-                                                 {:skip-type-check? true})))))
+            bootstrap)))
       (finally
         (sp/close storage)))))
 
@@ -214,68 +178,10 @@
      :bootstrap bootstrap}))
 
 
-(def ^:private swept-state
-  "{resolved-pkg-vec (`set-key`) → rich-types-map}. The topological type-check sweep inside
-   `bootstrap-from-packages!` is the single most expensive fixture step
-   (~30 s with the checker's sweep memo — it had crept to ~170 s as
-   the corpus grew — vs ~14 s for the storage-sync + seed passes),
-   and — like the
-   golden bootstrap — it is *pure on its inputs*: the same package set
-   yields the same computed rich-types. So a full-system NS need not
-   re-run it; we run it ONCE per JVM × package-set and cache the
-   resulting map here."
-  (atom {}))
-
-
 (defn ensure-swept-rich-types!
-  "Idempotent: return the rich-types map a full type-check sweep of
-   `packages` produces. First caller per JVM × package-set pays the
-   ~30 s sweep on a throwaway golden clone; the rest read the cache.
-
-   The map is a snapshot of `*rich-types-override*` AFTER the sweep —
-   the global-registry seed PLUS every composed fn-def's computed
-   return / effects. Seed a fresh isolated override with it (see
-   `bootstrap-application!`) and the compile that follows sees
-   the identical types running the sweep inline would have produced.
-
-   Sweeping in a bound `*rich-types-override*` keeps the capture off
-   the process-global registry, so it can't leak into a sibling NS."
+  "Return the rich types captured with the installed native generation."
   [packages]
-  (let [k (set-key packages)
-        ;; Interned monitor — see the note in `ensure-golden!`.
-        set-lock (lock-for :sweep k)]
-    (or (when (installed/release k)
-          (get-in (ensure-golden! k) [:bootstrap ::installed/rich-types]))
-        (get @swept-state k)
-        (locking set-lock
-          (or (get @swept-state k)
-              (let [{:keys [db-config]} (ensure-ns-database-from-golden!
-                                          "swept-rich-types-capture" k)
-                    storage (pg/create-storage db-config)]
-                ;; The single most expensive fixture step in the suite (~30 s).
-                ;; 6840f542 landed precisely because this ran once per namespace
-                ;; instead of once per JVM — a regression that costs minutes and
-                ;; reads, in a wall-clock report, as "the box was busy".
-                (counters/count! :fixture/type-check-sweep)
-                (try
-                  (let [versioned (vs/wrap-with-versioning storage "main")
-                        captured (binding [registry-core/*rich-types-override*
-                                           (atom (registry-core/snapshot-for-isolation))
-                                           ;; Loading packages evals native Vars again. Keep
-                                           ;; the process baseline aligned with those Vars,
-                                           ;; just as the initial golden bootstrap does;
-                                           ;; sibling clone contexts outlive this override.
-                                           registry/*registry-override* nil]
-                                   ;; Golden clone is already synced; this re-sync is
-                                   ;; idempotent — we run it only to reach the sweep,
-                                   ;; which populates the bound override.
-                                   (pkg-sync/bootstrap-from-packages! versioned k
-                                                                      {:skip-type-check? false})
-                                   @registry-core/*rich-types-override*)]
-                    (swap! swept-state assoc k captured)
-                    captured)
-                  (finally
-                    (sp/close storage)))))))))
+  (get-in (ensure-golden! packages) [:bootstrap ::installed/rich-types]))
 
 
 (defn drop-all-golden-databases!

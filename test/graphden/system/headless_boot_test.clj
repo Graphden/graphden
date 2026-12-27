@@ -19,8 +19,7 @@
 
 (deftest boots-headless-without-app-package
   (let [names ["core" "storage" "web"]
-        {:keys [ctx all-name->id]} (or (setup/install-test-graph! names)
-                                       (setup/bootstrap-crud-graph! (setup/create-test-storage) names))
+        {:keys [ctx all-name->id]} (setup/install-test-graph! names)
         add (:add all-name->id)]
     (testing "the app / editor package is NOT loaded"
       (is (nil? (get all-name->id :web-server))

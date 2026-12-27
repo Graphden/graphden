@@ -59,6 +59,13 @@
     (select-release @releases packages)))
 
 
+(defn require-release
+  [packages]
+  (or (release packages)
+      (throw (ex-info "Set GRAPHDEN_TEST_RELEASES to a verified release manifest"
+                      {:packages packages}))))
+
+
 (defn- verify-sources!
   [files]
   (doseq [[file content] files]

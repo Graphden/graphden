@@ -697,7 +697,7 @@
 
 
 (def impls
-  {:graph-fn-defs graph-fn-defs
+  {:graph-fn-defs {:impl graph-fn-defs :share-read? true}
    :_structured-export-fn-defs {:impl structured-export-fn-defs :taint-propagate? true}
    ;; taint-propagate: returns the parsed caller bundle (content passthrough),
    ;; same as core :parse-edn.

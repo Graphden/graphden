@@ -261,13 +261,19 @@
        (update-vals bindings source-row)])))
 
 
+(defn checked-analysis
+  "Compile a proposed edit and preserve validation errors for the caller."
+  [ctx frozen root]
+  (authorize-dependencies! ctx [root])
+  (:analysis (checked-input ctx frozen root)))
+
+
 (defn compiled-analysis
-  "Check the authorized graph for editor operations against its stored inputs."
+  "Inspect an existing graph. An unavailable compiled view permits a declaration-only preview."
   [ctx frozen root]
   (when ctx
     (try
-      (authorize-dependencies! ctx [root])
-      (:analysis (checked-input ctx frozen root))
+      (checked-analysis ctx frozen root)
       (catch clojure.lang.ExceptionInfo error (rejection error) nil))))
 
 

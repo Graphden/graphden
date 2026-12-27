@@ -138,9 +138,10 @@
   (let [before (structured/edit-analysis exec-ctx ctx fn-id)
         row (input/call-with-types ctx #(proposed-row ctx before command id))
         after (assoc-in ctx [:bindings (:id row)] row)
-        graph (if (or ref-fn-id (:compiled-input? before))
-                (run/compiled-analysis exec-ctx after fn-id)
-                (structured/analyze after fn-id))]
+        graph (cond
+                ref-fn-id (run/compiled-analysis exec-ctx after fn-id)
+                (:compiled-input? before) (run/checked-analysis exec-ctx after fn-id)
+                :else (structured/analyze after fn-id))]
     (when-not (and (= :available (:status (input/call-with-types after #(structured/project-analysis graph))))
                    (or (nil? ref-fn-id)
                        (some #(and (= (:id row) (:binding-id %)) (= ref-fn-id (:target-fn-id %))

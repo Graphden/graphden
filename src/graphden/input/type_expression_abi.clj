@@ -300,10 +300,7 @@
             :supplied
             (let [field (descriptor/find-node (:configured-contract frame) path)]
               (when (and (nil? binding) (= 1 (count path)) (= expected (:type field))
-                         (or (false? (:required field))
-                             (and (= [(::render-bounds analysis) []] scope)
-                                  (= (ids/fn-id "app.forms" :_control-bounds) (:fn-id frame) (first scope))
-                                  (= :type-expr (:name field)) (type-expression-field? field)))
+                         (false? (:required field))
                          (or (optional-encoder-input? analysis expressions at expected)
                              (some (fn [{:keys [binding-id policy-row] :as proof}]
                                      (and (= binding-id (ids/binding-id (:fn-id frame) (first path)))

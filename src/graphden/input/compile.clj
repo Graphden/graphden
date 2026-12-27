@@ -26,10 +26,8 @@
     [graphden.input.stored-reference-program :as reference-program]
     [graphden.input.stored-request-program :as request-program]
     [graphden.input.stored-rule-aliases :as rule-aliases]
-    [graphden.input.stored-value-program :as value-program]
     [graphden.input.text-record :as text-record]
     [graphden.input.type-expression-abi :as type-expression]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.check :as check]
     [graphden.types.validator :as validator]))
 
@@ -178,11 +176,6 @@
   (compile-stored-frame ctx owner trusted nil))
 
 
-(def ^:private form-owners
-  (conj (set (map #(ids/fn-id "app.forms" %) [:build-form :build-value-form :_value-form-control :value-form :value-form-handler]))
-        (ids/fn-id "app.routes" :api-value-form)))
-
-
 (defn prepare-references
   "Use the same checked reference count at boot and during offline verification."
   [frozen owner trusted]
@@ -195,33 +188,11 @@
   (request-program/prepare frozen owner trusted compile-stored-frame))
 
 
-(defn- compile-bounds
-  "The shared program is private to the renderer. Its calls are checked
-   in the enclosing frame, including the unclassified descriptor case."
-  [ctx owner trusted]
-  (let [{:keys [analysis implementations context]} (stored-analysis ctx owner trusted)]
-    {:analysis analysis
-     :invoke (compile-named (assoc analysis ::type-expression/render-bounds owner)
-                            {:context context :implementations implementations :detached-closures? true})}))
-
-
-(defn prepare-form
-  "Share the checked bounds calculation for direct renderers and the mounted editor."
-  [frozen owner trusted]
-  (when (form-owners owner)
-    (value-program/prepare frozen owner trusted
-                           {:target (ids/fn-id "app.forms" :_control-bounds)
-                            :argument :type-expr
-                            :returned (ids/fn-id "core.refinements" :nullable-keyword-map)}
-                           compile-bounds)))
-
-
 (defn compile-boot-stored
   "Compile a frozen graph with the native ABIs owned by this executor's boot."
   [base-implementations frozen owner]
   (let [trusted (stored/boot-native-roots base-implementations frozen)
-        reused (prepare-form frozen owner trusted)
-        prepared (or reused (marketplace/prepare frozen owner trusted compile-stored)
+        prepared (or (marketplace/prepare frozen owner trusted compile-stored)
                      (inheritance-program/prepare frozen owner trusted compile-stored)
                      (prepare-request frozen owner trusted)
                      {:context frozen :trusted trusted})

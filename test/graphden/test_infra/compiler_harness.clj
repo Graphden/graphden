@@ -22,8 +22,8 @@
             (let [{:keys [fn-defs base-fn-defs] :as declarations} (native/load-native packages)
                   names (into #{} (keep :namespace) (concat fn-defs (vals base-fn-defs)))
                   declarations (assoc declarations :namespaces names)
-                  info (sync/register-base-fns-from-packages! storage declarations)
-                  _ (sync/sync-fn-entities-from-packages! storage declarations info {:skip-type-check? true})
+                  _ (sync/register-base-fns-from-packages! storage declarations)
+                  _ (sync/sync-bundle! storage fn-defs)
                   ctx (exec/create-context {:storage storage})]
               (runtime/rebuild! ctx)
               (binding [harness/*context* ctx harness/*storage* storage]

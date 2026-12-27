@@ -49,6 +49,28 @@
    :slot [:type-fn-id]})
 
 
+(defn- replace-reference!
+  "Authorize a patch for the exact identity being repointed. Keep historical
+   versions on their original branches and leave merge provenance untouched."
+  [storage entity {:keys [id fn-id input-binding-id]} field target]
+  (let [patch {field target}
+        write! #(sp/update-entity storage entity id %)]
+    (cond
+      (= entity :input-binding)
+      (access/with-binding-write fn-id id #(write! (assoc patch :id id :fn-id fn-id)))
+
+      (= entity :input-binding-version)
+      (access/with-binding-write fn-id input-binding-id
+                                 #(write! (assoc patch :input-binding-id input-binding-id :fn-id fn-id)))
+
+      (= field :input-type-fn-id)
+      (let [owner (if (= entity :fn) id fn-id)]
+        (binding [access/*package-input-types* {owner target}]
+          (write! (assoc patch (if (= entity :fn) :id :fn-id) owner))))
+
+      :else (write! patch))))
+
+
 (defn repoint-refs!
   "Fill every ref targeting a key of `old->new` with its replacement,
    in place, across identity AND version planes; `:fn.parent-ids` and
@@ -68,8 +90,7 @@
                              :to target}))
                    (vswap! n inc)
                    (when-not dry-run?
-                     (sp/update-entity base entity (:id row)
-                                       {field target}))))]
+                     (replace-reference! base entity row field target))))]
      (doseq [[entity fields] ref-fields
              row (sp/query-entities base entity {})
              field fields]

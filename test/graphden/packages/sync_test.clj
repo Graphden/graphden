@@ -3,47 +3,13 @@
    need a live DB — `validate-no-name-collisions!` (per-ns namesake
    legality + the base-fn cross-namespace clobber guard),
    `compute-all-fn-name-ids` (dual keying + the ambiguous-name
-   sentinel), `drop-orphan-anon-defs` (orphan reachability), and
+   sentinel), and
    `validate-route-handler-shapes!` (the bare-route wire guard)."
   (:require
     [clojure.test :refer [deftest is testing]]
-    [graphden.executor.composition.core :as composition]
-    [graphden.executor.registry.core :as registry]
     [graphden.packages.records :as records]
     [graphden.packages.records.parse :as records-parse]
-    [graphden.packages.sync :as sync]
-    [graphden.types.check.provenance :as provenance]))
-
-
-(deftest source-certification-preserves-indexes-and-skips-failed-or-superseded-checks
-  (let [definitions (mapv #(hash-map :name % :namespace "certified" :parent :const
-                                     :args {:value {:value "authored"}})
-                          [:passing :failed :superseded :missing])
-        healthy-twin (assoc (second definitions) :namespace "healthy-twin")
-        definitions (conj definitions healthy-twin)
-        ids (into {} (map (fn [definition]
-                            [(:name definition) (registry/fn-def-registry-id (:name definition) definition)]))
-                  (butlast definitions))
-        twin-id (records/fn-id "healthy-twin" :failed)
-        signature {:return [:secret :text] :args {} :effects #{:db}}
-        signatures (into {} (map (fn [definition]
-                                   [(records/fn-id (:namespace definition) (:name definition))
-                                    (provenance/stamp signature definition)])) definitions)
-        signatures (assoc signatures (:superseded ids)
-                          (provenance/stamp signature {:name :other-input}))
-        by-name {:passing (:passing ids)}
-        rich (atom {:by-id signatures :by-name by-name})
-        receipt (with-meta {} {::composition/source-fingerprints
-                               (assoc (into {} (map #(vector (get ids %) "written"))
-                                            [:passing :failed :superseded]) twin-id "written")})]
-    (binding [registry/*rich-types-override* rich]
-      (#'sync/certify-written-source! definitions #{(:failed ids)} receipt))
-    (is (= by-name (:by-name @rich)))
-    (is (= signatures (:by-id @rich)) "certificate metadata does not alter any type values")
-    (is (provenance/matches-storage-input? (get-in @rich [:by-id (:passing ids)]) "written"))
-    (is (provenance/matches-storage-input? (get-in @rich [:by-id twin-id]) "written"))
-    (doseq [name [:failed :superseded :missing]]
-      (is (false? (provenance/matches-storage-input? (get-in @rich [:by-id (get ids name)]) "written"))))))
+    [graphden.packages.sync :as sync]))
 
 
 (def ^:private validate!
@@ -155,54 +121,6 @@
 
 
 ;; =============================================================================
-;; drop-orphan-anon-defs
-;; =============================================================================
-
-(deftest orphan-anons-dropped-reachable-kept
-  (testing "anons a kept def reaches — directly or through other kept
-            anons — stay; pure orphans are stripped"
-    (let [defs [{:name :root :namespace "a" :parent :x
-                 :args {:handler :_anon-aaa}}
-                {:name :_anon-aaa :parent :y :args {:inner :_anon-bbb}}
-                {:name :_anon-bbb :parent :z}
-                {:name :_anon-orphan :parent :w}]]
-      (is (= [:root :_anon-aaa :_anon-bbb]
-             (mapv :name (sync/drop-orphan-anon-defs defs)))))))
-
-
-(deftest orphan-anon-cycle-is-dropped
-  (testing "two anons referencing only each other are unreachable from
-            any root and both get stripped"
-    (let [defs [{:name :root :namespace "a" :parent :x :args {}}
-                {:name :_anon-a :parent :y :args {:next :_anon-b}}
-                {:name :_anon-b :parent :z :args {:next :_anon-a}}]]
-      (is (= [:root] (mapv :name (sync/drop-orphan-anon-defs defs)))))))
-
-
-(deftest anon-refs-found-in-every-ref-position
-  (testing "references are recognised deep inside :args and via
-            :parent / :parents / :return-type — including
-            namespace-qualified spellings"
-    (let [defs [{:name :r1 :namespace "a"
-                 :args {:routes [[{:h :_anon-deep}]]}}
-                {:name :_anon-deep :parent :x}
-                {:name :r2 :namespace "a" :parent :_anon-parent}
-                {:name :_anon-parent :parent :y}
-                {:name :r3 :namespace "a" :parents [:_anon-mi]}
-                {:name :_anon-mi :parent :z}
-                {:name :r4 :namespace "a" :return-type :some.ns/_anon-ret}
-                {:name :_anon-ret :parent :w}]]
-      (is (= [:r1 :_anon-deep :r2 :_anon-parent :r3 :_anon-mi :r4 :_anon-ret]
-             (mapv :name (sync/drop-orphan-anon-defs defs)))))))
-
-
-(deftest non-anon-defs-always-survive
-  (testing "named (non-anon) defs are never dropped, referenced or not"
-    (let [defs [{:name :lonely :namespace "a" :parent :x}]]
-      (is (= defs (sync/drop-orphan-anon-defs defs))))))
-
-
-;; =============================================================================
 ;; validate-route-handler-shapes!
 ;; =============================================================================
 
@@ -283,19 +201,6 @@
            (sync/type-row-alias-body {:fn-type [{:x 'a} 'a #{:db} execution]}))))
   (is (= [:fn {} :int :any :unknown]
          (sync/type-row-alias-body {:fn-type [{} :int]}))))
-
-
-(deftest recovered-returns-require-the-declared-element
-  (let [owner (random-uuid)
-        descriptor (random-uuid)
-        row {:id owner :return-type-fn-id (records/primitive-fn-id :sequence)}
-        resolve-row (fn [t]
-                      (#'sync/installed-declaration
-                       {owner {:return-type-fn-id descriptor}
-                        descriptor {:element-fn-id (records/primitive-fn-id t)}}
-                       {owner [:list :text]} {} row))]
-    (is (= descriptor (:return-type-fn-id (resolve-row :text))))
-    (is (= row (resolve-row :int)))))
 
 
 (deftest structured-bare-route-handlers-are-checked-by-qualified-reference

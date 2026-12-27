@@ -81,6 +81,15 @@
         (is (= "Ada" (:value (first (bindings)))))
         (is (= [lesson/root] (:parent-ids (sp/read-entity storage :fn owner)))))
       (is (= before (versions)))
+      (testing "a user-defined name prefix cannot exempt a declaration from snapshot reconciliation"
+        (let [name :_anon-user-defined
+              id (ids/fn-id "people" name)
+              retained [(assoc profile :namespace "people")]]
+          (install (assoc source :fns [(assoc profile :name name)]))
+          (is (some? (sp/read-entity storage :fn id)))
+          (is (= #{id} (:pruned-ids (sync/reconcile-bundle-scope! storage retained))))
+          (is (nil? (sp/read-entity storage :fn id)))
+          (is (some? (sp/read-entity storage :fn owner)))))
       (is (empty? (sp/query-entities storage :binding {:fn-id owner})))
       (is (empty? (sp/query-entities storage :binding-list-item {}))))))
 

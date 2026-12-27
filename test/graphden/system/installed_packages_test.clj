@@ -39,7 +39,6 @@
       (spit file (pr-str receipt))
       (with-redefs [owned/record-owned-ids! #(swap! owners into %)
                     sync/register-base-fns-from-packages! unexpected
-                    sync/sync-fn-entities-from-packages! unexpected
                     sync/prepare-base-fns-from-packages! (fn [packages]
                                                            (swap! calls conj packages)
                                                            {:base-fns {}})]

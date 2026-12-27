@@ -567,16 +567,6 @@
                           (cond-> {} (seq uid) (assoc :owner-id uid :write-policy policy))))))
 
 
-(defbase drop-orphan-anon-defs
-  "`fn-defs` without the exporter-lifted `_anon-*` defs nothing kept in
-   the bundle still reaches (`packages.sync/drop-orphan-anon-defs`) — the
-   hygiene step after the import dropped the platform-owned owners, so
-   their anons don't flood the target with duplicate anonymous
-   identities (they poisoned compiled routers). Pure."
-  [fn-defs]
-  (pkg-sync/drop-orphan-anon-defs (vec fn-defs)))
-
-
 (defn- adopt-identities!
   [ctx storage fn-defs]
   (let [definitions (vec fn-defs)
@@ -727,8 +717,6 @@
    ;; taint-propagate: echoes the caller's pkg-name / version.
    :_mirror-store-outcome {:impl mirror-store-outcome :taint-propagate? true}
    :remote-auth-value {:impl remote-auth-value :share-read? true}
-   ;; taint-propagate: a filtered sub-vector of the caller's own bundle.
-   :drop-orphan-anon-defs {:impl drop-orphan-anon-defs :taint-propagate? true :materialized-result? true}
    :branch-by-name branch-by-name
    :_request-public-actor-facts request-public-actor-facts
    :_create-request-branch {:impl create-request-branch! :taint-propagate? true}

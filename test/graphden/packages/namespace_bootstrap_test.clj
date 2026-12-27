@@ -1,72 +1,44 @@
 (ns ^:integration graphden.packages.namespace-bootstrap-test
-  "A fresh production package sync must preserve namespaced composition through
-   storage, the type sweep, execution, and a subsequent bundle import."
   (:require
     [clojure.test :refer [deftest is use-fixtures]]
-    [graphden.executor.context :as exec-ctx]
+    [graphden.auth.provider :as auth]
     [graphden.executor.interface :as exec]
-    [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
-    [graphden.packages.records :as records]
-    [graphden.packages.sync :as packages]
+    [graphden.input.authoring-principal :as principal]
+    [graphden.input.compile :as compile]
+    [graphden.input.read-view :as view]
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.sync :as sync]
     [graphden.storage.protocol.core :as sp]
-    [graphden.system.branch-router.recheck :as recheck]
-    [graphden.types.diagnostics :as diagnostics]))
+    [graphden.tenancy.context :as tenancy]
+    [graphden.test-infra.lesson-profile :as lesson]
+    [graphden.test-infra.native-packages :as native-packages]))
 
 
-(use-fixtures :once (setup/create-container-fixture))
-(use-fixtures :each exec/with-clean-registry exec/with-isolated-rich-types)
+(use-fixtures :once (setup/create-container-fixture) exec/with-clean-registry exec/with-isolated-rich-types)
 
 
 (deftest namespaced-twins-survive-fresh-bootstrap-and-incremental-import
-  (let [storage (setup/create-test-storage)
-        corpus {:packages [{:name "sample"}]
-                :namespaces ["sample" "sample.a" "sample.b"]
-                :base-fn-defs {:int-echo {:namespace "sample" :args {:value :int}
-                                          :return-type :int :impl (fn [{:keys [value]} _] (force value))}
-                               :text-echo {:namespace "sample" :args {:value :text}
-                                           :return-type :text :impl (fn [{:keys [value]} _] (force value))}}
-                :fn-defs [{:namespace "sample.a" :name :helper :parent :int-echo
-                           :args {:value {:as :number}}}
-                          {:namespace "sample.b" :name :helper :parent :text-echo
-                           :args {:value {:as :text}}}
-                          {:namespace "sample.a" :name :caller :parent :helper :args {:number 7}}
-                          {:namespace "sample.b" :name :caller :parent :helper :args {:text "b"}}]}]
-    (try
-      (let [info (packages/register-base-fns-from-packages! storage corpus)]
-        ;; No skipped sweep: this is the same two-stage path as production init.
-        (packages/sync-fn-entities-from-packages! storage corpus info)
-        (let [ctx (exec/create-context {:storage storage :base-fns (:base-fns info)})]
-          (is (= 7 (exec/execute ctx (records/fn-id "sample.a" :caller) {})))
-          (is (= "b" (exec/execute ctx (records/fn-id "sample.b" :caller) {})))
-          (is (= :int (:return (registry/rich-type-of-id (records/fn-id "sample.a" :caller)))))
-          (is (= :text (:return (registry/rich-type-of-id (records/fn-id "sample.b" :caller)))))
-          (let [ids (packages/sync-bundle! storage [{:namespace "sample.a" :name :later
-                                                     :parent :sample.b/helper :args {:text "imported"}}])]
-            ;; Match the product import caller: sync returns changed identities;
-            ;; its caller publishes them to the already-running context.
-            (exec-ctx/invalidate-graph-cache! ctx ids)
-            (recheck/record-imported-fn-types! ctx nil ids)
-            (is (= "imported" (exec/execute ctx (records/fn-id "sample.a" :later) {}))))))
-      (finally (sp/close storage)))))
-
-
-(deftest same-name-type-failures-retain-both-diagnostics
-  (let [storage (setup/create-test-storage)
-        corpus {:packages [{:name "failures"}]
-                :namespaces ["failures" "failures.a" "failures.b"]
-                :base-fn-defs {:expect-int {:namespace "failures" :args {:value :int}
-                                            :return-type :int :impl (fn [{:keys [value]} _] (force value))}}
-                :fn-defs [{:namespace "failures.a" :name :bad :parent :expect-int
-                           :args {:value "wrong-a"}}
-                          {:namespace "failures.b" :name :bad :parent :expect-int
-                           :args {:value "wrong-b"}}]}
-        ids #{(records/fn-id "failures.a" :bad) (records/fn-id "failures.b" :bad)}]
-    (try
-      (binding [diagnostics/*diagnostics-override* (atom {})]
-        (let [info (packages/register-base-fns-from-packages! storage corpus)
-              error (try (packages/sync-fn-entities-from-packages! storage corpus info)
-                         (catch clojure.lang.ExceptionInfo e (ex-data e)))]
-          (is (= :types/sweep-regression (:type error)))
-          (is (= ids (set (keys (diagnostics/branch-errors nil)))))))
-      (finally (sp/close storage)))))
+  (let [storage (setup/create-versioned-test-storage)
+        packages (native-packages/lesson-packages ["lessons"] {:primitive-input lesson/admission})
+        {:keys [base-fns]} (sync/register-base-fns-from-packages! storage packages)
+        token (str (random-uuid))
+        ctx (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})
+        request {:headers {"authorization" (str "Bearer " token)}}
+        publish #(principal/with-standalone-request ctx request (fn [] (sync/sync-graph-bundle! storage % ctx)))
+        root {:name :helper :parent :lessons.structured-input/lesson-profile}
+        profile (fn [n] {:name n :id n :email (str n "@example.org")})
+        twin (fn [n] (assoc root :namespace n :bind {:profile [:value (profile n)]}))
+        invoke (fn [ns-path name]
+                 (let [id (ids/fn-id ns-path name)
+                       frozen (view/collect storage id (tenancy/browser-source-policy storage))]
+                   ((:invoke (compile/compile-boot-stored base-fns frozen id)) {} ctx)))]
+    (publish [(twin "alpha") (twin "beta")])
+    (is (= (profile "alpha") (invoke "alpha" :helper)))
+    (is (= (profile "beta") (invoke "beta" :helper)))
+    (publish [(assoc root :namespace "alpha" :name :later :bind {:profile [:ref :beta/helper]})])
+    (is (= (profile "beta") (invoke "alpha" :later)))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (publish [(twin "gamma") (assoc-in (twin "delta") [:bind :profile] [:value 42])])))
+    (doseq [n ["gamma" "delta"]]
+      (is (nil? (sp/read-entity storage :fn (ids/fn-id n :helper)))))))

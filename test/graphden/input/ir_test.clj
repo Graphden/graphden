@@ -3983,6 +3983,7 @@
                               [right] {:declared-contract {:fields [to]}}}}
                     [right] [b] [left] [a] domain actual))]
     (is (matches? source reader))
+    (is (matches? (assoc source :required true) reader))
     (is (not (matches? (assoc source :default nil) reader)))
     (is (not (matches? source (assoc reader :default {}))))
     (is (not (matches? source (assoc reader :type-id (random-uuid)))))

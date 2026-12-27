@@ -2958,13 +2958,13 @@
     (if (some #(= :request (first (:keys %))) claims)
       ;; Each lookup reads query-params twice and the raw query string once.
       ;; The direct request port can be closed only after all three move.
-      (when (and (not (protected address)) (= 3 (count claims) (count (set (map :physical claims))))
-                 (= 1 (count (:query-parts part)))
+      (when (and (not (protected address)) (seq (:query-parts part))
+                 (= (* 3 (count (:query-parts part))) (count claims) (count (set (map :physical claims))))
                  (every? (fn [{:keys [physical fallback] ks :keys}]
                            (and (= [:request (first (second physical))] ks)
                                 (= ["value" true nil] (mapv fallback [:expression-kind :value-present :value]))))
                          claims))
-        (assoc part :request-sites #{address}))
+        (assoc part :request-sites #{address} :request-parts (:query-parts part)))
       part)))
 
 
@@ -2975,7 +2975,7 @@
                                                     (partial query-selections context ref-fn-id field))
         fixed (when generated (fixed-projections context id ref-fn-id reads))
         sites (:request-sites generated)]
-    (when (and (seq sites) (= (count sites) (count (:query-edges generated))) (some? fixed))
+    (when (and (seq sites) (= (count (:request-parts generated)) (count (:query-edges generated))) (some? fixed))
       (when-let [route (installed-route context writer scope record generated fixed)]
         (let [proposal (assoc route :source writer :activation activation :additions additions :relocated {})
               shared (share-public-addresses proposal labels)
@@ -3014,6 +3014,82 @@
                     (let [prepared (-> (add-rows plan additions stamp)
                                        (update-in [:mapping :binding-origins] into (map (juxt address :id)) added))]
                       (when-let [trial (install-at-activation prepared index proposal)]
+                        [trial proposal]))))))))))))
+
+
+(defn- archived-query-item
+  "Older list references can lack a revision number. Require both original
+   events and their exact projections on the same branch before activation."
+  [{:keys [branch versions projected item-history rows original-items]} stamp id]
+  (let [[item & more] (item-history id)
+        edge (:binding-id item)
+        [binding & extra] (versions edge)
+        [a & other-items] (projected id)
+        [b & other-edges] (projected edge)
+        event (juxt :id :change-id :change-revision :branch-id :created-at :deleted-at :author-id :author-label)
+        child (rows id)
+        parent (rows edge)]
+    (when (and (not-any? seq [more extra other-items other-edges])
+               (uuid? edge) (uuid? (:change-id item)) (uuid? (:ref-fn-id item))
+               (= branch (:branch-id item) (:branch-id binding))
+               (or (= (:change-id item) (:change-id binding))
+                   (and (nil? (:change-id binding)) (:created-at binding) (:created-at item)
+                        (neg? (compare (:created-at binding) (:created-at item)))))
+               (= nil (:change-revision item) (:change-revision binding) (:deleted-at item) (:deleted-at binding))
+               (= (event item) (event a)) (= (event binding) (event b))
+               (every? #(and (:created-at %) (neg? (compare (:created-at %) (:created-at stamp)))) [item binding])
+               (= id (:item-id item) (:input-binding-id a) (:id child))
+               (= edge (:binding-id binding) (:input-binding-id b) (:id parent) (:binding-id (original-items id)))
+               (= (:ref-fn-id item) (:ref-fn-id a) (:ref-fn-id child) (:ref-fn-id (original-items id)))
+               (= (:fn-id child) (:ref-fn-id parent) (:ref-fn-id b))
+               (= (:fn-id parent) (:fn-id binding) (:fn-id b)))
+      {:path [edge id] :reader-event item})))
+
+
+(defn- editor-query-model
+  [graph {:keys [fn-id ref-fn-id] :as writer} parameters]
+  (let [entry (original-handler-entry graph fn-id writer)
+        abi (when entry (original-handler-abi graph fn-id writer))
+        ports #(mapv (juxt :slot-id :ext-name :optional? :captured?) (surface/public-free-entries % graph))]
+    (when (and (= writer (:row abi)) (= parameters (:parameters abi)))
+      (let [absent (observed graph fn-id entry abi #{})]
+        (when (and (seq absent) (every? #(= 1 (count %)) (vals absent)))
+          {:reads (map-reads graph fn-id entry abi absent)
+           :inputs [(ports fn-id) (ports ref-fn-id)] :absent absent})))))
+
+
+(defn install-editor-query
+  "Reuse the installed query operands without writing a second history
+   for them. Verify the callback and its public readers at every cut."
+  [{:keys [origins timeline] :as ctx} plan trusted writer nodes labels parameters prepare]
+  (when-let [{:keys [graph functions installed-history callers rows item-history list-uses] :as context}
+             (installed-context ctx trusted)]
+    (let [{caller :fn-id owner :ref-fn-id id :id} writer
+          type (get-in graph [:slot-map handler :type-fn-id])
+          [scope & extra] (seq (route-reference-scopes context caller))
+          birth (installed-use context id)]
+      (when (and birth scope (empty? extra) (= #{caller} (callers owner))
+                 (= id (origins [[caller []] [handler]]))
+                 (seq nodes) (every? (:reader-isolated? @timeline) (filter (:fn-map graph) nodes)))
+        (when-let [{:keys [stamp additions] :as proof}
+                   (query-key/prepare (assoc context ::query-key/reuse? true) plan (fn [c row] (installed-use c (:id row))))]
+          (let [cuts (subseq (revisions/closure-cuts ctx nodes) >= (:created-at stamp))
+                model (editor-query-model graph writer parameters)
+                reads (:reads model)
+                missing (set (for [observation reads item (get-in observation [:reader :uses])
+                                   :when (and (item-history item) (not (list-uses item)))] item))
+                paths (into {} (map #(vector % (archived-query-item context stamp %))) missing)]
+            (when (and (every? #(rows (:id %)) (:input-binding additions)) (every? some? (vals paths))
+                       (seq reads) (= (:created-at stamp) (first cuts))
+                       (installed-scope? context scope birth stamp))
+              (let [index (query-view (update context :list-uses merge paths) proof)]
+                (when-let [proposal (some-> (execution-query-layout index writer scope stamp labels reads) prepare)]
+                  (let [address (juxt (juxt :fn-id :scope-path) :target-path)]
+                    (when (and (not-any? #(or (rows (:id %)) (origins (address %))) (:rows proposal))
+                               (every? (fn [cut]
+                                         (let [g (with-callable-bodies ((:graph installed-history) cut) [(functions type)])]
+                                           (= model (editor-query-model g writer parameters)))) cuts))
+                      (when-let [trial (install-at-activation plan index proposal)]
                         [trial proposal]))))))))))))
 
 

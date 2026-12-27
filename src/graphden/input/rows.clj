@@ -36,6 +36,15 @@
        (simple-keyword? (keyword value))))
 
 
+(defn- public-source?
+  "A nested capture can relay the same field from the root. When a
+   projection is rebased, its original owner distinguishes it from a loop."
+  [{:keys [projection-scope-path scope-path origin-fn-id fn-id target-path projection-path]}]
+  (or (seq projection-scope-path)
+      (and (= [] projection-scope-path) (= target-path (uuid-path projection-path))
+           (or (seq scope-path) (and (uuid? origin-fn-id) (not= origin-fn-id fn-id))))))
+
+
 (defn normalize
   [row]
   (when-not (and (uuid? (:id row)) (uuid? (:fn-id row)))
@@ -49,7 +58,7 @@
                (not (and (true? (:public-root row))
                          (or (some? (:public-name row))
                              (and (= "projection" kind)
-                                  (seq (:projection-scope-path row))
+                                  (public-source? row)
                                   (= 1 (count (uuid-path (:projection-path row))))
                                   (not-any? some? (map row [:description :required :terminal :type-override-fn-id]))))
                          (= 1 (count (:target-path row))))))

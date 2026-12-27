@@ -643,8 +643,8 @@
   (and (= :request (:name field)) (contains? query-request-type-ids (:type-id field))))
 
 
-(defn- nullary-query-reader?
-  "A resolved nullary callback can read an outer public request.
+(defn- captured-query-reader?
+  "A resolved nullary or item callback can read an outer public request.
    Do not cross a second callback or accept a parameter as the request."
   [analysis callbacks [owner path] receiver-path field]
   (when (seq path)
@@ -657,7 +657,7 @@
                    (and (= (peek path) (:binding-id binding))
                         (= :graph-callable (get-in binding [:reference :mode]))
                         (true? (get-in binding [:reference :capture-resolved?]))
-                        (= [] (get-in analysis [:closures address :parameters]))))
+                        (contains? #{[] [:item]} (get-in analysis [:closures address :parameters]))))
                  (:bindings node))))))
 
 
@@ -680,8 +680,10 @@
                   (contains? receiver :default) (nil? (:default receiver))
                   (contains? source :default) (nil? (:default source)))
              (let [port (get-in analysis [:public-input :routes [:request]])]
-               (and (query-record? receiver) (= field target)
-                    (= (dissoc receiver :default) supplied) (nil? (:default receiver))
+               (and (query-record? receiver) (query-record? supplied)
+                    (= (dissoc receiver :id :type-id :description :default)
+                       (dissoc supplied :id :type-id :description))
+                    (not (contains? supplied :default)) (nil? (:default receiver))
                     (not (contains? source :default)) (true? (:required port)) (true? (:required-now? port))
                     (= [[(:fn-id analysis) path] target] (:address port))))))))
 
@@ -699,7 +701,7 @@
          (or (and (true? (:required supplied)) (contains? receiver :default))
              ;; A whole Ring record becomes mandatory through its children.
              ;; same-public-field? also checks the effective public port.
-             (and (query-record? supplied) (query-record? receiver) (false? (:required supplied))
+             (and (query-record? supplied) (query-record? receiver) (boolean? (:required supplied))
                   (not (contains? receiver :default))))
          (= domain (:type receiver)) (= actual (:type supplied) (nullable-record-member domain)))))
 
@@ -725,8 +727,8 @@
          (every? uuid? (map #(get-in analysis [:scopes % :fn-id]) [via path]))
          (not (enclosing-callback callbacks source-scope))
          (or (not callback)
-             (and (= actual domain)
-                  (nullary-query-reader? analysis callbacks callback via field)))
+             (and (or required-record? (= actual domain))
+                  (captured-query-reader? analysis callbacks callback via field)))
          (if required-record?
            (and (required-public-record? analysis via field path target domain actual)
                 (supplied-record? expressions source actual))

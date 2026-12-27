@@ -7,6 +7,7 @@
     [graphden.input.offline-forwarded-defaults :as defaults]
     [graphden.input.offline-method-captures :as method-captures]
     [graphden.input.raw-ring-lookup :as raw-ring]
+    [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -661,3 +662,36 @@
                      (assoc-in claims [1 :keys 1] (random-uuid))
                      (assoc-in claims [0 :fallback :value] false)]]
       (is (nil? (select-claims changed))))))
+
+
+(deftest archived-query-items-keep-independent-event-identities
+  (let [[branch owner parent list-id item child change] (repeatedly 7 random-uuid)
+        before {:branch-id branch :created-at #inst "2026-01-01" :id (random-uuid) :binding-id parent :fn-id owner}
+        after {:branch-id branch :created-at #inst "2026-01-02" :id (random-uuid) :change-id change
+               :item-id item :binding-id parent :ref-fn-id child}
+        context {:branch branch :versions {parent [before]} :item-history {item [after]}
+                 :original-items {item {:binding-id parent :ref-fn-id child}}
+                 :projected {item [(assoc after :input-binding-id item)]
+                             parent [(assoc before :input-binding-id parent :ref-fn-id list-id)]}
+                 :rows {item {:id item :fn-id list-id :ref-fn-id child}
+                        parent {:id parent :fn-id owner :ref-fn-id list-id}}}
+        read-item #(#'callbacks/archived-query-item % {:created-at #inst "2026-01-03"} item)]
+    (is (= {:path [parent item] :reader-event after} (read-item context)))
+    (doseq [changed [(update-in context [:versions parent] conj before)
+                     (assoc-in context [:projected item 0 :id] (random-uuid))
+                     (assoc-in context [:rows item :fn-id] (random-uuid))
+                     (assoc-in context [:item-history item 0 :change-revision] 10)
+                     (assoc context :branch (random-uuid))]]
+      (is (nil? (read-item changed))))))
+
+
+(deftest root-capture-relays-only-the-same-nested-field
+  (let [field (random-uuid)
+        reader {:id (random-uuid) :fn-id (random-uuid) :scope-path [(random-uuid)] :target-path [field]
+                :expression-kind "projection" :projection-scope-path [] :projection-path [field]
+                :public-root true :value-present false}]
+    (is (= reader (rows/normalize reader)))
+    (is (rows/normalize (assoc reader :scope-path [] :origin-fn-id (random-uuid))))
+    (doseq [bad [(assoc reader :scope-path []) (assoc reader :projection-path [(random-uuid)])
+                 (assoc reader :required true)]]
+      (is (thrown? clojure.lang.ExceptionInfo (rows/normalize bad))))))

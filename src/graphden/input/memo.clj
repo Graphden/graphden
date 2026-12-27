@@ -722,7 +722,7 @@
                 (ir/reject! :guarded-branch-sharing-required {:address address}))))
         _ (when-let [address (mcp-request/decoded-bundle-mismatch plan analysis)]
             (ir/reject! :decoded-bundle-program-required {:address address}))
-        leaf-reads (merge (marketplace/reads plan analysis) (form-validation/reads plan analysis) reference-reads (secret-list/reads plan analysis) (retry/reads plan analysis) (provenance-reads plan))
+        leaf-reads (merge (hof-memo/panel-reads plan analysis) (marketplace/reads plan analysis) (form-validation/reads plan analysis) reference-reads (secret-list/reads plan analysis) (retry/reads plan analysis) (provenance-reads plan))
         journals (journal-inputs plan (:fn-id analysis))
         test-runs (test-run/reads plan analysis)
         writes (mirror-writes plan analysis)

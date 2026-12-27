@@ -224,6 +224,93 @@
              (recur source (dec remaining)))))))
 
 
+(defn- version-read?
+  [analysis {:keys [expressions scopes]} query mounted scope]
+  (let [{:keys [base-fn-id target-id root-entry argument-paths]} (scopes scope)
+        {:keys [effects args return]} root-entry]
+    (and (not= base-fn-id (ids/fn-id "core.system" :invoke))
+         (or (and (empty? effects) (not= base-fn-id call))
+             (and (package-identity/known? target-id)
+                  (list-domain/native? analysis scopes scope base-fn-id args return effects)
+                  (if (= base-fn-id call)
+                    (and (= #{} effects)
+                         (storage-source? expressions query [scope (:func argument-paths)] mounted))
+                    (and (= #{:db} effects) (version-reads base-fn-id))))))))
+
+
+(def ^:private panel-route (ids/fn-id "app.routes" :partial-fn-versions))
+(def ^:private panel-handler (ids/fn-id "app.editor" :_partial-fn-versions-handler))
+(def ^:private panel-data (ids/fn-id "app.editor" :_partial-fn-versions-data))
+
+
+(defn- panel-selector
+  [analysis {:keys [expressions scopes]} root anchor]
+  (let [selector-id (ids/fn-id "core.collections" :_callback-envelope-value)
+        [query & more]
+        (for [[[parent :as address] {:keys [scope target-id type op binding-id]}] expressions
+              :when (and (scoped/inside? root parent) (= :invoke op) (= storage-type type)
+                         (= selector-id target-id (get-in scopes [scope :base-fn-id])))
+              :let [binding (get-in analysis [:scopes (second parent) :bindings address])
+                    arg #(expressions [scope (get-in scopes [scope :argument-paths %])])]]
+          (when (and (:host-selector? binding) (= binding-id (:binding-id binding))
+                     (= storage-type (:expected-type binding))
+                     (= [:literal :storage-query] ((juxt :op :value) (arg :preferred)))
+                     (= [:read anchor nil] ((juxt :op :source :default-source) (arg :envelope))))
+            address))]
+    (when (empty? more) query)))
+
+
+(defn- panel-inputs
+  "Compare each direct call with the original supplied fields. A relay
+   may only repeat the exact check already enforced at that input."
+  [plan root fields]
+  (reduce (fn [p {:keys [address type]}]
+            (let [at [root (second address)]
+                  expr (get-in p [:expressions at])]
+              (cond
+                (= address at) p
+                (and (= {:op :read :source address :type type} expr)
+                     (= [type] (get-in p [:value-obligations at])))
+                (-> p (assoc-in [:expressions at] {:op :supplied :type type})
+                    (update :value-obligations dissoc at))
+                :else (reduced nil))))
+          plan fields))
+
+
+(defn panel-reads
+  "The three views of one version page consume one data snapshot. Bind
+   sharing to the handler envelope or to the direct caller's input cell."
+  [{:keys [expressions scopes closures] :as plan} {:keys [fn-id] :as analysis}]
+  (when (and (#{panel-route panel-handler} fn-id) (every? package-identity/known? [fn-id panel-handler panel-data]))
+    (let [mounted? (= panel-route fn-id)
+          [handler & others] (filter #(= panel-handler (get-in scopes [(:scope %) :target-id])) (vals closures))
+          fields (filter #(= :input-field (:kind %)) (vals (get-in analysis [:public-input :routes])))
+          storage (some #(when (= :storage-query (:name %)) (:address %)) fields)
+          calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+          creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+          roots (for [[_ {:keys [op target-id scope]}] calls :when (and (= :invoke op) (= panel-data target-id))] scope)
+          [anchor & extra] (if mounted?
+                             (for [[at {:keys [op type]}] expressions
+                                   :when (and (= :supplied op) (= [:map :any :any] type)
+                                              (= (:scope handler) (first at)))] at)
+                             [storage])
+          program (fn [root]
+                    (when-let [query (if mounted? (panel-selector analysis plan root anchor) storage)]
+                      (when-let [p (if mounted? plan (panel-inputs plan root fields))]
+                        (scoped/program (if mounted? analysis {}) p root (if mounted? #{anchor} #{}) creators
+                                        (fn [local] (every? #(version-read? analysis plan query mounted? %) local))))))]
+      (when (and anchor (empty? extra) (= 3 (count roots) (count (set roots)))
+                 (if mounted?
+                   (and (empty? fields) (empty? others) (= [:request :storage-query] (:raw-envelope-parameters handler))
+                        (every? #(scoped/inside? (:scope handler) %) roots))
+                   (and (= 2 (count fields)) (= #{:request :storage-query} (set (map :name fields)))
+                        (= storage-type (:type (expressions storage)))
+                        (every? #(and (:required-now? %) (= {:op :supplied :type (:type %)} (expressions (:address %)))) fields))))
+        (let [programs (mapv program roots)]
+          (when (and (first programs) (apply = programs))
+            (zipmap roots (repeat anchor))))))))
+
+
 (defn version-scopes
   "The version count, row mapper and visibility check read one snapshot.
    Keep the checked argument keys, including the actual storage callable,
@@ -233,22 +320,12 @@
     (let [[field & more] (filter #(= :storage-query (:name %)) (get-in analysis [:public-input :root :fields]))
           mounted (mounted-query plan analysis)
           query (or (:address mounted) (:address field))
-          local (if mounted (filter (comp (partial scoped/inside? (:scope mounted)) key) scopes) scopes)
-          checked? (fn [[scope {:keys [base-fn-id target-id root-entry argument-paths]}]]
-                     (let [{:keys [effects args return]} root-entry]
-                       (and (not= base-fn-id (ids/fn-id "core.system" :invoke))
-                            (or (and (empty? effects) (not= base-fn-id call))
-                                (and (package-identity/known? target-id)
-                                     (list-domain/native? analysis scopes scope base-fn-id args return effects)
-                                     (if (= base-fn-id call)
-                                       (and (= #{} effects)
-                                            (storage-source? expressions query [scope (:func argument-paths)] mounted))
-                                       (and (= #{:db} effects) (version-reads base-fn-id))))))))]
+          local (if mounted (filter (comp (partial scoped/inside? (:scope mounted)) key) scopes) scopes)]
       (when (and (empty? more)
                  (if (= version-route fn-id)
                    (and mounted (nil? field))
                    (and (= :input-field (:kind field)) (= storage-type (:type field))))
-                 (not-any? :resolver-call? (vals expressions)) (every? checked? local))
+                 (not-any? :resolver-call? (vals expressions)) (every? #(version-read? analysis plan query mounted (key %)) local))
         (into #{} (keep (fn [[scope {:keys [target-id base-fn-id]}]]
                           (when (and (or (= visible base-fn-id)
                                          (snapshot-owners target-id))

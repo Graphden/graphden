@@ -38,7 +38,7 @@
               (assoc-in code [address :type] (types/freshen-with type normalize)))
             code (sort-by (comp pr-str key)
                           (filter (fn [[_ {:keys [op type]}]]
-                                    (and (= :supplied op) (types/type-var? type)))
+                                    (and (= :supplied op) (types/type-any? types/type-var? type)))
                                   code)))))
 
 

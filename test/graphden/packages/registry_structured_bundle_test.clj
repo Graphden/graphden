@@ -84,14 +84,19 @@
         (is (thrown? clojure.lang.ExceptionInfo (materialize (assoc source :ns-root "peo"))))
         (is (nil? (sp/read-entity storage :fn owner)))
         (is (nil? (sp/read-entity storage :fn forked)))))
-    (testing "legacy declarations still follow the V1 writer and completeness check"
-      (let [legacy {:ns-root "ordinary" :version "1.0.0"
-                    :fns [{:namespace "ordinary" :name :round :parent :floor :args {:number 42}}]}
-            id (ids/fn-id "ordinary@1-0-0" :round)]
-        (is (= 1 (:materialized (materialize legacy))))
-        (is (= {:expected 1 :present 1 :body-required true :body-present true} (facts legacy)))
-        (is (= [42] (mapv :value (sp/query-entities storage :binding {:fn-id id}))))
-        (is (empty? (sp/query-entities storage :input-binding {:fn-id id})))))
+    (testing "unstructured functions fail before publication, including completeness checks"
+      (let [invalid {:ns-root "ordinary" :version "1.0.0"
+                     :fns [{:namespace "ordinary" :name :round :parent :floor :args {:number 42}}]}]
+        (doseq [operation [facts materialize #(run :fork-package-fns %)]]
+          (is (thrown? clojure.lang.ExceptionInfo (operation invalid))))
+        (doseq [path ["ordinary" "ordinary@1-0-0"]]
+          (is (nil? (sp/read-entity storage :fn (ids/fn-id path :round)))))))
+    (testing "standalone types are complete when their identities exist"
+      (let [types {:ns-root "ordinary" :version "1.0.0"
+                   :fns [{:namespace "ordinary" :name :label :type {:title :text}}]}]
+        (is (= {:expected 1 :present 0 :body-required false :body-present false} (facts types)))
+        (is (= 1 (:materialized (materialize types))))
+        (is (= {:expected 1 :present 1 :body-required false :body-present false} (facts types)))))
     (let [receipt (materialize source)
           [row] (sp/query-entities storage :input-binding {:fn-id owner})
           version #(resolution/resolve-version-ids (vs/unwrap storage) :input-binding [(:id row)] (vs/current-branch-id storage))
@@ -246,21 +251,11 @@
     (principal/with-standalone-request ctx request #(exercise-rewrite! ctx))))
 
 
-(deftest legacy-registry-rewrite-keeps-list-items
+(deftest registry-version-requires-structured-callables
   (let [storage (setup/create-versioned-test-storage)
         ctx (exec/create-context {:storage storage})
-        target (fn [path]
-                 (:id (sp/create-entity storage :fn {:id (ids/fn-id path :legacy)
-                                                     :name "legacy"
-                                                     :namespace-id (:id (sp/create-entity storage :ns {:name path}))})))
-        old (target "text@1-0-0")
-        new (target "text@2-0-0")
-        owner (:id (sp/create-entity storage :fn {:name "legacy-user"}))
-        slot (:id (pg/create-slot! storage "items" :any))
-        row (pg/create-binding! storage owner slot)
-        item (pg/create-list-item! storage (:id row) 0 :ref-fn-id old)
-        arguments {:ns-root "text" :old-version "1.0.0" :new-version "2.0.0"
-                   :fns [{:namespace "text" :name :legacy :parent :const :args {:value "hi"}}]}]
-    (is (= 1 (call ctx :rewrite-refs-to-version arguments)))
-    (is (= new (:ref-fn-id (sp/read-entity storage :binding-list-item (:id item)))))
-    (is (zero? (call ctx :rewrite-refs-to-version arguments)))))
+        rewrite #(call ctx :rewrite-refs-to-version
+                       {:ns-root "text" :old-version "1.0.0" :new-version "2.0.0"
+                        :fns [(assoc % :namespace "text" :name :label)]})]
+    (is (thrown? clojure.lang.ExceptionInfo (rewrite {:parent :const :args {:value "hi"}})))
+    (is (zero? (rewrite {:type {:title :text}})))))

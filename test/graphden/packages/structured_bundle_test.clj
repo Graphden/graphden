@@ -73,9 +73,11 @@
       (testing "a different body cannot replace the original or downgrade it to V1"
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Cannot install structured bundle"
               (install (assoc-in source [:fns 0 :bind :profile :name] [:value "Bea"]))))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"structured owner"
-              (sync/sync-bundle! storage [{:namespace "people" :name :ada :parent :floor
-                                           :args {:number 42}}])))
+        (doseq [[definition code] [[{:parent :floor :args {:number 42}} :invalid-type-declaration]
+                                   [{:type {:number :int}} :structured-owner]]]
+          (is (= code
+                 (try (sync/sync-bundle! storage [(assoc definition :namespace "people" :name :ada)])
+                      (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))
         (is (= "Ada" (:value (first (bindings)))))
         (is (= [lesson/root] (:parent-ids (sp/read-entity storage :fn owner)))))
       (is (= before (versions)))
@@ -99,6 +101,10 @@
         install #(run (fn [] (sync/sync-graph-bundle! storage % ctx)))
         created #(sp/query-entities storage :ns {:name ["archive" "people" "guests"]})]
     (testing "read-only preflight accepts literal and free children and rejects unsupported forms"
+      (let [invalid [{:namespace "archive" :name :wrong :parent :floor :args {:number 42}}]]
+        (doseq [write [preflight install #(sync/sync-bundle! storage %)]]
+          (is (thrown? clojure.lang.ExceptionInfo (write invalid))))
+        (is (empty? (sp/query-entities storage :ns {:name "archive"}))))
       (is (= #{bound free} (preflight graph)))
       (is (thrown? clojure.lang.ExceptionInfo (preflight (assoc-in graph [2 :bind :profile :name] [:ref :ada]))))
       (is (thrown? clojure.lang.ExceptionInfo (install (assoc-in graph [2 :bind :profile :name] [:ref :people/ada]))))

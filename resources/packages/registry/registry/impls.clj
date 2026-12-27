@@ -267,18 +267,13 @@
       (pkg-sync/sync-bundle! storage (rebase/rebase-bundle fns relocate)))))
 
 
-(defn- legacy-materialization-facts
-  "Legacy completeness compares every owner and a representative V1 body."
+(defn- type-materialization-facts
+  "Standalone types have no executable body. Check their relocated identities in one read."
   [storage ns-root version fns]
-  (let [fid (fn [f] (ids/fn-id (version-qualified-ns ns-root version (:namespace f)) (:name f)))
-        expected-ids (mapv fid fns)
-        body-fn-ids (into [] (comp (filter #(seq (:args %))) (map fid)) fns)
-        present-count (if (seq expected-ids)
-                        (count (sp/query-entities storage :fn {:id expected-ids})) 0)
-        body-present? (and (seq body-fn-ids) (= (count expected-ids) present-count)
-                           (seq (sp/query-entities storage :binding {:fn-id body-fn-ids})))]
-    {:expected (count expected-ids) :present present-count
-     :body-required (boolean (seq body-fn-ids)) :body-present (boolean body-present?)}))
+  (let [expected (mapv #(ids/fn-id (version-qualified-ns ns-root version (:namespace %)) (:name %)) fns)]
+    {:expected (count expected)
+     :present (if (seq expected) (count (sp/query-entities storage :fn {:id expected})) 0)
+     :body-required false :body-present false}))
 
 
 (defbase package-materialization-facts
@@ -287,7 +282,7 @@
   (cr/record-effect! :db)
   (if-let [module (structured/registry-module fns #(version-qualified-ns ns-root version %))]
     (structured/materialization-facts ctx module)
-    (legacy-materialization-facts (request/require-storage ctx) ns-root version fns)))
+    (type-materialization-facts (request/require-storage ctx) ns-root version fns)))
 
 
 (defn- bump-install-stat!
@@ -351,47 +346,6 @@
 (defbase semver-satisfies?
   [version constraint]
   (semver/satisfies-constraint? version constraint))
-
-
-;; Repoint a project's OWN references from version OLD to version NEW of the
-;; package rooted at NS-ROOT (variant B — update/rollback rewrites the caller's
-;; refs rather than late-binding through the pin). Deterministic remap: for
-;; each fn in the NEW bundle, its old-version fn-id → new-version fn-id (both
-;; via `fn-id` over the version-qualified ns). A binding / list-item is
-;; rewritten IFF its `:ref-fn-id` is an OLD-version fn AND its OWNER fn is NOT —
-;; so package-INTERNAL refs (owner inside the package) and new-version refs
-;; (don't point at old fns) are left untouched, mixing versions is impossible.
-;; Writes create branch-version rows, so the rewrite is staging-safe/revertable.
-;; Returns `{:count n :owners #{fn-ids}}` — the number of refs rewritten plus
-;; the owner fns whose compiled form changed, so the caller can delta-invalidate.
-(defn- rewrite-refs-to-version!
-  [storage ns-root old-version new-version new-fns]
-  (let [remap (into {}
-                    (map (fn [fd]
-                           (let [ns (:namespace fd) nm (:name fd)]
-                             [(ids/fn-id (version-qualified-ns ns-root old-version ns) nm)
-                              (ids/fn-id (version-qualified-ns ns-root new-version ns) nm)])))
-                    new-fns)
-        old-fids (set (keys remap))
-        bindings (sp/query-entities storage :binding {})
-        items (sp/query-entities storage :binding-list-item {})
-        binding-owner (into {} (map (juxt :id :fn-id)) bindings)
-        user-ref? (fn [ref owner]
-                    (and ref (contains? remap ref) (not (contains? old-fids owner))))
-        ;; Rewrite one row IFF it's a user-ref, tracking BOTH the count and the
-        ;; owner fn-id — the owners are exactly the fns whose compiled form
-        ;; changed, so the caller delta-invalidates just those (+ dependents)
-        ;; instead of a full graph recompile.
-        rewrite (fn [acc entity-type ent owner]
-                  (if (user-ref? (:ref-fn-id ent) owner)
-                    (do (sp/update-entity storage entity-type (:id ent)
-                                          {:ref-fn-id (remap (:ref-fn-id ent))})
-                        (-> acc (update :count inc) (update :owners conj owner)))
-                    acc))
-        acc0 {:count 0 :owners #{}}
-        after-bindings (reduce (fn [acc b] (rewrite acc :binding b (:fn-id b))) acc0 bindings)]
-    (reduce (fn [acc it] (rewrite acc :binding-list-item it (binding-owner (:binding-id it))))
-            after-bindings items)))
 
 
 ;; ---------------------------------------------------------------------------
@@ -469,29 +423,20 @@
 ;; composable.
 
 
-;; Rewrite apply-core: repoint the project's OWN refs OLD→NEW (variant B —
-;; package-internal refs untouched; `rewrite-refs-to-version!`'s shared
-;; remap/accumulator is the §3.3 invariant) + delta-invalidate the owner
-;; fns whose compiled form changed — a coupled write+invalidation pair,
-;; same class as fork / materialize. An empty owner set invalidates
-;; nothing (`#{}` = "the write reached no compiled closure"). The rest of
-;; the former update pipeline — materialize-if-needed, pin repoint — is
-;; GRAPH composition now (the `:_upd-rewritten` `:do` in fns.edn), so
-;; update/rollback reads as steps in the graph instead of one opaque core.
+;; Repoint only project-owned structured references, then invalidate their owners.
+;; Standalone types carry no executable references.
 (defbase rewrite-refs-to-version
   [ns-root old-version new-version fns]
   (cr/record-effect! :db)
   (recheck/call-with-ctx-slices
     ctx
-    #(let [storage (request/require-storage ctx)
+    #(let [module (structured/registry-module fns (fn [path] (version-qualified-ns ns-root new-version path)))
            {rewritten :count :keys [owners]}
-           (if-let [module (structured/registry-module fns (fn [path] (version-qualified-ns ns-root new-version path)))]
-             (if (= old-version new-version)
-               {:count 0 :owners #{}}
-               (structured/rewrite-references! ctx module
-                                               (version-qualified-ns ns-root old-version ns-root)
-                                               (version-qualified-ns ns-root old-version (:namespace (first fns)))))
-             (rewrite-refs-to-version! storage ns-root old-version new-version fns))]
+           (if (or (nil? module) (= old-version new-version))
+             {:count 0 :owners #{}}
+             (structured/rewrite-references! ctx module
+                                             (version-qualified-ns ns-root old-version ns-root)
+                                             (version-qualified-ns ns-root old-version (:namespace (first fns)))))]
        (complete-bundle-sync! ctx owners)
        rewritten)))
 

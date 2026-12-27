@@ -31,7 +31,6 @@
     [graphden.executor.registry.interface :as registry]
     [graphden.executor.source-contract :as source-contract]
     [graphden.input.access :as input-access]
-    [graphden.input.format :as input-format]
     [graphden.input.migration :as migration]
     [graphden.input.stored-rule-aliases :as rule-aliases]
     [graphden.packages.arithmetic-input :as arithmetic]
@@ -561,48 +560,28 @@
     (throw (ex-info (:reason rej) rej))))
 
 
-(defn- assert-legacy-owners!
-  "Use the locked, revalidated branch snapshot to reject a V1 overwrite
+(defn- assert-type-owners!
+  "Use the locked, revalidated branch snapshot to reject a type overwrite
    before any namespace, parent or binding can change."
   [{:keys [records basis]}]
   (when (some (fn [{:keys [kind id]}]
                 (and (= :fn kind) (get-in basis [:records [:fn id] :input-type-fn-id])))
               records)
-    (throw (ex-info "Legacy bundle cannot replace a structured owner"
+    (throw (ex-info "Data type cannot replace a structured owner"
                     {:type :package-error/input-format :code :structured-owner}))))
 
 
-(defn- sync-legacy-bundle!
-  "Sync a BUNDLE of fn-defs into `storage` and return the ids of EVERY
-   fn row the sync wrote: namespace upsert (`pkg/sync-namespaces!`) →
-   `fn-composition/sync-fns-to-storage!`, whose name→id result carries
-   the declared defs AND the synthetic `_anon-*` rows the parser extracts
-   from inline anonymous fn-defs (an `{:parent …}` map bound to a slot or
-   listed in a sequence). Both matter to the caller's delta invalidation:
-   a delta keyed on the declared names alone never tells the registry
-   about the anonymous rows, so a def whose body is an inline anon
-   (`:if :test {:parent :non-blank? …}`, `:div :nums [{:parent :add …} …]`)
-   cannot compile — its child is unknown — and its free args do not
-   surface until some unrelated full rebuild (the boot sync never saw
-   it: boot compiles everything afterwards). The declared defs' own ids
-   (`records/fn-id`) are unioned in for the case two modules of one
-   bundle share a bare name. The shared core of the registry's
-   fork/materialize apply-cores and the MCP branch sync (formerly three
-   verbatim copies); each caller owns its divergent tail — ns-rewrite
-   prefix, invalidation target, branch switch.
+(defn- require-types!
+  [definitions]
+  (when-not (and (vector? definitions) (every? structured-bundle/type-declaration? definitions))
+    (throw (ex-info "Expected standalone type declarations"
+                    {:type :package-error/input-format :code :invalid-type-declaration}))))
 
-   Every bundle caller is a TENANT-facing surface (an AI's `upsert-fn-defs`,
-   a registry install / fork / import), so the seals the API enforces on a
-   single binding — an ancestor's value is final, `:terminal` seals a
-   slot, `:list-closed` closes a list — are enforced here too, before the
-   first row lands (`records-seal-rej` via `*before-write*`), and so is a
-   tenant's secret path (`records-vault-path-rej`). The boot
-   package sync does not come through here: a package is its author's
-   own tree."
+
+(defn- sync-type-bundle!
+  "Publish independent types and report all written identities for invalidation."
   [storage fn-defs]
-  (when (map? fn-defs)
-    (throw (ex-info "Module sync requires the executor context" {:type :package-error/input-format})))
-  (input-format/require-legacy! {:fns fn-defs} "<bundle>")
+  (require-types! fn-defs)
   (let [prepared (when-not fn-composition/*sync-fns-override*
                    (fn-core/prepare-sync storage fn-defs))]
     (writer/with-write [storage :graph]
@@ -611,7 +590,7 @@
                            ;; Assert before namespace writes: a refused stale bundle is a no-op.
                            (when prepared
                              (fn-core/assert-prepared-current! storage prepared)
-                             (assert-legacy-owners! prepared))
+                             (assert-type-owners! prepared))
                            (let [ns-id-map (pkg/sync-namespaces! storage (into #{} (keep :namespace) fn-defs))
                                  name->id (binding [fn-core/*before-write* refuse-bundle-rej!]
                                             (if prepared
@@ -627,12 +606,8 @@
 
 
 (defn sync-bundle!
-  "Sync legacy definitions or an explicit V2 module with the current executor
-   context. Return all written IDs and metadata for newly created namespaces.
-   The caller publishes this receipt after commit. Structured modules require
-   authenticated Extend access and accept only direct package children with
-   scalar literal bindings. Exact retries are idempotent."
-  ([storage fn-defs] (sync-legacy-bundle! storage fn-defs))
+  "Publish standalone data types or install a V2 module with the current executor context."
+  ([storage definitions] (sync-type-bundle! storage definitions))
   ([storage module ctx] (structured-bundle/install! storage module ctx)))
 
 
@@ -642,7 +617,9 @@
                                                  (or (nil? (:namespace %)) (string? (:namespace %)))) fn-defs))
     (throw (ex-info "Graph import requires a vector of named definitions"
                     {:type :package-error/input-format :code :invalid-graph-bundle})))
-  (some structured-bundle/structured-definition? fn-defs))
+  (if (some structured-bundle/structured-definition? fn-defs)
+    true
+    (do (require-types! fn-defs) false)))
 
 
 (defn preflight-graph-bundle!
@@ -658,11 +635,10 @@
 (defn- prepare-graph-types
   "Check data types and synthetic records under the graph writer lock."
   [storage data-types protected]
-  (when-not (every? structured-bundle/type-declaration? data-types)
-    (throw (ex-info "Expected type declarations" {:type :package-error/input-format :code :invalid-type-declaration})))
+  (require-types! data-types)
   (let [{:keys [records] :as prepared} (fn-core/prepare-sync storage data-types)
         guard (fn [storage rows]
-                (assert-legacy-owners! (assoc prepared :records rows))
+                (assert-type-owners! (assoc prepared :records rows))
                 (when (some (fn [{:keys [kind id parent-ids ref-fn-id resolver-fn-id]}]
                               (or (and (= kind :fn) (protected id)) (some protected parent-ids)
                                   (protected ref-fn-id) (protected resolver-fn-id))) rows)

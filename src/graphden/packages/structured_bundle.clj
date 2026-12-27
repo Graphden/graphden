@@ -115,6 +115,14 @@
                               :references (mapv :installed-parent entries)})))
 
 
+(defn type-declaration?
+  "Only standalone data types can accompany structured graph functions."
+  [definition]
+  (and (loader/type-row? definition)
+       (not-any? #(contains? definition %) [:args :parent :parents :return-type :lambda-params])
+       (not (structured-definition? definition))))
+
+
 (defn registry-module
   "Recognize the existing Registry vector only by explicit structured syntax.
    Accept one namespace of direct children or verified installed references.
@@ -137,7 +145,9 @@
          (when (or (and relocate (= path destination))
                    (some owners (map parent-id definitions)))
            (reject! :unsupported-relocation))
-         {:input-format 2 :namespace destination :fns definitions})))))
+         {:input-format 2 :namespace destination :fns definitions}))
+
+     (not (every? type-declaration? fns)) (reject! :invalid-type-declaration))))
 
 
 (defn- declaration-context
@@ -541,14 +551,6 @@
                (not (complete? ctx storage (filterv #(contains? owners (:fn-id %)) definitions) owners path graph-binding-row)))
       (reject! :body-mismatch))
     definitions))
-
-
-(defn type-declaration?
-  "Only standalone data types can accompany structured graph functions."
-  [definition]
-  (and (loader/type-row? definition)
-       (not-any? #(contains? definition %) [:args :parent :parents :return-type :lambda-params])
-       (not (structured-definition? definition))))
 
 
 (defn- reference-names

@@ -30,6 +30,7 @@
     [graphden.input.offline-mismatch :as mismatch]
     [graphden.input.offline-namespace-path :as namespace-path]
     [graphden.input.offline-native-links :as native-links]
+    [graphden.input.offline-native-readers :as native-readers]
     [graphden.input.offline-nested-aliases :as nested-aliases]
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-paired-lists :as paired]
@@ -5247,3 +5248,36 @@
     (is (nil? (verify target (assoc direct :slot-id headers))))
     (is (nil? (verify (assoc-in target [:by-id inherited :projection-path] [coll]) direct)))
     (is (nil? (verify (assoc-in target [:by-id inherited :projection-scope-path] [check]) direct)))))
+
+
+(deftest native-forwarding-keeps-one-public-reader
+  (let [[owner a b field] (repeatedly 4 random-uuid)
+        near [[a] [field]]
+        far [[a b] [field]]
+        forward #(#'native-readers/forwards owner :group field %)
+        [label link] (forward [far near])]
+    (is (= [true "group" [a]] ((juxt :public-root :public-name :scope-path) label)))
+    (is (= [[a b] [a] [field]] ((juxt :scope-path :projection-scope-path :projection-path) link)))
+    (doseq [ports [[near] [near far far] [near [[b] [a]]] [[[] [field]] far]]]
+      (is (thrown? clojure.lang.ExceptionInfo (forward ports))))))
+
+
+(deftest native-transition-checks-readers-at-the-last-dependency-change
+  (let [[owner root id old slot] (repeatedly 5 random-uuid)
+        event (fn [ms] {:id (random-uuid) :branch-id root :created-at (java.util.Date. ms)})
+        source (assoc (event 1) :fn-id owner :slot-id old :binding-id id)
+        gap (event 2)
+        restored (event 3)
+        sites [{:slot-id slot :uses [id]}]
+        graph (fn [ts] {:binding-by-fn-slot {[owner old] {:id id}} :ts ts})
+        ctx {:root root :timeline (delay {:graph graph})}
+        check (fn [events]
+                (with-redefs [revisions/closure-events (constantly events)
+                              native-links/direct-native-reader (constantly slot)
+                              routes/supplied-reader-ownership
+                              (fn [g _ _] {:readers (if (= (:ts g) (:created-at gap)) [{:slot-id old}] sites)})]
+                  (#'native-readers/activation ctx #{owner} source slot :group sites)))]
+    (is (= restored (check [restored source gap])))
+    (is (= restored (check [restored source])))
+    (is (nil? (check [source gap])))
+    (is (nil? (check [source gap (assoc restored :change-id (random-uuid))])))))

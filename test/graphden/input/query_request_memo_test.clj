@@ -183,7 +183,7 @@
           (is (empty? (hof-memo/profiles plan checked)))
           (is (empty? (hof-memo/profiles (assoc-in request [:expressions method :value] "post") checked))))))
     (doseq [[verb response-name names] [["get" :_hub-fetch-response [:hub-fetch-bundle :_sync-pull-fetched :_sync-pull-applied :_sync-pull-handler :api-sync-pull]]
-                                        ["post" :_hub-push-response [:hub-push-bundle! :_sync-push-sent :_sync-push-handler :api-sync-push]]]
+                                        ["post" :_hub-push-response [:hub-push-bundle! :_sync-push-sent :_sync-push-ok-body :_sync-push-handler :api-sync-push]]]
             name names
             :let [response (ids/fn-id "app.registry" response-name)
                   request (-> plan (assoc-in [:scopes try-scope :target-id] response)

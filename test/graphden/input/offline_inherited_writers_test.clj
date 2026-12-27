@@ -135,3 +135,17 @@
     (is (nil? (check (assoc-in active [:projected id 0 :ref-fn-id] last-id))))
     (is (nil? (check (update active :projected dissoc edge))))
     (is (nil? (check (assoc-in active [:histories :binding id 0 :created-at] (:created-at prior)))))))
+
+
+(deftest optional-reader-keeps-the-shortest-typed-port
+  (let [[owner field a b] (repeatedly 4 random-uuid)
+        near [[a] [field]]
+        far [[b a] [field]]
+        share #(#'writers/optional-ports owner {:slot-id field :ext-name :diff} %)
+        [label projection] (share [far near])]
+    (is (= [label projection] (share [near far])))
+    (is (= ["diff" [a] true] ((juxt :public-name :scope-path :public-root) label)))
+    (is (= [[b a] [a] [field] true]
+           ((juxt :scope-path :projection-scope-path :projection-path :public-root) projection)))
+    (doseq [ports [[near] [near near] [near [[] [field]]] [near [[b] [owner]]]]]
+      (is (thrown? clojure.lang.ExceptionInfo (share ports))))))

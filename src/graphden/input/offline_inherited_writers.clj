@@ -437,3 +437,69 @@
                             [issue frame]))))))
         pairs (keep propose (:exceptions plan))]
     (if (seq pairs) (install target plan (map second pairs) (map first pairs)) plan)))
+
+
+(defn- optional-ports
+  "Keep the public input on its original typed reader. Reusing the
+   declaration at the outer scope can lose a local type refinement."
+  [owner {:keys [ext-name slot-id]} ports]
+  (let [[[via port :as leader] & others] (sort-by (juxt (comp count first) identity) ports)]
+    (paths/prove! (and (seq others) (every? (fn [[path target]] (and (seq path) (= [slot-id] target))) ports)
+                       (= (count ports) (count (set ports)))))
+    (into [{:id (migration/derived-id :optional-reader owner leader)
+            :fn-id owner :scope-path via :target-path port :value-present false
+            :public-root true :public-name (name ext-name)}]
+          (map #(assoc (paths/project owner slot-id %) :public-root true :projection-scope-path via)) others)))
+
+
+(defn- shared-optionals
+  [{:keys [graph target projected root list-paths origins] :as ctx}
+   {:keys [candidate closure analyze add-frame]} {owner :fn-id [field] :target-path :as writer}]
+  (let [entries (surface/public-free-entries owner graph)]
+    (when (and (= 2 (count entries)) (every? :optional? entries)
+               (empty? (get-in graph [:children-by-fn owner]))
+               (= writer (paths/local-row target owner field)))
+      (let [family (closure owner)
+            frame (candidate owner)]
+        (paths/prove! (and (seq family) (= [field] (map :slot-id (:members frame)))
+                           (= 1 (count (:routes frame))) (empty? (:edits frame))))
+        (let [stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx family)))
+              groups (mapv (fn [{:keys [ext-name slot-id] :as entry}]
+                             (let [sites (:readers (routes/supplied-reader-ownership graph owner ext-name))
+                                   ports (mapv #(scoped/replay-address @list-paths [(:uses %) [(:slot-id %)]]) sites)]
+                               (paths/prove! (and (false? (get-in target [:fields slot-id :required]))
+                                                  (every? #(empty? (:callbacks %)) sites)))
+                               [ext-name sites (optional-ports owner entry ports)]))
+                           entries)
+              rows (into (:routes frame) (mapcat last) groups)
+              updated-frame (assoc frame :routes rows :births {field stamp} :adapter-stamps (zipmap (map :id rows) (repeat stamp)))]
+          (paths/prove! (and (revisions/single-root-event root [stamp])
+                             (not-any? #(or (projected (:id %)) (origins [[owner (:scope-path %)] (:target-path %)])) rows)
+                             (every? (fn [id]
+                                       (when-let [event (revisions/single-root-event root (projected id))]
+                                         (not (pos? (compare (:created-at event) (:created-at stamp))))))
+                                     (conj (set (mapcat :scope-path rows)) (:id writer)))))
+          (let [a (analyze (add-frame target updated-frame) owner)
+                links (into {} (map (juxt :from :source)) (:projections a))]
+            (when (and (= :checked (:status a))
+                       (= (mapv #(vector (:ext-name %) false) entries)
+                          (mapv (juxt :name :required) (get-in a [:public-input :root :fields])))
+                       (every? (fn [[k sites]]
+                                 (when-let [dest (get-in a [:public-input :routes [k] :address])]
+                                   (every? #(= dest (paths/terminal links @list-paths owner %)) sites)))
+                               groups))
+              updated-frame)))))))
+
+
+(defn installed-optionals
+  [{:keys [target] :as ctx} plan {:keys [install] :as ops}]
+  (let [pairs (keep (fn [{:keys [code id] :as issue}]
+                      (let [row (get-in target [:by-id id])]
+                        (when (and (= :cross-reference-input code) (= "ref" (:expression-kind row))
+                                   (= [] (:scope-path row)) (= 1 (count (:target-path row))))
+                          (try
+                            (when-let [frame (shared-optionals ctx ops row)] [frame issue])
+                            (catch clojure.lang.ExceptionInfo e
+                              (when-not (= ::paths/unsupported (:type (ex-data e))) (throw e)))))))
+                    (:exceptions plan))]
+    (if (seq pairs) (install target plan (map first pairs) (map second pairs)) plan)))

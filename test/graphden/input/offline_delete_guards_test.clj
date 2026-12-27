@@ -59,3 +59,24 @@
     (is (= (:scope-path marker) (:projection-scope-path reader)))
     (is (thrown? clojure.lang.ExceptionInfo
           (vec (#'guards/shared-routes owner :storage-query (assoc-in sites [1 1 0] (random-uuid))))))))
+
+
+(deftest repeated-identical-header-does-not-delay-the-delete-input
+  (let [[branch owner link item route] (repeatedly 5 random-uuid)
+        event (fn [n]
+                {:id (random-uuid) :branch-id branch :change-id (random-uuid)
+                 :change-revision n :created-at (java.util.Date. n)})
+        header {:item-id item :binding-id link :position 1 :value {:Content-Type "text/html"}}
+        start (merge (event 1) header)
+        writer (assoc (event 2) :fn-id owner :binding-id link)
+        later (merge (event 3) header)
+        frame {:events [later] :routes [{:id route}] :adapter-stamps {route later}}
+        restore (fn [edit]
+                  (#'guards/stable-delete-frame
+                   {:root branch :source {:binding-version [writer] :binding-list-item-version [edit start]}}
+                   #{owner} frame))]
+    (is (= [writer] (:events (restore later))))
+    (is (= {route writer} (:adapter-stamps (restore later))))
+    (is (= frame (restore (assoc later :position 2))))
+    (is (= frame (restore (assoc later :value {}))))
+    (is (= frame (restore (assoc later :deleted-at (java.util.Date. 4)))))))

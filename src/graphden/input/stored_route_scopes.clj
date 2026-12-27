@@ -287,7 +287,7 @@
   "Direct calls have no HTTP callback envelope. Bound the five independent
    reference counts without changing the limit within any occurrence."
   [ctx owner]
-  (when (and (= owner delete-process) (package/known? owner) (package/known? reference-total))
+  (when (and (#{delete-process (ids/fn-id "web.crud" :delete-entity-handler)} owner) (package/known? owner) (package/known? reference-total))
     (exact-partitions ctx owner {reference-total 5})))
 
 

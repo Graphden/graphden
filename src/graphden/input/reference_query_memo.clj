@@ -683,6 +683,30 @@
 (def ^:private deletion (crud :process-delete-entity))
 
 
+(def ^:private entity-handler (crud :delete-entity-handler))
+(def ^:private delete-route (ids/fn-id "app.routes" :entity-delete))
+
+
+(defn- delete-handler-inputs
+  "Both reads must belong to one invocation. A mounted handler also
+   reads the original dictionary, which is private to that request."
+  [{:keys [root-scope scopes expressions closures frame-layouts]} anchor places]
+  (let [[owner] root-scope
+        [callback & extra] (filter #(= entity-handler (get-in scopes [(:scope %) :target-id])) (vals closures))
+        frame (if (= owner entity-handler) root-scope (:scope callback))
+        local (set (get-in frame-layouts [frame :scopes]))]
+    (when (and frame (empty? extra) (= deletion (get-in scopes [(first anchor) :target-id]))
+               (every? package-identity/known? [owner entity-handler])
+               (every? local (conj places (first anchor))))
+      (if (= owner entity-handler)
+        #{anchor}
+        (let [[arg & more] (for [[at e] expressions :when (and (= frame (first at)) (= :supplied (:op e)))] at)]
+          (when (and (= owner delete-route) (= [:arg] (:parameters callback))
+                     (= [:storage-query :request] (:raw-envelope-parameters callback))
+                     arg (empty? more) (= [:map :any :any] (:type (expressions arg))))
+            #{anchor arg}))))))
+
+
 (defn- deletion-reads
   "The package guard and final existence check read the same pre-delete
    snapshot. Share only identical get-entity programs over one parsed cell."
@@ -691,17 +715,21 @@
         existing (crud :_delete-apply-existing)
         entity (crud :get-entity)
         calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
-        [anchor & more] (for [[at r] calls :when (and (= root-scope (first at)) (= :invoke (:op r))
+        [anchor & more] (for [[at r] calls :when (and (= :invoke (:op r))
                                                       (= parsed (:target-id r)))] at)
-        places (mapv (comp :scope val) (filter #(= existing (:target-id (val %))) calls))]
-    (when (and (= [deletion []] root-scope) anchor (empty? more) (= 2 (count places) (count (set places)))
+        places (mapv (comp :scope val) (filter #(= existing (:target-id (val %))) calls))
+        inputs (when (and anchor (empty? more))
+                 (if (= [deletion []] root-scope)
+                   (when (= root-scope (first anchor)) #{anchor})
+                   (delete-handler-inputs plan anchor places)))]
+    (when (and inputs (= 2 (count places) (count (set places)))
                (every? package-identity/known? [deletion parsed existing])
                (every? #(domain/native? analysis scopes % entity {:entity-type :text :id :uuid}
                                         [:union :null [:map :keyword :any]] #{:db}) places))
       (let [creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
             canonical (comparable plan anchor)
             program (fn [root]
-                      (scoped/program analysis canonical root #{anchor} creators
+                      (scoped/program analysis canonical root inputs creators
                                       (fn [local]
                                         (every? #(or (= root %) (= #{} (get-in scopes [% :root-entry :effects]))) local))))]
         (when-let [left (program (first places))]
@@ -817,7 +845,7 @@
     (update-roots fn-id) (when-let [scope (update-scope plan analysis)] (process-reads plan analysis scope))
     (#{mismatch-handler mismatch-endpoint} fn-id) (mismatch-reads plan analysis)
     (= gallery fn-id) (gallery-reads plan analysis)
-    (= deletion fn-id) (deletion-reads plan analysis)
+    (#{deletion entity-handler delete-route} fn-id) (deletion-reads plan analysis)
     (delete-roots fn-id) (command-row-reads plan analysis)
     (usage-roots fn-id) (row-reads plan analysis (row-inputs plan analysis))
     :else (reverse-reads plan analysis)))

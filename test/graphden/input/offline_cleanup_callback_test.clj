@@ -47,3 +47,19 @@
     (doseq [id states]
       (is (not (routes/branch-state-keys? (assoc-in graph [:items-by-binding [id ks] 1 :value] :other))))
       (is (not (routes/branch-state-keys? (update-in graph [:items-by-binding [id vs]] pop)))))))
+
+
+(deftest delete-item-preserves-the-exact-version-and-list-position
+  (let [[branch id link callee parent tag event] (repeatedly 7 random-uuid)
+        item {:id event :branch-id branch :item-id id :binding-id link :change-id tag
+              :change-revision 7 :created-at (java.util.Date.) :ref-fn-id callee :position 0}
+        version (-> item (dissoc :item-id :binding-id :position) (assoc :input-binding-id id :fn-id parent))
+        context {:branch branch :original-items {id (assoc item :id id)}
+                 :item-history {id [item]} :projected {id [version]}
+                 :rows {id {:id id :fn-id parent :ref-fn-id callee} link {:ref-fn-id parent}}
+                 :list-uses {id {:path [link id] :revision 7}}}
+        verify #(#'maps/delete-item-event % id)]
+    (is (= item (verify context)))
+    (is (nil? (verify (assoc-in context [:projected id 0 :change-id] (random-uuid)))))
+    (is (nil? (verify (assoc-in context [:list-uses id :path] [id link]))))
+    (is (nil? (verify (update-in context [:item-history id] conj item))))))

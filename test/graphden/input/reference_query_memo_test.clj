@@ -575,3 +575,24 @@
                  :b {:op :supplied :type [:map y :text]}}))]
     (is (= (code 'a 'a) (code 'b 'b)))
     (is (not= (code 'a 'a) (code 'a 'b)))))
+
+
+(deftest mounted-deletion-snapshots-cannot-cross-requests
+  (let [handler (ids/fn-id "web.crud" :delete-entity-handler)
+        owner (ids/fn-id "app.routes" :entity-delete)
+        frame [owner [:handler]]
+        process [owner [:handler :process]]
+        anchor [process [:parsed]]
+        arg [frame [:arg]]
+        uses [[owner [:handler :process :guard]] [owner [:handler :process :apply]]]
+        plan {:root-scope [owner []]
+              :scopes {frame {:target-id handler} process {:target-id (ids/fn-id "web.crud" :process-delete-entity)}}
+              :closures {:callback {:scope frame :parameters [:arg] :raw-envelope-parameters [:storage-query :request]}}
+              :expressions {arg {:op :supplied :type [:map :any :any]}}
+              :frame-layouts {frame {:scopes (conj uses process)}}}
+        inputs #(#'memo/delete-handler-inputs % anchor uses)]
+    (with-redefs [package-identity/known? #{owner handler}]
+      (is (= #{anchor arg} (inputs plan)))
+      (is (nil? (inputs (update-in plan [:frame-layouts frame :scopes] subvec 1))))
+      (is (nil? (inputs (assoc-in plan [:closures :callback :raw-envelope-parameters] [:request]))))
+      (is (nil? (inputs (assoc-in plan [:expressions [frame [:extra]]] (get-in plan [:expressions arg]))))))))

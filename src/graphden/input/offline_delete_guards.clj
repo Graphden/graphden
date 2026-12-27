@@ -188,6 +188,27 @@
      :routes [(paths/project owner port (scoped/replay-address @list-paths [(:uses site) [(:slot-id site)]]))]}))
 
 
+(defn- stable-delete-frame
+  "Repeated snapshots of the same literal header do not introduce new
+   readers. Date generated routes at the last structural event, keeping
+   every authored item version intact."
+  [{:keys [root] :as ctx} nodes frame]
+  (let [events (sort-by (juxt :created-at :id) (revisions/closure-events ctx nodes))
+        items (group-by :item-id (filter :item-id events))
+        payload #(dissoc % :id :created-at :change-id :change-revision :author-id :author-label)
+        redundant (into #{}
+                        (mapcat (fn [[_ [initial & edits]]]
+                                  (when (and (seq edits) (nil? (:ref-fn-id initial)) (nil? (:deleted-at initial))
+                                             (= root (:branch-id initial)) (map? (:value initial))
+                                             (every? #(migration/same-edn? (payload initial) (payload %)) edits))
+                                    (map :id edits))))
+                        items)
+        stamp (last (remove (comp redundant :id) events))]
+    (if (and (seq redundant) (revisions/single-root-event root [stamp]))
+      (assoc frame :events [stamp] :adapter-stamps (zipmap (map :id (:routes frame)) (repeat stamp)))
+      frame)))
+
+
 (defn- restore-delete
   [{:keys [graph target timeline] :as ctx} plan {:keys [add-frame closure] :as ops} issue]
   (prove! (and ((:reader-isolated? @timeline) process-delete) (validated? graph)))
@@ -197,7 +218,8 @@
                             {:owner owner :input (get-in target [:fns owner :input-type-fn-id])
                              :edits {(ids/binding-id owner port) {:type-override-fn-id type}}}) consumers)
         updated (reduce add-frame target annotations)
-        frame (actions/frame (assoc ctx :target updated) ops (:id issue) existing-frame {:parsed parsed} #{:parsed})]
+        frame (stable-delete-frame ctx (closure apply-delete)
+                                   (actions/frame (assoc ctx :target updated) ops (:id issue) existing-frame {:parsed parsed} #{:parsed}))]
     (prove! (nil? (get-in target [:fields parsed])))
     (actions/checked-plan target plan ops [(assoc frame :slots {parsed {:id parsed :name "parsed" :required true :type-fn-id (ids/primitive-fn-id :any)}}
                                                   :edits (into {} (mapcat :edits) annotations))] [issue])))

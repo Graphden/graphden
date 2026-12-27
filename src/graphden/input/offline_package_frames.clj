@@ -7829,7 +7829,8 @@
               (replay c current ops panel)))
           plan (concat (map #(vector editor-queries/replay %) editor-queries/panels)
                        [[method-captures/replay-form-action [:entity-create :create-entity-handler]]
-                        [method-captures/replay-form-action [:entity-update :update-entity-handler]]])))
+                        [method-captures/replay-form-action [:entity-update :update-entity-handler]]
+                        [method-captures/replay-delete-action [:entity-delete :delete-entity-handler]]])))
 
 
 (defn- replay-secret-commands

@@ -724,6 +724,46 @@
          (= id (migration/derived-id :archived-query-parser-input fn-id scope-path field)))))
 
 
+(def ^:private delete-handler (ids/fn-id "web.crud" :delete-entity-handler))
+
+
+(def ^:private delete-relays
+  (conj (into #{} (map #(ids/fn-id "web.crud" %))
+              [:process-delete-entity :_delete-apply :ref-owner-bindings :ref-owner-list-items :resolver-owner-bindings])
+        (ids/fn-id "storage.versioned" :_rv-mapped-rows)))
+
+
+(defn- delete-default?
+  [{:keys [bindings fields]} reader stored fallback]
+  (let [field (ids/slot-id (ids/fn-id "core.collections" :get) :default)
+        via (first (:scope-path reader))
+        path (:projection-path fallback)
+        child (get fields (first path))]
+    (and (branch-default-reader? stored) (selector? reader)
+         (= [field] (:target-path reader) (:target-path stored))
+         (or (and (= (ids/fn-id "web.crud" :process-delete-entity) (:ref-fn-id (bindings via)))
+                  (exact-projection-fallback? [via] [field] fallback))
+             (and (= (ids/fn-id "web.crud" :_delete-fn-refs-total) (:ref-fn-id (bindings via)))
+                  (= 1 (count path)) (= "branch-default" (:name child))
+                  (= (ids/primitive-fn-id :any) (:type-fn-id child))
+                  (exact-projection-fallback? [] path fallback))))))
+
+
+(defn- delete-fallback?
+  [ctx scope reader stored fallback]
+  (let [source (forwarding-source stored)
+        extractor (ids/fn-id "web.crud" :extract-entity-params)]
+    (and source (selector? reader) (= delete-handler (:fn-id reader))
+         (= (:scope-path reader) (into scope (:scope-path stored)))
+         (= (:target-path reader) (:target-path stored))
+         (or (and (delete-relays (:fn-id stored))
+                  (exact-projection-fallback? scope source fallback))
+             (and (= extractor (:fn-id stored))
+                  (= [(ids/slot-id extractor :request)] source)
+                  (= "request" (get-in ctx [:fields (first (:target-path reader)) :name]))
+                  (nil-branch-default? fallback))))))
+
+
 (defn- archived-fallback?
   [ctx replacement old stored]
   (let [bindings (:bindings ctx)
@@ -731,7 +771,7 @@
         command? (branch-command-reader? stored)
         lexical? (or (ordinary-lexical-reader? bindings stored) (cohort-reader? bindings stored)
                      (execution-input-reader? stored) (parser-string-reader? stored) (generated-forwarding? stored))]
-    (when (or branch? command? lexical?)
+    (when (or branch? command? lexical? (= delete-handler (:origin-fn-id replacement)))
       (let [id (:id replacement)
             reader (some-> (get bindings id) rows/normalize)
             fallback (cond
@@ -747,7 +787,10 @@
             offset (count prefix)]
         (when (and fallback (< offset (count old-scope)) (= prefix (subvec old-scope 0 offset)))
           (let [scope (subvec old-scope offset)]
-            (or (and branch? (branch-fallback-matches? bindings scope stored fallback))
+            (or (and (= delete-handler (:origin-fn-id replacement))
+                     (or (delete-fallback? ctx scope reader stored fallback)
+                         (delete-default? ctx reader stored fallback)))
+                (and branch? (branch-fallback-matches? bindings scope stored fallback))
                 (and command? (branch-command-fallback? (:fields ctx) reader stored fallback))
                 (and lexical? (exact-projection-fallback? scope (:projection-path stored) fallback)))))))))
 

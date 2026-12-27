@@ -293,33 +293,60 @@
            (true? (:required (descriptor/find-node (:configured-contract root) path)))))))
 
 
-(defn- optional-form-end?
-  "The form parser captures the optional exclusive end of subs. The
-   envelope fallback accepts nil when this outer field is omitted."
-  [ctx node {:keys [origin-fn-id binding-id address]} [[root source] path] field port]
-  (when (and (= :end (:name field)) (= :fallback (:name port)))
+(defn- optional-envelope-field?
+  [ctx node {:keys [origin-fn-id binding-id address]} [[root source] path] field port label slot domain owners]
+  (when (and (= label (:name field)) (= :fallback (:name port)))
     (let [selector-id (ids/fn-id "core.collections" :_callback-envelope-value)
-          end (ids/slot-id (ids/fn-id "core.strings" :subs) :end)
           [[caller via] target] address
           selection (peek via)
           row (get-in ctx [:bindings selection])
           operand (fn [key] (get-in ctx [:bindings (migration/derived-id :callback-envelope-operand selection key)]))
           native (:signature-source node)]
       (and (= root caller) (seq via) (prefix? source (pop via))
-           (contains? #{(ids/fn-id "web.crud" :create-entity-handler)
-                        (ids/fn-id "web.crud" :update-entity-handler)} origin-fn-id)
-           (= [end] path (:target-path row)) (= :int (:type field)) (false? (:required field))
+           (contains? owners origin-fn-id)
+           (= [slot] path (:target-path row)) (= domain (:type field)) (false? (:required field))
            (not (contains? field :default)) (= :any (:type port))
            (= selector-id (:fn-id node) (:base-fn-id native) (get-in native [:root-entry :fn-id]) (:ref-fn-id row))
            (= target [(ids/slot-id selector-id :fallback)] (get-in native [:argument-paths :fallback]))
-           (= origin-fn-id (:fn-id row)) (= (:scope-path row) (subvec (pop via) (count source)))
+           (= origin-fn-id (:fn-id row)) (= (:scope-path row) (subvec (pop via) (if (= label :default) (dec (count source)) (count source))))
            (= selection (migration/derived-id :callback-envelope-lookup origin-fn-id (:scope-path row) path))
            (= binding-id (migration/derived-id :callback-envelope-operand selection :fallback))
            (every? (fn [[key value]]
                      (let [literal (operand key)]
                        (= [origin-fn-id (conj (:scope-path row) selection) [(ids/slot-id selector-id key)] "value" true value]
                           (mapv #(get literal %) [:fn-id :scope-path :target-path :expression-kind :value-present :value]))))
-                   [[:preferred end] [:secondary :end]])))))
+                   [[:preferred slot] [:secondary label]])))))
+
+
+(defn- optional-form-end?
+  [ctx node entry source field port]
+  (when (= :end (:name field))
+    (optional-envelope-field? ctx node entry source field port :end (ids/slot-id (ids/fn-id "core.strings" :subs) :end)
+                              :int #{(ids/fn-id "web.crud" :create-entity-handler) (ids/fn-id "web.crud" :update-entity-handler)})))
+
+
+(defn- optional-delete-default?
+  "The checked reference-count fragment and the inline body must see
+   the same nil on omission of the optional branch lookup default."
+  [ctx node {:keys [address origin-fn-id binding-id] :as entry} [[root via] path :as source] field port]
+  (when (and (= :default (:name field)) (seq via) (false? (:required field))
+             (not (contains? field :default)) (= :any (:type field) (:type port)))
+    (let [handler (ids/fn-id "web.crud" :delete-entity-handler)
+          slot (ids/slot-id (ids/fn-id "core.collections" :get) :default)
+          total (ids/fn-id "web.crud" :_delete-fn-refs-total)
+          [[caller dest] target] address
+          native (:signature-source node)]
+      (and (= handler origin-fn-id) (= path [slot]) (= root caller)
+           (= (ids/fn-id "web.crud" :process-delete-entity) (get-in ctx [:bindings (peek via) :ref-fn-id]))
+           (prefix? via dest)
+           (or (optional-envelope-field? ctx node entry source field port :default slot :any #{handler})
+               (and (= :branch-default (:name port))
+                    (= total (:fn-id node) (:base-fn-id native) (get-in native [:root-entry :fn-id]))
+                    (= {:arg [:map :any :any] :parsed :any :branch-default :any} (get-in native [:root-entry :args]))
+                    (= target (get-in native [:argument-paths :branch-default]))
+                    (= [handler (subvec dest (dec (count via))) target [(peek via)] path]
+                       (mapv (get-in ctx [:bindings binding-id])
+                             [:fn-id :scope-path :target-path :projection-scope-path :projection-path]))))))))
 
 
 (defn prepare
@@ -338,7 +365,8 @@
                               node (get-in graph [:scopes (second (first address))])
                               alias? (or (optional-rename? optional-renames entry source field target)
                                          (links/optional-port-rename? ctx implementations node entry source field target)
-                                         (optional-form-end? ctx node entry source field target))
+                                         (optional-form-end? ctx node entry source field target)
+                                         (optional-delete-default? ctx node entry source field target))
                               default (:default-source target)
                               sibling? (and (= (first address) (first default))
                                             (= [:union :null [:map :keyword :any]] (:type target))

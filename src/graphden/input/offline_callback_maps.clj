@@ -3363,3 +3363,170 @@
                   (when (and after (layout owner expected)
                              (layout method #{:limit :storage-query})) result)))))))
       plan)))
+
+
+(def ^:private delete-owner (ids/fn-id "web.crud" :delete-entity-handler))
+(def ^:private delete-default (ids/slot-id (ids/fn-id "core.collections" :get) :default))
+
+
+(defn- delete-item-event
+  [{:keys [branch original-items item-history projected rows list-uses]} id]
+  (let [item (original-items id)
+        event (revisions/single-root-event branch (item-history id))
+        version (revisions/single-root-event branch (projected id))
+        stamp (juxt :id :change-id :change-revision :branch-id :created-at :deleted-at :author-id :author-label)
+        edge (:binding-id item)]
+    (when (and item event version (uuid? edge) (uuid? (:ref-fn-id item))
+               (= [edge id] (get-in list-uses [id :path]))
+               (= (:change-revision event) (get-in list-uses [id :revision]))
+               (= id (:item-id event) (:input-binding-id version) (:id (rows id)))
+               (= edge (:binding-id event))
+               (= (:position item) (:position event))
+               (= (stamp event) (stamp version))
+               (= (:ref-fn-id item) (:ref-fn-id event) (:ref-fn-id version) (:ref-fn-id (rows id)))
+               (= (:fn-id version) (:fn-id (rows id)) (:ref-fn-id (rows edge))))
+      event)))
+
+
+(defn- delete-reader-site
+  [{:keys [list-uses] :as context} writer {:keys [fn-id uses slot-id] :as reader}]
+  (or (reader-address context writer delete-owner reader)
+      (let [[via] (scoped/replay-address list-uses [(subvec uses 1) []])]
+        (when (and (= writer (first uses))
+                   (#{(ids/fn-id "web.crud" :_ref-owner-where) (ids/fn-id "web.crud" :_resolver-owner-where)} fn-id)
+                   (= slot-id (ids/slot-id fn-id :target-fn-id))
+                   (= (ids/fn-id "core.collections" :assoc-empty) (frame-at context delete-owner via)))
+          [via [(ids/slot-id (ids/fn-id "core.collections" :assoc) :value)]]))))
+
+
+(defn- delete-selection
+  "Keep the original lookup order. Move a lookup through a relay only
+   before equivalent readers converge, preserving the local fallback."
+  [context writer {:keys [reader fallback] order :keys}]
+  (when-let [at (delete-reader-site context writer reader)]
+    (let [[[prefix row] & extra] (local-writers context delete-owner at)
+          original (dictionary-fallback context writer delete-owner at fallback)
+          {:keys [steps address] :as trace} (forwarding-path context delete-owner at)
+          [last-site] (peek steps)
+          coalesce (ids/fn-id "core.logic" :coalesce)
+          narrowed? (= coalesce (:ref-fn-id row))
+          [[scope path :as site] relay] (cond
+                                          narrowed? [[(conj (first at) (:id row)) [(ids/slot-id coalesce :value)]] nil]
+                                          (or (= :target-fn-id (:name reader))
+                                              (and (= :parsed (:name reader)) (= order (second last-site)))) (peek steps)
+                                          :else [at (:id row)])
+          [[base stored] & more] (when site (local-writers context delete-owner site))
+          default? (= [delete-default :default] order)
+          replacement (cond
+                        default? {:expression-kind "projection" :value-present false
+                                  :projection-scope-path [(first scope)] :projection-path [delete-default]}
+                        (or narrowed? (= (ids/fn-id "web.crud" :_delete-apply) (:fn-id stored)))
+                        (when-let [source (callback-map/forwarding-source stored)]
+                          (assoc original :projection-scope-path base :projection-path source))
+                        :else original)]
+      (when (and site (seq scope) (= 1 (count path)) original replacement
+                 (empty? extra) (empty? more) (or narrowed? (= relay (:id stored)))
+                 (cond
+                   default? (and (= :absent (:kind fallback))
+                                 (= (ids/fn-id "web.crud" :process-delete-entity) (frame-at context delete-owner [(first scope)]))
+                                 (or (nil? row) (callback-map/branch-fallback-matches? (:rows context) prefix row original)))
+                   narrowed? (and (= (ids/fn-id "storage.versioned" :_rv-mapped-rows) (:fn-id row))
+                                  (= order [(:slot-id reader)])
+                                  (= (:binding-id fallback) (:writer (forwarding-path context delete-owner site))))
+                   (= :absent (:kind fallback)) (and trace (nil? (:writer trace)))
+                   :else (and trace (= (:binding-id fallback) (:writer trace))
+                              (= address ((juxt :projection-scope-path :projection-path) original)))))
+        {:site site :forwarded (:id stored) :order order :fallback replacement}))))
+
+
+(defn- delete-label
+  [owner [scope path] label source]
+  (let [kind (if source :public-reader :public-root)]
+    (cond-> {:id (migration/derived-id kind owner scope path)
+             :fn-id owner :scope-path scope :target-path path :value-present false :public-root true}
+      source (assoc :expression-kind "projection" :projection-scope-path (first source) :projection-path (second source))
+      (not source) (assoc :public-name (name label)))))
+
+
+(defn- delete-request
+  [{:keys [stored-fields] :as context} writer requests]
+  (let [field (ids/slot-id (ids/fn-id "web.crud" :extract-entity-params) :request)
+        original (:source-slot-id (stored-fields field))
+        traces (map #(forwarding-path context delete-owner (delete-reader-site context writer (:reader %))) requests)
+        [address & others] (distinct (map :address traces))]
+    (when (and (seq requests) (uuid? original) (empty? others) (= [field] (second address))
+               (= "request" (:name (stored-fields field)) (:name (stored-fields original)))
+               (= (:type-fn-id (stored-fields field)) (:type-fn-id (stored-fields original)))
+               (true? (:required (stored-fields field)))
+               (some #(= [:request original] (:keys %)) requests)
+               (every? #(= [:request (get-in % [:reader :slot-id])] (:keys %)) requests))
+      {:site address :order [:request original] :fallback {:expression-kind "value" :value-present true :value nil}})))
+
+
+(defn- delete-proposal
+  [context {writer :id :as source} scope birth activation reads]
+  (let [{:keys [field record additions]} (private-input delete-owner writer)
+        choices (filter :keys reads)
+        groups (group-by (comp :name :reader) choices)
+        request (delete-request context writer (:request groups))
+        selections (conj (vec (distinct (map #(delete-selection context writer %) choices))) request)
+        storage (sort (map :site (filter #(= :storage-query (first (:order %))) selections)))
+        defaults (set (map #(ffirst (:site %)) (filter #(= :default (peek (:order %))) selections)))
+        process [(first defaults)]
+        fixed (fixed-projections context writer delete-owner reads)]
+    (when (and request (seq storage) (= 1 (count defaults)) (seq fixed)
+               (every? some? selections) (= (count selections) (count (set (map :site selections))))
+               (every? #(= [:storage-query (get-in % [:reader :slot-id])] (:keys %)) (:storage-query groups))
+               (= (count storage) (count (:storage-query groups))))
+      (let [parts (for [{:keys [site forwarded order fallback]} selections
+                        :let [rows (ordered-lookup delete-owner field site order fallback)]]
+                    {:rows rows :forwarded (if forwarded {(:id (first rows)) forwarded} {})})
+            generated (apply merge-with into parts)
+            labels (into [(delete-label delete-owner [process [delete-default]] :default nil)
+                          (delete-label delete-owner (:site request) :request nil)
+                          (delete-label delete-owner (first storage) :storage-query nil)]
+                         (map #(delete-label delete-owner % :storage-query (first storage))) (rest storage))]
+        (when-let [route (installed-route context source scope record generated fixed)]
+          (when-let [shared (share-public-addresses
+                              (assoc route :source source :relocated {} :borrowed [] :stamp birth
+                                     :activation activation :additions additions) labels)]
+            (pack-form-readers shared)))))))
+
+
+(defn- delete-activation
+  [context reads]
+  (let [paths (into #{} (mapcat :uses) (mapcat (juxt :reader :fallback) reads))
+        stamp-context (reduce (fn [ctx id]
+                                (if-let [event (delete-item-event context id)]
+                                  (assoc-in ctx [:list-uses id :reader-event] event)
+                                  ctx)) context paths)]
+    (installed-read-stamp stamp-context reads)))
+
+
+(defn install-delete
+  "Recover the delete callback at the first complete reader revision. Later
+   literal edits keep their own history and cannot change the call graph."
+  [{:keys [origins] :as ctx} plan trusted {caller :fn-id id :id :as source} nodes]
+  (when-let [{:keys [graph installed-history callers rows] :as context} (installed-context ctx trusted)]
+    (let [[scope & extra] (route-reference-scopes context caller)
+          birth (installed-use context id)]
+      (when (and birth scope (empty? extra) (= #{caller} (callers delete-owner))
+                 (= id (origins [[caller []] [handler]]))
+                 (= [caller delete-owner] [(ids/fn-id "app.routes" :entity-delete) (:ref-fn-id source)])
+                 (= [:storage-query :request] (published-parameters (get-in context [:functions delete-owner])))
+                 (every? (:reader-isolated? installed-history) (filter (:fn-map graph) nodes)))
+        (let [{:keys [reads]} (editor-query-model graph source [:storage-query :request])
+              activation (when (seq reads) (delete-activation context reads))
+              captured (routes/captured-readers graph caller :default)
+              defaults (keep #(when (= [delete-default :default] (:keys %)) (:reader %)) reads)]
+          (when (and activation (installed-scope? context scope birth activation)
+                     (seq captured) (= (set captured) (set defaults))
+                     (every? #(or (not (pos? (compare (:created-at %) (:created-at activation))))
+                                  (and (:binding-id %) (nil? (:deleted-at %)) (nil? (:ref-fn-id %))
+                                       (or (:value-present %) (and (:item-id %) (some? (:value %))))))
+                             (revisions/closure-events ctx nodes)))
+            (when-let [proposal (delete-proposal context source scope birth activation reads)]
+              (when (not-any? #(or (rows (:id %)) (origins [[(:fn-id %) (:scope-path %)] (:target-path %)])) (:rows proposal))
+                (when-let [trial (install-at-activation plan context proposal)]
+                  [trial activation (delete-label caller [(into (conj scope id) (:scope-path (first (:direct-relays proposal))))
+                                                          [delete-default]] :default nil)])))))))))

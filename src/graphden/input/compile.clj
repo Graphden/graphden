@@ -185,6 +185,12 @@
         (ids/fn-id "app.routes" :api-value-form)))
 
 
+(defn prepare-references
+  "Use the same checked reference count at boot and during offline verification."
+  [frozen owner trusted]
+  (reference-program/prepare frozen owner trusted compile-stored-frame))
+
+
 (defn prepare-request
   "Share the same authenticated request extractor at boot and during offline verification."
   [frozen owner trusted]
@@ -224,7 +230,7 @@
                      (inheritance-program/prepare frozen owner trusted compile-stored)
                      (prepare-request frozen owner trusted)
                      {:context frozen :trusted trusted})
-        references (reference-program/prepare (:context prepared) owner (:trusted prepared) compile-stored-frame)
+        references (prepare-references (:context prepared) owner (:trusted prepared))
         private-fields (cond-> (:private-fields references #{})
                          (:private-field prepared) (conj (:private-field prepared)))
         prepared (or references prepared)

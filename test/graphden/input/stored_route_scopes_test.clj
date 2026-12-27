@@ -323,3 +323,19 @@
       (is (nil? (scopes/partitions (assoc-in ctx [:bindings (:id edge) :expression-kind] "value") owner))))
     (with-redefs [package/known? #{owner}]
       (is (nil? (scopes/partitions ctx owner))))))
+
+
+(deftest direct-delete-handler-requires-five-known-reference-counts
+  (let [handler (ids/fn-id "web.crud" :delete-entity-handler)
+        process (ids/fn-id "web.crud" :process-delete-entity)
+        total (ids/fn-id "web.crud" :_delete-fn-refs-total)
+        edge (fn [from to] {:id (random-uuid) :fn-id from :expression-kind "ref" :scope-path [] :ref-fn-id to})
+        entry (edge handler process)
+        calls (repeatedly 5 #(edge process total))
+        ctx {:fns (zipmap [handler process total] (repeat {}))
+             :bindings (into {} (map (juxt :id identity)) (cons entry calls))}]
+    (with-redefs [package/known? #{handler process total}]
+      (is (= (set (map #(vector (:id entry) (:id %)) calls)) (scopes/deletion-partitions ctx handler)))
+      (is (nil? (scopes/deletion-partitions (update ctx :bindings dissoc (:id (first calls))) handler))))
+    (with-redefs [package/known? #{handler process}]
+      (is (nil? (scopes/deletion-partitions ctx handler))))))

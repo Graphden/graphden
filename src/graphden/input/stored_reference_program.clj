@@ -8,10 +8,10 @@
     [graphden.input.capture :as capture]
     [graphden.input.context :as context]
     [graphden.input.migration :as migration]
+    [graphden.input.package-identity :as package-identity]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
     [graphden.input.runtime :as input]
-    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -20,6 +20,7 @@
 (def ^:private process (ids/fn-id "web.crud" :process-delete-entity))
 (def ^:private parse-delete (ids/fn-id "web.crud" :_delete-parsed))
 (def ^:private handler-field (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
+(def ^:private branch-default (ids/slot-id (ids/fn-id "core.collections" :get) :default))
 (def ^:private numeric (ids/primitive-fn-id :numeric))
 (def ^:private any-id (ids/primitive-fn-id :any))
 (def ^:private domain [:map :any :any])
@@ -69,10 +70,30 @@
                           :execution #{:jvm-server} :effects effects}})
 
 
+(defn- forwarded-parsed
+  "A reference count can receive parsed through a process-level projection.
+   Remove it only when the selector at that exact site already carries the
+   same parsed source. The child receives that source as a lazy capture."
+  [bindings via source forwarded removed]
+  (into #{}
+        (keep (fn [[id projection]]
+                (when (removed id)
+                  (let [row (bindings projection)
+                        choice (bindings id)
+                        fallback (bindings (callback-storage/operand-id id :fallback))]
+                    (when (and choice (= process (:fn-id row))
+                               (= [source] (callback-map/forwarding-source row))
+                               (= [handler callback-map/selector-id (into [via] (:scope-path row)) (:target-path row)]
+                                  (mapv choice [:fn-id :ref-fn-id :scope-path :target-path]))
+                               fallback (callback-map/exact-projection-fallback? [via] [source] fallback))
+                      projection)))))
+        forwarded))
+
+
 (defn- source-proof
   [{:keys [fns bindings members fields]}]
   (let [[receipt & extras] (callback-map/entries (fns handler))
-        [edge owner carrier locals _] receipt
+        [edge owner carrier locals forwarded] receipt
         [member & others] (members carrier)
         arg (:slot-id member)
         refs (into #{} (comp (filter #(= total (:ref-fn-id %))) (map :id)) (vals bindings))
@@ -88,11 +109,14 @@
                              :let [path (:projection-scope-path row)]
                              :when (and (seq path) (not (path-prefix? prefix path)))]
                          [path (:projection-path row)]))
-        [[_ [source]] & more] (seq externals)
+        default-address [[via] [branch-default]]
+        default? (contains? externals default-address)
+        [[_ [source]] & more] (seq (disj externals default-address))
         writers (filter #(and (= process (:fn-id %)) (= [] (:scope-path %))
                               (= [source] (:target-path %))) (vals bindings))
-        removed (into #{} (mapcat #(map :id %)) (vals groups))]
-    (check! (and (every? owned/owned-fn-id? [owner handler total process parse-delete])
+        removed (into #{} (mapcat #(map :id %)) (vals groups))
+        parsed-links (forwarded-parsed bindings via source forwarded removed)]
+    (check! (and (every? package-identity/known? [owner handler total process parse-delete])
                  receipt (empty? extras) member (empty? others) (= "arg" (:name (fields arg)))
                  (= [owner handler "ref" [handler-field]]
                     ((juxt :fn-id :ref-fn-id :expression-kind :target-path) incoming)))
@@ -101,22 +125,22 @@
                  (= refs (set (map peek (keys groups)))) (every? locals removed)
                  (= 1 (count first-links)) (= process (:ref-fn-id (bindings via))))
             :groups {:refs refs :counts (mapv count (vals groups)) :links first-links})
-    (check! (and (empty? more) (= #{[[via] [source]]} externals)
+    (check! (and (empty? more) (= #{[[via] [source]]} (disj externals default-address))
                  (= 1 (count writers)) (= parse-delete (:ref-fn-id (first writers))))
             :external {:externals externals :writers (mapv :ref-fn-id writers)})
     (check! (and (not-any? #(some #{total} (:parent-ids %)) (vals fns))
                  (not-any? #(= total (:resolver-fn-id %)) (vals bindings))
                  (every? #(= "ref" (:expression-kind (bindings %))) refs)) :non-value-use {})
     (check! (not-any? (fn [row]
-                        (and (not (removed (:id row)))
+                        (and (not (removed (:id row))) (not (parsed-links (:id row)))
                              (or (some refs (:projection-scope-path row)) (some refs (:scope-path row)))))
                       (vals bindings)) :crossing-projection {})
-    {:receipt receipt :groups groups :via via :source source :arg arg :removed removed
-     :parsed (random-uuid) :value (random-uuid) :holder (random-uuid) :body-edge (random-uuid)}))
+    {:receipt receipt :groups groups :via via :source source :arg arg :parsed-links parsed-links :removed (into removed parsed-links)
+     :default-id (when default? (random-uuid)) :parsed (random-uuid) :value (random-uuid) :holder (random-uuid) :body-edge (random-uuid)}))
 
 
 (defn- rebase-bindings
-  [{:keys [bindings] :as ctx} {:keys [receipt body-edge parsed source via arg]} prefix group]
+  [{:keys [bindings] :as ctx} {:keys [receipt body-edge parsed source via arg parsed-links default-id]} prefix group]
   (let [[_ _ _ _ forwarded] receipt
         relative #(into [body-edge] (subvec % (count prefix)))
         selectors (filterv #(= callback-map/selector-id (:ref-fn-id %)) group)
@@ -133,7 +157,7 @@
                                                        :callback-envelope-original-read)
                                                    handler (relative scope-path) target-path)])))
         rewrites (into ids (map (fn [[id [s port]]] [id (callback-storage/operand-id (ids s) port)])) operand->port)
-        claims (into {} (keep (fn [[k v]] (when-let [new (ids k)] [new v]))) forwarded)
+        claims (into {} (keep (fn [[k v]] (when-not (parsed-links v) (when-let [new (ids k)] [new v])))) forwarded)
         rebased (mapv (fn [{:keys [id scope-path projection-scope-path projection-path] :as row}]
                         (let [[s port] (operand->port id)
                               path (if s (conj (relative (pop scope-path)) (ids s)) (relative scope-path))
@@ -144,8 +168,9 @@
                             (assoc r :projection-scope-path (relative projection-scope-path))
                             :else
                             (do (check! (and (= port :fallback) (= [via] projection-scope-path)
-                                             (= [source] projection-path)) :external-fallback {:id id})
-                                (assoc r :projection-scope-path [] :projection-path [parsed])))))
+                                             (or (= [source] projection-path)
+                                                 (and default-id (= [branch-default] projection-path)))) :external-fallback {:id id})
+                                (assoc r :projection-scope-path [] :projection-path [(if (= [source] projection-path) parsed default-id)])))))
                       group)]
     (check! (and (seq claims)
                  (= (count rewrites) (count group) (count (set (vals rewrites))))
@@ -162,18 +187,29 @@
     (first programs)))
 
 
+(defn- capture-fields
+  [fields {:keys [parsed default-id]}]
+  (cond-> (conj fields (slot parsed "parsed" any-id))
+    default-id (conj (slot default-id "branch-default" any-id))))
+
+
+(defn- capture-args
+  [args {:keys [default-id]}]
+  (cond-> (assoc args :parsed :any)
+    default-id (assoc :branch-default :any)))
+
+
 (defn- child-snapshot
-  [{:keys [fns fields bindings] :as ctx} {:keys [holder arg parsed value receipt body-edge]} {:keys [rows claims]}]
+  [{:keys [fns fields bindings] :as ctx} {:keys [holder arg value receipt body-edge] :as proof} {:keys [rows claims]}]
   ;; Keep the callback edge within the compiled snapshot. The reader consumes
   ;; the original envelope and one lazy lexical capture.
   (let [[edge _ carrier] receipt
         holder-in (random-uuid)
         child-in (random-uuid)
         fn-type (random-uuid)
-        parsed-slot (slot parsed "parsed" any-id)
         body (-> ctx
-                 (add-input holder-in [(slot handler-field "handler" fn-type) (fields arg) parsed-slot])
-                 (add-input child-in [(slot value "value" numeric) parsed-slot])
+                 (add-input holder-in (capture-fields [(slot handler-field "handler" fn-type) (fields arg)] proof))
+                 (add-input child-in (capture-fields [(slot value "value" numeric)] proof))
                  (assoc-in [:fns fn-type] {:id fn-type :parent-ids [] :constraint callback-type})
                  (assoc-in [:fns holder] {:id holder :name "prepared-total-holder" :parent-ids []
                                           :input-type-fn-id holder-in :return-type-fn-id numeric})
@@ -192,13 +228,13 @@
 
 
 (defn- child-implementations
-  [trusted {:keys [holder]}]
+  [trusted {:keys [holder] :as proof}]
   (assoc trusted
          holder (abi holder "prepared-total-holder"
-                     {:handler callback-type :arg domain :parsed :any}
+                     (capture-args {:handler callback-type :arg domain} proof)
                      (fn [{:keys [arg] local-handler :handler} _] ((local-handler) (arg))) #{:db :raw-sql})
          handler (abi handler "prepared-total-reader"
-                      {:value :numeric :parsed :any} (fn [{:keys [value]} _] (value)) #{})))
+                      (capture-args {:value :numeric} proof) (fn [{:keys [value]} _] (value)) #{})))
 
 
 (defn- reference-select?
@@ -243,10 +279,11 @@
 
 
 (defn- replace-reference-count
-  [{:keys [bindings fns fields] :as ctx} {:keys [receipt parsed source arg removed groups via]}]
+  [{:keys [bindings fns fields] :as ctx} {:keys [receipt parsed source arg removed groups via default-id] :as proof}]
   (let [[edge owner carrier locals forwarded] receipt
         combined (random-uuid)
-        projected (for [prefix (keys groups) [dest path src] [[arg [] arg] [parsed [via] source]]]
+        projected (for [prefix (keys groups) [dest path src] (cond-> [[arg [] arg] [parsed [via] source]]
+                                                               default-id (conj [default-id [via] branch-default]))]
                     {:id (random-uuid) :fn-id handler :scope-path prefix :target-path [dest]
                      :expression-kind "projection" :value-present false :projection-path [src]
                      :projection-scope-path path})
@@ -254,7 +291,7 @@
                                          (apply dissoc forwarded removed))
         kept (remove #(or (removed (:id %)) (= total (:fn-id %))) (vals bindings))]
     (-> ctx
-        (add-input combined [(fields arg) (slot parsed "parsed" any-id)])
+        (add-input combined (capture-fields [(fields arg)] proof))
         (assoc-in [:fns handler :constraint] claims)
         (assoc-in [:fns total] (assoc (fns total) :parent-ids [] :input-type-fn-id combined :return-type-fn-id numeric))
         (assoc :bindings (into {} (map (juxt :id identity)) (concat kept projected)) :snapshot-id (random-uuid))
@@ -287,20 +324,21 @@
                                                (assoc ::read-memo {:storage (:storage runtime) :results (volatile! {})}))]
                            (invoke (input/record-view (update-vals thunks input/field-cell)) runtime)))]
     (check! (and (= :checked (:status analysis)) (= :numeric (:return signature))
-                 (= {:arg domain :parsed :any} (:inputs stats))
+                 (= (capture-args {:arg domain} proof) (:inputs stats))
                  (= #{} (:call-time-effects signature))
                  (= #{:db :raw-sql} (:effects signature))
                  (empty? (:args signature))
                  (= [:arg] (:parameters closure))
                  (= [:storage-query :request] (:raw-envelope-parameters closure))
                  (empty? (:external-captures closure))
-                 (= [[[holder []] [(:parsed proof)]]] (mapv :source (:captures closure))))
+                 (= (frequencies (map (fn [id] [[holder []] [id]]) (keep proof [:parsed :default-id])))
+                    (frequencies (map :source (:captures closure)))))
             :child-contract stats)
-    {:context (replace-reference-count ctx proof) :private-fields #{arg (:parsed proof)}
+    {:context (replace-reference-count ctx proof) :private-fields (into #{arg} (keep proof) [:parsed :default-id])
      :trusted (assoc trusted total
                      {:impl implementation
                       :signature (merge {:fn-id total :name :_delete-fn-refs-total
-                                         :args {:arg domain :parsed :any}}
+                                         :args (capture-args {:arg domain} proof)}
                                         (select-keys signature [:return :effects :call-time-effects :execution]))})}))
 
 
@@ -310,7 +348,7 @@
   [frozen owner trusted compile-stored]
   (when (and (contains? #{(ids/fn-id "app.routes" :entity-delete)
                           (ids/fn-id "app.routes" :entity-by-id)} owner)
-             (owned/owned-fn-id? owner))
+             (package-identity/known? owner))
     (try
       (prepare-program frozen trusted compile-stored)
       (catch clojure.lang.ExceptionInfo error

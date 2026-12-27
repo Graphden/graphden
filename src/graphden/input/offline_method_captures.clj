@@ -314,3 +314,44 @@
                     (when-let [after (:target (resolve-plan result))]
                       (when (checked-action? after trusted caller owner) result)))))))))
       plan)))
+
+
+(defn- checked-delete?
+  [target trusted caller]
+  (try
+    (let [frozen (view/collect-frozen caller target)]
+      (when-let [{:keys [context trusted private-fields]} (compile/prepare-references frozen caller trusted)]
+        (let [analysis (:analysis (compile/compile-stored context caller trusted))]
+          (and (= :checked (:status analysis))
+               (= [[:default false :any]]
+                  (mapv (juxt :name :required-now? :type) (get-in analysis [:public-input :root :fields])))
+               (not-any? #(private-fields (:origin-field-id %)) (vals (get-in analysis [:public-input :routes])))))))
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (#{"input" "types" "compile"} (some-> error ex-data :type namespace))
+        (throw error)))))
+
+
+(defn replay-delete-action
+  "Keep the handler's direct inputs distinct from the mounted default."
+  [{:keys [target graph installed original projected origins] :as ctx} plan
+   {:keys [install trusted resolve-plan family]} [method handler]]
+  (let [caller (ids/fn-id "app.routes" method)
+        owner (ids/fn-id "web.crud" handler)
+        writer (get-in graph [:binding-by-fn-slot [caller method/method-port]])
+        issues (group-by (juxt :code :id) (:exceptions plan))
+        [rename & others] (issues [:rename-projection-required owner])]
+    (or
+      (when (and rename (empty? others) (= owner (:ref-fn-id writer))
+                 (= 1 (count (issues [:cross-reference-input (:id writer)])))
+                 (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [caller owner])
+                 (= [[:default true true]]
+                    (mapv (juxt :ext-name :optional? :captured?) (surface/public-free-entries caller graph)))
+                 (= [[:storage-query false] [:request false] [:default true]]
+                    (mapv (juxt :ext-name :optional?) (surface/public-free-entries owner graph))))
+        (when-let [nodes (not-empty (family caller))]
+          (when-let [[trial stamp marker] (callbacks/install-delete ctx plan trusted writer nodes)]
+            (when-not (or (projected (:id marker)) (origins [[caller (:scope-path marker)] (:target-path marker)]))
+              (let [frame {:owner caller :adapter-stamps {(:id marker) stamp} :routes [marker]}
+                    result (install target trial [frame] [rename])]
+                (when (checked-delete? (:target (resolve-plan result)) trusted caller) result))))))
+      plan)))

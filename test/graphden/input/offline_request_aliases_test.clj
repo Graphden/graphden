@@ -128,3 +128,32 @@
     (is (not (covered? rows [seal selected] (assoc seal :description "local seal"))))
     (is (not (covered? (dissoc rows choice) [seal selected] seal)))
     (is (not (covered? (assoc-in rows [(operand :secondary) :value] :start) [seal selected] seal)))))
+
+
+(deftest optional-delete-default-requires-the-actual-process-and-selector
+  (let [handler (ids/fn-id "web.crud" :delete-entity-handler)
+        process (ids/fn-id "web.crud" :process-delete-entity)
+        [root edge outer] (repeatedly 3 random-uuid)
+        via [edge (random-uuid)]
+        field (ids/slot-id (ids/fn-id "core.collections" :get) :default)
+        id (migration/derived-id :callback-envelope-lookup handler via [field])
+        op #(migration/derived-id :callback-envelope-operand id %)
+        path #(vector (ids/slot-id callback/selector-id %))
+        literal (fn [key value]
+                  {:fn-id handler :scope-path (conj via id) :target-path (path key)
+                   :expression-kind "value" :value-present true :value value})
+        bindings {edge {:ref-fn-id process}
+                  id {:fn-id handler :ref-fn-id callback/selector-id :scope-path via :target-path [field]}
+                  (op :preferred) (literal :preferred field)
+                  (op :secondary) (literal :secondary :default)}
+        node {:fn-id callback/selector-id
+              :signature-source {:base-fn-id callback/selector-id :root-entry {:fn-id callback/selector-id}
+                                 :argument-paths {:fallback (path :fallback)}}}
+        entry {:origin-fn-id handler :binding-id (op :fallback)
+               :address [[root (conj (into [outer] via) id)] (path :fallback)]}
+        optional? #(#'projections/optional-delete-default? {:bindings %} node entry [[root [outer edge]] [field]]
+                                                           {:name :default :type :any :required false}
+                                                           {:name :fallback :type :any})]
+    (is (optional? bindings))
+    (is (not (optional? (assoc-in bindings [edge :ref-fn-id] (random-uuid)))))
+    (is (not (optional? (assoc-in bindings [(op :secondary) :value] :request))))))

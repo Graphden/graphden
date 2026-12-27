@@ -5340,3 +5340,19 @@
     (is (= [15 14 4] (mapv count (second (reads grouped supplied)))))
     (is (thrown? clojure.lang.ExceptionInfo (reads (assoc-in grouped [0 :fn-id] (random-uuid)) supplied)))
     (is (thrown? clojure.lang.ExceptionInfo (reads grouped (assoc-in supplied [:state 1] (first (:state supplied))))))))
+
+
+(deftest inspector-test-reader-waits-for-the-final-request-edge
+  (let [[root owner a b x y port] (repeatedly 7 random-uuid)
+        event (fn [t] {:id (random-uuid) :branch-id root :created-at (java.util.Date. t) :expression-kind "ref"})
+        early (event 1)
+        late (assoc (event 2) :change-id (random-uuid) :change-revision 2)
+        ctx {:root root :projected {a [early] b [late]} :origins {}}
+        labels [{:id x :scope-path [a] :target-path [port] :public-root true :public-name "trigger"}
+                {:id y :scope-path [a b] :target-path [port] :public-root true :public-name "request"}]
+        stamp #(try (#'inspector-lint/test-reader-stamp % owner labels)
+                    (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))]
+    (is (= late (stamp ctx)))
+    (is (= ::paths/unsupported (stamp (update ctx :projected dissoc b))))
+    (is (= ::paths/unsupported (stamp (assoc-in ctx [:projected b] [early late]))))
+    (is (= ::paths/unsupported (stamp (assoc-in ctx [:origins [[owner [a]] [port]]] x))))))

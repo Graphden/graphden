@@ -351,3 +351,58 @@
               (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
                 (throw error)))))
         plan)))
+
+
+(defn- test-reader-stamp
+  "The test runner acquired its request input after the inspector existed.
+   Date the shared request and trigger labels from the last required edge."
+  [{:keys [root projected target origins]} owner labels]
+  (let [edges (set (mapcat #(concat (:scope-path %) (:projection-scope-path %)) labels))
+        steps (map #(revisions/single-root-event root (projected %)) edges)]
+    (prove! (and (= #{"request" "trigger"} (set (keep :public-name labels)))
+                 (every? :public-root labels)
+                 (seq steps) (every? #(= "ref" (:expression-kind %)) steps)
+                 (not-any? #(or (projected (:id %)) (get-in target [:by-id (:id %)])
+                                (origins [[owner (:scope-path %)] (:target-path %)])) labels)))
+    (last (sort-by (juxt :created-at :id) steps))))
+
+
+(defn- test-reader-plan
+  [{:keys [target graph timeline list-paths] :as ctx} plan
+   {:keys [analyze add-frame candidate closure install resolve-plan]} owner issues]
+  (let [frame (candidate owner)
+        nodes (closure owner)
+        entries (surface/public-free-entries owner graph)]
+    (prove! (and (seq nodes) frame (= [[:trigger true] [:request false]] (mapv (juxt :ext-name :optional?) entries))))
+    (let [analysis (analyze (add-frame target frame) owner)
+          labels (inputs/supplied-labels owner entries analysis graph @list-paths)
+          stamp (test-reader-stamp ctx owner labels)
+          at (:created-at stamp)
+          amended (assoc frame :routes (into (:routes frame) labels)
+                         :adapter-stamps (zipmap (map :id labels) (repeat stamp)))]
+      (prove! (and (= at (last (sort (map :created-at (revisions/closure-events ctx nodes)))))
+                   (= entries (surface/public-free-entries owner ((:graph @timeline) at)))))
+      (let [result (install target plan [amended] issues)
+            after (analyze (:target (resolve-plan result)) owner)]
+        (prove! (and (= :checked (:status after))
+                     (= [[:trigger false] [:request true]]
+                        (mapv (juxt :name :required) (get-in after [:public-input :root :fields])))))
+        result))))
+
+
+(defn installed-test-reader
+  [{:keys [target] :as ctx} plan ops]
+  (let [editor (partial ids/fn-id "app.editor")
+        [html & more] (get-in target [:bindings (editor :_insp-test-html-after-run)])
+        owner (:ref-fn-id html)
+        [writer & extra] (get-in target [:bindings owner])
+        issues (filterv #(= [:cross-reference-input (:id writer)] ((juxt :code :id) %)) (:exceptions plan))]
+    (or (when (and owner (empty? more) (empty? extra) (= 1 (count issues))
+                   (= [(editor :_insp-test-opt)] (get-in target [:fns owner :parent-ids]))
+                   (= (editor :_insp-test-run-result-row) (:ref-fn-id writer)))
+          (try
+            (test-reader-plan ctx plan ops owner issues)
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                (throw error)))))
+        plan)))

@@ -3,8 +3,10 @@
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-callback-maps :as callbacks]
     [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-reader-paths :as paths]
+    [graphden.input.offline-record-updates :as updates]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
@@ -397,4 +399,72 @@
                       (let [exports (mapv (partial rebase-export handler (:id response)) (filter :public-root (:routes e)))]
                         (when-let [[h] (checked-http (assoc ctx :target x) ops {:owner handler :routes exports} stamp)]
                           (install target plan [v e h] issues)))))))))))
+      plan)))
+
+
+(defn- request-defaults
+  [id prefix relays stamp]
+  (let [rows (mapv (fn [{:keys [scope-path target-path]}]
+                     (let [path (into prefix scope-path)]
+                       {:id (migration/derived-id :archived-request id path target-path)
+                        :fn-id id :scope-path path :target-path target-path
+                        :expression-kind "value" :value-present true :value nil}))
+                   relays)]
+    {:owner id :routes rows :adapter-stamps (zipmap (map :id rows) (repeat stamp))}))
+
+
+(defn- mounted-execution
+  [{:keys [target projected origins]} {:keys [analyze add-frame install]} plan id defaults]
+  (let [before (analyze target id)
+        fields (filter #(= :input-field (:kind %)) (vals (get-in before [:public-input :routes])))
+        ports (set (map :address fields))
+        address (juxt (juxt :fn-id :scope-path) :target-path)
+        rows (:routes defaults)]
+    (when (and (= :checked (:status before))
+               (= 2 (count ports) (count fields) (count rows))
+               (= ports (set (map address rows)))
+               (every? #(= [:request :any false true] (mapv % [:name :type :required-now? :whole-bindable?])) fields)
+               (not-any? #(or (origins (address %)) (projected (:id %))) rows))
+      (let [after (add-frame target defaults)
+            method (analyze after id)
+            direct (analyze after handler)]
+        (when (and (= :checked (:status method) (:status direct))
+                   (empty? (get-in method [:public-input :root :fields]))
+                   (= [[:storage-query true] [:request false]]
+                      (mapv (juxt :name :required) (get-in direct [:public-input :root :fields]))))
+          (install target plan [defaults] []))))))
+
+
+(defn installed-execution-route
+  "Keep the handler's public ports for direct calls. Mounted selectors
+   already supply the request, so the two unused relays close to nil."
+  [{:keys [target graph timeline installed original] :as ctx} plan
+   {:keys [family trusted resolve-plan] :as ops}]
+  (let [id (ids/fn-id "app.routes" :api-execute)
+        row (only (filter #(= handler (:ref-fn-id %)) (get-in target [:bindings id])))
+        writer (get-in graph [:binding-by-fn-slot [id (first (:target-path row))]])
+        calls (filter #(empty? (:scope-path %)) (get-in target [:bindings http-execute]))
+        validation (only (filter #(= http-validator (:ref-fn-id %)) calls))
+        then (only (filter #(= [(ids/slot-id (ids/fn-id "core.logic" :if) :then)] (:target-path %)) calls))
+        labels (mapv #(select-keys % [:id :fn-id :scope-path :target-path :public-name :projection-path
+                                      :projection-scope-path :expression-kind :value-present :public-root])
+                     (filter :public-root (get-in target [:bindings handler])))]
+    (or
+      (when (and writer validation then (= (:id row) (:id writer))
+                 (some #(= [:cross-reference-input (:id row)] ((juxt :code :id) %)) (:exceptions plan))
+                 (= ["projection" [] (:target-path validation)]
+                    ((juxt :expression-kind :projection-scope-path :projection-path) then))
+                 (= {:names [] :accepted #{}} (surface/surface-names id graph))
+                 (installed id) (migration/same-edn? (installed id) (original id)))
+        (try
+          (let [nodes (family id)
+                stamp (updates/header-activation ctx)
+                cuts (subseq (revisions/closure-cuts ctx nodes) >= (:created-at stamp))]
+            (when (and (seq nodes) (every? (:reader-isolated? @timeline) (filter (:fn-map graph) nodes)))
+              (when-let [[trial scope relays] (callbacks/install-execution ctx plan trusted writer stamp cuts
+                                                                           labels (:id then) (:id validation))]
+                (when-let [current (resolve-plan trial)]
+                  (mounted-execution current ops trial id (request-defaults id (conj scope (:id row)) relays stamp))))))
+          (catch clojure.lang.ExceptionInfo e
+            (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data e))) (throw e)))))
       plan)))

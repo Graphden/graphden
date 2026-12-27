@@ -561,3 +561,35 @@
     (is (not (matches? (dissoc rows donor) fallback)))
     (is (not (matches? (assoc-in rows [call :ref-fn-id] other) fallback)))
     (is (not (matches? (assoc-in rows [link :projection-path] [other]) fallback)))))
+
+
+(deftest shared-execution-rejection-checks-all-physical-fallbacks
+  (let [[edge body then validation slot] (repeatedly 5 random-uuid)
+        site (fn [id]
+               {:reader {:uses [edge body id] :slot-id slot}
+                :fallback {:kind :writer :uses [edge body id]} :keys [:request slot]})
+        left (site then)
+        right (site validation)
+        other {:reader {:uses [edge]}}
+        collapse #(#'callbacks/shared-rejection % then validation)]
+    (is (= [right other] (collapse [left right other])))
+    (doseq [changed [[left] [left right right] [left (update right :keys reverse)]
+                     [left (assoc-in right [:fallback :kind] :absent)]
+                     [left (assoc-in right [:reader :slot-id] (random-uuid))]]]
+      (is (nil? (collapse changed))))))
+
+
+(deftest execution-envelope-only-reuses-generated-parser-reads
+  (let [execution (partial ids/fn-id "app.execution")
+        source (ids/slot-id (execution :_anon-8b04f6b9b342a24e) :parsed)
+        path [(random-uuid)]
+        target [(random-uuid)]]
+    (doseq [[id kind] [[(execution :execute) :inherited-reader]
+                       [(execution :_execute-validation-http) :archived-reference-reader]]]
+      (let [row {:fn-id id :id (migration/derived-id kind id path target)
+                 :scope-path path :target-path target :value-present false
+                 :expression-kind "projection" :projection-path [source] :projection-scope-path []}]
+        (is (callback-map/generated-forwarding? row))
+        (doseq [change [{:id (random-uuid)} {:public-root true} {:projection-path [(random-uuid)]}
+                        {:fn-id (random-uuid)} {:scope-path []}]]
+          (is (not (callback-map/generated-forwarding? (merge row change)))))))))

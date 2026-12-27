@@ -496,6 +496,17 @@
   (ids/binding-id error-response (ids/slot-id (ids/fn-id "core.collections" :assoc) :value)))
 
 
+(defn- execution-parser-read?
+  [{:keys [fn-id id scope-path target-path public-root]} source]
+  (let [execution (partial ids/fn-id "app.execution")
+        kind (cond
+               (= fn-id (execution :execute)) :inherited-reader
+               (= fn-id (execution :_execute-validation-http)) :archived-reference-reader)]
+    (and kind (not public-root) (seq scope-path)
+         (= source [(ids/slot-id (execution :_anon-8b04f6b9b342a24e) :parsed)])
+         (= id (migration/derived-id kind fn-id scope-path target-path)))))
+
+
 (defn generated-forwarding?
   [{:keys [id fn-id scope-path target-path] :as row}]
   (when-let [source (forwarding-source row)]
@@ -512,6 +523,7 @@
                (= field (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request))
                (= source [(ids/slot-id fn-id :request)])
                (= id (migration/derived-id :inherited-reader fn-id scope-path target-path)))
+          (execution-parser-read? row source)
           (action-result-reader? row)
           (form-data-reader? row)))))
 

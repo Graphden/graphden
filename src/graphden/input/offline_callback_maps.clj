@@ -3,6 +3,7 @@
   (:refer-clojure :exclude [selector])
   (:require
     [clojure.set :as set]
+    [clojure.walk :as walk]
     [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.renames :as renames]
@@ -2453,7 +2454,7 @@
              :rows (into (filterv #(not (removed (:id %))) rows) labels)))))
 
 
-(defn covered-request?
+(defn- covered-request-sites?
   "Every original request read beneath this direct-call projection has
    its own mounted selector. An omitted key must still fall back to nil."
   [list-uses {:keys [source rows]} reads {:keys [scope-path public-root] :as relay}]
@@ -2468,13 +2469,20 @@
         value (fn [id port]
                 (select-keys (operands (callback-storage/operand-id id port))
                              [:expression-kind :value-present :value]))]
-    (and public-root (seq scope-path) (= "projection" (:expression-kind relay))
+    (and public-root (seq scope-path) (or (= "projection" (:expression-kind relay))
+                                          (and (= "request" (:public-name relay)) (nil? (:expression-kind relay))))
          (seq expected) (= (frequencies expected) (frequencies (map (juxt :scope-path :target-path) actual)))
          (every? (fn [{:keys [id target-path]}]
                    (and (= {:expression-kind "value" :value-present true :value :request} (value id :preferred))
                         (= {:expression-kind "value" :value-present true :value (first target-path)} (value id :secondary))
                         (= {:expression-kind "value" :value-present true :value nil} (value id :fallback))))
                  actual))))
+
+
+(defn covered-request?
+  [list-uses proposal reads relay]
+  (and (= "projection" (:expression-kind relay))
+       (covered-request-sites? list-uses proposal reads relay)))
 
 
 (defn- named-layout
@@ -2812,3 +2820,81 @@
                 (when-not (some (fn [{:keys [id fn-id scope-path target-path]}]
                                   (or (rows id) (origins [[fn-id scope-path] target-path]))) (:rows proposal))
                   (install-at-activation plan context proposal))))))))))
+
+
+(defn- execution-observations
+  [graph writer]
+  (let [owner (:fn-id writer)
+        entry (original-handler-entry graph owner writer)
+        abi (when entry (routes/callable-writer graph owner entry))]
+    (when (and (= writer (:row abi)) (= [:storage-query :request] (:parameters abi)))
+      (let [absent (observed graph owner entry abi #{})]
+        (when (and (seq absent) (every? #(= 1 (count %)) (vals absent)))
+          (map-reads graph owner entry abi absent))))))
+
+
+(defn- shared-rejection
+  "The rejection arm now reads the validation writer. Prove that the
+   archived callback selected the same keys and fallbacks in both arms."
+  [reads then validation]
+  (let [branch #(get-in % [:reader :uses 2])
+        arms (group-by branch reads)
+        repeated (arms then)]
+    (when (and (uuid? then) (uuid? validation) (not= then validation) (seq repeated)
+               (= (frequencies (walk/postwalk-replace {then validation} repeated))
+                  (frequencies (arms validation))))
+      (filterv #(not= then (branch %)) reads))))
+
+
+(defn- execution-layout
+  [{:keys [by-port] :as context} {:keys [ref-fn-id id] :as writer} scope activation labels reads]
+  (let [direct (set (map :id labels))
+        ;; Public projections belong to direct calls. The shared selectors
+        ;; are packed into those rows after the callback reads are proved.
+        index (update context :by-port
+                      #(apply dissoc % (for [[address bindings] by-port
+                                             :when (every? (comp direct :id) bindings)] address)))
+        {:keys [field record additions]} (private-input ref-fn-id id)
+        generated (forwarded-dictionary-projections index id ref-fn-id field reads)
+        fixed (when generated (fixed-projections index id ref-fn-id reads))]
+    (when (and (seq (:forwarded generated)) (some? fixed))
+      (when-let [route (installed-route index writer scope record generated fixed)]
+        (let [proposal (assoc route :source writer :activation activation :relocated {} :additions additions)
+              shared (share-public-addresses proposal labels)
+              relays (:direct-relays shared)
+              requests (for [{:keys [reader fallback]} reads :when (= :request (:name reader))]
+                         [reader [fallback]])
+              ports (set (map (comp :slot-id first) requests))
+              request-view (update proposal :rows
+                                   #(filterv (fn [row]
+                                               (or (not= selector (:ref-fn-id row))
+                                                   (ports (first (:target-path row))))) %))]
+          (when (and (= 2 (count relays)) (= #{"request" nil} (set (map :public-name relays)))
+                     (every? #(= :absent (:kind (first (second %)))) requests)
+                     (every? #(covered-request-sites? (:list-uses context) request-view requests %) relays))
+            (update shared :rows #(filterv (complement :public-root) %))))))))
+
+
+(defn install-execution
+  "Attach the two-argument execution handler only after the response
+   headers close. Verify all key choices across the active history."
+  [{:keys [origins] :as ctx} plan trusted writer activation cuts labels then validation]
+  (when-let [{:keys [graph functions installed-history callers source-rows rows] :as context}
+             (installed-context ctx trusted)]
+    (let [{caller :fn-id target :ref-fn-id id :id} writer
+          type (get-in graph [:slot-map handler :type-fn-id])
+          birth (installed-use context id)
+          [scope & extra] (route-reference-scopes context caller)]
+      (when (and scope (empty? extra) birth (= #{caller} (callers target)) (= writer (source-rows id))
+                 (= handler (:slot-id writer)) (= id (origins [[caller []] [handler]]))
+                 (= (:created-at activation) (first cuts)) (installed-scope? context scope birth activation))
+        (let [expected (execution-observations graph writer)]
+          (when-let [reads (shared-rejection expected then validation)]
+            (when-let [proposal (execution-layout context writer scope activation labels reads)]
+              (when (and (not-any? (fn [{:keys [id fn-id scope-path target-path]}]
+                                     (or (rows id) (origins [[fn-id scope-path] target-path]))) (:rows proposal))
+                         (every? (fn [cut]
+                                   (let [g (with-callable-bodies ((:graph installed-history) cut) [(functions type)])]
+                                     (= expected (execution-observations g writer)))) cuts))
+                (when-let [trial (install-at-activation plan context proposal)]
+                  [trial scope (:direct-relays proposal)])))))))))

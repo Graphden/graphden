@@ -256,7 +256,7 @@
 (def ^:private parameters [:default :request])
 
 
-(defn- header-activation
+(defn header-activation
   "The response stops exposing keys and vals when both header lists
    are bound. Before then the original callback signature was invalid."
   [{:keys [histories root projected]}]

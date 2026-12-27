@@ -5,6 +5,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.analysis :as analysis]
     [graphden.input.context :as context]
+    [graphden.input.inference :as inference]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -98,3 +99,27 @@
     (is (= {:name :text} (get-in graph [:scopes [a] :signature :return])))
     (is (= {:name :text} (get-in graph [:scopes [b] :signature :return])))
     (is (= {:name :text} (get-in graph [:scopes [] :bindings [[owner []] [right]] :reference :actual-type])))))
+
+
+(deftest nested-calls-wait-on-direct-targets-and-sibling-projections
+  (let [[owner left right nested source dest] (repeatedly 6 random-uuid)
+        root [owner []]
+        a [owner [left]]
+        b [owner [right]]
+        c [owner [left nested]]
+        from [a [source]]
+        reader [b [dest]]
+        graph {:scopes {[] {:bindings {[root [left]] {} [root [right]] {}}}
+                        [left] {:bindings {from {}}}
+                        [right] {:bindings {reader {}}}
+                        [left nested] {:bindings {}}}
+               :dependencies [{:from [root [left]] :to a :mode :value}
+                              {:from [root [right]] :to b :mode :value}
+                              {:from from :to c :mode :value}]
+               :projections [{:from reader :source from}]}
+        deps (#'inference/scope-dependencies graph)
+        order (#'inference/dependency-order graph)]
+    (is (= {[] #{[left] [right]} [left] #{[left nested]} [right] #{[left nested]} [left nested] #{}} deps))
+    (is (= [left nested] (first order)))
+    (is (= [] (last order)))
+    (is (= (sort-by #(mapv str %) [[left] [right]]) (subvec order 1 3)))))

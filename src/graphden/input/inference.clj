@@ -37,10 +37,20 @@
                                   (let [entry (get-in graph [:scopes (second (first from)) :bindings from])]
                                     (context/reject! :reference-mode-required {:address from :reason (get-in entry [:reference :reason])})))
                                 [from (second to)])) (:dependencies graph))
+        ;; A call already waits for its target scope. That scope waits for
+        ;; every binding it owns, so copying their entire transitive closure
+        ;; into each caller adds no ordering constraint. Keep external reads,
+        ;; including projections onto just one binding of a sibling scope.
         reachable (reduce (fn [result address]
-                            (assoc result address
-                                   (into (if-let [target (get targets address)] #{target} #{})
-                                         (mapcat #(get result % #{})) (get edges address))))
+                            (let [target (targets address)
+                                  owned (when target (get-in graph [:scopes target :bindings]))
+                                  direct (if target #{target} #{})]
+                              (assoc result address
+                                     (reduce (fn [deps child]
+                                               (if (contains? owned child)
+                                                 deps
+                                                 (into deps (get result child))))
+                                             direct (get edges address)))))
                           {} (projections/value-order edges))]
     (into {} (map (fn [[path node]]
                     [path (into #{} (mapcat #(get reachable % #{})) (keys (:bindings node)))])) (:scopes graph))))

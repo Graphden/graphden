@@ -42,6 +42,13 @@
            (rejection #(prepare (assoc-in analysis [:scopes nested :signature :effects] #{:db}) result))))))
 
 
+(deftest uuid-results-keep-their-declared-type
+  (let [id (random-uuid)]
+    (is (= id (#'run/project-result :uuid id)))
+    (is (thrown? clojure.lang.ExceptionInfo (#'run/project-result :uuid (str id))))
+    (is (thrown? clojure.lang.ExceptionInfo (#'run/project-result :text id)))))
+
+
 (deftest pure-record-run-checks-both-wire-boundaries
   (let [root (random-uuid)
         signature {:execution #{:jvm-server} :effects #{} :return {:items [:list [:union :null :text :int :float :bool [:list :any] :hiccup-raw-string]]
@@ -70,18 +77,18 @@
                    :return [:union :null :text :int :float :bool [:list :any] :hiccup-raw-string]}
         analysis {:public-input {:root {:type {}}}
                   :scopes {[] {:signature signature
-                               :signature-source {:base-fn-id (ids/fn-id "web.html" :hiccup)}
                                :configured-contract {:type {:content :any}}}}}
         prepare (fn [a value]
                   (#'run/prepare-run {} {} root {:analysis a :invoke (constantly value)}))
         result [:div {} "env-dependent"]
         prepared (prepare analysis result)]
     (is (= #{:env} (:declared-effects prepared)))
+    (let [unrelated-id (assoc-in analysis [:scopes [] :signature-source :base-fn-id] (random-uuid))]
+      (is (= result ((:invoke (prepare unrelated-id result)) {} {}))))
     (is (= result ((:invoke prepared) {} {})))
     (is (thrown? clojure.lang.ExceptionInfo ((:invoke (prepare analysis [:div {} (Object.)])) {} {})))
     (doseq [unsafe [(assoc-in analysis [:public-input :root :type] {:input :text})
                     (assoc analysis :closures {:callback {}})
-                    (assoc-in analysis [:scopes [] :signature-source :base-fn-id] (random-uuid))
                     (assoc-in analysis [:scopes [] :signature :execution] #{:browser})
                     (assoc-in analysis [:scopes [] :signature :return] [:list :any])]]
       (is (thrown? clojure.lang.ExceptionInfo (prepare unsafe result))))))

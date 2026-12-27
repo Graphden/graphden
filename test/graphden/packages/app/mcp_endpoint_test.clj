@@ -156,7 +156,8 @@
                                :params {:name "describe-fn" :arguments {:name "add"}}})
           data (tool-text rpc)]
       (is (= ["nums"] (:free-args data)))
-      (is (not (contains? data :structured-input)))
+      (is (= "available" (get-in data [:structured-input :status])))
+      (is (= ["nums"] (mapv :name (get-in data [:structured-input :fields]))))
       (is (= ["nums"] (:start-blocking-free-args data)))
       (is (empty? (:effects data)))
       (is (contains? (:arg-types data) :nums))
@@ -182,9 +183,10 @@
   (testing "trace true → the run is persisted and answers with its call tree"
     (let [{:keys [rpc]} (rpc! {:jsonrpc "2.0" :id 18 :method "tools/call"
                                :params {:name "execute-fn"
-                                        :arguments {:name "current-branch-chain" :args {} :trace true}}})
+                                        :arguments {:name "current-branch-id" :args {} :trace true}}})
           data (tool-text rpc)]
       (is (= "succeeded" (:status data)))
+      (is (uuid? (parse-uuid (:result data))))
       (is (string? (:execution-id data)) "a traced run leaves an execution row")
       (is (map? (:trace data)))
       (is (true? (get-in data [:trace :found?])) "the call tree was captured")

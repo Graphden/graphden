@@ -10,12 +10,13 @@
     [graphden.input.arguments :as arguments]
     [graphden.input.compile :as compile]
     [graphden.input.context :as input]
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.ir :as ir]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
+    [graphden.input.rows :as rows]
     [graphden.input.stored-implementations :as implementations]
     [graphden.input.wire-values :as wire-values]
-    [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.types.check.provenance :as provenance]
     [graphden.types.core :as types]
@@ -87,15 +88,16 @@
 
 (defn- project-result
   [t value]
-  ;; HTTP Run emits ordinary JSON. Preserve a finite scalar in its declared
-  ;; numeric type. The tagged browser protocol bounds composite results.
-  (if (and (float? value) (Double/isFinite (double value))
-           (loop [base t]
-             (if (types/refine-type? base)
-               (recur (types/refine-base base))
-               (contains? #{:numeric :float} base))))
-    (validator/validate! t value)
-    (values/project t value)))
+  ;; JSON handles UUIDs and finite floats directly. Validate the original
+  ;; scalar before serialization. Composite results use the bounded codec.
+  (let [base (loop [base t]
+               (if (types/refine-type? base)
+                 (recur (types/refine-base base))
+                 base))]
+    (if (or (and (= :uuid base) (uuid? value))
+            (and (contains? #{:numeric :float} base) (float? value) (Double/isFinite (double value))))
+      (validator/validate! t value)
+      (values/project t value))))
 
 
 (defn- free-slots
@@ -173,8 +175,7 @@
         result (get-in root [:signature :return])
         closed? (= {} (get-in analysis [:public-input :root :type]))]
     (cond
-      (and closed? (empty? (:closures analysis)) (hiccup-result? result)
-           (= (ids/fn-id "web.html" :hiccup) (get-in root [:signature-source :base-fn-id])))
+      (and closed? (empty? (:closures analysis)) (hiccup-result? result))
       (projected-field (validator/checked-type result))
 
       (every? #(= #{} (get-in % [:signature :effects])) (vals (:scopes analysis)))
@@ -183,20 +184,69 @@
         (types/record-type? result) (projected-field (validator/checked-type result))))))
 
 
-(defn public-free-slots
-  "Read the checked public input even when the result cannot cross HTTP.
-   Resolve the root and its bindings in the same authorized snapshot."
-  [ctx root]
+(defn- direct-writer?
+  [fields {:keys [scope-path target-path expression-kind value resolver-fn-id]}]
+  (let [field (fields (first target-path))]
+    (and field (empty? scope-path) (= 1 (count target-path))
+         (case expression-kind
+           "ref" (types/fn-type? (:type field))
+           "value" (and (nil? resolver-fn-id) (do (validator/validate! (:type field) value) true))
+           false))))
+
+
+(defn- closed-declaration?
+  "A fully wired native call has no exposed input when all references
+   supply callable fields. Their bodies are checked at execution time.
+   Never infer this for data dependencies, projections or inherited wires."
+  [ctx frozen root]
+  (let [[parent :as parents] (get-in frozen [:fns root :parent-ids])
+        bindings (vals (:bindings frozen))]
+    (when (and (= 1 (count parents)) (contains? (trusted-roots ctx frozen) parent)
+               (every? #(= root (:fn-id %)) bindings))
+      (let [fields (fn [id]
+                     (into {} (map (juxt :id #(select-keys % [:type :name :required])))
+                           (:fields (descriptor/resolve-contract frozen id))))
+            declared (fields root)
+            writers (mapv rows/normalize bindings)]
+        (and (= declared (fields parent))
+             (= (count declared) (count writers))
+             (= (set (keys declared)) (into #{} (map (comp first :target-path)) writers))
+             (input/call-with-types frozen #(every? (partial direct-writer? declared) writers))
+             (do (authorize-dependencies! ctx (cons parent (keep :ref-fn-id writers))) true))))))
+
+
+(defn- structured-free-slots
+  [ctx storage root authorize!]
+  (authorize-dependencies! ctx [root])
+  (let [frozen (try (view/collect storage root authorize!)
+                    (catch clojure.lang.ExceptionInfo error
+                      (when-not (and (= :stored-input-function-limit (:code (ex-data error)))
+                                     (closed-declaration? ctx (view/collect-declaration storage root authorize!) root))
+                        (throw error))))]
+    (if frozen (free-slots (get-in (checked-input ctx frozen root) [:analysis :public-input])) {})))
+
+
+(defn- projected-free-slots
+  [ctx root other-slots]
   (source/with-context-snapshot
     ctx (request/require-storage ctx)
     (fn [storage authorize!]
       (let [ctx (assoc ctx :storage storage)]
         (if (:input-type-fn-id (sp/read-entity storage :fn root))
-          (do
-            (authorize-dependencies! ctx [root])
-            (let [frozen (view/collect storage root authorize!)]
-              (free-slots (get-in (checked-input ctx frozen root) [:analysis :public-input]))))
-          (lookup/free-arg-slot-map ctx root))))))
+          (structured-free-slots ctx storage root authorize!)
+          (other-slots ctx root))))))
+
+
+(defn public-free-slots
+  "Read the checked public input even when the result cannot cross HTTP."
+  [ctx root]
+  (projected-free-slots ctx root lookup/free-arg-slot-map))
+
+
+(defn service-blocking-free-args
+  "Structured inputs already separate deferred callback inputs from the root."
+  [ctx root]
+  (projected-free-slots ctx root lookup/service-blocking-free-args))
 
 
 (defn- prepare-run

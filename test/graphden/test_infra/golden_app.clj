@@ -21,6 +21,7 @@
 
 (def ^:dynamic *container* nil)
 (def ^:dynamic *bootstrap* nil)
+(def ^:dynamic *post-handlers* nil)
 
 
 (defn fixture
@@ -50,7 +51,8 @@
         ;; full-bundle eager compile (~2-3 min) per namespace.
         (reset! registry-core/*rich-types-override*
                 (sb/ensure-swept-rich-types! package-names))
-        (binding [*bootstrap* (setup/bootstrap-crud-graph-from-golden!* ns-ident package-names)]
+        (binding [*bootstrap* (setup/bootstrap-crud-graph-from-golden!* ns-ident package-names)
+                  *post-handlers* (atom {})]
           (f)))])))
 
 
@@ -67,3 +69,30 @@
   (let [{:keys [ctx storage]} *bootstrap*]
     (setup/exec-with-storage ctx storage (fn-id handler-name)
                              {:request (installed/ring-request request)})))
+
+
+(defn- compile-post
+  [route-name]
+  (let [ctx (:ctx *bootstrap*)
+        route (installed/execute ctx (fn-id route-name) {})
+        post (get-in (second route) ["post" "handler"])
+        params (:graphden.executor/lambda-params (meta post))]
+    (when-not (ifn? post)
+      (throw (ex-info "Missing POST handler" {:route route-name})))
+    (if (some #{:request} params)
+      (let [backend (when (some #{:storage-query} params)
+                      (let [id (fn-id :pg-query)]
+                        (exec/make-single-arg-callable (installed/prepare ctx id) id)))]
+        (fn [request] (post (cond-> {:request request} backend (assoc :storage-query backend)))))
+      post)))
+
+
+(defn post-route
+  "Compile a route once per golden application. Each request enters its
+   own invocation with the same Ring fields supplied by the listener."
+  [route-name uri request]
+  (let [handler (or (get @*post-handlers* route-name)
+                    (let [post (compile-post route-name)]
+                      (swap! *post-handlers* assoc route-name post)
+                      post))]
+    (handler (installed/ring-request (assoc request :request-method :post :uri uri)))))

@@ -56,12 +56,12 @@
   "Execute `fn-name` traced + persisted through the MCP `execute-fn` tool
    (the shared apply pipeline). Returns the tool's answer map."
   [fn-name]
-  (let [resp (ga/exec-handler :_mcp-dispatch
-                              {:headers {"content-type" "application/json"}
-                               :body (json/generate-string
-                                       {:jsonrpc "2.0" :id 1 :method "tools/call"
-                                        :params {:name "execute-fn"
-                                                 :arguments {:name fn-name :args {} :trace true}}})})]
+  (let [resp (ga/post-route :mcp-route "/mcp"
+                            {:headers {"content-type" "application/json"}
+                             :body (json/generate-string
+                                     {:jsonrpc "2.0" :id 1 :method "tools/call"
+                                      :params {:name "execute-fn"
+                                               :arguments {:name fn-name :args {} :trace true}}})})]
     (-> (:body resp) (json/parse-string true) :result :content first :text
         (json/parse-string true))))
 

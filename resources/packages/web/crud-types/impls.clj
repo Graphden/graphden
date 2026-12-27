@@ -169,6 +169,16 @@
   (types-lit/fn-type-bound-effects expected))
 
 
+(defn- effect-lists
+  "Expose concrete effect sets as ordered graph lists. Preserve unknown effects."
+  [entry]
+  (reduce (fn [m k]
+            (if (set? (get m k))
+              (update m k #(vec (sort %)))
+              m))
+          entry [:effects :call-time-effects]))
+
+
 (defbase rich-type-of-id
   "One registry lookup by IDENTITY — the full rich-type entry for the fn
    with id `fn-id` (nil-safe: nil / unknown ids → nil). Callers hold the
@@ -178,8 +188,9 @@
    cannot read, composition fields dropped for a concealed one."
   [fn-id]
   (when fn-id
-    (entities/viewer-rich-entry (request/require-storage ctx) fn-id
-                                (registry/rich-type-of-id fn-id))))
+    (effect-lists
+      (entities/viewer-rich-entry (request/require-storage ctx) fn-id
+                                  (registry/rich-type-of-id fn-id)))))
 
 
 (defbase _inspector-return-type

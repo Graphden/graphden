@@ -145,11 +145,11 @@
 
 (defn- call-tool!
   [tool-name args]
-  (let [resp (ga/exec-handler :_mcp-dispatch
-                              {:headers {"content-type" "application/json"}
-                               :body (json/generate-string
-                                       {:jsonrpc "2.0" :id 1 :method "tools/call"
-                                        :params {:name tool-name :arguments args}})})]
+  (let [resp (ga/post-route :mcp-route "/mcp"
+                            {:headers {"content-type" "application/json"}
+                             :body (json/generate-string
+                                     {:jsonrpc "2.0" :id 1 :method "tools/call"
+                                      :params {:name tool-name :arguments args}})})]
     (json/parse-string (:body resp) true)))
 
 

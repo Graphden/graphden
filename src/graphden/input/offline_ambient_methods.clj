@@ -244,19 +244,6 @@
          (every? #(= first-read (at %)) (subseq cuts > start)))))
 
 
-(defn- activate
-  [plan stamp owner key value]
-  (let [birth (only (filter #(= owner (:fn-id %)) (get-in plan [:changes :fn-version])))
-        version (merge birth (select-keys stamp [:created-at :branch-id :change-id :change-revision :author-id :author-label])
-                       {key value :id (migration/derived-id :captured-method-version owner (:id stamp))})]
-    (when (and birth (nil? (key birth)) (nil? (:deleted-at birth))
-               (= (:branch-id stamp) (:branch-id birth)) (neg? (compare (:created-at birth) (:created-at stamp))))
-      (-> plan
-          (update-in [:changes :fn] #(mapv (fn [r] (if (= owner (:id r)) (assoc r key value) r)) %))
-          (update-in [:changes :fn-version] #(mapv (fn [r] (if (= owner (:fn-id r)) (assoc r key nil) r)) %))
-          (update-in [:additions :fn-version] conj version)))))
-
-
 (defn- last-step
   [{:keys [projected root]} ids]
   (let [events (mapv #(revisions/single-root-event root (projected %)) (distinct ids))]
@@ -304,8 +291,8 @@
                   frame {:owner method-root :edits {allocation {:scope-path scope}}
                          :transition (ordinary/projection-version placement (dissoc moved :author-id :author-label :org-id))}]
               (some-> (install target plan [frame] [issue])
-                      (activate stamp method-root :constraint constraint)
-                      (activate stamp handler :lambda-params []))))))
+                      (revisions/activate-function stamp method-root :constraint constraint)
+                      (revisions/activate-function stamp handler :lambda-params []))))))
       plan)))
 
 
@@ -425,7 +412,7 @@
                       (when (and (not-any? #(or (projected (:id %)) (origins [[owner (:scope-path %)] (:target-path %)])) (:routes frame))
                                  (preview-port? ctx (analyze next-target owner) owner slot (:id status) via (assoc body :writer (:id json))))
                         (recur next-target (conj frames (preview-placement frame writer path stamp)) remaining)))))
-                (activate (install target plan frames pending) stamp preview-handler :lambda-params []))))))
+                (revisions/activate-function (install target plan frames pending) stamp preview-handler :lambda-params []))))))
       plan)))
 
 
@@ -478,7 +465,7 @@
         (when (and (default-reads? ctx (analyze proposed ref-fn-id) ref-fn-id [] writer slot)
                    (default-reads? ctx (analyze proposed owner) owner prefix writer slot))
           (some-> (install target plan frames [issue])
-                  (activate stamp ref-fn-id :lambda-params [])))))))
+                  (revisions/activate-function stamp ref-fn-id :lambda-params [])))))))
 
 
 (defn installed-captured-default

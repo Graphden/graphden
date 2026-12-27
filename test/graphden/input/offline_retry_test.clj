@@ -3,7 +3,9 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.ir :as ir]
     [graphden.input.migration :as migration]
+    [graphden.input.offline :as offline]
     [graphden.input.offline-retry :as retry]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -35,3 +37,26 @@
     (is (not (valid? reference [:fn {} :text #{} :unknown])))
     (is (not (valid? (dissoc reference :capture-resolved?) actual)))
     (is (not (valid? (assoc reference :mode :value) actual)))))
+
+
+(deftest installed-callback-parameters-survive-storage-without-changing-birth
+  (doseq [[owner params] [[(ids/fn-id "core.concurrency" :_retry-step) ["input" "self"]]
+                          [(ids/fn-id "app.server" :_metrics-prometheus-handler) []]]]
+    (let [branch (random-uuid)
+          event (random-uuid)
+          source {:fn [{:id owner :lambda-params nil}]
+                  :fn-version [{:id event :fn-id owner :branch-id branch :created-at 1 :lambda-params nil}]}
+          stamp {:id (random-uuid) :branch-id branch :created-at 2}
+          plan {:changes (update-vals source #(mapv (fn [row] (assoc row :input-type-fn-id (migration/derived-id :input-type owner))) %))}
+          activated (revisions/activate-function plan stamp owner :lambda-params params)
+          version (first (get-in activated [:additions :fn-version]))
+          result (cond-> activated
+                   (seq params) (assoc :mapping {:retry-step event :retry-step-activation (:id version)}))
+          edits (fn [entity] (first (#'offline/editable-function-fields result entity (get-in result [:changes entity]) source)))]
+      (is (= params (:lambda-params (edits :fn))))
+      (is (nil? (:lambda-params (edits :fn-version))))
+      (is (= [2 params] ((juxt :created-at :lambda-params) version)))
+      (is (nil? (revisions/activate-function plan (assoc stamp :created-at 1) owner :lambda-params params)))
+      (when (seq params)
+        (is (thrown? clojure.lang.ExceptionInfo
+              (retry/verified-step source (assoc-in result [:mapping :retry-step-activation] (random-uuid)))))))))

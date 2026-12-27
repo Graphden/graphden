@@ -742,3 +742,19 @@
                                                  :bindings (:binding live) :list-items (:binding-list-item live)})
                          :namespace-paths (ns-path/path-map (:ns source)))
            :structured (child-rows target histories root child)})))))
+
+
+(defn activate-function
+  "Add the first authoritative declaration after birth, preserving the original version."
+  [plan stamp owner key value]
+  (let [[birth & more] (filter #(= owner (:fn-id %)) (get-in plan [:changes :fn-version]))
+        version (merge birth (select-keys stamp [:created-at :branch-id :change-id :change-revision :author-id :author-label])
+                       {key value :id (migration/derived-id :captured-method-version owner (:id stamp))})]
+    (when (and birth (empty? more) (nil? (key birth)) (nil? (:deleted-at birth))
+               (= (:branch-id stamp) (:branch-id birth)) (neg? (compare (:created-at birth) (:created-at stamp))))
+      (-> plan
+          (cond-> (and (= :lambda-params key) (= [] value))
+            (update-in [:mapping :inferred-nullary-handlers] (fnil conj #{}) owner))
+          (update-in [:changes :fn] #(mapv (fn [r] (if (= owner (:id r)) (assoc r key value) r)) %))
+          (update-in [:changes :fn-version] #(mapv (fn [r] (if (= owner (:fn-id r)) (assoc r key nil) r)) %))
+          (update-in [:additions :fn-version] conj version)))))

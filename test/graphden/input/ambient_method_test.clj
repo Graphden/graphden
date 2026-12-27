@@ -4,6 +4,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.ambient-method :as method]
     [graphden.input.offline-ambient-methods :as offline]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -101,7 +102,7 @@
         birth {:fn-id owner :id (random-uuid) :branch-id branch :created-at (java.util.Date. 1)}
         stamp {:id (random-uuid) :branch-id branch :created-at (java.util.Date. 2)}
         plan {:changes {:fn [{:id owner}] :fn-version [birth]} :additions {:fn-version []}}
-        activate #(#'offline/activate plan % owner :lambda-params [])
+        activate #(revisions/activate-function plan % owner :lambda-params [])
         result (activate stamp)]
     (is (= [] (get-in result [:changes :fn 0 :lambda-params])))
     (is (= (assoc birth :lambda-params nil) (get-in result [:changes :fn-version 0])))

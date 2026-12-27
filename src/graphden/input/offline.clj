@@ -191,7 +191,11 @@
             ;; stable identity, without displacing an existing writer.
             address (juxt (juxt :fn-id :scope-path) :target-path)
             origins (into {} (comp (filter (comp bindings :id)) (map (juxt address :id))) (:input-binding additions))
-            labels (into {} (comp (filter :public-root) (map (juxt address :id))) (:input-binding additions))]
+            ;; A permutation label follows a reader across operands and
+            ;; has no single address. Only index address-derived labels.
+            fixed-label? (fn [{:keys [public-root id fn-id scope-path target-path]}]
+                           (and public-root (= id (migration/derived-id :public-root fn-id scope-path target-path))))
+            labels (into {} (comp (filter fixed-label?) (map (juxt address :id))) (:input-binding additions))]
         (-> plan
             (update :exceptions #(filterv (fn [{:keys [code id]}]
                                             (not (and (= :list-builder-required code) (accounted id)))) %))

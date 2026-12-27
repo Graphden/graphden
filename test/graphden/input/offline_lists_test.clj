@@ -609,10 +609,13 @@
     (is (= (:id label) (:input-binding-id label-version)))
     (let [scope [owner [edge operand]]
           writer (random-uuid)
+          moving (assoc label :id (migration/derived-id :list-reader-name owner edge reader)
+                        :target-path [slot])
           replay (fn [origins]
                    (#'offline/list-plan {:mapping {:binding-origins origins}}
                                         {:bindings #{edge} :versions #{} :issues []
-                                         :additions {:input-binding [label item]}}))]
+                                         :additions {:input-binding [label item moving]}}))]
+      (is (nil? (migration/binding-origin (replay {}) scope [slot])))
       (is (= (:id label) (migration/binding-origin (replay {}) scope [replacement])))
       (is (= writer (migration/binding-origin (replay {[scope [replacement]] writer}) scope [replacement])))
       (is (nil? (migration/binding-origin (replay {}) [owner []] [replacement]))))

@@ -664,19 +664,26 @@
 (defn- matching-optional-records?
   "Independent declarations can share a projected public record only
    when their nominal type, shape and omission behavior coincide.
-   The query adapter has a derived ID for the same Ring request."
+   The query adapter has a derived ID for the same Ring request. A
+   mandatory public request cannot be omitted, so a receiver's nil
+   fallback is unreachable when both uses share the same declaration."
   [analysis via field path target domain source]
   (let [lookup #(descriptor/find-node (get-in analysis [:scopes %1 :declared-contract]) %2)
         receiver (lookup via field)
         supplied (lookup path target)]
     (and (uuid? (:type-id receiver)) (simple-keyword? (:name receiver))
          (= field [(:id receiver)]) (= target [(:id supplied)])
-         (or (= (dissoc receiver :id) (dissoc supplied :id))
-             (and (query-record? receiver) (query-record? supplied)
-                  (= (dissoc receiver :id :type-id :description) (dissoc supplied :id :type-id :description))))
          (false? (:required receiver)) (= domain (:type receiver)) (nullable-record-member domain)
-         (contains? receiver :default) (nil? (:default receiver))
-         (contains? source :default) (nil? (:default source)))))
+         (or (and (or (= (dissoc receiver :id) (dissoc supplied :id))
+                      (and (query-record? receiver) (query-record? supplied)
+                           (= (dissoc receiver :id :type-id :description) (dissoc supplied :id :type-id :description))))
+                  (contains? receiver :default) (nil? (:default receiver))
+                  (contains? source :default) (nil? (:default source)))
+             (let [port (get-in analysis [:public-input :routes [:request]])]
+               (and (query-record? receiver) (= field target)
+                    (= (dissoc receiver :default) supplied) (nil? (:default receiver))
+                    (not (contains? source :default)) (true? (:required port)) (true? (:required-now? port))
+                    (= [[(:fn-id analysis) path] target] (:address port))))))))
 
 
 (defn- required-public-record?

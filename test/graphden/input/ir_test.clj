@@ -3897,3 +3897,27 @@
     (is (not (accepts? analysis #{})))
     (is (not (accepts? (assoc-in analysis [:scopes [] :bindings source :host-selector?] false) #{source})))
     (is (not (accepts? (assoc-in analysis [:scopes [via] :bindings at :reference :actual-type] :any) #{source})))))
+
+
+(deftest mandatory-request-can-feed-a-nil-default-of-the-same-field
+  (let [[owner left right field] (repeatedly 4 random-uuid)
+        domain [:union :null {:name :text}]
+        request {:name :request :id field :type domain :required false
+                 :type-id (ids/fn-id "web.ring-adapter" :ring-request-shape)}
+        port [:public-input :routes [:request]]
+        receiver [:scopes [right] :declared-contract :fields 0]
+        analysis {:fn-id owner :scopes {[left] {:declared-contract {:fields [request]}}
+                                        [right] {:declared-contract {:fields [(assoc request :default nil)]}}}
+                  :public-input {:routes {[:request] {:address [[owner [left]] [field]]
+                                                      :required true :required-now? true}}}}
+        cell {:op :supplied :type domain}
+        matches? #(#'ir/matching-optional-records? %1 [right] [field] [left] [field] domain %2)]
+    (is (matches? analysis cell))
+    (is (matches? (update-in analysis receiver dissoc :default) cell))
+    (is (not (matches? analysis (assoc cell :default nil))))
+    (doseq [changed [(assoc-in analysis (conj port :required) false)
+                     (assoc-in analysis (conj port :required-now?) false)
+                     (assoc-in analysis (conj port :address) [[owner [right]] [field]])
+                     (assoc-in analysis (conj receiver :default) {})
+                     (assoc-in analysis (conj receiver :type-id) (random-uuid))]]
+      (is (not (matches? changed cell))))))

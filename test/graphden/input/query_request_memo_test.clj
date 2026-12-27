@@ -673,3 +673,18 @@
                        (assoc-in plan [:scopes callback :root-entry :effects] #{:db})
                        (assoc-in plan [:expressions [left (:entity-type paths)] :value] "other")]]
         (is (empty? (:query-read-keys (compile-reads changed))))))))
+
+
+(deftest preview-title-and-banner-use-the-public-request
+  (let [page (ids/fn-id "app.editor" :_pv-page-html)
+        site [(random-uuid) [(random-uuid)]]
+        call {:base-fn-id (ids/fn-id "web.crud" :get-entity) :target-id (ids/fn-id "app.lookups" :_frbi-row)}
+        plan {:expressions {site {:op :supplied}} :scopes {:title call :banner call}}
+        analysis {:scopes {[] {:declaration-order [page]}}
+                  :public-input {:routes {[:request] {:address site :required true :required-now? true}}}}
+        anchors #'memo/preview-request]
+    (is (= {site site} (anchors plan analysis)))
+    (is (nil? (anchors plan (assoc-in analysis [:scopes [] :declaration-order] []))))
+    (is (nil? (anchors plan (assoc-in analysis [:public-input :routes [:request] :required-now?] false))))
+    (is (nil? (anchors (assoc-in plan [:scopes :banner :target-id] (random-uuid)) analysis)))
+    (is (nil? (anchors (assoc-in plan [:expressions site :op] :invoke) analysis)))))

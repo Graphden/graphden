@@ -1,8 +1,11 @@
 (ns graphden.input.offline-rendered-page-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
     [graphden.input.offline-html-page :as html]
+    [graphden.input.offline-preview-pages :as preview-pages]
+    [graphden.input.offline-public-inputs :as inputs]
     [graphden.input.offline-rendered-page :as rendered]
     [graphden.packages.records.ids :as ids]))
 
@@ -133,3 +136,26 @@
                      (assoc-in ctx [:histories :binding writer 0 :value-present] true)
                      (update-in ctx [:target :members input] conj {:id (random-uuid) :slot-id alias-id})]]
       (is (nil? (check changed))))))
+
+
+(deftest preview-labels-follow-the-final-shared-readers
+  (let [[owner root change] (repeatedly 3 random-uuid)
+        [old start later] (mapv #(hash-map :id (random-uuid) :branch-id root :fn-id owner
+                                           :change-id change :change-revision 7 :created-at (java.util.Date. %))
+                                [1 2 3])
+        entries [{:ext-name :request :optional? false} {:ext-name :default :optional? true}]
+        labels [{:public-name "request"} {:public-name "default"}]
+        current {:entries entries :labels labels}
+        replay (fn [versions events]
+                 (#'preview-pages/stable-labels
+                  {:root root :source {:fn-version events} :graph current
+                   :timeline (delay {:graph versions}) :list-paths (delay {})}
+                  owner {} #{owner}))
+        events [old start later]
+        versions (zipmap (map :created-at events) [{} current current])]
+    (with-redefs [surface/public-free-entries (fn [_ g] (:entries g))
+                  inputs/supplied-labels (fn [_ _ _ g _] (:labels g))]
+      (is (= [labels start] (replay versions events)))
+      (is (nil? (replay (assoc versions (:created-at old) current) events)))
+      (is (nil? (replay (assoc-in versions [(:created-at later) :labels] []) events)))
+      (is (nil? (replay versions (conj events (assoc start :id (random-uuid) :change-id (random-uuid)))))))))

@@ -646,12 +646,22 @@
             scopes))))
 
 
+(defn- preview-request
+  [{:keys [expressions scopes]} analysis]
+  (when (some #{(ids/fn-id "app.editor" :_pv-page-html)} (get-in analysis [:scopes [] :declaration-order]))
+    (let [{:keys [address required required-now?]} (get-in analysis [:public-input :routes [:request]])
+          lookups (filter #(= entity-read (:base-fn-id %)) (vals scopes))]
+      (when (and required required-now? (= :supplied (:op (expressions address)))
+                 (next lookups) (every? #(= (ids/fn-id "app.lookups" :_frbi-row) (:target-id %)) lookups))
+        {address address}))))
+
+
 (defn with-query-read-keys
   "Keep checked queries in the invocation that supplies their input."
   [{:keys [closures expressions scopes] :as plan} analysis]
   (let [detail-anchors (when (= (ids/fn-id "app.routes" :partial-inspector-detail) (:fn-id analysis))
                          (method-request-anchors plan detail-method))
-        entity-anchors (merge (request-anchors closures) detail-anchors
+        entity-anchors (merge (request-anchors closures) detail-anchors (preview-request plan analysis)
                               (when (= (ids/fn-id "app.routes" :partial-inspector-overview) (:fn-id analysis))
                                 (method-request-anchors plan overview-method)))
         execution-anchors (execution-request-anchors plan)

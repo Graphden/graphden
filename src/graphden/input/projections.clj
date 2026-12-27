@@ -308,6 +308,13 @@
                               node (get-in graph [:scopes (second (first address))])
                               alias? (or (optional-rename? optional-renames entry source field target)
                                          (links/optional-port-rename? ctx implementations node entry source field target))
+                              default (:default-source target)
+                              sibling? (and (= (first address) (first default))
+                                            (= [:union :null [:map :keyword :any]] (:type target))
+                                            (= (first (second address))
+                                               (get-in ctx [:fields (first (second default)) :source-slot-id]))
+                                            (not= (first address) (first source))
+                                            (prefix? (second (first source)) (second (first address))))
                               optional (get-in node [:signature ::signatures/optional-identity])
                               optional-identity? (and optional (= source (:source optional))
                                                       (not (required-record-lookup? graph address (:type optional)))
@@ -315,8 +322,9 @@
                                                       (= (:type optional) (:type (descriptor/node-at source-contract (second source)))))]
                           (cond-> {:from address :source source
                                    :actual-type (source-read-type graph by-writer source (descriptor/read-type-at source-contract (second source)))
-                                   :required? (and (not alias?) (not optional-identity?)
+                                   :required? (and (not alias?) (not optional-identity?) (not sibling?)
                                                    (or (empty? (second address)) (:required target)))}
+                            sibling? (assoc :sibling-default default)
                             alias? (assoc :nil-when-absent? true))))
                       (sort-by (comp context/address-sort-key key) projections))
          routes (mapv (fn [{:keys [from source actual-type] :as route}]
@@ -336,6 +344,7 @@
                (let [at [:scopes (second (first from)) :bindings from]
                      binder (outer-parameter-read graph by-scope route)
                      reference (cond-> {:mode :projection :actual-type actual-type :source source}
+                                 (:sibling-default route) (assoc :sibling-default (:sibling-default route))
                                  presence-source (assoc :presence-source presence-source)
                                  nil-when-absent? (assoc :nil-when-absent? true)
                                  callback-only? (assoc :callback-only? true))]
@@ -348,7 +357,7 @@
 
 (defn- required-sources
   [routes]
-  (let [by-scope (group-by (comp first :from) (remove :callback-only? routes))]
+  (let [by-scope (group-by (comp first :from) (remove #(or (:callback-only? %) (:sibling-default %)) routes))]
     (loop [pending (mapv :source (filter :required? routes)) seen #{}]
       (if-let [[scope path :as address] (peek pending)]
         (if (contains? seen address)

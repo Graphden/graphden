@@ -130,6 +130,12 @@ assert.equal(runCallback(optionalRename, {items: null}), null);
 assert.equal(runCallback(optionalRename, {items: false}), false);
 assert.throws(() => runCallback(optionalRename, {items: 7}), /does not match/);
 assert.throws(() => run('const', {value: optionalRename.args[0].expr}, {format: 1}), /Unsupported browser expression/);
+const projectedDefault = scopedFn('entry', 'entry', 'const', {
+  value: {...optionalRename.args[0].expr, kind: 'projection-default', fallback: {kind: 'literal', value: ['bool', true]}},
+});
+assert.equal(runCallback(projectedDefault), true);
+assert.equal(runCallback(projectedDefault, {items: null}), null);
+assert.equal(runCallback(projectedDefault, {items: false}), false);
 const opaqueMap = scopedFn('entry', 'entry', 'const', {
   value: {kind: 'supplied', slot: 'items', type: {mapOf: ['keyword', 'any']}},
 });

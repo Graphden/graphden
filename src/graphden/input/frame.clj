@@ -224,7 +224,8 @@
                       @(get-in frame [:cells default-source])
                       default)))
       :read (when (or (not nil-when-absent?) (get-in frame [:present source]))
-              (let [v @(get-in frame [:cells source])]
+              (let [selected (if (and default-source (not (get-in frame [:present source]))) default-source source)
+                    v @(get-in frame [:cells selected])]
                 (if (contains? (get-in frame [:ir ::keyword-lookup/operands]) address)
                   (keyword-lookup/collection-value v)
                   v)))

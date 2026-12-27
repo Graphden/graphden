@@ -917,6 +917,8 @@
                                    (empty-lookup-fallback ir scope))
                         value (cond
                                 (not (get present address)) [:absent]
+                                (and (= :read op) default-source (not (get present source)))
+                                [:cell type (get cells default-source)]
                                 (= :read op) (let [source-key (token anchor source)]
                                                (cond
                                                  (seq memo-read-checks) [::checked-read type source-key memo-read-checks]

@@ -3148,6 +3148,7 @@
     :literal {:op :literal :value (:value expression)}
     :identity {:op :literal :value (:fn-id expression)}
     :projection (cond-> {:op :read :source (:source reference)}
+                  (:sibling-default reference) (assoc :default-source (:sibling-default reference))
                   (:presence-source reference) (assoc :presence-source (:presence-source reference))
                   (enclosing-projection-scope (::callback-scopes analysis) address binding) (assoc :enclosing-projection (first (:source reference)))
                   (:nil-when-absent? reference) (assoc :nil-when-absent? true))
@@ -3249,7 +3250,10 @@
                      :else (assoc (select-keys node [:default :default-source]) :op :supplied))
         type (or (optional-conditional-domain analysis address (:type node) (:op expression)) (:type node))]
     (when (and (:default-source node) (not (#{:supplied :record} (:op expression)))
-               (not (and entry (or (overrides-inherited-literal? analysis scope entry node)
+               (not (and entry (or (and (= :read (:op expression))
+                                        (= (:default-source node) (:default-source expression))
+                                        (not-any? expression [:nil-when-absent? :presence-source]))
+                                   (overrides-inherited-literal? analysis scope entry node)
                                    (forwarded-sibling-default? analysis scope entry node)
                                    (selected-sibling-default? analysis scope entry node)))))
       (reject! :occupied-field-default {:address address}))
@@ -3375,7 +3379,11 @@
   (let [cell (expressions source)
         target (expressions address)]
     (and (= scope owner) (= 1 (count path) (count fields)) (not= path fields)
-         (= :supplied (:op target) (:op cell))
+         (or (= :supplied (:op target) (:op cell))
+             (and (= :read (:op target) (:op cell))
+                  (= [:union :null [:map :keyword :any]] (:type cell) (:type target))
+                  (not= (:source target) (:source cell))
+                  (not-any? cell [:nil-when-absent? :presence-source])))
          (not (contains? cell :default)) (nil? (:default-source cell))
          (or (and (contains? #{:uuid [:union :null :uuid]} (:type cell))
                   (contains? #{:any [:union :null :uuid]} (:type target)))
@@ -3400,7 +3408,7 @@
                 (reject! :expression-cycle {:address address}))
               (when-not (contains? @done address)
                 (let [{:keys [op source scope fields default-source]} (get expressions address)
-                      children (case op :read [source] :invoke [[scope []]]
+                      children (case op :read (cond-> [source] default-source (conj default-source)) :invoke [[scope []]]
                                      :supplied (when default-source [default-source])
                                      :record (cond-> (mapv second fields) default-source (conj default-source)) [])]
                   (doseq [child children] (visit child (conj pending address)))
@@ -3412,7 +3420,8 @@
   [expression]
   (case (:op expression)
     :supplied (if-let [source (:default-source expression)] [source] [])
-    :read [(or (:presence-source expression) (:source expression))]
+    :read (cond-> [(or (:presence-source expression) (:source expression))]
+            (:default-source expression) (conj (:default-source expression)))
     :record (mapv second (:fields expression))
     []))
 

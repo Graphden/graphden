@@ -182,9 +182,16 @@
              terminal (or append-only-tail
                           (get legacy-list-ends scope)
                           (lists/certified-terminal-row ctx fn-id scope contract implementation))
-             local (->> owned
-                        (filterv #(empty? (:scope-path %)))
-                        (mapv (partial nested-alias-binding ctx contract (second scope)))
+             local-rows (filterv #(empty? (:scope-path %)) owned)
+             ;; An explicit projection into an inherited field supplies an
+             ;; override. Keep the alias as its fallback in this occurrence.
+             overrides (into #{} (keep (fn [row]
+                                         (when (and (= "projection" (:expression-kind row))
+                                                    (not= (second scope) (:origin-use-path row)))
+                                           (:target-path row)))) local-rows)
+             local (->> local-rows
+                        (mapv #(if (overrides (:target-path %)) %
+                                   (nested-alias-binding ctx contract (second scope) %)))
                         (callback-map/with-forwarding ctx scope)
                         (alias-reads/with-precedence ctx scope)
                         (ring/literal-call implementations implementation))

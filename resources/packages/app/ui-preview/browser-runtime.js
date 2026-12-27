@@ -728,6 +728,9 @@
           case 'validate':
             if (!structured) throw new Error('Unsupported browser expression');
             return checkedInput(expr(value.expr, frame), value.type, tick);
+          case 'projection-default':
+            if (!structured || typeof value.present !== 'string') throw new Error('Unsupported browser expression');
+            return expr(available(value.present, frame) ? value.expr : value.fallback, frame);
           case 'optional-rename':
             if (!structured || typeof value.present !== 'string') throw new Error('Unsupported browser expression');
             return available(value.present, frame) ? expr(value.expr, frame) : null;

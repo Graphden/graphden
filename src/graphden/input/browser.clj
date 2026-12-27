@@ -110,9 +110,11 @@
     :literal {:kind "literal" :value (encode value)}
     :read (let [source-id (get address-ids source)
                 source-call (call-expr source-id)]
-            (if nil-when-absent?
-              {:kind "optional-rename" :present source-id :expr source-call}
-              source-call))
+            (cond
+              default-source {:kind "projection-default" :present source-id :expr source-call
+                              :fallback (call-expr (get address-ids default-source))}
+              nil-when-absent? {:kind "optional-rename" :present source-id :expr source-call}
+              :else source-call))
     :invoke (if (:resolver-call? expression)
               (ir/reject! :unsupported-browser-resolver {})
               (call-expr (get scope-ids scope)))

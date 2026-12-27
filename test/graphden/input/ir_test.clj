@@ -4195,3 +4195,29 @@
     (is (not (accepts? entry (assoc-in operand [:reference :nil-when-absent?] true))))
     (is (not (accepts? entry (assoc-in operand [:reference :source] (:address entry)))))
     (is (not (accepts? entry (assoc-in operand [:expression :path] [(random-uuid)]))))))
+
+
+(deftest projected-map-overrides-have-separate-fallbacks
+  (let [id (random-uuid)
+        root [id []]
+        scope [id [(random-uuid)]]
+        cell (fn [s] [s [(random-uuid)]])
+        supplied (cell root)
+        left (cell root)
+        right (cell root)
+        override (cell scope)
+        fallback (cell scope)
+        domain [:union :null [:map :keyword :any]]
+        source {:op :supplied :type domain}
+        cells {supplied source left source right source
+               fallback {:op :read :source left :type domain}
+               override {:op :read :source supplied :type domain :default-source fallback}}
+        check (fn [expressions]
+                (try (#'ir/references! expressions) :valid
+                     (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))]
+    (is (= :valid (check cells)))
+    (is (= :valid (check (assoc-in cells [fallback :source] right))))
+    (is (= :invalid-default-source (check (assoc-in cells [override :default-source] left))))
+    (is (= :invalid-default-source (check (assoc-in cells [fallback :source] supplied))))
+    (is (= :invalid-default-source (check (assoc-in cells [fallback :type] :any))))
+    (is (= :expression-cycle (check (assoc-in cells [fallback :source] override))))))

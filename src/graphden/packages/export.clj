@@ -54,7 +54,7 @@
    dotted path). The
    `graph->records` adapter (below) reads the live graph — resolving the
    versioned per-branch view and reversing namespace-id — and
-   `export-graph` is the convenience `records->fn-defs ∘ graph->records`.
+   `export-graph` resolves compositions through the structured body reader.
    Because of the codec transforms, a live-graph export matches the
    in-memory export up to those storage normalisations, and re-parsing it
    is a fixpoint (see the e2e test).
@@ -713,68 +713,6 @@
                          (sort-by (juxt (comp str :namespace) (comp str :name)))
                          vec)]
     (finish definitions (:fns visible) paths)))
-
-
-(defn subtree-fn-ids
-  "fn-ids transitively reachable from `root-id` over the composition
-   edges a fn needs to render or run — the same rules as
-   `crud.entities.list/subtree-fn-id-closure` (which lives a layer up
-   and reads the cached graph): `parent-ids`, the fn's own base /
-   return-type / element type-fns, binding refs + type-overrides,
-   list-item refs, and the type-fns of its slots. Pure over the raw
-   five-table rows."
-  [{:keys [fns slots fn-slots bindings list-items]} root-id]
-  (let [fns-by-id (into {} (map (juxt :id identity)) fns)
-        fn-slots-by-fn (group-by :fn-id fn-slots)
-        slots-by-id (into {} (map (juxt :id identity)) slots)
-        bindings-by-fn (group-by :fn-id bindings)
-        items-by-binding (group-by :binding-id list-items)
-        edges (fn [fid]
-                (let [f (get fns-by-id fid)]
-                  (concat (:parent-ids f)
-                          [(:base-fn-id f) (:return-type-fn-id f) (:element-fn-id f)]
-                          (mapcat (fn [b]
-                                    (concat [(:ref-fn-id b) (:type-override-fn-id b)]
-                                            (map :ref-fn-id (get items-by-binding (:id b)))))
-                                  (get bindings-by-fn fid))
-                          (keep #(:type-fn-id (get slots-by-id (:slot-id %)))
-                                (get fn-slots-by-fn fid)))))]
-    (loop [seen #{} stack (if root-id [root-id] [])]
-      (if-let [fid (peek stack)]
-        (let [stack (pop stack)]
-          (if (contains? seen fid)
-            (recur seen stack)
-            (recur (conj seen fid) (into stack (remove nil?) (edges fid)))))
-        seen))))
-
-
-(defn- keep-fns
-  "`graph` with its `:fns` narrowed to the ids in `ids`."
-  [graph ids]
-  (update graph :fns (fn [fs] (filterv #(contains? ids (:id %)) fs))))
-
-
-(defn export-subtree
-  "`export-graph` restricted to the closure reachable from `root-id` —
-   the fn-defs an AI author reads back for ONE fn, in the syntax it
-   writes. `[]` when `root-id` is nil or names no row.
-
-   `conceal` (default `identity`) is a `graph-dump -> graph-dump` pass —
-   the view-impl filter (`crud.entities/apply-view-impl-filter`) — run over
-   the reachable rows BEFORE the closure is re-walked, so a fn whose
-   composition the viewer may not see exports as its bare signature and
-   nothing it is built from rides along."
-  ([storage root-id] (export-subtree storage root-id identity))
-  ([storage root-id conceal]
-   (let [graph (graph-rows/read-all storage)
-         reach (subtree-fn-ids graph root-id)
-         reachable (keep-fns graph reach)
-         visible (conceal reachable)
-         ids (if (identical? visible reachable) reach (subtree-fn-ids visible root-id))]
-     (if (empty? ids)
-       []
-       (records->fn-defs
-         (rows->records (keep-fns visible ids) (ns-id->path-map storage)))))))
 
 
 ;; =============================================================================

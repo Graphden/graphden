@@ -17,6 +17,7 @@
     [graphden.input.stock-catalog :as stock-catalog]
     [graphden.input.stock-source :as stock]
     [graphden.packages.export :as export]
+    [graphden.packages.function-source :as function-source]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
@@ -77,6 +78,36 @@
   [definitions]
   (:fns (edn/read-string {:readers wire/wire-readers}
                          (pr-str (wire/encode-unreadable-kws {:fns definitions})))))
+
+
+(deftest subtree-read-uses-structured-bodies-and-honors-concealment
+  (let [data (-> (graph)
+                 (assoc :ns [{:id module-id :name module-path}])
+                 (update :fn conj {:id (ids/primitive-fn-id :text) :name "text" :parent-ids []}))
+        storage (remote/from-bundle data)
+        read! #(function-source/read-subtree {} storage consumer %)]
+    (with-redefs [browser-source/with-context-snapshot (fn [_ db f] (f db (constantly nil)))]
+      (let [defs (into {} (map (juxt :name identity)) (read! identity))]
+        (is (= [:ref (keyword module-path "source")] (get-in defs [:consumer :bind :value])))
+        (is (= [:value "Ada"] (get-in defs [:source :bind :value])))
+        (is (not-any? :args (vals defs))))
+      (testing "a renamed target keeps its stored identity"
+        (let [renamed (remote/from-bundle (assoc-in data [:fn 1 :name] "renamed"))
+              defs (function-source/read-subtree {} renamed consumer identity)
+              body (first (filter #(= :consumer (:name %)) defs))]
+          (is (= [:ref (keyword module-path "renamed")] (get-in body [:bind :value])))))
+      (testing "a large closure exposes the inspected body and direct names"
+        (with-redefs [view/collect (fn [& _] (throw (ex-info "budget" {:code :stored-input-function-limit})))]
+          (let [defs (into {} (map (juxt :name identity)) (read! identity))]
+            (is (= [:ref (keyword module-path "source")] (get-in defs [:consumer :bind :value])))
+            (is (= :source (get-in defs [:source :name])))
+            (is (not (contains? (:source defs) :bind))))))
+      (testing "a rejected source read cannot downgrade to a declaration"
+        (with-redefs [view/collect (fn [& _] (throw (ex-info "denied" {:code :input-source-interface-only})))]
+          (is (thrown? clojure.lang.ExceptionInfo (read! identity)))))
+      (let [hidden (read! #(assoc-in % [:fns 0 :parent-ids] []))]
+        (is (= [:consumer] (mapv :name hidden)))
+        (is (not (contains? (first hidden) :bind)))))))
 
 
 (deftest owned-bodies-are-compared-before-skip

@@ -103,7 +103,11 @@
           text (-> rpc :result :content first :text)
           defs (edn/read-string text)]
       (is (vector? defs))
-      (is (some #(= :web-server (:name %)) defs) "the root fn-def is in the bundle")
+      (let [root (first (filter #(= :web-server (:name %)) defs))]
+        (is (map? (:input root)))
+        (is (= [:value 8080] (get-in root [:bind :port])))
+        (is (= [:ref :app.server/_app-error-bounded] (get-in root [:bind :handler])))
+        (is (not (contains? root :args))))
       (is (some #(= :http-server (:name %)) defs) "its parent base-fn rides along")
       (is (every? #(and (map? %) (keyword? (:name %))) defs) "every entry is a fn-def map")
       (is (re-find #"\n" text) "pretty-printed — one def per lines, not one line")))

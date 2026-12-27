@@ -69,7 +69,7 @@
             root (first (filter #(= :web-server (:name %)) defs))]
         (is (some? root) "the fn itself is still readable")
         (is (nil? (:parent root)) "its parent is concealed")
-        (is (empty? (:args root)) "its bindings are concealed")
+        (is (not (contains? root :bind)) "its bindings are concealed")
         (is (not (contains? names :http-server)) "the parent does not ride along")
         (is (not (contains? names :_app-error-bounded))
             "nothing it is built from rides along")))))

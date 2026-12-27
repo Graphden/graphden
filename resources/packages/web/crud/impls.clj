@@ -18,7 +18,7 @@
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.defbase :refer [defbase]]
     [graphden.executor.registry.core :as registry]
-    [graphden.packages.export :as export]
+    [graphden.packages.function-source :as function-source]
     [graphden.schema.graph.schema :as graph-schema]
     [graphden.storage.protocol.core :as sp]
     [graphden.versioning.storage.resolution :as resolution]))
@@ -114,10 +114,7 @@
 (defbase graph-fn-defs-subtree
   [root-id]
   (cr/record-effect! :db)
-  (if (some? root-id)
-    (export/export-subtree (request/require-storage ctx) root-id
-                           entities/apply-view-impl-filter)
-    []))
+  (function-source/read-subtree ctx (request/require-storage ctx) root-id entities/apply-view-impl-filter))
 
 
 ;; The editor's graph reads — one projection each over the shared

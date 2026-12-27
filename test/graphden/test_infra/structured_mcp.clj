@@ -2,6 +2,7 @@
   "Exercise named-branch preview and apply through the live MCP router."
   (:require
     [cheshire.core :as json]
+    [clojure.edn :as edn]
     [clojure.java.io :as io]
     [clojure.test :refer [is]]
     [graphden.packages.records.ids :as ids]
@@ -19,7 +20,11 @@
     (when (is (= 200 (:status response)) "POST /mcp serves the optional MCP router")
       (let [rpc (json/parse-string (:body response) true)]
         (is (= 71 (:id rpc)))
-        (or (:error rpc) (some-> (get-in rpc [:result :content 0 :text]) (json/parse-string true)))))))
+        (or (:error rpc)
+            (when-let [text (get-in rpc [:result :content 0 :text])]
+              (if (and (= "read-fn" tool) (not= "rows" (:format args)))
+                (edn/read-string text)
+                (json/parse-string text true))))))))
 
 
 (defn exercise!
@@ -56,6 +61,11 @@
       (is (some #{(str id)} (:fn-ids result)))
       (is (nil? (sp/read-entity storage :fn id)))
       (is (= ["hello"] (mapv :value (sp/query-entities target :input-binding {:fn-id id})))))
+    (let [defs (mcp-tool! request origin token "read-fn" {:branch branch-name :name "greeting"})
+          greeting (first (filter #(= :greeting (:name %)) defs))]
+      (is (= :core.strings/str-upper (:parent greeting)))
+      (is (= [:value "hello"] (get-in greeting [:bind :string])))
+      (is (not (contains? greeting :args))))
     (is (<= 200 (:status created) 299) (pr-str created))
     (is (= -32602 (:code (propose (assoc bind-args :branch "main")))))
     (is (nil? (sp/read-entity storage :fn owner)))

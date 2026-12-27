@@ -695,21 +695,24 @@
 
 
 (defn export-graph
-  "Export the entire stored graph as a vector of fns.edn fn-def maps.
-
-   `conceal` (default `identity`) is the view-impl filter
-   (`crud.entities/apply-view-impl-filter`); a fn whose composition it
-   hides is LEFT OUT of the bundle (`without-concealed-fns`) — its
-   internals are not the viewer's to export, and a bare signature is
-   not a re-loadable fn-def."
-  ([storage] (export-graph storage identity))
-  ([storage conceal]
-   (export-graph storage conceal (fn [definitions _ _] definitions)))
-  ([storage conceal finish]
-   (let [raw (graph-rows/read-all storage)
-         visible (without-concealed-fns raw (conceal raw))
-         paths (ns-id->path-map storage)]
-     (finish (records->fn-defs (rows->records visible paths)) (:fns visible) paths))))
+  "Export visible types and resolve each composition from its structured
+   inputs in the same snapshot. Only its identity is needed for selection."
+  [storage conceal finish]
+  (let [raw (graph-rows/read-all storage)
+        visible (without-concealed-fns raw (conceal raw))
+        paths (ns-id->path-map storage)
+        ctx (index-records (rows->records (select-keys visible [:fns :slots :fn-slots]) paths))
+        definitions (->> (vals (:fns ctx))
+                         (remove #(contains? prim-id->kw (:id %)))
+                         (filter :name)
+                         (map (fn [row]
+                                (if (seq (:parent-ids row))
+                                  (cond-> {:name (keyword (:name row))}
+                                    (:namespace-id row) (assoc :namespace (:namespace-id row)))
+                                  (fn-row->fn-def row ctx))))
+                         (sort-by (juxt (comp str :namespace) (comp str :name)))
+                         vec)]
+    (finish definitions (:fns visible) paths)))
 
 
 (defn subtree-fn-ids

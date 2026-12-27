@@ -7,8 +7,6 @@
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.test-setup :as setup]
-    [graphden.packages.export :as export]
-    [graphden.packages.records.parse :as parse]
     [graphden.packages.registry-fixture :as rf]
     [graphden.packages.structured-bundle :as structured]
     [graphden.test-infra.installed-stock :as installed]
@@ -30,11 +28,9 @@
     ;; are present.
     (let [graph (setup/bootstrap-crud-graph-from-golden!
                   "export-graph-test" ["core" "web" "app" "registry" "mcp"])]
-      (binding [types/*type-aliases-override* (atom (if (:stock-source (:ctx graph)) (types/aliases-snapshot) {}))
+      (binding [types/*type-aliases-override* (atom (types/aliases-snapshot))
                 *ctx* (:ctx graph)
-                *graph-export* (delay (if (:stock-source *ctx*)
-                                        (installed/execute-by-name *ctx* "graph-fn-defs" {})
-                                        (export/export-graph (:storage graph))))]
+                *graph-export* (delay (installed/execute-by-name *ctx* "graph-fn-defs" {}))]
         (try (rf/with-export-access *ctx* t) (finally (setup/close-graph! graph)))))))
 
 
@@ -46,12 +42,6 @@
 (defn- export-graph-bundle*
   []
   (installed/execute-by-name *ctx* "export-graph" {:include-secret-paths nil}))
-
-
-(defn- norm
-  "Records as an order-insensitive, key-order-insensitive set."
-  [records]
-  (set (map #(into (sorted-map) %) records)))
 
 
 ;; =============================================================================
@@ -67,26 +57,16 @@
       (is (every? #(or (nil? (:namespace %)) (string? (:namespace %))) fns))
       (is (contains? (set (map :namespace fns)) "app.page")
           "dotted ns paths reconstructed from the :ns parent tree"))
-    (if (:stock-source *ctx*)
-      (testing "the installed graph exports exact, verifiable owner references"
-        (let [handler (by-name :html-page-handler)]
-          (is (= 2 (:input-format handler)))
-          (is (= (get-in *ctx* [:stock-source :graph-fingerprint]) (get-in handler [:installed :graph])))
-          (is (uuid? (get-in handler [:installed :id])))
-          (is (nil? (structured/verify-skipped-definitions! *ctx* (:storage *ctx*) fns)))
-          (is (thrown? clojure.lang.ExceptionInfo
-                (structured/verify-skipped-definitions! *ctx* (:storage *ctx*)
-                                                        (conj fns (assoc-in handler [:installed :id] (random-uuid))))))))
-      (do
-        (testing "a known fn-def reconstructs structurally"
-          (let [hph (get by-name :html-page-handler)]
-            (is (= :html-ok-response (:parent hph)))
-            (is (= :html-page-rendered (get-in hph [:args :body])))))
-        (testing "the live-graph export reaches the same stable fixpoint"
-          (let [recs-a (parse/parse-module fns)
-                recs-b (parse/parse-module (export/records->fn-defs recs-a))]
-            (is (= (norm recs-a) (norm recs-b))
-                "re-parsing the storage export must be a fixpoint")))))))
+    (testing "the installed graph exports exact, verifiable owner references"
+      (let [handler (by-name :html-page-handler)]
+        (is (= 2 (:input-format handler)))
+        (is (= (get-in *ctx* [:stock-source :graph-fingerprint]) (get-in handler [:installed :graph])))
+        (is (uuid? (get-in handler [:installed :id])))
+        (is (nil? (structured/verify-skipped-definitions! *ctx* (:storage *ctx*) fns)))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (structured/verify-skipped-definitions! *ctx* (:storage *ctx*)
+                                                      (conj fns (assoc-in handler [:installed :id] (random-uuid))))))))
+    (is (not-any? #(and (or (:parent %) (:parents %)) (contains? % :args)) fns))))
 
 
 (deftest export-graph-bundle-shape

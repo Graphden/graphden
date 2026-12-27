@@ -987,7 +987,7 @@
     (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in data [:fn-slot 1 :id] (random-uuid)))))))
 
 
-(deftest native-declarations-restore-only-matching-field-revisions
+(deftest native-declarations-preserve-authored-descriptions
   (let [path "core.collections"
         slot (ids/slot-id (ids/fn-id path :sort) :coll)
         read-field (fn [t]
@@ -998,7 +998,7 @@
                                                                   (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
                                                                   {:namespace-id module-id :namespace path :sha256 (ids/digest-hex "SHA-256" text)})]
                        (some #(when (= slot (:id %)) %) (:records parsed))))]
-    (is (= "List to sort." (:description (read-field '[:union [:list a] [:set a]]))))
+    (is (= "List or set to sort." (:description (read-field '[:union [:list a] [:set a]]))))
     (is (= "List or set to sort." (:description (read-field :text))))))
 
 

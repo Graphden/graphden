@@ -239,7 +239,7 @@
 
 (deftest whole-graph-export-leaves-a-hidden-fn-out
   (let [storage (:storage ga/*bootstrap*)
-        names #(set (map :name (export/export-graph storage entities/apply-view-impl-filter)))]
+        names #(set (map :name (export/export-graph storage entities/apply-view-impl-filter (fn [definitions _ _] definitions))))]
     (is (contains? (names) :web-server) "control")
     (with-filter* (hide-named "web-server")
       (fn []

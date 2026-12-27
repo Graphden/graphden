@@ -1008,7 +1008,7 @@
 
 (defn export-whole-definitions
   "Encode authorable structured children in an already authorized graph snapshot.
-   The caller supplies the same visible rows used to build the legacy envelope."
+   Resolve every composition header before returning the bundle."
   [ctx definitions fn-rows paths]
   (let [catalog (installed-source ctx)
         definitions (if (:graph-fingerprint catalog)
@@ -1031,12 +1031,20 @@
                          fn-rows)
         alias-definitions (exported-aliases ctx catalog paths definitions aliases)
         visible-owners (group-by (fn [{:keys [namespace-id name]}] [(paths namespace-id) name]) authorable)
+        compositions (into #{} (keep (fn [{:keys [parent-ids namespace-id name]}]
+                                       (when (seq parent-ids) [(paths namespace-id) name]))) fn-rows)
         definitions-by-name (group-by definition-key definitions)
         namespaces (group-by (comp first key) visible-owners)
         batches (mapcat #(partition-all 128 %) (vals namespaces))
         derived-definitions (into (or alias-definitions {}) (map (juxt definition-key identity)) derived-entries)
         replacements (into derived-definitions (mapcat (partial export-whole-batch ctx paths definitions-by-name graph-owners)) batches)]
-    (mapv (fn [definition] (get replacements (definition-key definition) definition)) definitions)))
+    (mapv (fn [definition]
+            (let [key (definition-key definition)
+                  body (get replacements key definition)]
+              (when (and (contains? compositions key) (not (structured-definition? body)))
+                (reject! :unsupported-export-owner))
+              body))
+          definitions)))
 
 
 (defn- replacement-map

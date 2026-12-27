@@ -41,22 +41,14 @@
 ;; stripping are ordinary graph composition.
 
 (defbase graph-fn-defs
-  "The whole stored graph as fn-def maps — `export/export-graph`, the
-   records read + records→EDN codec (inverse-of-parser library
-   boundary) — less the fns whose composition the viewer may not see
-   (the view-impl seam; another org's shared fn is not theirs to
-   export)."
+  "Export visible definitions and their structured inputs from one snapshot."
   []
   (cr/record-effect! :db)
-  (let [storage (request/require-storage ctx)]
-    (if (or (:stock-source ctx) (:stock-application-source ctx)
-            (seq (:graphden.packages.owned/primitive-input-types (meta (:base-fns ctx)))))
-      (browser-source/with-read-snapshot
-        storage
-        (fn [snapshot]
-          (export/export-graph snapshot entities/apply-view-impl-filter
-                               (partial structured/export-whole-definitions (assoc ctx :storage snapshot)))))
-      (export/export-graph storage entities/apply-view-impl-filter))))
+  (browser-source/with-read-snapshot
+    (request/require-storage ctx)
+    (fn [snapshot]
+      (export/export-graph snapshot entities/apply-view-impl-filter
+                           (partial structured/export-whole-definitions (assoc ctx :storage snapshot))))))
 
 
 (defbase structured-export-fn-defs

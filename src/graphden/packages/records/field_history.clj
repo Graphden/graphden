@@ -4,7 +4,6 @@
    to the owning branch's record or input contract."
   (:require
     [graphden.packages.records.ids :as ids]
-    [graphden.types.core.shapes :as shapes]
     [graphden.types.nominal :as nominal]))
 
 
@@ -268,17 +267,6 @@
   [slot declared]
   (some (fn [{:keys [before after]}] (when (and after (= declared after)) before))
         [(later-revisions slot) (revisions slot)]))
-
-
-(defn vector-binding-type
-  "Keep the original append semantics when the slot now also admits nil."
-  [slot type]
-  (or (shapes/vector-binding-type type)
-      (let [{:keys [before after]} (or (nullable-collections slot) (revisions slot))]
-        (when (and (= after type) (shapes/list-type? before)
-                   (or (= [:union :null before] after)
-                       (= before (shapes/vector-binding-type (into [:union] (remove #{:null}) (shapes/union-members after))))))
-          before))))
 
 
 (def tag :graphden.input/field-abi-revision-v1)

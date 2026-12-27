@@ -30,7 +30,7 @@
            (= '[:list [:union :null [:map a :any]]] type)
            (= type-id (ids/primitive-fn-id :sequence)))
     (assoc field :type builder/merge-constructor-type)
-    (if-let [branch (and (shapes/union-type? type) (history/vector-binding-type id type))]
+    (if-let [branch (and (shapes/union-type? type) (shapes/vector-binding-type type))]
       (let [prior (history/prior-declaration-type id type)]
         (when-not (or (= type-id (types/resolve-type-ref type names))
                       (and prior (= type-id (types/resolve-type-ref prior names))))

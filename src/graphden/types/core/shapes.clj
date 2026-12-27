@@ -419,17 +419,14 @@
 
 
 (defn vector-binding-type
-  "The list branch selected by a bare vector contribution. A set value can
-   never be a vector, so a List|Set contract preserves list append syntax."
+  "A vector selects the unique list arm when the other alternatives are
+   null or sets. Preserve the element domain, including nullable items."
   [t]
   (cond
     (or (= :sequence t) (list-type? t)) t
     (union-type? t)
-    (let [[one two :as arms] (union-members t)]
-      (when (= 2 (count arms))
-        (cond
-          (and (list-type? one) (set-type? two)) one
-          (and (set-type? one) (list-type? two)) two)))))
+    (let [[candidate & more] (remove #(or (= :null %) (set-type? %)) (union-members t))]
+      (when (and (nil? more) (list-type? candidate)) candidate))))
 
 
 (defn fn-args

@@ -22,7 +22,6 @@
     (is (= (physical original) (physical corrected)))
     (is (= 2 (count (filter #(= :binding-list-item (:kind %)) corrected))))
     (is (= [history/tag (str slot)] (history/token (some #(when (= slot (:id %)) %) corrected))))
-    (is (nil? (history/vector-binding-type (random-uuid) '[:union :null [:list a]])))
     (let [impl (get-in @fixtures/web-base-definitions [:first :impl])]
       (doseq [[xs head] [[nil nil] [[] nil] [[false 7] false] [[nil 7] nil] [[42] 42]]]
         (is (= head (impl {:coll xs} {})))))))

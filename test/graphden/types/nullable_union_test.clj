@@ -49,3 +49,16 @@
       (let [subst (types/unify left right)]
         (is (= {} subst))
         (is (= {'a :text} (types/unify '[:list a] [:list :text] subst)))))))
+
+
+(deftest vector-contributions-follow-the-declared-union
+  (doseq [t ['[:union :null [:list a]]
+             '[:union [:list a] [:set a] :null]
+             '[:union [:set a] [:list a]]]]
+    (is (= '[:list a] (types/vector-binding-type t))))
+  (is (= [:list [:union :text :null]] (types/vector-binding-type [:union :null [:list [:union :text :null]]])))
+  (doseq [t [[:union :null [:set :text]]
+             [:union [:list :int] [:list :text]]
+             [:union :null [:list :int] [:tuple :int]]
+             [:union :any [:list :int]]]]
+    (is (nil? (types/vector-binding-type t)))))

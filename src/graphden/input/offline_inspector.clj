@@ -2,8 +2,11 @@
   "Restore captured lint suppression lists shared by inspector routes."
   (:require
     [graphden.input.migration :as migration]
+    [graphden.input.offline-callback-maps :as callbacks]
     [graphden.input.offline-form-captures :as captures]
+    [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-public-inputs :as inputs]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.source-env-routes :as routes]
@@ -112,4 +115,84 @@
           (catch clojure.lang.ExceptionInfo error
             (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
               (throw error)))))
+      plan)))
+
+
+(def ^:private detail (ids/fn-id "app.editor" :_partial-inspector-detail-handler))
+(def ^:private endpoint (ids/fn-id "app.routes" :partial-inspector-detail))
+(def ^:private request (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request))
+
+
+(defn- detail-activation
+  [{:keys [graph timeline root] :as ctx} family]
+  (let [events (group-by :created-at (revisions/closure-events ctx family))
+        observe (fn [g]
+                  (try
+                    (mapv #(:readers (routes/supplied-reader-ownership g detail %)) [:request :trigger])
+                    (catch clojure.lang.ExceptionInfo e
+                      (when-not (#{::routes/unsupported :compile/invalid-lambda-params} (:type (ex-data e))) (throw e)))))
+        readers (observe graph)
+        active (take-while #(= readers (observe ((:graph @timeline) %))) (reverse (sort (keys events))))
+        batch (events (last active))]
+    (when (and (= [226 6] (mapv count readers)) (seq batch)
+               (pos-int? (:change-revision (first batch)))
+               (apply = (map (juxt :change-id :change-revision :author-id :author-label) batch))
+               (every? #(revisions/single-root-event root [%]) batch))
+      (first (sort-by :id batch)))))
+
+
+(defn- detail-frame
+  [{:keys [graph target projected origins member-events] :as ctx} {:keys [analyze closure]}]
+  (let [input (get-in target [:fns detail :input-type-fn-id])
+        ports (get-in target [:members input])
+        family (closure detail)
+        uses (inputs/response-paths ctx detail :request)]
+    (when (and family uses (= uses (inputs/response-paths ctx detail :trigger)) (= 4 (count ports)))
+      (let [a (analyze target detail)
+            read-ports (partial inputs/supplied-addresses detail graph uses a)
+            {requests :visible r :found} (read-ports :request)
+            {triggers :visible t :found} (read-ports :trigger)
+            trigger (first (second (first triggers)))
+            member (fn [slot pos] {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot :position pos})
+            members (when (uuid? trigger) [(member request 4) (member trigger 5)])]
+        (when (and members (= :checked (:status a)) (= 10 (count requests)) (= 2 (count triggers))
+                   (= requests r) (= triggers t) (every? #(= [trigger] (second %)) triggers)
+                   (= ["trigger" false] (mapv (get-in target [:fields trigger]) [:name :required]))
+                   (not-any? #(member-events (:id %)) members))
+          (when-let [stamp (detail-activation ctx family)]
+            (let [rows (mapv (fn [[[_ via] to :as at]]
+                               (mounted/forwarded (paths/project detail (if (requests at) request trigger) [via to])))
+                             (sort (concat requests triggers)))]
+              (when-not (some #(or (origins [[detail (:scope-path %)] (:target-path %)])
+                                   (projected (:id %)) (get-in target [:by-id (:id %)])) rows)
+                {:owner detail :input input :members members :routes rows :events [stamp]
+                 :adapter-stamps (zipmap (map :id rows) (repeat stamp))}))))))))
+
+
+(defn installed-detail
+  [{declarations :installed :keys [original target origins projected] :as ctx} plan {:keys [trusted install resolve-plan analyze] :as ops}]
+  (let [[edge & others] (filter #(= detail (:ref-fn-id %)) (get-in target [:bindings endpoint]))]
+    (or
+      (when (and edge (empty? others) (some #(= [:cross-reference-input (:id edge)] (mapv % [:code :id])) (:exceptions plan))
+                 (every? #(and (declarations %) (migration/same-edn? (declarations %) (original %))) [detail endpoint]))
+        (when-let [frame (detail-frame ctx ops)]
+          (let [port [(:slot-id (second (:members frame)))]
+                via [(:id edge)]
+                id (migration/derived-id :public-root endpoint via port)
+                label {:id id :fn-id endpoint :scope-path via :target-path port :public-root true :public-name "trigger" :value-present false}
+                caller {:owner endpoint :routes [label] :adapter-stamps {id (first (:events frame))}}]
+            (when-not (or (origins [[endpoint via] port]) (projected id) (get-in target [:by-id id]))
+              (callbacks/replay-installed-requests
+                (assoc ctx :request-owner endpoint) plan trusted
+                (fn [trial owners]
+                  (when (= [endpoint detail] owners)
+                    (let [updated (install target trial [frame caller] [])
+                          after (:target (resolve-plan updated))
+                          ports (fn [owner]
+                                  (let [a (analyze after owner)]
+                                    (when (= :checked (:status a))
+                                      (mapv (juxt :name :required) (get-in a [:public-input :root :fields])))))]
+                      (when (and (= [[:request true] [:trigger false]] (ports detail))
+                                 (= [[:trigger false]] (ports endpoint)))
+                        updated)))))))))
       plan)))

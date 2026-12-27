@@ -23,6 +23,7 @@
     [graphden.input.registry-import-memo :as registry-import]
     [graphden.input.retry-memo :as retry]
     [graphden.input.runtime :as input]
+    [graphden.input.scoped-program-memo :as scoped]
     [graphden.input.secret-list-memo :as secret-list]
     [graphden.input.test-run-memo :as test-run]
     [graphden.input.variables :as variables]
@@ -663,6 +664,35 @@
         {address anchor}))))
 
 
+(defn- detail-reads
+  "The inspector reads one fn through its row, visibility and registry
+   adapters. Use the actual UUID within this invocation of the method."
+  [{:keys [closures expressions scopes]} analysis]
+  (when (= (ids/fn-id "app.routes" :partial-inspector-detail) (:fn-id analysis))
+    (let [[method & others] (for [[at c] closures
+                                  :when (and (= detail-method (:target-id (expressions at)))
+                                             (:returned-route-method? c) (= [:request] (:parameters c)))]
+                              (:scope c))
+          anchor [method [(ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request)]]
+          nullable [:union :null [:map :keyword :any]]
+          by-id {:fn-id [:union :null :uuid]}
+          adapters {(ids/fn-id "app.editor" :_insp-entry) [(ids/fn-id "web.crud" :rich-type-of-id) by-id nullable #{}]
+                    (ids/fn-id "app.editor" :_insp-visible?) [(ids/fn-id "web.crud" :fn-impl-visible?) by-id :bool #{:db}]
+                    (ids/fn-id "app.editor" :_insp-row) [entity-read {:entity-type :text :id :uuid} nullable #{:db}]}]
+      (when (and method (empty? others) (= :record (:op (expressions anchor))))
+        (into {}
+              (keep (fn [[scope {:keys [target-id argument-paths]}]]
+                      (when-let [[native args result effects] (adapters target-id)]
+                        (let [id [scope (or (:fn-id argument-paths) (:id argument-paths))]]
+                          (when (and (scoped/inside? method scope)
+                                     (package-identity/known? target-id) (= :invoke (:op (expressions id)))
+                                     (list-domain/native? analysis scopes scope native args result effects)
+                                     (or (not= native entity-read)
+                                         (= [:literal "fn"] (mapv (expressions [scope (:entity-type argument-paths)]) [:op :value]))))
+                            [scope {:anchor anchor :arguments [id]}])))))
+              scopes)))))
+
+
 (defn with-query-read-keys
   "Keep checked queries in the invocation that supplies their input."
   [{:keys [closures expressions scopes] :as plan} analysis]
@@ -675,7 +705,7 @@
         history-anchors (history-request-anchors plan analysis)
         reference-reads (reference-query/reads plan analysis)
         query-reads (or (branch-read-keys plan analysis) (usage-read-keys plan analysis) (override-reads plan analysis)
-                        (reference-query/gallery-lookups plan analysis reference-reads))
+                        (reference-query/gallery-lookups plan analysis reference-reads) (detail-reads plan analysis))
         history-reads (when (= 1 (count history-anchors))
                         (execution-history/reads plan analysis (ffirst history-anchors)))
         branch-operations (or (branch-diff/reads plan analysis)

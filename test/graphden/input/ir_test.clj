@@ -2457,6 +2457,15 @@
         proved? (fn [model plan]
                   (#'ir/returned-route-handler? model plan scopes address [] #{supplied}))]
     (is (proved? analysis expressions))
+    (let [source [[root []] [(random-uuid)]]
+          plan (assoc expressions source (expressions address) address {:op :read :source source}
+                      supplied {:op :supplied :type [:union :null :text]})
+          check #(#'ir/forwarded-route-handler? analysis %1 scopes (first source) source [:request] #{supplied} %2)]
+      (is (check plan [address]))
+      (is (not (check plan [address address])))
+      (is (not (check (assoc-in plan [supplied :type] :any) [address])))
+      (is (not (check (assoc-in plan [supplied :default-source] local-default) [address])))
+      (is (not (check (assoc-in plan [address :source] supplied) [address]))))
     (is (proved? analysis (assoc-in expressions [supplied :default-source] local-default)))
     (is (not (proved? analysis (assoc-in expressions [supplied :default-source] nested-default))))
     (is (not (proved? analysis (assoc-in expressions [(argument :key) :value] "other"))))

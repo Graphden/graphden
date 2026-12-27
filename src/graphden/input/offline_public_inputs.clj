@@ -795,6 +795,23 @@
           (throw error))))))
 
 
+(defn response-paths
+  "The inherited ring-response projection and the handler's body writer
+   describe the same reads. Require a matching suffix for every use."
+  [{:keys [graph target projected root list-paths]} handler key]
+  (let [groups (group-by (comp first :uses) (:readers (env/supplied-reader-ownership graph handler key)))
+        [body & other] (get-in target [:bindings handler])
+        relay (get-in target [:by-id (first (remove #{(:id body)} (keys groups)))])
+        suffixes #(frequencies (map (fn [site] [(next (:uses site)) (:slot-id site)]) %))]
+    (when (and body relay (empty? other) (= 2 (count groups))
+               (seq (groups (:id body))) (apply = (map suffixes (vals groups)))
+               (= "ref" (:expression-kind body)) (= "projection" (:expression-kind relay))
+               (= [] (:scope-path body) (:scope-path relay) (:projection-scope-path relay))
+               (= (:target-path body) (:projection-path relay))
+               (every? #(revisions/single-root-event root (projected (:id %))) [body relay]))
+      (assoc @list-paths (:id relay) {:path [(:id body)]}))))
+
+
 (defn supplied-addresses
   "Return physical readers, including hidden defaults, only after every
    captured call on the original paths has been resolved."

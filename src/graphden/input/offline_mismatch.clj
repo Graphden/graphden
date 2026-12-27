@@ -110,22 +110,10 @@
 
 
 (defn- handler-paths
-  "The inherited ring-response projection and the handler's body writer
-   describe the same reads. Require a matching suffix for every use."
-  [{:keys [graph target projected root list-paths]}]
-  (let [groups (group-by (comp first :uses) (:readers (routes/supplied-reader-ownership graph handler :request)))
-        [body & other] (get-in target [:bindings handler])
-        relay (get-in target [:by-id (first (remove #{(:id body)} (keys groups)))])
-        suffixes #(frequencies (map (fn [site] [(next (:uses site)) (:slot-id site)]) %))
-        [moved] (get-in target [:bindings expected])]
-    (when (and body relay moved (empty? other) (= 2 (count groups))
-               (seq (groups (:id body))) (apply = (map suffixes (vals groups)))
-               (= "ref" (:expression-kind body)) (= "projection" (:expression-kind relay))
-               (= [] (:scope-path body) (:scope-path relay) (:projection-scope-path relay))
-               (= (:target-path body) (:projection-path relay))
-               (every? #(revisions/single-root-event root (projected (:id %))) [body relay]))
-      (assoc @list-paths (:id relay) {:path [(:id body)]}
-             (:id moved) {:path (conj (:scope-path moved) (:id moved))}))))
+  [{:keys [target] :as ctx}]
+  (let [[moved] (get-in target [:bindings expected])]
+    (when-let [paths (and moved (inputs/response-paths ctx handler :request))]
+      (assoc paths (:id moved) {:path (conj (:scope-path moved) (:id moved))}))))
 
 
 (defn- handler-frame

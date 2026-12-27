@@ -4070,6 +4070,23 @@
                  external))))
 
 
+(defn- forwarded-route-handler?
+  "A lexical route may forward a Ring callback and its declared optional
+   text input to the handler map. Retain only the supplied cell."
+  [analysis expressions scopes owner address parameters external readers]
+  (let [[reader & others] readers
+        [at & extra] external
+        callback (expressions address)
+        port (expressions at)]
+    (and (= [:request] parameters) (= :closure (:op callback))
+         reader (empty? others) (ancestor-scope? owner (first reader))
+         (= [:read address] (mapv (expressions reader) [:op :source]))
+         at (empty? extra) (= (:scope callback) (first at))
+         (= :supplied (:op port)) (= [:union :null :text] (:type port))
+         (not (contains? port :default-source))
+         (returned-route-handler? analysis expressions scopes reader parameters external))))
+
+
 (defn- opaque-walk-arguments
   [analysis scopes [scope path] callable-type parameters call-sites]
   (when (and (= #{} (types/fn-effects callable-type))
@@ -4278,7 +4295,10 @@
                          external (external-addresses! analysis by-address address scope expressions (set parameters) external)
                          ring-parameter? (#{[:default] [:request]} parameters)
                          route-handler? (and detachable-frame? (or ring-parameter? (seq external))
-                                             (returned-route-handler? analysis expressions scopes address parameters external))
+                                             (or (returned-route-handler? analysis expressions scopes address parameters external)
+                                                 (and (seq external)
+                                                      (forwarded-route-handler? analysis expressions scopes owner address parameters external
+                                                                                (get @reads address)))))
                          returned-method? (and route-handler? (seq external))
                          raw-method? (and detachable-frame? ring-parameter?
                                           (or route-handler?

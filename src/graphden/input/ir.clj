@@ -3824,11 +3824,34 @@
            (exported-capture? analysis expressions address scope parameters record [] root)))))
 
 
+(defn- exported-siblings?
+  "A callback may export several direct inputs. Its entire residual
+   contract must match the captured leaves by both name and address."
+  [analysis by-address expressions address scope parameters captures]
+  (when (and (next captures) (= scope (get-in expressions [address :scope]))
+             (= :graph-callable (get-in analysis [:scopes (second (first address)) :bindings address :reference :mode]))
+             (every? #(and (= [] (:value-path %)) (= scope (first (:target %)))) captures))
+    (let [local (:fields (surface/input-at-scope analysis (second scope)))
+          names (set (map :name local))
+          contract (get-in analysis [:scopes (second scope) :remaining-contract])]
+      (and (= (count local) (count names) (count captures))
+           (= (set (map :address local)) (set (map :target captures)))
+           (every? (fn [{:keys [kind name address whole-bindable?]}]
+                     (let [field (descriptor/find-node contract (second address))]
+                       (and (= :input-field kind) whole-bindable? (not (parameters name))
+                            (= 1 (count (second address))) (true? (:public-root field))
+                            (= name (:name field) (or (some-> (:public-name field) keyword) name))
+                            (= [[name]] (map first (get by-address address))))))
+                   local)))))
+
+
 (defn- external-addresses!
   [analysis by-address address scope expressions parameters captures]
   (let [targets (into #{} (map :target) captures)
         routes (get-in analysis [:public-input :routes])
-        [[group-path group] & other-groups] (get by-address address)]
+        [[group-path group] & other-groups] (get by-address address)
+        siblings? (and (nil? group) (empty? other-groups)
+                       (exported-siblings? analysis by-address expressions address scope parameters captures))]
     (when-not (= (count captures) (count targets))
       (reject! :unsupported-closure-scope {:scope scope}))
     (doseq [{:keys [target value-path]} captures]
@@ -3837,7 +3860,7 @@
             [[leaf-path route] & siblings] (get by-address target)
             depth (count group-path)]
         (when-not (and (or (and (nil? group) (empty? other-groups)
-                                (or (exported-capture? analysis expressions address scope parameters target value-path leaf-path)
+                                (or siblings? (exported-capture? analysis expressions address scope parameters target value-path leaf-path)
                                     (exported-record-leaf? analysis expressions address scope parameters target value-path leaf-path)))
                            (and (= :reference-inputs (:kind group)) (= :graph-callable (:reference-mode group))
                                 (= scope (:input-scope group)) (empty? other-groups)

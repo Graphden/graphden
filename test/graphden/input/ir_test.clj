@@ -4222,3 +4222,25 @@
     (is (= :invalid-default-source (check (assoc-in cells [fallback :source] supplied))))
     (is (= :invalid-default-source (check (assoc-in cells [fallback :type] :any))))
     (is (= :expression-cycle (check (assoc-in cells [fallback :source] override))))))
+
+
+(deftest direct-callback-exports-require-all-distinct-siblings
+  (let [[owner port edge a b] (repeatedly 5 random-uuid)
+        creator [[owner []] [port]]
+        scope [owner [edge]]
+        fields [{:id a :name :attrs :public-root true} {:id b :name :default :public-root true}]
+        analysis {:scopes {[] {:bindings {creator {:reference {:mode :graph-callable}}}}
+                           [edge] {:remaining-contract {:fields fields}}}}
+        leaves (mapv (fn [{:keys [id name]}] {:address [scope [id]] :name name :kind :input-field :whole-bindable? true}) fields)
+        routes (into {} (map (fn [leaf] [(:address leaf) [[[(get leaf :name)] leaf]]])) leaves)
+        captures (mapv #(hash-map :target (:address %) :value-path []) leaves)
+        check (fn [input exported params bound]
+                (with-redefs [surface/input-at-scope (fn [_ _] {:fields input})]
+                  (#'ir/exported-siblings? analysis exported {creator {:scope scope}} creator scope params bound)))]
+    (is (check leaves routes #{} captures))
+    (is (not (check leaves routes #{:attrs} captures)))
+    (is (not (check (pop leaves) routes #{} captures)))
+    (is (not (check (assoc-in leaves [0 :name] :default) routes #{} captures)))
+    (is (not (check leaves (dissoc routes (:address (first leaves))) #{} captures)))
+    (is (not (check leaves routes #{} (assoc-in captures [0 :value-path] [:nested]))))
+    (is (not (check leaves routes #{} (assoc-in captures [0 :target] creator))))))

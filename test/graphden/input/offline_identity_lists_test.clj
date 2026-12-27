@@ -1,7 +1,8 @@
 (ns graphden.input.offline-identity-lists-test
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.input.offline-identity-lists :as lists]))
+    [graphden.input.offline-identity-lists :as lists]
+    [graphden.packages.records.ids :as ids]))
 
 
 (deftest raw-input-is-shared-with-the-item-before-the-parent-transforms-it
@@ -66,3 +67,19 @@
     (is (= additions (:additions after)))
     (is (= {[[owner []] [slot]] edge [[builder []] [port]] item}
            (get-in after [:mapping :binding-origins])))))
+
+
+(deftest printed-vector-retains-the-authored-reference
+  (let [[owner item child field] (repeatedly 4 random-uuid)
+        original {:id item :ref-fn-id child}
+        row (assoc original :fn-id owner :scope-path [] :target-path [field] :expression-kind "ref" :value-present false)
+        convert #(#'lists/stringify-operand original %)
+        [adapter operand :as pair] (convert row)
+        text (ids/fn-id "core.strings" :to-str)]
+    (is (= pair (convert row)))
+    (is (= [owner [] [field] text] (mapv adapter [:fn-id :scope-path :target-path :ref-fn-id])))
+    (is (= (assoc row :scope-path [(:id adapter)] :target-path [(ids/slot-id text :value)]) operand))
+    (is (not= item (:id adapter)))
+    (doseq [changed [{:id (random-uuid)} {:ref-fn-id (random-uuid)} {:scope-path [owner]}
+                     {:type-override-fn-id (random-uuid)} {:resolver-fn-id (random-uuid)} {:value "stored"}]]
+      (is (nil? (convert (merge row changed)))))))

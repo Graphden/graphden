@@ -12,6 +12,7 @@
     [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.read-view :as view]
+    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
 
@@ -95,10 +96,75 @@
           (install plan edge (update additions :input-binding into routes)))))))
 
 
+(def ^:private map-id (ids/fn-id "core.hof" :map))
+(def ^:private upper (ids/fn-id "core.strings" :str-upper))
+(def ^:private split (ids/fn-id "core.strings" :str-split))
+(def ^:private stringify (ids/fn-id "core.strings" :to-str))
+
+
+(defn- stringify-operand
+  "Keep the original item and its reference together under a pure text conversion."
+  [item row]
+  (when (and (= [(:id item) (:ref-fn-id item) [] "ref"]
+                (mapv row [:id :ref-fn-id :scope-path :expression-kind]))
+             (not-any? some? (map row [:type-override-fn-id :resolver-fn-id :org-id :value])))
+    (let [id (migration/derived-id :stringified-list-item (:id row))]
+      [(assoc row :id id :ref-fn-id stringify)
+       (assoc row :scope-path [id] :target-path [(ids/slot-id stringify :value)])])))
+
+
+(defn- string-map
+  "An unversioned map of str-upper over a single split result used the
+   vector's printed form. Convert the vector once, without flattening it."
+  [{:keys [graph domains trusted target]} plan binding item callback]
+  (let [{owner :fn-id edge :id slot :slot-id} binding
+        child (:ref-fn-id item)
+        callback-row (get-in target [:by-id (:id callback)])
+        field (get-in domains [:fields slot])
+        entries (surface/public-free-entries owner graph)
+        limit (ids/slot-id split :limit)
+        signature #(select-keys (get-in trusted [% :signature]) [:args :return :effects])]
+    (when (and (= [map-id] (get-in graph [:fn-map owner :parent-ids]) (get-in target [:fns owner :parent-ids]))
+               (= [split] (get-in graph [:fn-map child :parent-ids]) (get-in target [:fns child :parent-ids]))
+               (= (ids/slot-id map-id :coll) slot)
+               (= (:type-id field) (get-in target [:fields slot :type-fn-id]))
+               (= '[:union :null [:list a]] (:type field))
+               (= [owner (ids/slot-id map-id :func) upper] (mapv callback [:fn-id :slot-id :ref-fn-id]))
+               (= [owner [] [(:slot-id callback)] "ref" upper]
+                  (mapv callback-row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+               (not-any? some? (map callback [:org-id :type-override-fn-id :resolver-fn-id :value]))
+               (= {:args {:string :text} :return :text :effects #{}} (signature upper))
+               (= '{:args {:value a} :return :text :effects #{}} (signature stringify))
+               (= {:args {:string :text :separator :text :limit [:union :int :null]} :return [:list :text] :effects #{}}
+                  (signature split))
+               (= '{:args {:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
+                    :return [:list b] :effects #{}} (signature map-id))
+               (= [[limit :limit true]] (mapv (juxt :slot-id :ext-name :optional?) entries))
+               (= [:limit] (:names (surface/surface-names owner graph)))
+               (unchanged? entries (checked target trusted child)))
+      (let [rows (records/materialize-chain [(builder/resolved-fragment binding [item])] field (:names domains))
+            additions (update-vals (group-by :kind rows) #(mapv (fn [row] (dissoc row :kind)) %))
+            [root operand & extra] (:input-binding additions)]
+        (when-let [[convert original] (and (empty? extra) (= edge (:id root)) (stringify-operand item operand))]
+          (let [trial (-> target
+                          (update :fns into (map (juxt :id identity)) (:fn additions))
+                          (update :fields into (map (juxt :id identity)) (:slot additions))
+                          (update :members merge (group-by :fn-id (:fn-slot additions)))
+                          (assoc-in [:bindings owner] [callback-row root])
+                          (assoc-in [:bindings (:fn-id operand)] [convert original])
+                          (update :by-id into (map (juxt :id identity) [root convert original])))
+                [label & more] (public/labels owner {limit :limit} (checked trial trusted owner))]
+            (when (and label (empty? more) (= [edge (:id convert) (:id item)] (:scope-path label))
+                       (unchanged? entries (checked (update-in trial [:bindings owner] conj label) trusted owner)))
+              (install plan edge (assoc additions :input-binding [root convert original label])))))))))
+
+
 (defn- recover
   [{:keys [graph versioned called target] :as ctx} plan edge]
   (let [{owner :fn-id} (get-in target [:by-id edge])
-        [binding & remaining] (get-in graph [:bindings-by-fn owner])
+        bindings (get-in graph [:bindings-by-fn owner])
+        binding (first (filter #(= edge (:id %)) bindings))
+        [callback & remaining] (remove #{binding} bindings)
         [item & others] (get-in graph [:items-by-binding edge])
         ref-id (:ref-fn-id item)]
     (if (and (uuid? owner) (uuid? ref-id) (not= owner ref-id) (not (called owner))
@@ -106,11 +172,13 @@
              (= owner (:fn-id binding)) (uuid? (:id item)) (= edge (:binding-id item))
              (not-any? versioned [owner ref-id]) (= edge (:id binding)) (:list-append binding)
              (empty? remaining) (empty? others) (= 0 (:position item))
-             (= [edge] (mapv :id (get-in target [:bindings owner])))
+             (= (frequencies (map :id bindings)) (frequencies (map :id (get-in target [:bindings owner]))))
              (not-any? #(or (:org-id %) (:lambda-params %) (:branch-local? %))
                        [binding item (get-in graph [:fn-map owner]) (get-in graph [:fn-map ref-id])]))
       (try
-        (or (candidate ctx plan binding item) plan)
+        (or (if callback
+              (string-map ctx plan binding item callback)
+              (candidate ctx plan binding item)) plan)
         (catch clojure.lang.ExceptionInfo error
           (if (#{"input" "types" "compile"} (some-> error ex-data :type namespace))
             plan

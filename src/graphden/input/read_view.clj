@@ -192,12 +192,17 @@
   (merge (into {} (map #(vector % [])) (keep :input-type-fn-id functions)) members))
 
 
-(defn- freeze
+(defn- bounded-view
   [roots {:keys [fns members bindings] :as view}]
   (let [executable (executable-owners roots fns bindings)
         descriptors (- (count fns) (count executable))]
     (when (> descriptors max-descriptors) (context/reject! :stored-input-function-limit {}))
-    (context/build-context (callback-storage/expand (assoc view :members (input-members (vals fns) members))))))
+    (assoc view :members (input-members (vals fns) members))))
+
+
+(defn- freeze
+  [roots view]
+  (context/build-context (callback-storage/expand (bounded-view roots view))))
 
 
 (defn collect-frozen
@@ -226,14 +231,14 @@
                remaining)))))
 
 
-(defn- collect*
+(defn- read-rows
   "Read the reachable v2 declaration and binding rows in bounded breadth-first
    batches. The caller supplies an owned read snapshot and its authorizer.
    Every source owner is authorized before any of its relations are loaded."
   [storage roots authorize! detached?]
   (loop [pending (set roots), view {:fns {} :fields {} :members {} :bindings {}}, remaining max-relations]
     (if (empty? pending)
-      (freeze roots view)
+      view
       (let [_ (when (> (+ (count pending) (count (:fns view))) (+ max-functions max-descriptors))
                 (context/reject! :stored-input-function-limit {}))
             {:keys [fns owners]} (authorized-source storage authorize! (exact-rows storage :fn pending))
@@ -260,6 +265,20 @@
                    (update :members merge (group-by :fn-id members))
                    (update :bindings into (map (juxt :id identity) bindings)))
                remaining)))))
+
+
+(defn- collect*
+  [storage roots authorize! detached?]
+  (freeze roots (read-rows storage roots authorize! detached?)))
+
+
+(defn collect-source
+  "Keep the stored callback declarations intact for the source codec.
+   The caller must authorize detached endpoints before resolving their names."
+  [storage root authorize! include-references?]
+  (let [detach (when-not include-references? (constantly true))
+        rows (read-rows storage [root] authorize! detach)]
+    (context/build-context (update (bounded-view [root] rows) :bindings update-vals rows/normalize))))
 
 
 (defn collect-roots

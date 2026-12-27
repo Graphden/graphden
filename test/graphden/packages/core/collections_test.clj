@@ -159,13 +159,11 @@
     (is (false? (call :contains? {:coll nil :key :a})))))
 
 
-(deftest keys-and-vals-of-an-empty-map-are-nil
-  ;; `(keys {})` is nil, NOT `()`. Downstream `:count` is nil-safe (0)
-  ;; and `:first` is nil-safe, so nil is survivable — but anything
-  ;; asserting a list shape must know.
-  (is (nil? (call :keys {:map {}})))
-  (is (nil? (call :vals {:map {}})))
-  (is (nil? (call :keys {:map nil})))
+(deftest keys-and-vals-always-produce-vectors
+  (doseq [op [:keys :vals] m [{} {:a 1}]]
+    (is (vector? (call op {:map m}))))
+  (is (= [] (call :keys {:map {}})))
+  (is (= [] (call :vals {:map {}})))
   (is (= [:a] (call :keys {:map {:a 1}})))
   (is (= [1] (call :vals {:map {:a 1}}))))
 

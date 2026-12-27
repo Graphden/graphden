@@ -109,11 +109,11 @@
 
 
 (defbase keys-fn [map]
-  (keys map))
+  (vec (keys map)))
 
 
 (defbase vals-fn [map]
-  (vals map))
+  (vec (vals map)))
 
 
 (defbase merge-fn [maps]

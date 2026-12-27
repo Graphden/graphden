@@ -85,6 +85,7 @@
                  (assoc :ns [{:id module-id :name module-path}])
                  (update :fn conj {:id (ids/primitive-fn-id :text) :name "text" :parent-ids []}))
         storage (remote/from-bundle data)
+        collect view/collect-source
         read! #(function-source/read-subtree {} storage consumer %)]
     (with-redefs [browser-source/with-context-snapshot (fn [_ db f] (f db (constantly nil)))]
       (let [defs (into {} (map (juxt :name identity)) (read! identity))]
@@ -97,13 +98,16 @@
               body (first (filter #(= :consumer (:name %)) defs))]
           (is (= [:ref (keyword module-path "renamed")] (get-in body [:bind :value])))))
       (testing "a large closure exposes the inspected body and direct names"
-        (with-redefs [view/collect (fn [& _] (throw (ex-info "budget" {:code :stored-input-function-limit})))]
+        (with-redefs [view/collect-source (fn [db inspected authorize! expand?]
+                                            (if expand?
+                                              (throw (ex-info "budget" {:code :stored-input-function-limit}))
+                                              (collect db inspected authorize! false)))]
           (let [defs (into {} (map (juxt :name identity)) (read! identity))]
             (is (= [:ref (keyword module-path "source")] (get-in defs [:consumer :bind :value])))
             (is (= :source (get-in defs [:source :name])))
             (is (not (contains? (:source defs) :bind))))))
       (testing "a rejected source read cannot downgrade to a declaration"
-        (with-redefs [view/collect (fn [& _] (throw (ex-info "denied" {:code :input-source-interface-only})))]
+        (with-redefs [view/collect-source (fn [& _] (throw (ex-info "denied" {:code :input-source-interface-only})))]
           (is (thrown? clojure.lang.ExceptionInfo (read! identity)))))
       (let [hidden (read! #(assoc-in % [:fns 0 :parent-ids] []))]
         (is (= [:consumer] (mapv :name hidden)))

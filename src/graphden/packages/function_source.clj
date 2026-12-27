@@ -20,7 +20,7 @@
   "A large application may exceed the execution closure budget. Read its
    own contract and separately authorize the referenced names in that case."
   [storage root authorize!]
-  (let [graph (view/collect-declaration storage root authorize!)
+  (let [graph (view/collect-source storage root authorize! false)
         endpoints (into #{} (keep :ref-fn-id) (vals (:bindings graph)))
         missing (remove (:fns graph) endpoints)]
     (cond-> graph
@@ -30,7 +30,7 @@
 (defn- read-closure
   [storage root authorize!]
   (try
-    [(view/collect storage root authorize!) true]
+    [(view/collect-source storage root authorize! true) true]
     (catch clojure.lang.ExceptionInfo error
       (if (= :stored-input-function-limit (:code (ex-data error)))
         [(declaration-view storage root authorize!) false]

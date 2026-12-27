@@ -2,11 +2,13 @@
   "End-to-end tests of the MCP server (app/mcp — ROADMAP Block 9.1):
    the JSON-RPC dispatch, the Phase-A tool set (list-namespaces /
    search-fns / read-fn / execute-fn) and the ai-context resource,
-   driven through `:_mcp-dispatch` exactly as POST /mcp would."
+   driven through the installed POST /mcp route."
   (:require
     [cheshire.core :as json]
     [clojure.edn :as edn]
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.crud.structured-input-http :as input-http]
+    [graphden.packages.registry-fixture :as rf]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.golden-app :as ga]
     [graphden.versioning.storage.core :as vs]))
@@ -15,16 +17,16 @@
 ;; mcp is its own package now (extracted from `app`, installed via the
 ;; route-collection seam), so `app` no longer pulls it — bootstrap the golden
 ;; WITH "mcp" so `:_mcp-dispatch` + its ref closure are present.
-(use-fixtures :once (ga/fixture (ns-name *ns*) ["core" "web" "app" "registry" "mcp"]))
+(use-fixtures :once
+  (ga/fixture (ns-name *ns*) ["core" "web" "app" "registry" "mcp"])
+  (fn [run] (rf/with-export-access (:ctx ga/*bootstrap*) run)))
 
 
 (defn- rpc!
-  "POST one JSON-RPC message through the dispatch; returns
-   {:status … :rpc <decoded body>}."
   [msg]
-  (let [resp (ga/exec-handler :_mcp-dispatch
-                              {:headers {"content-type" "application/json"}
-                               :body (json/generate-string msg)})]
+  (let [resp (ga/post-route :mcp-route "/mcp"
+                            {:headers {"content-type" "application/json"}
+                             :body (json/generate-string msg)})]
     {:status (:status resp)
      :rpc (when (seq (:body resp))
             (json/parse-string (:body resp) true))}))
@@ -111,6 +113,12 @@
       (is (some #(= :http-server (:name %)) defs) "its parent base-fn rides along")
       (is (every? #(and (map? %) (keyword? (:name %))) defs) "every entry is a fn-def map")
       (is (re-find #"\n" text) "pretty-printed — one def per lines, not one line")))
+  (testing "nested callbacks retain their declared inputs"
+    (let [{:keys [rpc]} (rpc! {:jsonrpc "2.0" :id 6 :method "tools/call"
+                               :params {:name "read-fn" :arguments {:name "mcp-route"}}})
+          defs (edn/read-string (get-in rpc [:result :content 0 :text]))
+          dispatch (first (filter #(= :_mcp-dispatch (:name %)) defs))]
+      (is (seq (get-in dispatch [:callback-input :selectors])))))
   (testing "format rows → the raw subtree rows, JSON"
     (let [{:keys [rpc]} (rpc! {:jsonrpc "2.0" :id 15 :method "tools/call"
                                :params {:name "read-fn" :arguments {:name "web-server" :format "rows"}}})
@@ -230,14 +238,14 @@
     (testing "upsert-fn-defs writes into THAT branch"
       (let [data (tool-text (call-tool! "upsert-fn-defs"
                                         {:branch branch
-                                         :fn-defs "[{:name :mcp-test-sum :parent :add :args {:nums [40 2]}}]"}))]
+                                         :fn-defs "[{:name :mcp-test-label :namespace \"mcp.demo\" :parent :core.strings/str-upper :bind {:string [:value \"hello\"]}}]"}))]
         (is (true? (:ok data)))
         (is (= branch (:branch data)))
         (is (= 1 (count (:fn-ids data))))))
 
     (testing "the new fn is absent from main — the AI never touches it"
-      (let [data (tool-text (call-tool! "search-fns" {:q "mcp-test-sum"}))]
-        (is (not-any? #(= "mcp-test-sum" (:name %)) (:fns data))
+      (let [data (tool-text (call-tool! "search-fns" {:q "mcp-test-label"}))]
+        (is (not-any? #(= "mcp-test-label" (:name %)) (:fns data))
             "main stays clean")))
 
     (testing "diff-branch shows the proposal the human reviews"
@@ -248,7 +256,7 @@
         (is (some (fn [d]
                     (and (= "fn" (:entity-name d))
                          (= "added-in-target" (:change d))
-                         (= "mcp-test-sum" (get-in d [:target-version :name]))))
+                         (= "mcp-test-label" (get-in d [:target-version :name]))))
                   (:diffs data))
             (str "the proposed fn shows up as added-in-target: " (pr-str (:diffs data))))))))
 
@@ -256,7 +264,7 @@
 (deftest mutation-guards
   (testing "unknown branch → -32602 naming create-branch"
     (let [rpc (call-tool! "upsert-fn-defs" {:branch "ai/does-not-exist"
-                                            :fn-defs "[{:name :x :parent :add}]"})]
+                                            :fn-defs "[{:name :x :parent :core.arithmetic/add}]"})]
       (is (= -32602 (get-in rpc [:error :code])))
       (is (re-find #"create-branch" (get-in rpc [:error :message])))))
 
@@ -280,7 +288,7 @@
           _ (call-tool! "create-branch" {:name branch})
           rpc (call-tool! "upsert-fn-defs"
                           {:branch branch
-                           :fn-defs "[{:name :mcp-seal-bad :parent :json-ok-response :args {:status 500}}]"})
+                           :fn-defs "[{:name :mcp-seal-bad :namespace \"mcp.demo\" :parent :web.response/json-ok-response :bind {:status [:value 500]}}]"})
           msg (str (get-in rpc [:error :message]) (get-in rpc [:result :content 0 :text]))]
       (is (or (get rpc :error) (true? (get-in rpc [:result :isError])))
           (str "the upsert is refused: " (pr-str rpc)))
@@ -303,12 +311,10 @@
     (call-tool! "create-branch" {:name branch})
     (testing "a platform fn-def (core.arithmetic/add) is refused without the flag"
       ;; The guard is identity-targeted: the deterministic (namespace, name)
-      ;; id must equal a package-synced row's. A bare `:add` with no
-      ;; namespace is a DIFFERENT identity (a new root-ns fn) and passes —
-      ;; same rule the editor's package-guard applies.
+      ;; id must equal the package-owned identity.
       (let [rpc (call-tool! "upsert-fn-defs"
                             {:branch branch
-                             :fn-defs "[{:name :add :namespace \"core.arithmetic\" :parent :const :args {:value 1}}]"})
+                             :fn-defs "[{:name :add :namespace \"core.arithmetic\" :parent :core.logic/const :bind {:value [:value 1]}}]"})
             msg (get-in rpc [:error :message] "")]
         (is (= -32602 (get-in rpc [:error :code])))
         (is (re-find #"platform-owned" msg))
@@ -318,31 +324,31 @@
       (let [data (tool-text (call-tool! "upsert-fn-defs"
                                         {:branch branch
                                          :allow-platform-overwrite true
-                                         :fn-defs "[{:name :mcp-plat-own :parent :add :args {:nums [1 2]}}]"}))]
+                                         :fn-defs "[{:name :mcp-plat-own :namespace \"mcp.demo\" :parent :core.strings/str-upper :bind {:string [:value \"hello\"]}}]"}))]
         (is (true? (:ok data)) (pr-str data))))))
 
 
 (deftest mutation-refuses-an-editor-born-same-name-fn
-  ;; The bundle IMPORT adopts an editor-born (random-id) fn onto the
-  ;; deterministic id before its sync — the pull-after-push dedup that
-  ;; stopped a same-name twin landing. The MCP upsert shares that sync
-  ;; (`:sync-fn-defs-branch!`) but not the adoption, deliberately: the
-  ;; adoption is an identity-plane repoint + purge, and an `ai/…` branch
-  ;; forks main, so adopting an fn the AI's branch INHERITS would erase it
-  ;; from main. Without it the twin cannot happen either — the resolved-view
-  ;; name check refuses the write, loudly, and nothing moves.
-  (let [branch (str "ai/mcp-adopt-" (subs (str (random-uuid)) 0 8))
+  ;; Branches share the identity plane. Give each run its own namespace
+  ;; and verify the seed before creating a competing editor identity.
+  (let [suffix (subs (str (random-uuid)) 0 8)
+        branch (str "ai/mcp-adopt-" suffix)
+        path (str "mcp.adopt" suffix)
+        upsert (fn [n]
+                 (call-tool! "upsert-fn-defs"
+                             {:branch branch
+                              :fn-defs (pr-str [{:name n :namespace path :parent :core.strings/str-upper
+                                                 :bind {:string [:value "hello"]}}])}))
         _ (call-tool! "create-branch" {:name branch})
-        _ (call-tool! "upsert-fn-defs" {:branch branch
-                                        :fn-defs "[{:name :mcp-adopt-seed :namespace \"mcp.adopt\" :parent :add :args {:nums [1]}}]"})
+        seed (upsert :mcp-adopt-seed)
+        _ (is (nil? (:error seed)) (pr-str seed))
         storage (:storage ga/*bootstrap*)
         branch-row (first (sp/query-entities (:base-storage storage) :branch {:name branch}))
         on-branch (vs/switch-branch storage (:id branch-row))
         ns-id (:namespace-id (first (sp/query-entities on-branch :fn {:name "mcp-adopt-seed"})))
+        _ (is (uuid? ns-id))
         editor-row (sp/create-entity on-branch :fn {:id (random-uuid) :name "mcp-adoptee" :namespace-id ns-id})
-        rpc (call-tool! "upsert-fn-defs"
-                        {:branch branch
-                         :fn-defs "[{:name :mcp-adoptee :namespace \"mcp.adopt\" :parent :add :args {:nums [7]}}]"})]
+        rpc (upsert :mcp-adoptee)]
     (is (= -32602 (get-in rpc [:error :code])) (pr-str rpc))
     (is (re-find #"already exists" (str (get-in rpc [:error :message]))))
     (is (= [(:id editor-row)] (mapv :id (sp/query-entities on-branch :fn {:name "mcp-adoptee"})))
@@ -363,10 +369,9 @@
            (:total (tool-text (call-tool! "run-tests" {}))))))
   (testing "POST /api/tests/run forwards platform? from the body"
     (let [post! (fn [body]
-                  (-> (ga/exec-handler :tests-run-handler
-                                       {:request-method :post :uri "/api/tests/run"
-                                        :headers {"content-type" "application/json"}
-                                        :body (json/generate-string body)})
+                  (-> (ga/post-route :api-tests-run "/api/tests/run"
+                                     {:headers {"content-type" "application/json"}
+                                      :body (json/generate-string body)})
                       :body (json/parse-string true)))]
       (is (> (:total (post! {:platform? true})) (:total (post! {})))
           "the platform run adds the shipped self-tests to the org's own")))
@@ -375,3 +380,20 @@
       (is (true? (:ok data)))
       (is (pos? (:count data)) "at least main exists")
       (is (some #(= "main" (:name %)) (:branches data))))))
+
+
+(deftest configure-input-dispatches-once-per-request
+  (let [command {:phase "apply" :branch "work" :action "bind" :path ["name"] :value "Ada"}
+        call #(-> (rpc! {:jsonrpc "2.0" :id 42 :method "tools/call"
+                         :params {:name "configure-input" :arguments command}}) :rpc)
+        calls (atom [])]
+    (doseq [result [{:ok true :committed true} {:ok false :error "Rejected"}]]
+      (with-redefs [input-http/mcp-dispatch (fn [_ _ args]
+                                              (swap! calls conj args)
+                                              result)]
+        (dotimes [_ 2]
+          (let [rpc (call)]
+            (if (:ok result)
+              (is (= result (tool-text rpc)))
+              (is (= "Rejected" (get-in rpc [:error :message]))))))))
+    (is (= (repeat 4 command) @calls))))

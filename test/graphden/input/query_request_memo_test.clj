@@ -731,3 +731,28 @@
     (is (empty? (run (dissoc expressions (first calls)) nil)))
     (is (empty? (run (dissoc expressions anchor) nil)))
     (is (empty? (run (assoc-in expressions [fallback :op] :invoke) nil)))))
+
+
+(deftest ^:serial cleanup-shares-only-equivalent-slot-reads-with-the-same-query
+  (let [secret (partial ids/fn-id "app.secrets")
+        data (secret :_delete-secret-apply-do-storage-cleanup)
+        root [data []]
+        anchor [root [(random-uuid)]]
+        query [root [(random-uuid)]]
+        calls (vec (repeatedly 2 #(vector [data [(random-uuid)]] [(random-uuid)])))
+        scope (fn [[_ path]] [data path])
+        expressions (into {anchor {:op :invoke :scope (scope anchor)}
+                           query {:op :supplied :type [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]}}
+                          (map #(vector % {:op :invoke :target-id (secret :_list-secrets-leaf-slots) :scope (scope %)})) calls)
+        run (fn [exprs changed]
+              (with-redefs [owned/owned-fn-id? (constantly true)
+                            domain/value-scope (fn [_ exprs addr] (:scope (exprs addr)))
+                            scoped/program (fn [_ _ entry external & _]
+                                             (when (= #{query} external) (if (= entry changed) :different :same)))]
+                (secrets/reads {:root-scope root :expressions exprs}
+                               {:public-input {:routes {[:storage-query] {:address query}}}})))]
+    (is (= (zipmap (map scope calls) (repeat anchor)) (run expressions nil)))
+    (is (empty? (run expressions (scope (last calls)))))
+    (is (empty? (run (dissoc expressions (first calls)) nil)))
+    (is (empty? (run (dissoc expressions anchor) nil)))
+    (is (empty? (run (assoc-in expressions [query :type] :any) nil)))))

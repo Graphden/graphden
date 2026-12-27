@@ -40,3 +40,18 @@
           (is (= lookup (:ref-fn-id arg)))
           (is (= [parsed] (:target-path read-id)))
           (is (= (conj path (:id test-row) (:id arg)) (:scope-path read-id))))))))
+
+
+(deftest cleanup-accepts-only-the-empty-parsed-declaration
+  (let [owner (ids/fn-id "app.secrets" :_delete-secret-apply-do-storage-cleanup)
+        slot (random-uuid)
+        row {:id (ids/binding-id owner slot) :fn-id owner :slot-id slot :value-present false}
+        model [{:id owner} [] [] [] []]
+        ctx {:original {owner model} :installed {owner (assoc model 3 [row])}
+             :target {:fields {slot {:name "parsed"}}}}
+        matches? #(#'commands/cleanup-owner? % owner {:target-path [slot]})]
+    (is (matches? ctx))
+    (doseq [patch [{:id (random-uuid)} {:ref-fn-id (random-uuid)} {:value-present true}]]
+      (is (not (matches? (update-in ctx [:installed owner 3 0] merge patch)))))
+    (is (not (matches? (assoc-in ctx [:target :fields slot :name] "other"))))
+    (is (not (matches? (assoc-in ctx [:installed owner 4] [{:position 0}]))))))

@@ -267,7 +267,7 @@
     (and prior current (migration/same-edn? prior current))))
 
 
-(defn installed
+(defn- installed-rotation
   [{:keys [target] :as ctx} plan ops]
   (let [issues (filterv #(= [:cross-reference-input rotate]
                             [(:code %) (get-in target [:by-id (:id %) :fn-id])]) (:exceptions plan))]
@@ -277,3 +277,113 @@
             (catch clojure.lang.ExceptionInfo e
               (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data e))) (throw e)))))
         plan)))
+
+
+(def ^:private storage (secret :_delete-secret-apply-do-storage-cleanup))
+(def ^:private vault (secret :_delete-secret-apply-do-vault-cleanup))
+
+
+(defn- cleanup-model
+  "The binding filter acquired the parsed-id comparison after both
+   callers were created. Only the new operand can date those routes."
+  [{:keys [graph root histories timeline] :as ctx} family owner]
+  (let [filter-id (secret :_rotate-secret-binding-matches?)
+        binding (one (get-in graph [:bindings-by-fn filter-id]))
+        item (one (filter #(zero? (:position %)) (get-in graph [:items-by-binding (:id binding)])))
+        stamp (last (sort-by :created-at (get-in histories [:item (:id item)])))
+        nodes (family owner)
+        model (observed graph owner [])
+        at (:graph @timeline)]
+    (prove! (and (nodes filter-id) (revisions/single-root-event root [stamp])
+                 (= (:id binding) (:binding-id stamp))
+                 (= (:id item) (:item-id stamp))
+                 (= 0 (:position stamp))
+                 (= (secret :_item-fn-id-eq-parsed?) (:ref-fn-id item) (:ref-fn-id stamp))
+                 (every? (:reader-isolated? @timeline) (filter (:fn-map graph) nodes))))
+    (let [cuts (subseq (revisions/closure-cuts ctx nodes) >= (:created-at stamp))]
+      (prove! (and (= (:created-at stamp) (first cuts))
+                   (every? #(= model (observed (at %) owner [])) cuts))))
+    (assoc model :stamp stamp)))
+
+
+(defn- cleanup-default?
+  [sites]
+  (let [branch (partial ids/fn-id "storage.branches")
+        step (branch :_branch-chain-step)
+        matcher (secret :_rotate-secret-binding-matches?)]
+    (and (= (set (map branch [:_branch-chain-cur-chain :_branch-chain-cur-id :_branch-chain-result]))
+            (set (map :fn-id sites)))
+         (every? #(and (= (ids/slot-id (ids/fn-id "core.collections" :get) :default) (:slot-id %))
+                       (#{[step] [matcher step]} (mapv (fn [callback] (nth callback 2)) (:callbacks %)))) sites))))
+
+
+(defn- cleanup-owner?
+  [{:keys [installed original target] :as ctx} owner writer]
+  (if (= storage owner)
+    (let [slot (one (:target-path writer))]
+      (and (= "parsed" (get-in target [:fields slot :name]))
+           (= [(hash-map :id (ids/binding-id owner slot) :fn-id owner :slot-id slot :value-present false)]
+              (get-in installed [owner 3]))
+           (migration/same-edn? (assoc (installed owner) 3 []) (original owner))))
+    (and (= vault owner) (= (secret :_delete-secret-path) (:ref-fn-id writer))
+         (equivalent-command? ctx owner))))
+
+
+(defn- cleanup-frame
+  [{:keys [target root histories member-events origins projected list-paths] :as ctx}
+   {:keys [family analyze add-frame]} owner issue]
+  (let [writer (get-in target [:by-id (:id issue)])
+        slot (one (:target-path writer))
+        input (get-in target [:fns owner :input-type-fn-id])
+        start (count (get-in target [:members input]))
+        event (revisions/single-root-event root (get-in histories [:binding (:id writer)]))
+        _ (prove! (and event (cleanup-owner? ctx owner writer)
+                       (= [] (:scope-path writer)) (= (:id writer) (origins [[owner []] [slot]]))))
+        {:keys [entries arguments stamp]} (cleanup-model ctx family owner)
+        names (mapv :ext-name entries)
+        ports (cond-> (into {} (map (juxt :ext-name :slot-id)) entries)
+                (= storage owner) (assoc :parsed slot))
+        member (fn [position id] {:id (ids/fn-slot-id input id) :fn-id input :slot-id id :position position})
+        members (mapv member (iterate inc start) (distinct (cons slot (map ports names))))
+        frame {:owner owner :input input :members members :events [stamp]}
+        initial (assoc frame :members [(member start slot) (member (inc start) (:default ports))])
+        analysis (analyze (add-frame target initial) owner)]
+    (prove! (and (= :checked (:status analysis))
+                 (neg? (compare (:created-at event) (:created-at stamp)))
+                 (= (if (= storage owner) [:parsed :storage-query :default] [:fn-row :default :parsed :storage-query]) names)
+                 (= [:default] (mapv :ext-name (filter :optional? entries)))
+                 (cleanup-default? (:default arguments))
+                 (not-any? #(member-events (:id %)) members)))
+    (let [{:keys [fields links]} (public/command-fields owner analysis)
+          grouped (group-by (comp peek :path) fields)
+          rows (vec (for [k names :when (not= :default k)
+                          :let [addresses (set (map #(paths/terminal links @list-paths owner %) (arguments k)))
+                                exposed (set (map :address (grouped k)))
+                                _ (prove! (= exposed addresses))]
+                          [[_ via] path] (sort addresses) :when (seq via)]
+                      (paths/project owner (ports k) [via path])))]
+      (prove! (and (= (set names) (set (keys grouped))) (= 3 (count rows))
+                   (not-any? #(or (projected (:id %)) (origins [[owner (:scope-path %)] (:target-path %)])) rows)))
+      (assoc frame :routes rows :adapter-stamps (zipmap (map :id rows) (repeat stamp))))))
+
+
+(defn- installed-cleanups
+  [{:keys [target] :as ctx} plan {:keys [install analyze resolve-plan] :as ops}]
+  (let [issues (group-by #(get-in target [:by-id (:id %) :fn-id])
+                         (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))
+        owners [storage vault]]
+    (or (when (every? #(= 1 (count (issues %))) owners)
+          (try
+            (let [frames (mapv #(cleanup-frame ctx ops % (one (issues %))) owners)
+                  result (install target plan frames (mapcat issues owners))
+                  after (:target (resolve-plan result))]
+              (when (and after (every? #(= :checked (:status (analyze after %))) owners)) result))
+            (catch clojure.lang.ExceptionInfo e
+              (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data e))) (throw e)))))
+        plan)))
+
+
+(defn installed
+  [ctx plan ops]
+  (let [result (installed-rotation ctx plan ops)]
+    (installed-cleanups (if (identical? plan result) ctx (merge ctx ((:resolve-plan ops) result))) result ops)))

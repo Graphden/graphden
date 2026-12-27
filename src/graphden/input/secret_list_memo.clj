@@ -122,10 +122,57 @@
                 (zipmap entries (repeat anchor))))))))))
 
 
+(defn- shared-programs
+  [{:keys [expressions scopes] :as plan} analysis by-target creators anchor groups]
+  (let [checked (fn [[target n expected external]]
+                  (let [entries (mapv #(list-domain/value-scope analysis expressions (key %)) (by-target target))
+                        program #(scoped/program analysis plan % external creators
+                                                 (partial leaf-read-program? analysis scopes expected))]
+                    (when (and (= n (count entries)) (every? some? entries))
+                      (when-let [first-program (program (first entries))]
+                        (when (every? #(= first-program (program %)) (rest entries)) entries)))))]
+    (zipmap (mapcat checked groups) (repeat anchor))))
+
+
+(def ^:private binding-queries
+  (let [pg (partial ids/fn-id "storage.pg")
+        versions (partial ids/fn-id "storage.versioned")]
+    (assoc branch-queries
+           [(versions :_resolve-binding-versions-decode) (pg :decode-row) #{:db}] 1
+           [(versions :_resolve-binding-versions-raw) (pg :pg-query) #{:db :raw-sql}] 1
+           [(secret :_rotate-secret-binding-identities) (pg :storage-query-identities) #{:db}] 1)))
+
+
+(defn- cleanup-reads
+  "Within one cleanup the presence check and deletion use the same
+   resolved binding. Never share results across cleanup phases."
+  [{:keys [root-scope expressions] :as plan} analysis]
+  (let [storage (secret :_delete-secret-apply-do-storage-cleanup)
+        vault (secret :_delete-secret-apply-do-vault-cleanup)
+        owner (first root-scope)
+        branch (ids/fn-id "storage.branches" :current-branch-chain)
+        leaf (secret :_list-secrets-leaf-id)
+        slot (secret :_list-secrets-leaf-slots)
+        resolved (secret :_rotate-secret-binding-resolved)]
+    (when (and (#{storage vault} owner) (every? package-identity/known? [owner branch leaf slot resolved]))
+      (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+            by-target (group-by (comp :target-id val) calls)
+            creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+            [[anchor] & more] (filter #(and (= root-scope (ffirst %)) (= :invoke (:op (val %)))) calls)
+            query (get-in analysis [:public-input :routes [:storage-query] :address])]
+        (when (and anchor (empty? more) (list-domain/value-scope analysis expressions anchor)
+                   (= root-scope (first query))
+                   (= [:supplied [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]] ((juxt :op :type) (expressions query))))
+          (shared-programs plan analysis by-target creators anchor
+                           (if (= storage owner)
+                             [[branch 6 branch-queries #{}] [slot 2 slot-queries #{query}] [resolved 2 binding-queries #{}]]
+                             [[branch 4 branch-queries #{}] [leaf 2 leaf-queries #{}]])))))))
+
+
 (defn- rotation-reads
   "The presence check and the write path use the same branch and
    leaf within one command. Only the optional default can be external."
-  [{:keys [root-scope expressions scopes] :as plan} analysis]
+  [{:keys [root-scope expressions] :as plan} analysis]
   (let [data (secret :_rotate-secret-data)
         branch (ids/fn-id "storage.branches" :current-branch-chain)
         leaf (secret :_list-secrets-leaf-id)
@@ -140,20 +187,13 @@
         (when (and anchor (empty? more) (= root-scope (first anchor))
                    (list-domain/value-scope analysis expressions anchor)
                    (= [:supplied :any] ((juxt :op :type) (expressions fallback))))
-          (let [checked (fn [[target n expected external]]
-                          (let [entries (mapv #(list-domain/value-scope analysis expressions (key %)) (by-target target))
-                                program #(scoped/program analysis plan % external creators
-                                                         (partial leaf-read-program? analysis scopes expected))]
-                            (when (and (= n (count entries)) (every? some? entries))
-                              (when-let [first-program (program (first entries))]
-                                (when (every? #(= first-program (program %)) (rest entries)) entries)))))]
-            (zipmap (mapcat checked [[branch 5 branch-queries #{fallback}]
-                                     [leaf 2 leaf-queries #{fallback}]
-                                     [names 4 {} #{}]])
-                    (repeat anchor))))))))
+          (shared-programs plan analysis by-target creators anchor
+                           [[branch 5 branch-queries #{fallback}]
+                            [leaf 2 leaf-queries #{fallback}]
+                            [names 4 {} #{}]]))))))
 
 
 (defn reads
   "Identify equivalent read programs scoped to a single secret handler."
   [plan analysis]
-  (or (list-reads plan analysis) (creation-reads plan analysis) (rotation-reads plan analysis)))
+  (or (list-reads plan analysis) (creation-reads plan analysis) (rotation-reads plan analysis) (cleanup-reads plan analysis)))

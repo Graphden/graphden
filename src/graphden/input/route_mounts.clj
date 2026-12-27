@@ -10,6 +10,7 @@
     [graphden.input.compile :as compile]
     [graphden.input.context :as context]
     [graphden.input.list-constructor :as constructor]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.method-defaults :as defaults]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
@@ -137,6 +138,19 @@
     (fn [] (route-values tree (fn [{:keys [path]}] ((factories path)))))))
 
 
+(defn- handler-field?
+  [{:keys [signature-source bindings]} [scope :as address]]
+  (let [association (ids/fn-id "core.collections" :assoc)
+        argument #(get bindings [scope [(ids/slot-id association %)]])
+        key-expression (:expression (argument :key))
+        value (argument :value)]
+    (and (domain/native-source? signature-source association
+                                '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{})
+         (= :value (:kind key-expression)) (#{"handler" :handler} (:value key-expression))
+         (= :projection (get-in value [:reference :mode]))
+         (= address (get-in value [:reference :source])))))
+
+
 (defn- method-handler-abis
   "Only a checked dictionary callback mounted as an HTTP handler can
    receive the application envelope. Extra selector keys remain absent,
@@ -145,7 +159,7 @@
   (when (owned/owned-fn-id? fn-id)
     (let [handlers (into []
                          (keep (fn [[[[owner scope] field :as address] {:keys [raw-envelope-parameters] :as closure}]]
-                                 (when (and (= owner fn-id) (= [ambient/method-port] field)
+                                 (when (and (= owner fn-id) (= 1 (count field)) (handler-field? (scopes scope) address)
                                             (vector? raw-envelope-parameters) (< 1 (count raw-envelope-parameters))
                                             (every? simple-keyword? raw-envelope-parameters) (apply distinct? raw-envelope-parameters))
                                    (let [{:keys [expression reference]} (get-in scopes [scope :bindings address])
@@ -192,8 +206,9 @@
                     (and (= owner (:fn-id binding)) (<= (count prefix) (count path))
                          (= prefix (subvec path 0 (count prefix))))))]
     (when-not (and (every? owned/owned-fn-id? [owner handler (:decoder proof)])
-                   (= [owner scope [ambient/method-port] "ref" handler]
-                      (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+                   (ambient/allocation-port? owner allocation (:target-path row))
+                   (= [owner allocation scope "ref" handler]
+                      (mapv row [:fn-id :id :scope-path :expression-kind :ref-fn-id]))
                    (not-any? row [:value-present :resolver-fn-id :type-override-fn-id :terminal :public-name])
                    (not-any? nested? (vals (:bindings frozen))))
       (reject! owner))
@@ -205,7 +220,7 @@
         (reject! owner))
       (let [{factory :invoke declaration :analysis} (compile/compile-boot-stored (:base-fns ctx) factory-view owner)
             [port & more] (for [[path info] (get-in declaration [:public-input :routes])
-                                :when (= [:input-field true [[owner scope] [ambient/method-port]]]
+                                :when (= [:input-field true [[owner scope] (:target-path row)]]
                                          ((juxt :kind :whole-bindable? :address) info))] path)
             prepared (compile/compile-boot-stored (:base-fns ctx) (view/collect storage handler authorize!) handler)
             paths (ambient/request-paths (:analysis prepared) proof)

@@ -956,8 +956,8 @@
       (ambient/receipt row)
       (let [{:keys [allocation scope handler decoder field reads factory-hash]} (ambient/receipt row)
             path (some (fn [[path {:keys [row]}]]
-                         (when (= [allocation scope handler [ambient/method-port]]
-                                  (mapv row [:id :scope-path :ref-fn-id :target-path])) path)) routes)]
+                         (when (and (ambient/allocation-port? owner allocation (:target-path row))
+                                    (= [allocation scope handler] (mapv row [:id :scope-path :ref-fn-id]))) path)) routes)]
         (when-not (and path (= constraint (ambient/constraint allocation scope handler decoder field reads factory-hash)))
           (reject! :invalid-ambient-method))
         {:method path :handler (qualified-name ctx handler) :decoder (qualified-name ctx decoder)

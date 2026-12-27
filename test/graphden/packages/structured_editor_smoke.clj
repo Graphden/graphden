@@ -158,6 +158,7 @@
     (public/exercise! packages)
     (public/exercise-responses! ctx)
     (public/exercise-version-inputs! ctx)
+    (public/exercise-membership-inputs! ctx)
     (public/exercise-resource-inputs! ctx)
     (public/exercise-envelope-inputs! ctx)
     (public/exercise-callback-inputs! ctx)

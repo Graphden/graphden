@@ -48,11 +48,20 @@
 (defn- checked-handler
   [owner target parameters]
   (let [scope [(random-uuid)]
-        port (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)
+        port (random-uuid)
+        native (ids/fn-id "core.collections" :assoc)
+        args '{:map [:union :null [:map a :any]] :key :any :value :any}
+        paths (into {} (map #(vector % [(ids/slot-id native %)])) (keys args))
+        source {:base-fn-id native :argument-paths paths
+                :root-entry {:fn-id native :namespace "core.collections" :name :assoc
+                             :args args :return :any :effects #{}}}
         address [[owner scope] [port]]]
     {:fn-id owner
      :closures {address {:raw-envelope-parameters parameters}}
-     :scopes {scope {:bindings {address {:reference {:mode :graph-callable}
+     :scopes {scope {:signature-source source
+                     :bindings {[[owner scope] (:key paths)] {:expression {:kind :value :value "handler"}}
+                                [[owner scope] (:value paths)] {:reference {:mode :projection :source address}}
+                                address {:reference {:mode :graph-callable}
                                          :expression {:fn-id target}}}}}}))
 
 

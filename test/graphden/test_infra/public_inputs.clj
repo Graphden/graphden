@@ -247,3 +247,19 @@
         (is (= status (:status result)))
         (is (= headers (:headers result)))
         (is (str/includes? (:body result) reason))))))
+
+
+(defn exercise-membership-inputs!
+  "Only the selected branch consumes the predicate set."
+  [ctx]
+  (let [matches? (installed-call ctx "web.crud" :_types-candidates-effects-ok?)
+        check (fn [allowed]
+                (matches? {:values {:item-0 {:allowed-effects allowed}
+                                    :item-1 {:allowed-effects allowed :item :sample
+                                             :snapshot {:sample {:effects #{:db}}}}}}))]
+    (is (true? (check nil)))
+    (is (false? (check #{})))
+    (is (true? (check #{:db})))
+    (is (= :execution-error/type-mismatch
+           (try (check #{"db"}) nil
+                (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))

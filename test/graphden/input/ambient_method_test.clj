@@ -8,7 +8,8 @@
 
 (deftest only-the-certified-application-method-gets-the-outer-request
   (let [owner (random-uuid)
-        allocation (ids/binding-id owner method/method-port)
+        port (random-uuid)
+        allocation (ids/binding-id owner port)
         handler (random-uuid)
         decoder (random-uuid)
         field (ids/slot-id decoder :request)
@@ -25,6 +26,9 @@
                                                                                 :origin-field-id field :address [[handler path] [field]]
                                                                                 :type (zipmap method/request-keys (repeat :any))}])
                                                                reads))}}]
+    (is (method/allocation-port? owner allocation [port]))
+    (is (not (method/allocation-port? owner allocation [(random-uuid)])))
+    (is (not (method/allocation-port? owner allocation [port port])))
     (is (= (set reads) (:reads receipt)))
     (is (= #{[0 :request] [1 :request]} (set (method/request-paths analysis receipt))))
     (is (nil? (method/request-paths (update analysis :scopes dissoc (first reads)) receipt)))

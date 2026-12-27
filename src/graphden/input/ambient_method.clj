@@ -6,7 +6,13 @@
 
 
 (def ^:private tag "graphden.input/ambient-ring-method/1")
-(def method-port (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
+
+
+(defn allocation-port?
+  "Check the actual field on the stored edge against its sealed allocation."
+  [owner allocation path]
+  (and (vector? path) (= 1 (count path)) (uuid? (first path))
+       (= allocation (ids/binding-id owner (first path)))))
 
 
 (def request-keys #{:request-method :uri :query-string :headers :body :async-channel})
@@ -40,7 +46,7 @@
           id (canonical-id allocation) handler (canonical-id handler)
           decoder (canonical-id decoder) field (canonical-id field)
           scope (path scope) reads (when (vector? paths) (mapv path paths))]
-      (when (and (uuid? owner) (= id (ids/binding-id owner method-port))
+      (when (and (uuid? owner) (uuid? id)
                  (uuid? handler) (uuid? decoder) field (= field (ids/slot-id decoder :request))
                  (string? factory-hash) (re-matches #"[0-9a-f]{64}" factory-hash) scope (seq reads) (every? some? reads) (= (count reads) (count (set reads))))
         {:owner owner :allocation id :scope scope :handler handler :decoder decoder :field field :reads (set reads) :factory-hash factory-hash}))))

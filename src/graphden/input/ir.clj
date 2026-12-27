@@ -1567,16 +1567,15 @@
               expected)))))))
 
 
-(defn- projected-registry-read
+(defn- projected-materialized-list
   [analysis expressions scopes address expected]
   (when (= [:list [:list :any]] expected)
     (when-let [source (checked-projection-source analysis expressions address expected #{})]
       (when-let [producer (list-domain/value-scope analysis expressions source)]
-        (when (or (list-domain/native? analysis scopes producer (ids/fn-id "app.forms" :_form-registry)
-                                       {} [:list :any] #{:db})
-                  (list-domain/native? analysis scopes producer (ids/fn-id "app.reprs" :_repr-registry)
-                                       {} [:list :any] #{}))
-          expected)))))
+        (let [{:keys [fn-id args effects materialized-result?]} (get-in scopes [producer :root-entry])]
+          (when (and (true? materialized-result?)
+                     (list-domain/native? analysis scopes producer fn-id args [:list :any] effects))
+            expected))))))
 
 
 (defn- lookup-with-empty-list-default?
@@ -2086,7 +2085,7 @@
                       (when (empty? additional-types)
                         (projected-coalesce-list analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
-                        (projected-registry-read analysis expressions scopes address expected-type))
+                        (projected-materialized-list analysis expressions scopes address expected-type))
                       (when (and (= :read op) (empty? additional-types))
                         (projected-materialized-rows analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
@@ -2400,38 +2399,29 @@
               source)))))))
 
 
-(defn- wire-export-payload
+(defn- materialized-transform-input
+  "Match a pure native transformation of type a -> a. Validate the record
+   before transformation and its required keys on the resulting container."
   [analysis expressions scopes producer expected]
-  (let [registry (partial ids/fn-id "app.registry")
-        encoder (registry :encode-unreadable-kws)
-        input [producer [(ids/slot-id encoder :value)]]]
-    (when (and (= (registry :_sync-push-bundle) (get-in scopes [producer :target-id]))
-               (list-domain/native? analysis scopes producer encoder '{:value a} 'a #{})
-               (= (registry :_xg-bundle) (get-in expressions [input :target-id])))
-      (:type (materialized-record/proof analysis expressions scopes
-                                        {:address input :expected-type expected :trigger :container-materialization})))))
+  (let [{:keys [root-entry argument-paths]} (get scopes producer)
+        {:keys [fn-id args return materialized-result?]} root-entry]
+    (when (and (true? materialized-result?) (types/record-type? expected)
+               (types/type-var? return) (= [return] (vec (vals args)))
+               (list-domain/native? analysis scopes producer fn-id args return #{}))
+      (let [input [producer (first (vals argument-paths))]]
+        (when (= expected (:type (materialized-record/proof
+                                   analysis expressions scopes
+                                   {:address input :expected-type expected :trigger :container-materialization})))
+          input)))))
 
 
-(defn- wire-export-container?
+(defn- transformed-container?
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
-  (let [source (exact-record-projection-origin analysis expressions address expected-type)
-        [scope path] source
-        sender (ids/fn-id "app.registry" :_sync-push-sent)
-        node (get-in analysis [:scopes (second scope)])
-        binding (get-in node [:bindings source])]
-    (when (and (= :container-materialization trigger) (empty? additional-types)
-               (= {:fns [:list [:map :keyword :any]]
-                   :namespaces [:list :text]
-                   :secrets [:list {:fn :keyword :arg :keyword}]
-                   :secret-paths-included? :bool} expected-type)
-               (= expected-type (get-in expressions [address :type]))
-               (= sender (get-in scopes [scope :target-id]) (:origin-fn-id binding))
-               (= 1 (count path)) (= :bundle (:name (descriptor/find-node (:configured-contract node) path)))
-               (= (ids/binding-id sender (first path)) (:binding-id binding)))
+  (when (and (= :container-materialization trigger) (empty? additional-types)
+             (types/record-type? expected-type) (every? keyword? (keys expected-type)))
+    (when-let [source (exact-record-projection-origin analysis expressions address expected-type)]
       (when-let [producer (list-domain/value-scope analysis expressions source)]
-        ;; The encoder preserves the checked ZIPMAP's four readable keys.
-        ;; Its nested wire values can contain EDN tags.
-        (= expected-type (wire-export-payload analysis expressions scopes producer expected-type))))))
+        (some? (materialized-transform-input analysis expressions scopes producer expected-type))))))
 
 
 (defn- supplied-dependency-record?
@@ -3086,16 +3076,13 @@
                        (= expected-type (:type (native-records source)))))
                 (assoc-in plan [:value-obligations address] [])
                 (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types)
-                     (let [[scope path] address]
-                       (and (= [(ids/slot-id (ids/fn-id "app.registry" :encode-unreadable-kws) :value)] path)
-                            (when-let [type (wire-export-payload analysis expressions scopes scope expected-type)]
-                              (= expected-type type)))))
+                     (= address (materialized-transform-input analysis expressions scopes (first address) expected-type)))
                 (assoc-in plan [:value-obligations address] [expected-type])
                 (or (and (= [:container-type :container-materialization] [kind trigger])
                          (#{[[:map :keyword :any]] [[:union :null [:map :keyword :any]]]} additional-types)
                          (native-argument? analysis address "core.collections" :assoc :map)
                          (lookup-abi/closure-record? analysis expressions scopes closures address expected-type))
-                    (and (= :container-type kind) (wire-export-container? analysis expressions scopes entry)))
+                    (and (= :container-type kind) (transformed-container? analysis expressions scopes entry)))
                 (assoc-in plan [:container-obligations address] {:required (vec (sort (keys expected-type))) :key-type :keyword})
                 (= :container-type kind)
                 (let [{:keys [source key-type] :as proof} (if-let [record (or (whole-record-lookup-source analysis expressions scopes entry)
@@ -4197,15 +4184,15 @@
 
 (defn- returned-route-handler?
   [analysis expressions scopes [scope path :as address] parameters external]
-  (let [handler (ids/fn-id "app.common" :assoc-handler)
-        association (ids/fn-id "core.collections" :assoc)
+  (let [association (ids/fn-id "core.collections" :assoc)
         argument (fn [name] [scope [(ids/slot-id association name)]])
         target (argument :value)
         invocation (:scope (expressions address))
         frame (partial enclosing-callback (::callback-scopes analysis))]
     (and (<= (count parameters) 1)
-         (= handler (get-in analysis [:scopes (second scope) :fn-id]))
-         (= [(ids/slot-id handler :handler)] path)
+         (= 1 (count path))
+         (uuid? (get-in scopes [scope :target-id]))
+         (= (get-in scopes [scope :target-id]) (get-in analysis [:scopes (second scope) :fn-id]))
          (list-domain/native? analysis scopes scope association
                               '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{})
          (= {:op :literal :value {}} (select-keys (get expressions (argument :map)) [:op :value]))

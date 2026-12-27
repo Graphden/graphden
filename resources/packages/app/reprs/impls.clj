@@ -84,6 +84,6 @@
   {:fn-return-type fn-return-type-fn
    :_repr-canonical-declared-type {:impl _repr-canonical-declared-type :taint-propagate? true}
    :_repr-runtime-type {:impl _repr-runtime-type :taint-propagate? true}
-   :_repr-registry _repr-registry
+   :_repr-registry {:impl _repr-registry :materialized-result? true}
    :_repr-render-safe {:impl _repr-render-safe :taint-propagate? true}
    :svg-polyline-points svg-polyline-points})

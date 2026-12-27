@@ -2488,12 +2488,12 @@
 
 
 (deftest route-handler-keeps-only-verified-supplied-cells-after-return
-  (let [handler (ids/fn-id "app.common" :assoc-handler)
+  (let [handler (random-uuid)
         association (ids/fn-id "core.collections" :assoc)
         root (random-uuid)
         scope [root [(random-uuid)]]
         argument-paths (into {} (map (fn [name] [name [(ids/slot-id association name)]])) [:map :key :value])
-        abi {:base-fn-id association :argument-paths argument-paths
+        abi {:target-id handler :base-fn-id association :argument-paths argument-paths
              :root-entry {:fn-id association :namespace "core.collections" :name :assoc
                           :args '{:map [:union :null [:map a :any]] :key :any :value :any}
                           :return :any :effects #{}}}
@@ -2503,7 +2503,7 @@
                   ::ir/callback-scopes #{invocation nested}}
         scopes {scope abi}
         argument (fn [name] [scope (argument-paths name)])
-        address [scope [(ids/slot-id handler :handler)]]
+        address [scope [(random-uuid)]]
         supplied [invocation [(random-uuid)]]
         local-default [invocation [(random-uuid)]]
         nested-default [nested [(random-uuid)]]

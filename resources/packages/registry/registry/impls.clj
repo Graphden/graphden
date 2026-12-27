@@ -710,7 +710,7 @@
    ;; taint-propagate: returns the parsed caller bundle (content passthrough),
    ;; same as core :parse-edn.
    :parse-graph-edn {:impl parse-graph-edn :taint-propagate? true}
-   :encode-unreadable-kws encode-unreadable-kws-fn
+   :encode-unreadable-kws {:impl encode-unreadable-kws-fn :materialized-result? true}
    :_namespace-external-dep-facts _namespace-external-dep-facts
    :current-org-id current-org-id
    :tenancy-active? tenancy-active?

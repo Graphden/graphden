@@ -33,3 +33,18 @@
     (is (not (guarded? (assoc-in idx [:fns valid :parent-ids] [(ids/fn-id "core.logic" :nil?)]))))
     (is (not (guarded? (update idx :by-id conj (ref-row rows (ids/slot-id condition :else) owner)))))
     (is (not (guarded? (assoc-in idx [:by-id check-id :scope-path] [(random-uuid)]))))))
+
+
+(deftest option-attributes-consume-the-positional-item
+  (let [owner (random-uuid)
+        via (random-uuid)
+        local {:fn-id owner :uses [] :slot-id (random-uuid) :name :item}
+        attr {:fn-id (random-uuid) :uses [via] :slot-id (random-uuid) :name :item}
+        project (partial #'picker/option-reader owner)
+        reader (project [attr local])]
+    (is (= [[via] [(:slot-id attr)] [] [(:slot-id local)]]
+           (mapv reader [:scope-path :target-path :projection-scope-path :projection-path])))
+    (doseq [sites [[local] [local attr attr] [local (assoc attr :name :value)]
+                   [local (assoc attr :callbacks [[via]])] [local (assoc attr :uses [via via])]
+                   [(assoc local :fn-id (random-uuid)) attr]]]
+      (is (thrown? clojure.lang.ExceptionInfo (project sites))))))

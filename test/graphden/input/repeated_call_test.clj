@@ -205,3 +205,20 @@
     (is (not (realized? cell)))
     (is (empty? (repeated/groups (update-in direct [:scopes left :root-entry] dissoc :share-read?) analysis)))
     (is (empty? (repeated/groups (assoc-in direct [:scopes right :root-entry :effects] #{:db :time}) analysis)))))
+
+
+(deftest shared-operations-are-local-to-one-frame
+  (let [{:keys [left right anchor redirect plan analysis]} (scenario)
+        plan (update plan :scopes update-vals #(assoc % :root-entry {:effects #{:db} :once-per-input? true}))
+        groups (repeated/groups plan analysis)
+        frame {:ir {::memo/repeated groups} ::memo/frame-key (Object.) :cells {anchor (Object.)}}
+        key-for memo/invocation-input-key]
+    (is (= #{left right} (set (keys groups))))
+    (is (= (key-for frame left) (key-for frame right)))
+    (is (not= (key-for frame left) (key-for (assoc frame ::memo/frame-key (Object.)) right)))
+    (doseq [changed [(update-in plan [:scopes right :root-entry] dissoc :once-per-input?)
+                     (assoc-in plan [:scopes right :root-entry :effects] #{:http})
+                     (assoc-in plan [:expressions redirect :source] redirect)
+                     (assoc-in plan [:value-obligations redirect] [:text])
+                     (assoc plan :frame-layouts {left {:scopes [left]} right {:scopes [right]}})]]
+      (is (empty? (repeated/groups changed analysis))))))

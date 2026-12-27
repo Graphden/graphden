@@ -33,13 +33,20 @@
                   (mapcat (comp scope-chain key))) scopes))
 
 
+(defn- once-per-input?
+  "An operation may opt into shared evaluation inside one invocation.
+   Unlike a read, it never makes its enclosing program shareable."
+  [{:keys [root-entry]}]
+  (and (= #{:db} (:effects root-entry)) (true? (:once-per-input? root-entry))))
+
+
 (defn- candidate-groups
   [{:keys [frame-layouts scopes expressions]}]
   (let [db (database-programs scopes)
         invoked (into #{} (keep #(when (= :invoke (:op %)) (:scope %))) (vals expressions))]
     (->> (for [[frame layout] frame-layouts
                scope (:scopes layout)
-               :when (and (db scope) (invoked scope))]
+               :when (and (invoked scope) (or (db scope) (once-per-input? (scopes scope))))]
            [scope frame])
          (group-by #(get-in scopes [(first %) :target-id]))
          (keep (fn [[target uses]]
@@ -155,8 +162,9 @@
 (defn- checked
   [analysis plan {:keys [children by-scope creators]} inputs root]
   (let [local (children root)
-        scopes (select-keys (:scopes plan) local)]
-    (when (every? shareable? (vals scopes))
+        scopes (select-keys (:scopes plan) local)
+        once? (once-per-input? (scopes root))]
+    (when (every? shareable? (vals (if once? (dissoc scopes root) scopes)))
       (let [comparison (comparison-plan plan (into {} (mapcat by-scope) local))
             nodes (canonical-inputs analysis plan (:expressions comparison) scopes)
             closed (into #{} (comp (keep (:closures plan {})) (mapcat :call-sites) (map :address)) (keys nodes))
@@ -170,7 +178,7 @@
                                              root external creators (constantly true))]
             {:code [program (into {} (map (fn [[[_ path] fields :as address]]
                                             [[(subvec path (count (second root))) fields] (inputs address)])) supplied)]
-             :captures (captured-inputs nodes external)
+             :captures (when-not once? (captured-inputs nodes external))
              :omitted omitted}))))))
 
 

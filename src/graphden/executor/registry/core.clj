@@ -515,6 +515,7 @@
                    ;; propagation centrally on this base-fn's results.
                    (:taint-propagate? fn-def)  (assoc :taint-propagate? true)
                    (true? (:share-read? fn-def)) (assoc :share-read? true)
+                   (true? (:once-per-input? fn-def)) (assoc :once-per-input? true)
                    (true? (:request-body-reader? fn-def)) (assoc :request-body-reader? true)
                    (true? (:decodes-type? fn-def)) (assoc :decodes-type? true)
                    ;; Traversing the native result's checked fields does

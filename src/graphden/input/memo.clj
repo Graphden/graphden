@@ -14,7 +14,6 @@
     [graphden.input.repeated-call :as repeated]
     [graphden.input.retry-memo :as retry]
     [graphden.input.runtime :as input]
-    [graphden.input.test-run-memo :as test-run]
     [graphden.input.variables :as variables]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
@@ -411,7 +410,6 @@
         leaf-reads (merge (hof-memo/panel-reads plan analysis) reference-reads (retry/reads plan analysis) (provenance-reads plan))
         repeated (repeated/groups plan analysis)
         journals (journal-inputs plan (:fn-id analysis))
-        test-runs (test-run/reads plan analysis)
         writes (mirror-writes plan analysis)
         registry-reads (registry-version-read-scopes plan analysis)
         form-registry-reads (form-registry-read-scopes plan analysis)]
@@ -420,7 +418,6 @@
       (seq guarded) (assoc ::guarded guarded)
       (seq repeated) (assoc ::repeated repeated)
       (seq journals) (assoc ::journals journals)
-      (seq test-runs) (assoc ::test-runs test-runs)
       (seq writes) (assoc ::mirror-writes writes)
       (seq registry-reads) (assoc ::registry-reads registry-reads)
       (seq form-registry-reads) (assoc ::form-registry-reads form-registry-reads)
@@ -432,9 +429,6 @@
   [{:keys [ir cells input-keys] :as frame} scope]
   (or (when-let [{:keys [token captures]} (get-in ir [::guarded scope])]
         (into [token] (map #(or (cells %) (ir/reject! :callback-outside-invocation {:scope scope}))) captures))
-      (when-let [address (get-in ir [::test-runs scope])]
-        (when-let [request (cells address)]
-          [::test-run request]))
       (if-let [{:keys [anchor arguments]} (get-in ir [:query-read-keys scope])]
         (if-let [request (cells anchor)]
           (into [::query-read request] (map #(deref (cells %))) arguments)

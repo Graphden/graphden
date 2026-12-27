@@ -28,6 +28,6 @@
 
 
 (def impls
-  {:_tests-discover _tests-discover
-   :_tests-execute-selected {:impl _tests-execute-selected :taint-propagate? true}
+  {:_tests-discover {:impl _tests-discover :share-read? true}
+   :_tests-execute-selected {:impl _tests-execute-selected :once-per-input? true :taint-propagate? true}
    :_tests-status-facts _tests-status-facts})

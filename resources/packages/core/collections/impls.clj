@@ -620,9 +620,12 @@
   [bindings-info default-ret]
   (let [{keys-form :value checked-keys :list-elements} (:keys bindings-info)
         {val-elems :elem-types checked-vals :list-elements} (:vals bindings-info)
-        keys-form (if (vector? checked-keys)
-                    (when (every? :value-present checked-keys) checked-keys)
-                    keys-form)
+        keys-form (cond
+                    (vector? checked-keys) (when (every? :value-present checked-keys) checked-keys)
+                    (get-in bindings-info [:keys :value-present])
+                    (when (and (vector? keys-form) (every? keyword? keys-form))
+                      (mapv #(hash-map :value %) keys-form))
+                    :else keys-form)
         val-elems (if (vector? checked-vals)
                     (when (every? :type checked-vals) (mapv :type checked-vals))
                     val-elems)

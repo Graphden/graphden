@@ -510,6 +510,11 @@
         (is (= {:id :uuid :count :int} (r {:keys key-facts :vals value-facts} fallback)))
         (is (= fallback (r {:keys (assoc-in key-facts [:list-elements 0 :value-present] false) :vals value-facts} fallback)))
         (is (= fallback (r {:keys key-facts :vals (update value-facts :list-elements pop)} fallback)))))
+    (testing "a literal vector carries its own keys and never unwraps nested maps"
+      (let [infer #(r {:keys {:value-present true :value %}
+                       :vals {:list-elements [{:type :int} {:type :uuid}]}} :fallback)]
+        (is (= {:n :int :id :uuid} (infer [:n :id])))
+        (is (= :fallback (infer [{:value :n} {:value :id}])))))
     (testing "a COUNT mismatch degrades — no partial record"
       (is (= [:map :keyword :any]
              (r {:keys {:value [{:value :status} {:value :body}]}

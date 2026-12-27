@@ -3,6 +3,8 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.crud.test-runs :as runs]
     [graphden.executor.test-setup :as setup]
+    [graphden.packages.records.ids :as ids]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.test-api :as api]))
 
 
@@ -62,3 +64,19 @@
               {:fn-id (str b) :fn-name "b" :namespace-id nil :platform? false}]
              (api/tests-with-statuses (:ctx *graph*))))
       (is (= 1 @calls) "identities and statuses come from one scoped batch"))))
+
+
+(deftest each-json-request-starts-one-batch
+  (let [id (random-uuid)
+        route (installed/execute (:ctx *graph*) (ids/fn-id "app.routes" :api-tests-run) {})
+        handler (get-in (second route) ["post" "handler"])
+        calls (atom [])]
+    (with-redefs [runs/test-facts (fn [_] [{:id id :name "example" :namespace-id nil :platform? false}])
+                  runs/run-selected-tests! (fn [_ selected timeout]
+                                             (swap! calls conj [(vec selected) timeout])
+                                             (mapv #(hash-map :fn-id (str %) :status :succeeded) selected))]
+      (doseq [body ["{}" "{\"fn-ids\":[\"invalid\"],\"timeout-ms\":50}"]]
+        (is (= 200 (:status (handler {:request-method :post :uri "/api/tests/run"
+                                      :headers {"content-type" "application/json"}
+                                      :async-channel nil :query-string nil :body body})))))
+      (is (= [[[id] nil] [[] 50]] @calls)))))

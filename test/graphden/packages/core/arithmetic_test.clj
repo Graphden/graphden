@@ -79,3 +79,11 @@
     (is (fn? rule) "`:quot` carries a return-type rule")
     (is (= :int (rule (info :int :int) :numeric)))
     (is (= :numeric (rule (info :int :numeric) :numeric)))))
+
+
+(deftest closed-integer-operands-preserve-refined-counts
+  (let [rule (:return-type-rule (get impls/*impls* :sub))
+        result #(rule {:nums {:type [:list :numeric]
+                              :list-elements [{:type [:refine :int [:>= 0]]} {:type %}]}} :numeric)]
+    (is (= :int (result :int)))
+    (is (= :numeric (result [:refine :numeric [:>= 0]])))))

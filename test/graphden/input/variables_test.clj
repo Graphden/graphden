@@ -117,3 +117,10 @@
     (is (nil? (variables/shared-whole-record [record [:union :null {:id :uuid}]])))
     (is (nil? (variables/shared-whole-record [record [:union :null :text record]])))
     (is (nil? (variables/shared-whole-record [{:id 'a} [:union :null {:id 'a}]])))))
+
+
+(deftest typed-lists-determine-the-shared-domain-of-sequence-readers
+  (doseq [items ['[:list a] [:list :int]]]
+    (is (= items (variables/shared-value-domain [:sequence items :sequence])))
+    (is (= items (variables/shared-value-domain [items :sequence])))
+    (is (nil? (variables/shared-value-domain [items :sequence [:list :text]])))))

@@ -85,7 +85,7 @@
   (when-let [narrow (some #(when (types/list-type? %) %) readers)]
     (let [domain (canonical-value-binders narrow)
           nullable (types/make-union [:null domain])
-          fits? #(contains? #{domain nullable} (canonical-value-binders %))]
+          fits? #(contains? #{domain nullable :sequence} (canonical-value-binders %))]
       (when (and (not (types/type-any? types/fn-type? narrow)) (every? fits? readers))
         narrow))))
 

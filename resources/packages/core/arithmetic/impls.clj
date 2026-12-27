@@ -151,13 +151,18 @@
     (when (types/list-type? t) (types/list-elem t))))
 
 
+(defn- integer-type?
+  [t]
+  (or (= :int t) (and (types/refine-type? t) (= :int (types/refine-base t)))))
+
+
 (defn- narrow-numeric-to-int
   [bindings-info default-ret]
   (let [element-type (nums-elem-type bindings-info)
         elements (get-in bindings-info [:nums :list-elements])]
-    (if (or (= :int element-type)
+    (if (or (integer-type? element-type)
             (and element-type (vector? elements) (seq elements)
-                 (every? #(= :int (:type %)) elements)))
+                 (every? (comp integer-type? :type) elements)))
       :int
       default-ret)))
 

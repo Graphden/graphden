@@ -41,7 +41,6 @@
     [graphden.input.rows :as rows]
     [graphden.input.stack-frames :as stack-frames]
     [graphden.input.surface :as surface]
-    [graphden.input.test-selection-abi :as test-selection]
     [graphden.input.text-record :as text-record]
     [graphden.input.try-result :as try-result]
     [graphden.input.type-expression-abi :as type-expression]
@@ -1629,6 +1628,30 @@
           expected)))))
 
 
+(defn- projected-list-lookup
+  "Validate a projected optional list at its consumer. Only a checked
+   dictionary lookup with a nil default may supply the dynamic value."
+  [analysis expressions scopes address expected]
+  (when (and (= expected (:type (expressions address)))
+             (types/union-type? expected) (nullable-list-domain expected)
+             (validatable-type? expected))
+    (let [source #(checked-projection-source analysis expressions % expected #{})
+          terminal (if (= :read (:op (expressions address))) (source address) address)
+          fallback (when terminal (raw-ring/callback-field-fallback analysis expressions scopes terminal))
+          raw (if fallback (source fallback) terminal)
+          id (ids/fn-id "core.collections" :get)]
+      (when (and raw (or fallback (not= address raw)))
+        (when-let [scope (list-domain/value-scope analysis expressions raw)]
+          (let [key (expressions [scope [(ids/slot-id id :key)]])
+                default (expressions [scope [(ids/slot-id id :default)]])]
+            (when (and (= :literal (:op key)) (keyword? (:value key))
+                       (= [:literal nil] ((juxt :op :value) default))
+                       (list-domain/native? analysis scopes scope id
+                                            '{:coll [:union :null [:list :any] [:map a :any] [:set :any]]
+                                              :key :any :default :any} :any #{}))
+              expected)))))))
+
+
 (defn- lookup-list-read
   [analysis expressions scopes [scope path :as address] expected]
   (let [get-id (ids/fn-id "core.collections" :get)
@@ -2116,7 +2139,7 @@
                       (callback-input/read-type (::callback-input/domains analysis) address expected-type)
                       (callback-input/every-read-type scopes address expected-type)
                       (when (empty? additional-types)
-                        (test-selection/raw-selection-read-type analysis expressions scopes address expected-type))
+                        (projected-list-lookup analysis expressions scopes address expected-type))
                       (when (and (#{:literal :invoke} op) (empty? additional-types))
                         (or (stored-list-read analysis expressions scopes address expected-type)
                             (shallow-invocation-read analysis expressions scopes address expected-type))))))]

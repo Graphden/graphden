@@ -6,7 +6,6 @@
     [graphden.input.core :as input]
     [graphden.input.field-default :as field-default]
     [graphden.input.format :as format]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
     [graphden.types.core :as types]
@@ -57,9 +56,7 @@
   (update-vals (receipt/checked (get fns owner) (get members owner) fields
                                 #(records/resolve-type-ref % {} (get-in fns [owner :org-id])))
                (fn [token]
-                 (merge {:type (receipt/decode token (fn [id] (type-body ctx id seen)) consume-node!)}
-                        (when-some [required (:after-required (history/resolve-token token))]
-                          {:required required})))))
+                 {:type (receipt/decode token (fn [id] (type-body ctx id seen)) consume-node!)})))
 
 
 (defn- stored-body
@@ -205,7 +202,6 @@
     (mapv (fn [field]
             (let [name (keyword (:name field))
                   contract (precise (:id field))
-                  field (merge field (select-keys contract [:required]))
                   child (declared-field-node ctx type-id field (get rich name) seen (:type contract))]
               (when-not (= (get rich name) (:type child))
                 (context/reject! :field-type-mismatch {:type-id type-id :field-id (:id field)}))

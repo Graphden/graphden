@@ -9,7 +9,6 @@
     [graphden.input.precise-storage :as precise]
     [graphden.input.source-rich-types :as rich]
     [graphden.packages.rebase :as rebase]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.types :as records]
@@ -83,11 +82,7 @@
       (reject! :named-record-evidence-required id))
     (doseq [[position [field type]] (map-indexed vector form)]
       (when-not (field-membership? by-id id position field
-                                   (let [slot (get by-id (ids/slot-id id field))
-                                         revision (history/resolve-token (history/token slot))]
-                                     (if (and revision (= (type-id type) (type-id (:after revision))))
-                                       (type-id (:before revision))
-                                       (type-id type))))
+                                   (type-id type))
         (reject! :named-record-evidence-required id)))
     form))
 

@@ -16,7 +16,6 @@
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
     [graphden.input.nullable-operands :as nullable-operands]
-    [graphden.input.precise-storage :as precise]
     [graphden.input.record-constructor :as constructor]
     [graphden.input.rows :as rows]
     [graphden.input.scoped-source :as scoped-source]
@@ -37,7 +36,6 @@
     [graphden.input.source-public-cells :as public-cells]
     [graphden.input.source-query-parameters :as query-parameters]
     [graphden.input.source-reader-writers :as writers]
-    [graphden.input.source-receipts :as receipts]
     [graphden.input.source-reference-alias :as reference-alias]
     [graphden.input.source-rename :as rename]
     [graphden.input.source-rich-types :as rich]
@@ -525,7 +523,7 @@
         source (get field-by-id (first (:projection-path row)))]
     (and (= "projection" (:expression-kind row)) (= [] (:scope-path row) (:projection-scope-path row))
          (= [(:id target)] target-path) (= [(:id source)] (:projection-path row))
-         (uuid? type-override-fn-id) (= type-override-fn-id (:type-override-fn-id row) (or (precise/correction-type-id type-rows type-ids (:type-id contract) source) (:type-id source)))
+         (uuid? type-override-fn-id) (= type-override-fn-id (:type-override-fn-id row) (:type-id source))
          (= type (:type source))
          (or (descriptor/stored-source-type? type type-override-fn-id type-ids)
              (rich/inline-record-return? type-rows type-override-fn-id type type-ids)
@@ -858,7 +856,6 @@
                                                    (optional-alias-field-default? type-rows entry field)
                                                    (proven-public-field-default? entry field))))
                                       (or (descriptor/stored-source-type? type type-id named-ids)
-                                          (receipts/corrected-source-field? type-rows named-ids entry field)
                                           (and (uuid? type-id) (= type-id (get named-ids type)))
                                           (rich/callable-field? type-rows type-id type named-ids)
                                           (rich/callback-list-field? type-rows type-id type named-ids)

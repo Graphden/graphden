@@ -219,6 +219,8 @@
               :metadata-proofs {id proof}}
         asserted #(metadata/asserted-read-type %1 binding %2)]
     (is (= expected (asserted node [:union :null {:name :text}])))
+    (is (= expected (asserted node [:map :keyword :text])))
+    (is (nil? (asserted node [:map :int :text])))
     (is (= expected (asserted node :null)))
     (is (nil? (asserted node [:union :text :null])))
     (is (nil? (asserted (assoc-in node [:metadata-proofs id :type-policy] :rejected) :null)))

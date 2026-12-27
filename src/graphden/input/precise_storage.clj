@@ -4,7 +4,6 @@
     [graphden.input.context :as context]
     [graphden.input.migration :as migration]
     [graphden.input.persisted-type :as persisted]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
     [graphden.types.core :as types]
@@ -56,7 +55,7 @@
                           (when-not (and member (empty? more) (migration/same-edn? expected member))
                             (context/reject! :precise-field-membership-required {:field-id field}))
                           [(str field) (str (:type-fn-id original-row)) (str (:id member)) (:position member)
-                           (or (history/token original-row) (schema type names module-name))])) (sort-by (comp str key) plans))
+                           (schema type names module-name)])) (sort-by (comp str key) plans))
         value [receipt/tag entries]
         owner-row (some #(when (= owner (:id %)) %) rows)]
     (when-not (and (= :fn (:kind owner-row)) (nil? (:constraint owner-row)))
@@ -76,18 +75,16 @@
                   (when (= :slot (:kind row))
                     (let [spec (get specs (keyword name))
                           type (if (records/type-spec-map? spec) (:type spec) spec)
-                          revision (history/token row)
                           [member & others] (members id)]
-                      (when (or revision
-                                (and member (nil? (:source-slot-id row))
-                                     (precise-type? type)
-                                     (= type-fn-id (records/resolve-type-ref type names))
-                                     (erased-primitive? type type-fn-id)))
+                      (when (and member (nil? (:source-slot-id row))
+                                 (precise-type? type)
+                                 (= type-fn-id (records/resolve-type-ref type names))
+                                 (erased-primitive? type type-fn-id))
                         (when-not (and (= id (ids/slot-id owner name))
                                        (= (:id member) (ids/fn-slot-id owner id)) (empty? others))
                           (context/reject! :precise-field-membership-required {:field-id id}))
                         [id {:source-owner owner :original-row row :original-membership member
-                             :module-name module-name :type (if revision (::history/logical-type (meta row)) type)}])))))
+                             :module-name module-name :type type}])))))
           rows)))
 
 
@@ -110,24 +107,3 @@
          rows (persisted/encode-rows original-rows names (:namespace definition))]
      {:precise-fields plans
       :declaration-records (if (seq plans) (attach rows owner plans names nil) rows)})))
-
-
-(defn correction-type-id
-  "Recover the logical FK only for a branch-local receipt on this input
-   type and the matching immutable slot and membership."
-  [type-rows names owner {:keys [id type type-id]}]
-  (when (and owner id)
-    (let [field (first (filter #(= :slot (:kind %)) (get type-rows id)))
-          revision (history/revision field)
-          receipt-owner (first (filter #(= :fn (:kind %)) (get type-rows owner)))]
-      (when (and revision (= (:after revision) type)
-                 (= type-id (:type-fn-id field)
-                    (or (:before-id revision) (records/resolve-type-ref (:before revision) names)))
-                 (some (fn [{:keys [field-id membership-id position] :as entry}]
-                         (and (= id field-id) (= type-id (:type-id entry))
-                              (= (assoc revision :id (history/revision-id field)) (history/resolve-token (:type entry)))
-                              (some #(and (= :fn-slot (:kind %)) (= owner (:fn-id %))
-                                          (= id (:slot-id %)) (= position (:position %)))
-                                    (get type-rows membership-id))))
-                       (receipt/entries (:constraint receipt-owner))))
-        (records/resolve-type-ref type names)))))

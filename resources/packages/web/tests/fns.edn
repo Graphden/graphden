@@ -196,7 +196,7 @@
    :parent :vec
    :input {:resp {:type :any, :description "The Ring response under test. The lookups return nil for absent response keys.", :required false, :default nil}, :coll {:type [:list a], :description "Sequence / collection to coerce.", :required true}}
    :bind {:coll [:list-builder {:tail :append-only, :items [[:ref :web.tests/_anon-7e2bbe28e6a85f3d] [:ref :web.tests/_anon-0a8c984e53da255c] [:ref :web.tests/_anon-dc6dd41d13bca09a] [:ref :web.tests/_anon-46edc618cf46fdb8]]}], [:coll :item-2 :default :resp] [:project [:resp]], [:coll :item-3 :resp] [:project [:resp]], [:coll :item-2 :value :resp] [:project [:resp]], [:coll :item-1 :default :resp] [:project [:resp]], [:coll :item-0 :resp] [:project [:resp]], [:coll :item-1 :value :resp] [:project [:resp]]}
-   :alias-sources {:resp {:path [:coll :item-0 :resp], :type :jsonb}}}
+   :alias-sources {:resp {:path [:coll :item-0 :resp], :type :any}}}
 
   ;; Ring handlers for the wrap tests. A handler that ignores the request
   ;; declares `:lambda-params []`; one that reads it declares `[:request]`.

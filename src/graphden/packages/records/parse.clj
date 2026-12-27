@@ -6,7 +6,6 @@
   (:require
     [clojure.tools.logging :as log]
     [graphden.packages.rebase :as rebase]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.slot-resolution :as slot-res]
     [graphden.packages.records.types :as types]
@@ -850,17 +849,6 @@
                          definition)))
 
 
-(defn- restore-field-history
-  [rows {fn-name :name ns-id :namespace shape :type} name->id]
-  (let [owner (when (map? shape) (ids/fn-id ns-id fn-name))
-        declared (when owner
-                   (into {} (map (fn [[field spec]]
-                                   [(ids/slot-id owner field) (if (types/type-spec-map? spec) (:type spec) spec)]))
-                         shape))
-        resolve-type #(types/resolve-type-ref % name->id)]
-    (mapv #(history/immutable-slot % resolve-type (get declared (:id %))) rows)))
-
-
 (defn parse-fn-def
   "Dispatches on EDN entry shape; returns vector of records.
 
@@ -930,8 +918,7 @@
                            (if (= 2 (count ft)) (pop canonical) canonical))
              :description description}])
          :else             (parse-base-fn fn-def (or (:input fn-def) (:args fn-def)) name->id))
-       (attach-fn-meta fn-def)
-       (restore-field-history fn-def name->id))))
+       (attach-fn-meta fn-def))))
 
 
 (defn- inline-anon-fn-def?

@@ -1,6 +1,7 @@
 (ns graphden.test-infra.public-inputs
   "Public input names shared by source inference and installed signatures."
   (:require
+    [clojure.string :as str]
     [clojure.test :refer [is]]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.packages.records.ids :as ids]
@@ -175,3 +176,74 @@
             (str n " callback signature"))))
     (doseq [n (conj (keys list-projection) :explorer-view)]
       (is (= #{:db} (:effects (first (by-name n)))) (str n " database effect")))))
+
+
+(defn- installed-call
+  [ctx module function]
+  (let [id (ids/fn-id module function)]
+    (partial runtime/execute (installed/prepare ctx id) id)))
+
+
+(defn exercise-version-inputs!
+  "Branch selection captures the same versions across multiple callbacks."
+  [ctx]
+  (let [resolve-one (installed-call ctx "storage.versioned" :_rv-resolved-version-for-eid)
+        topic {:branch-id "topic" :created-at 2}
+        latest {:branch-id "main" :created-at 4}
+        versions {"a" [latest topic {:branch-id "main" :created-at 1}]}]
+    (doseq [[id chain expected] [["a" ["unused" "topic" "main"] topic]
+                                 ["a" ["main"] latest]
+                                 ["absent" ["topic"] nil]
+                                 ["a" [] nil]]]
+      (is (= expected (resolve-one {:item {:id id} :branch-chain chain :versions-by-eid versions}))))
+    (let [invalid {:item {:id "a"} :versions-by-eid {"a" [42]}}]
+      (is (nil? (resolve-one (assoc invalid :branch-chain []))))
+      (is (= :execution-error/type-mismatch
+             (try (resolve-one (assoc invalid :branch-chain ["main"])) nil
+                  (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))
+  (let [mapped (installed-call ctx "storage.versioned" :_rv-mapped-rows)
+        args {:identities [{:id "a"} {:id "b"} {:id "missing"}]
+              :branch-chain [:missing :main] :version-data-fields [:label]
+              :versions-by-eid {:key-fn {:version-id-field :eid}
+                                :version-rows [{:eid "a" :branch-id :main :created-at 1 :label "old"}
+                                               {:eid "a" :branch-id :main :created-at 3 :label "current"}
+                                               {:eid "b" :branch-id :main :created-at 4 :label "second"}]}}]
+    (is (= [{:id "a" :label "current"} {:id "b" :label "second"} nil] (mapped args)))
+    (is (= [nil nil nil] (mapped (assoc args :branch-chain []))))
+    (is (= [] (mapped (assoc args :identities []))))))
+
+
+(defn exercise-resource-inputs!
+  [ctx]
+  (let [route (installed/prepare ctx (ids/fn-id "app.common" :route))
+        method (get-in route [::installed/routes [:method]])
+        bundle (installed-call ctx "core.system" :concat-resources)
+        calls (atom [])
+        reader (fn [item] (swap! calls conj item) (str/upper-case item))]
+    (is (false? (:required method)))
+    (is (= [:union :keyword :null :text] (:type method)))
+    (doseq [[paths expected] [[nil ""] [[] ""] [["z"] "Z"] [["b" "a" "b"] "B\n\nA\n\nB"]]]
+      (reset! calls [])
+      (is (= expected (bundle {:paths paths :coll {:reader reader}})))
+      (is (= (vec paths) @calls)))))
+
+
+(defn exercise-envelope-inputs!
+  [ctx]
+  (let [response (installed-call ctx "web.errors" :json-envelope-response)
+        headers {"Content-Type" "application/json"}]
+    (doseq [[input expected] [[nil {:status 200 :headers headers :body "{}"}]
+                              [{} {:status 200 :headers headers :body "{}"}]
+                              [{:http-status 201 :data "x"} {:status 201 :headers headers :body "{\"data\":\"x\"}"}]
+                              [{:http-status 429 :error "retry"} {:status 429 :headers (assoc headers "Retry-After" "1")
+                                                                  :body "{\"error\":\"retry\"}"}]]]
+      (is (= expected (response {:envelope input}))))
+    (let [failure (try (response {:envelope {:http-status 600}})
+                       nil (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+      (is (= :execution-error/type-mismatch (:type failure)))
+      (is (= :refinement-mismatch (get-in failure [:errors 0 :code]))))
+    (doseq [[n status reason] [[:_import-err-not-a-vector 400 "body-not-a-bundle"] [:_wd-err-pinned 409 "still-installed"]]]
+      (let [result ((installed-call ctx "app.registry" n) {})]
+        (is (= status (:status result)))
+        (is (= headers (:headers result)))
+        (is (str/includes? (:body result) reason))))))

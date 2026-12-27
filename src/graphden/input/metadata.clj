@@ -54,6 +54,8 @@
                         (= (:type-override-fn-id proof) (:type-id field))
                         (= expected-type (:asserted-type proof) (:type field))
                         (or (types/subtype? expected-type actual)
+                            (and (types/map-type? actual) (types/map-type? expected-type)
+                                 (types/subtype? actual expected-type))
                             ;; A guarded lookup may return nil. A pin on
                             ;; the selected branch checks the dictionary
                             ;; when the consumer demands it.

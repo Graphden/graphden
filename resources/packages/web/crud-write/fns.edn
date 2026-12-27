@@ -146,10 +146,10 @@
   {:name :_create-entity-data-or-error
    :description "Per-type parse attempt wrapped in `:try`. Success → entity-data map; throw → `{:parse-error msg}`."
    :parent :try
-   :input {:body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}, :type-str {:type :any, :description nil, :required false}, :form-data {:type [:map [:union :keyword :text] :any], :description "Parsed application/x-www-form-urlencoded form-data map (`{field-name field-value}`). Each per-field fragment looks up its key here.", :required true}}
+   :input {:body {:type [:fn {} a :any :unknown], :description "0-arg callable; its result is returned on success.", :required true}, :on-throw {:type [:fn {:exception :any} b :any :unknown], :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`.", :required true}, :type-str {:type :any, :description nil, :required false}, :form-data {:type [:union :null [:list :any] [:map :any :any] [:set :any]], :description "Parsed application/x-www-form-urlencoded form-data map (`{field-name field-value}`). Each per-field fragment looks up its key here.", :required false}}
    :bind {[:body :clauses :item-7 :form-data] [:project [:form-data]], [:body :clauses :item-1 :form-data] [:project [:form-data]], [:body :clauses :item-3 :form-data] [:project [:form-data]], [:body :clauses :item-5 :form-data] [:project [:form-data]], :on-throw [:ref :web.crud/_create-parse-error-shape], :form-data [:ref :web.crud/_create-form-data], [:body :clauses :item-9 :form-data] [:project [:form-data]], :type-str [:ref :web.crud/_anon-0b258e3818f1f920], [:body :clauses :item-13 :form-data] [:project [:form-data]], [:body :clauses :item-11 :form-data] [:project [:form-data]], :body [:ref :web.crud/_create-entity-data-attempt]}
    :alias-sources {:form-data {:path [:body :clauses :item-1 :form-data], :shared true}}
-   :shared-order [:type-str :form-data]}
+   :shared-order [:type-str :form-data] :configure {[:form-data] {:type :web.crud/_form-data-shape}}}
 
   ;; --- Merge layers: on success → `{base + :entity-data <result>}`;
   ;; on throw → `{base + :parse-error <message>}`; when entity-type or
@@ -925,5 +925,5 @@
    :input {:status {:type :any, :description "HTTP status code (e.g. 400, 409, 500). Flows into the response's `:status` field.", :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :reason {:type :any, :description "Human-readable failure reason — rendered inside the `<p class=\"error\">…</p>` body.", :required false, :default nil}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
    :bind {:map [:ref :web.crud/_anon-d24e0f2f59bacda5], :key [:value :body], :value [:ref :web.crud/_html-error-body], [:value :reason] [:project [:reason]], [:map :status] [:project [:status]]}
    :alias-order [:status :reason]
-   :alias-sources {:status {:path [:map :status], :type :int}, :reason {:path [:value :reason], :type :text}}
+   :alias-sources {:status {:path [:map :status], :type :any}, :reason {:path [:value :reason], :type :any}}
    :return-type {:status :int :headers :text-map :body :text}}]}

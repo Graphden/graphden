@@ -3,9 +3,8 @@
     [graphden.input.context :as context]
     [graphden.input.migration :as migration]
     [graphden.input.persisted-type :as persisted]
-    [graphden.input.precise-storage :refer [attach correction-type-id erased-primitive? precise-type? record-declaration schema]]
+    [graphden.input.precise-storage :refer [attach erased-primitive? precise-type? record-declaration schema]]
     [graphden.input.source-rename :as rename]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
     [graphden.types.field-receipt :as receipt]))
@@ -48,27 +47,6 @@
               specs)))))
 
 
-(defn- historical-fields
-  [{:keys [definition-by-id records-of context]} owner-id]
-  (when-let [definition (get definition-by-id owner-id)]
-    (let [rows (records-of definition)
-          members (group-by :slot-id (filter #(and (= :fn-slot (:kind %)) (= owner-id (:fn-id %))) rows))]
-      (into {}
-            (keep (fn [row]
-                    (when (history/token row)
-                      (let [field (:id row)
-                            [member & others] (get members field)]
-                        (when-not (and (= :slot (:kind row)) (= field (ids/slot-id owner-id (:name row)))
-                                       (= (:id member) (ids/fn-slot-id owner-id field)) (empty? others))
-                          (context/reject! :precise-field-membership-required {:field-id field}))
-                        (let [type (::history/logical-type (meta row))
-                              spec {:as (keyword (:name row)) :type type}]
-                          [field {:source-owner owner-id :original-row row :original-membership member :type type
-                                  :omitted-nil? (and (:default-nil? (history/revision row)) (false? (:required row))
-                                                     (some #(= spec %) (vals (:args definition)))
-                                                     (rename/nil-default-supported? context type))}]))))) rows))))
-
-
 (defn- inherited-aliases
   "A pure rename inherits its source domain even when the physical FK erased it."
   [{:keys [definition-by-id records-of]} owner declared]
@@ -104,8 +82,7 @@
                                             (into [] (comp (filter #(= (:id owner) (:fn-id %)))
                                                            (map (juxt :id identity))) (:fn-slot records))))) ordered)
         declared (into {} (mapcat #(original-fields environment (get-in % [:owner :id]))) ordered)
-        originals (merge declared (into {} (inherited-aliases environment (:fn-id declaration) declared))
-                         (into {} (mapcat #(historical-fields environment (get-in % [:owner :id]))) ordered))
+        originals (merge declared (into {} (inherited-aliases environment (:fn-id declaration) declared)))
         plans (into {} (keep (fn [{:keys [id type type-id]}]
                                (when-let [{old-type :type :keys [original-row module-name] :as proof} (get originals id)]
                                  (when-not (and (= (:type-fn-id original-row) type-id)
@@ -116,12 +93,6 @@
         (-> declaration
             (update :declaration-records attach (:input-type-id declaration) plans names inherited-members)
             (assoc-in [:origin-ledger :precise-fields] plans)))))
-
-
-(defn corrected-source-field?
-  [type-rows names {:keys [input-type-id origin-ledger]} {:keys [id] :as field}]
-  (and (history/token (get-in origin-ledger [:precise-fields id :original-row]))
-       (correction-type-id type-rows names input-type-id field)))
 
 
 (defn adapt-record

@@ -88,11 +88,14 @@
 
 
 (defn- inline-collection-type?
-  "Preserve an exact structural FK for set domains and for collections
-   containing canonical callable execution contracts."
+  "Preserve set domains, generic list branches in unions and canonical
+   callable execution contracts as structural types."
   [form]
   (and (vector? form) (#{:list :map :set :union :tuple} (first form))
        (or (shapes/type-any? shapes/set-type? form)
+           (and (shapes/union-type? form)
+                (some #(and (shapes/list-type? %) (shapes/type-any? shapes/type-var? %))
+                      (shapes/union-members form)))
            (and (#{:list :map} (first form))
                 (shapes/type-any? #(and (vector? %) (= :fn (first %)) (= 5 (count %))) form)))))
 

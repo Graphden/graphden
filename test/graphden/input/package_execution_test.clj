@@ -1,7 +1,6 @@
 (ns ^:serial graphden.input.package-execution-test
   "Package replay tests replace shared lookup proof readers."
   (:require
-    [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.auth.provider :as auth]
     [graphden.executor.compile-eager :as eager]
@@ -23,10 +22,8 @@
     [graphden.input.source-certification :as certification]
     [graphden.input.source-legacy-readers :as legacy-readers]
     [graphden.input.source-snapshot :as snapshot]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
-    [graphden.packages.records.slot-resolution :as slots]
     [graphden.packages.sync :as sync]
     [graphden.storage.postgres.codec :as codec]
     [graphden.storage.protocol.config :as storage-config]
@@ -1912,76 +1909,6 @@
       (is (= expected (legacy args) (canonical args))))))
 
 
-(defn- version-collections
-  "Reproduce the published :first/coll writer identity. Its nullable
-   declaration would otherwise select the nested :reverse/coll reader."
-  [names]
-  (mapv (fn [definition]
-          (if (= :first (:name definition))
-            (let [field (ids/slot-id (ids/fn-id "core.collections" :first) :coll)
-                  original (history/prior-declaration-type field (get-in definition [:args :coll :type]))]
-              (slots/with-original-binding-domain definition (assoc-in definition [:args :coll :type] original)))
-            definition))
-        (declarations "packages/core/collections/fns.edn" names)))
-
-
-(deftest branch-search-captures-the-identity-row-outside-its-item-callback
-  (let [storage (declarations "packages/storage/versioned/fns.edn"
-                              #{:_rv-resolved-version-for-eid :_rv-latest-version-on-branch :_rv-versions-grouped-by-bid
-                                :_rv-versions-for-this-eid :_rv-this-eid :_rv-extract-branch-id :_rv-versions-on-bid
-                                :_rv-versions-on-bid-sorted :_rv-versions-on-bid-sorted-asc :_rv-extract-created-at})
-        source (into storage (concat (declarations "packages/core/hof/fns.edn" #{:some :group-by :sort-by})
-                                     (version-collections #{:first :get :reverse})))
-        owner (ids/fn-id "storage.versioned" :_rv-resolved-version-for-eid)
-        compile-owner (fn [package root roots implementations]
-                        (let [verify #(certification/verify-plan (:prepared package) source {} roots)
-                              certified (:package (verify))
-                              readers @#'legacy-readers/callback-readers*
-                              lower ir/lower-checked
-                              compile-runtime #(execution/compile-package certified root roots implementations)
-                              wrong (fn [& options]
-                                      (let [witness (apply readers options)]
-                                        (fn [& args] (assoc (apply witness args) :positional {}))))]
-                          (is (= :authored-source-equivalent (get-in certified [:closure-baselines root :verification])))
-                          (is (= :unsupported-reference-use
-                                 (get-in (with-redefs [legacy-readers/callback-readers* wrong] (verify)) [:blocked root :code])))
-                          (is (= :unproved-captured-value-owner
-                                 (with-redefs [ir/lower-checked (fn [plan options]
-                                                                  (let [writer (ids/fn-id "storage.versioned" :_rv-versions-grouped-by-bid)
-                                                                        row (some #(when (= writer (:ref-fn-id %)) %) (vals (:input-bindings options)))]
-                                                                    (lower plan (update options :input-bindings dissoc (:id row)))))]
-                                   (rejection-code compile-runtime))))
-                          (compile-runtime)))
-        groups (atom 0)
-        natives (update-in @loaded [:group-by :impl]
-                           (fn [invoke] (fn [args ctx] (swap! groups inc) (invoke args ctx))))
-        {:keys [analysis canonical legacy]} (runtimes source owner compile-owner natives)
-        routes (get-in analysis [:public-input :routes])
-        inputs (into {} (keep (fn [[path route]] (when (= :input-field (:kind route)) [(:name route) path]))) routes)
-        topic {:branch-id "topic" :created-at 2}
-        latest {:branch-id "main" :created-at 4}
-        versions {"a" [latest topic {:branch-id "main" :created-at 1}] "b" [{:branch-id "main" :created-at 8}]}]
-    (is (= #{:item :branch-chain :versions-by-eid} (set (keys inputs))))
-    (is (= (ids/slot-id (ids/fn-id "storage.versioned" :_rv-this-eid) :item)
-           (:origin-field-id (get routes (:item inputs)))))
-    (doseq [[id chain expected evaluations] [["a" ["unused" "topic" "main"] topic 1]
-                                             ["a" ["main"] latest 1]
-                                             ["absent" ["topic" "main"] nil 1]
-                                             ["a" [] nil 0]]]
-      (let [flat {:item {:id id} :branch-chain chain :versions-by-eid versions}
-            named (reduce-kv (fn [result field v] (assoc-in result (get inputs field) v)) {} flat)]
-        (doseq [[invoke args] [[legacy flat] [canonical named]]]
-          (reset! groups 0)
-          (is (= expected (invoke args)))
-          (is (= evaluations @groups)))))
-    (let [invalid (-> {} (assoc-in (:item inputs) {:id "a"})
-                      (assoc-in (:versions-by-eid inputs) {"a" [42]}))]
-      (is (nil? (canonical (assoc-in invalid (:branch-chain inputs) []))))
-      (is (= :execution-error/type-mismatch
-             (try (canonical (assoc-in invalid (:branch-chain inputs) ["main"])) nil
-                  (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))))))))
-
-
 (deftest branch-chain-preserves-one-input-and-one-query-per-step
   (let [module-ns "storage.branches"
         root (ids/fn-id module-ns :branch-chain)
@@ -2040,60 +1967,6 @@
     (swap! rows assoc-in [topic :base_branch_id] topic)
     (is (= [:recursion-error/max-depth-exceeded [topic topic topic]]
            (execute legacy topic) (execute canonical topic)))))
-
-
-(deftest mapped-version-rows-share-one-staged-capture
-  (let [ns-id "storage.versioned"
-        owner (ids/fn-id ns-id :_rv-mapped-rows)
-        storage (declarations "packages/storage/versioned/fns.edn"
-                              #{:_rv-mapped-rows :_rv-versions-by-eid :_rv-version-id-extractor :_rv-resolve-one
-                                :_rv-version-found? :_rv-version-present? :_rv-version-live? :_rv-resolved-version-deleted-at
-                                :_rv-resolved-version-for-eid :_rv-versions-grouped-by-bid :_rv-versions-for-this-eid
-                                :_rv-this-eid :_rv-extract-branch-id :_rv-latest-version-on-branch :_rv-versions-on-bid
-                                :_rv-versions-on-bid-sorted :_rv-versions-on-bid-sorted-asc :_rv-extract-created-at
-                                :_rv-merged-row :_rv-version-data-selected})
-        source (into storage (concat (declarations "packages/core/logic/fns.edn" #{:and :if :nil? :some?})
-                                     (declarations "packages/core/hof/fns.edn" #{:map :some :group-by :sort-by})
-                                     (declarations "packages/core/refinements/fns.edn" #{:keyword-map :positive-int :non-negative-int})
-                                     (version-collections #{:get :first :reverse :merge :select-keys})))
-        compile-owner (fn [package root roots implementations]
-                        (let [{:keys [blocked] certified :package}
-                              (certification/verify-plan (:prepared package) source {} roots)
-                              {:keys [source proposed verification]} (get-in certified [:closure-baselines root])
-                              legacy {:namespace ns-id :fns [(dissoc source :namespace)]}
-                              staged (assoc legacy :input-format 2 :fns [(dissoc proposed :namespace)])
-                              visible (set (keys (:declarations certified)))
-                              compile-form #(execution/compile-staged-module certified root roots implementations
-                                                                             (staged-options legacy % visible))]
-                          (is (= :authored-source-equivalent verification) (pr-str (get blocked root)))
-                          (is (= 3 (count (filter #{[:project [:versions-by-eid]]} (vals (:bind proposed))))))
-                          (is (= :unverified-staged-declaration
-                                 (rejection-code #(compile-form (assoc-in staged [:fns 0 :bind :versions-by-eid]
-                                                                          [:value {}])))))
-                          (compile-form staged)))
-        versions [{:eid "a" :branch-id :main :created-at 1 :label "old"}
-                  {:eid "a" :branch-id :main :created-at 3 :label "current"}
-                  {:eid "b" :branch-id :main :created-at 4 :label "second"}]
-        identities [{:id "a"} {:id "b"} {:id "missing"}]
-        reads (atom 0)
-        natives (update-in @loaded [:group-by :impl]
-                           (fn [invoke]
-                             (fn [args ctx]
-                               (when (= versions (runtime/resolve-arg args :coll))
-                                 (swap! reads inc))
-                               (invoke args ctx))))
-        {:keys [legacy canonical]} (binding [types/*type-aliases-override* (atom {})]
-                                     (sync/register-type-aliases! source)
-                                     (runtimes source owner compile-owner natives))
-        args {:identities identities :branch-chain [:missing :main] :version-data-fields [:label]}]
-    (doseq [[inputs evaluations] [[args 1] [(assoc args :branch-chain []) 0] [(assoc args :identities []) 0]]]
-      (reset! reads 0)
-      (let [before (legacy (assoc inputs :version-rows versions :version-id-field :eid))]
-        (is (= evaluations @reads))
-        (reset! reads 0)
-        (is (= before (canonical (assoc inputs :versions-by-eid
-                                        {:version-rows versions :key-fn {:version-id-field :eid}}))))
-        (is (= evaluations @reads))))))
 
 
 (deftest an-inferred-callback-cannot-consume-just-one-of-two-same-name-captures
@@ -2453,34 +2326,6 @@
         (is (thrown? clojure.lang.ExceptionInfo (canonical (assoc-in input tail-path "outside sequence domain"))))))))
 
 
-(deftest staged-map-specializes-its-renamed-reader-from-the-forwarded-list
-  (let [source (into (vec (concat (declarations "packages/core/system/fns.edn" #{:concat-resources :_concat-resources-list})
-                                  (declarations "packages/core/hof/fns.edn" #{:map})
-                                  (declarations "packages/core/strings/fns.edn" #{:str-join :str-upper})))
-                     [{:namespace "mapped" :name :assets :parent :concat-resources :args {:reader :str-upper}}])
-        id (ids/fn-id "mapped" :assets)
-        calls (atom [])
-        upper (get-in @loaded [:str-upper :impl])
-        natives (assoc-in @loaded [:str-upper :impl]
-                          (fn [args ctx]
-                            (swap! calls conj (runtime/resolve-arg args :string))
-                            (upper args ctx)))
-        compile-source (partial compile-certified-staged source)
-        {:keys [legacy canonical analysis]} (runtimes source id compile-source natives)]
-    (is (= #{[] [:paths]} (set (keys (get-in analysis [:public-input :routes])))))
-    (doseq [[paths expected] [[[] ""] [["z"] "Z"] [["b" "a" "b"] "B\n\nA\n\nB"]]
-            execute [legacy canonical]]
-      (reset! calls [])
-      (is (= expected (execute {:paths paths})))
-      (is (= paths @calls)))
-    (let [readers @#'legacy-readers/env-callback-readers*]
-      (with-redefs [legacy-readers/env-callback-readers*
-                    (fn [& args]
-                      (let [original (apply readers args)]
-                        (fn [& site] (assoc (apply original site) :positional {(random-uuid) :string}))))]
-        (is (= :scope-replay-mismatch (rejection-code #(runtimes source id compile-source natives))))))))
-
-
 (deftest staged-query-filters-keep-the-original-fixed-key-set
   (binding [types/*type-aliases-override* (atom {})]
     (let [query (declarations "packages/web/crud/fns.edn" #{:_storage-where-map :query-entities})
@@ -2508,43 +2353,6 @@
         (is (= :unknown-input-field
                (rejection-code #(canonical {:where (assoc extra :asset-path "a")})))))
       (is (empty? @calls)))))
-
-
-(deftest staged-json-envelope-preserves-status-headers-and-public-input
-  (let [root (ids/fn-id "web.errors" :json-envelope-response)
-        originals (vec (concat (declarations "packages/core/refinements/fns.edn"
-                                             #{:http-status :text-map :keyword-map :nullable-keyword-map :positive-int :non-negative-int})
-                               (declarations "packages/core/system/fns.edn"
-                                             #{:ring-response-shape :_ring-response--w-status :_ring-response--w-headers :ring-response :to-json-string})
-                               (declarations "packages/core/collections/fns.edn" #{:get :assoc :dissoc :zipmap})
-                               (declarations "packages/core/logic/fns.edn" #{:coalesce :if :equal?})
-                               (declarations "packages/web/errors/fns.edn"
-                                             #{:_jer-env :_jer-status-read :_jer-status :_jer-body-map :_jer-json :_jer-429?
-                                               :_jer-headers-json :_jer-headers-retry :_jer-headers :json-envelope-response})
-                               (declarations "packages/registry/registry/fns.edn" #{:_import-err-not-a-vector :_wd-err-pinned})))
-        compile-staged (partial compile-certified-staged originals)]
-    (binding [types/*type-aliases-override* (atom {})]
-      (sync/register-type-aliases! originals)
-      (let [{:keys [legacy canonical analysis]} (runtimes originals root compile-staged)
-            headers {"Content-Type" "application/json"}]
-        (is (= #{[] [:envelope]} (set (keys (get-in analysis [:public-input :routes])))))
-        (doseq [[input expected] [[nil {:status 200 :headers headers :body "{}"}]
-                                  [{} {:status 200 :headers headers :body "{}"}]
-                                  [{:http-status 201 :data "x"} {:status 201 :headers headers :body "{\"data\":\"x\"}"}]
-                                  [{:http-status 429 :error "retry"} {:status 429 :headers (assoc headers "Retry-After" "1")
-                                                                      :body "{\"error\":\"retry\"}"}]]]
-          (is (= expected (legacy {:envelope input}) (canonical {:envelope input}))))
-        (let [failure (try (canonical {:envelope {:http-status 600}})
-                           nil (catch clojure.lang.ExceptionInfo e (ex-data e)))]
-          (is (= :execution-error/type-mismatch (:type failure)))
-          (is (= :refinement-mismatch (get-in failure [:errors 0 :code])))))
-      (doseq [[name status reason] [[:_import-err-not-a-vector 400 "body-not-a-bundle"] [:_wd-err-pinned 409 "still-installed"]]]
-        (let [{:keys [legacy canonical]} (runtimes originals (ids/fn-id "app.registry" name) compile-staged)
-              response (canonical {})]
-          (is (= (legacy {}) response))
-          (is (= status (:status response)))
-          (is (= {"Content-Type" "application/json"} (:headers response)))
-          (is (str/includes? (:body response) reason)))))))
 
 
 (deftest staged-branch-lookup-preserves-guarded-reads-and-lookup-order

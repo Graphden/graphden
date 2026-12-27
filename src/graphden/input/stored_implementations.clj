@@ -11,10 +11,8 @@
     [graphden.input.signatures :as signatures]
     [graphden.packages.native-abi :as native-abi]
     [graphden.packages.owned :as owned]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
-    [graphden.types.core :as types]
-    [graphden.types.field-receipt :as receipt]))
+    [graphden.types.core :as types]))
 
 
 (defn boot-native-roots
@@ -40,19 +38,6 @@
       (= 1 (count roots)) (first roots)
       (= 1 (count executable)) (first executable)
       :else (context/reject! :multiple-implementation-roots {:fn-id owner}))))
-
-
-(defn- revised-native-field?
-  "resolve-contract has verified the field's membership and physical FK.
-   Recover the ABI only from the branch-local revision of this native port."
-  [ctx base input-type field expected]
-  (when (= expected (:type field))
-    (some (fn [{:keys [field-id type-id type]}]
-            (when (and (= (:id field) field-id (ids/slot-id base (:name field)))
-                       (= type-id (:type-id field)))
-              (let [revision (history/resolve-token type)]
-                (and (= field-id (:id revision)) (= expected (types/resolve-alias (:after revision)))))))
-          (receipt/entries (get-in ctx [:fns input-type :constraint])))))
 
 
 (defn- matching-record-storage?
@@ -130,7 +115,7 @@
                             (every? (fn [field]
                                       (let [required-type (get expected (:name field))]
                                         (or (compatible? field required-type)
-                                            (revised-native-field? ctx base input-type-fn-id field required-type)))) fields)
+                                            (and physical? (= required-type (:type field)))))) fields)
                             (compatible? return-node expected-return))]
       (when-not (and (or (nil? physical) physical?)
                      (or (nil? ordered-fields) (= ordered-fields (mapv (juxt :id :name :required) fields)))

@@ -5,7 +5,6 @@
    the rename-view slot rows for `{:as X}` renames."
   (:require
     [clojure.tools.logging :as log]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as types]))
 
@@ -691,10 +690,7 @@
           (when-let [ad (get defs-by-name ancestor-name)]
             (when-let [v (get (:args ad) arg-name)]
               (when (map? v)
-                (if (and (:namespace ad) (:name ad))
-                  (let [owner (ids/fn-id (:namespace ad) (:name ad))]
-                    (history/alias-declaration-type (ids/slot-id owner arg-name) (:type v)))
-                  (:type v))))))
+                (:type v)))))
         (chain-of fn-name defs-by-name)))
 
 

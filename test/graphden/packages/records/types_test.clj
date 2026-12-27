@@ -279,3 +279,16 @@
     (is (= [:union [:map :keyword :int]]
            (types/stored-type-ref root (assoc index :fn-by-id {root root-row target {:id target :name "same-bare-name" :constraint [:map :keyword :int]}}
                                               :named-ref (constantly :wrong-global-alias) :unfold-root? true))))))
+
+
+(deftest collection-unions-retain-their-element-contract-on-arbitrary-fields
+  (doseq [shape ['[:union :null [:list a]]
+                 '[:union [:list a] [:set a]]
+                 [:set [:union :text :keyword]]]]
+    (let [id (types/resolve-type-ref shape {})
+          rows (parse/parse-module [{:namespace "sample" :name :consume :args {:items {:type shape}}}])
+          field (first (filter #(= :slot (:kind %)) rows))]
+      (is (= id (:type-fn-id field)))
+      (is (= [shape] (mapv :constraint (filter #(= id (:id %)) rows))))))
+  (is (not= (types/resolve-type-ref '[:union :null [:list a]] {})
+            (types/resolve-type-ref '[:union :null [:list b]] {}))))

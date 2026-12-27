@@ -10,7 +10,6 @@
     [graphden.input.source-context :as source-context]
     [graphden.input.source-list-forms :as forms]
     [graphden.packages.rebase :as rebase]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.slot-resolution :as slots]
@@ -226,7 +225,7 @@
             slot (some #(when (and (= :slot (:kind %)) (= target (:id %))) %) (records-of slot-definition))]
         (when-not (and slot (= binding-id (:binding-id (peek fragments)))) (reject! :list-binding-origin-mismatch))
         (assoc (materialize (assoc (builder/link-fragments fragments) :fragments fragments)
-                            {:type type :type-id (history/declared-field-id slot #(types/resolve-type-ref % name->id))} name->id)
+                            {:type type :type-id (:type-fn-id slot)} name->id)
                :inline-items (:inline-items (peek contributions)))))
     (catch clojure.lang.ExceptionInfo error
       (if (= :input/list-builder (:type (ex-data error)))

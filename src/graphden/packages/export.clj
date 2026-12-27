@@ -69,7 +69,6 @@
   (:require
     [clojure.string :as str]
     [graphden.executor.compile.lookups :as compile-lookups]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
@@ -209,11 +208,8 @@
 ;; =============================================================================
 
 (defn- declared-type
-  "The parser can retain the historical FK while declaring a newer field
-   contract. Only the parser's revision token authorizes that logical type."
   [slot ctx]
-  (or (:after (history/resolve-token (history/token slot)))
-      (id->type-ref (:type-fn-id slot) ctx)))
+  (id->type-ref (:type-fn-id slot) ctx))
 
 
 (defn- arg-spec

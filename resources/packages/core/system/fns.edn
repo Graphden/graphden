@@ -744,12 +744,12 @@
    :input {:paths {:type [:union :null [:list :text]], :description "Classpath resource paths — each is read via `:reader`, contents joined by `:separator`.", :required false, :default nil}, :coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}
    :bind {:coll [:ref :core.system/_concat-resources-list], :separator [:value "\n\n"], [:coll :paths] [:project [:paths]]}
    :configure {[:separator] {:type :text}}
-   :alias-sources {:paths {:path [:coll :paths], :type :sequence, :via :direct}}}
+   :alias-sources {:paths {:path [:coll :paths], :type :any, :via :direct}}}
 
   {:name :_concat-resources-list
    :description "The `:map` step inside `:concat-resources` — `:reader` over each of `:paths`."
    :parent :map
-   :input {:reader {:type [:fn {:item a} b :any :unknown], :description nil, :required false}, :func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :paths {:type :sequence, :description nil, :required false}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :input {:reader {:type [:fn {:item a} b :any :unknown], :description nil, :required false}, :func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :paths {:type [:union :null [:list a]], :description nil, :required false}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
    :bind {:func [:project [:reader]], :coll [:project [:paths]]}
    :alias-order [:reader :paths]}
 

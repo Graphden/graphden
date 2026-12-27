@@ -6,11 +6,9 @@
     [graphden.input.list-builder :as list-builder]
     [graphden.input.scoped-source :as scoped-source]
     [graphden.input.source :as source]
-    [graphden.input.source-certification :as certification]
     [graphden.input.source-forward :as forward]
     [graphden.input.source-legacy-readers :as readers]
     [graphden.input.source-scope :as scope]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]))
 
@@ -84,58 +82,6 @@
     (is (= [[owner [edge]] [target-id]] (:target-address proof)))
     (is (= proof (forward/verify-forwarded-field prepared entry :data)))
     (is (= :unproved-field-origin (rejection prepared tampered)))))
-
-
-(deftest revised-route-method-keeps-its-physical-field-and-authored-nullability
-  (let [method-type [:union :null :keyword :text]
-        forms [{:name :keyword-or-text :namespace "core.refinements" :union [:keyword :text]}
-               {:name :list :namespace "core.collections" :args {:items {:type [:list :any]}} :return-type [:list :any]}
-               {:name :assoc-empty :namespace "fixture" :args {:key {:type :any}} :return-type :text}
-               {:name :method-map :namespace "app.common" :parent :assoc-empty :args {:key {:as :method}}}
-               {:name :route :namespace "app.common" :parent :list
-                :args {:items [:method-map] :method {:type method-type :required false}}}]
-        prepared (parse/prepare-module forms {} {})
-        entry (last (:definitions (source/plan-module forms prepared)))
-        field (ids/slot-id (:identity entry) :method)
-        reader (ids/slot-id (ids/fn-id "app.common" :method-map) :method)
-        verify #(forward/verify-forwarded-field prepared % :method)
-        proof (verify entry)
-        roots (into {} (for [{:keys [name args return-type] ns-label :namespace} forms :when return-type
-                             :let [id (ids/fn-id ns-label name)]]
-                         [id {:name name :namespace ns-label :fn-id id :args (update-vals args :type)
-                              :return return-type :effects #{} :execution #{:jvm-server}}]))
-        baseline (:entry (source/forwarded-field-baseline prepared entry :method))
-        verified (last (get-in (certification/verify-plan prepared forms {} roots) [:plan :definitions]))
-        slot #(some (fn [row] (when (= field (:id row)) row)) %)
-        change-slot (fn [f]
-                      (update-in entry [:legacy :records]
-                                 (fn [rows] (mapv #(if (= field (:id %)) (f %) %) rows))))
-        change-spec (fn [k value]
-                      (-> entry
-                          (assoc-in [:source :args :method k] value)
-                          (update-in [:legacy :arguments]
-                                     (fn [args]
-                                       (mapv #(cond-> % (= [:args :method] (:source-path %))
-                                                      (assoc-in [:spec k] value)) args)))))]
-    (is (= [field reader method-type] ((juxt :field-id :target-field-id :source-type) proof)))
-    (is (= [0 (ids/fn-id "app.common" :method-map)] ((juxt :position :ref-fn-id) (:list-operand proof))))
-    (is (= :authored-source-equivalent (:verification baseline) (:verification verified)))
-    (is (nil? (get-in baseline [:proposed :bind [:items :item-0 :method]])))
-    (is (= [:project [:method]] (get-in verified [:proposed :bind [:items :item-0 :method]])))
-    (is (= {:type method-type :required false} (get-in verified [:proposed :input :method])))
-    (is (= (slot (get-in entry [:legacy :records]))
-           (slot (get-in baseline [:v2 :declaration-records]))
-           (slot (get-in verified [:v2 :declaration-records]))))
-    (doseq [changed [(change-slot #(assoc % :type-fn-id (ids/primitive-fn-id :any)))
-                     (change-slot #(assoc % :source-slot-id (random-uuid)))
-                     (change-slot #(assoc % :required false))
-                     (change-slot #(with-meta % nil))
-                     (change-spec :type [:union :null :int :text])
-                     (change-spec :required true)
-                     (assoc-in entry [:source :namespace] "other")]]
-      (is (= :unproved-field-origin
-             (try (verify changed)
-                  (catch clojure.lang.ExceptionInfo failure (:code (ex-data failure)))))))))
 
 
 (deftest legacy-dispatch-distinguishes-generic-value-uses-from-callable-and-identity-uses
@@ -459,22 +405,3 @@
     (is (= (set (for [n [0 1]] [[owner [first-use list-use (ids/binding-list-item-id list-use n)]] [field]]))
            (set (map :target-address proofs))))
     (is (= 2 (count (set (map :projection-id proofs)))))))
-
-
-(deftest revised-readers-require-the-original-unambiguous-union
-  (let [name :nullable-keyword-map
-        id (ids/fn-id "core.refinements" name)
-        input-alias {:name name :namespace "core.refinements" :union [:null :keyword-map] :fn-id id}
-        names {name id :core.refinements/nullable-keyword-map id}
-        type [:union :null :keyword-map]
-        field (ids/slot-id (ids/fn-id "web.errors" :json-envelope-response) :envelope)
-        slot (with-meta {:kind :slot :id field :type-fn-id id :source-slot-id #uuid "5ceb6bd0-be25-5631-b4dc-20d1fa2b007a"}
-               {::history/logical-type type})
-        expand (fn [defs index row]
-                 (:field-type (#'forward/expand-revised-reader {:fn-defs defs :name->id index}
-                                                               {:slot row :type type} {:field-type name})))]
-    (is (= type (expand [input-alias] names slot)))
-    (is (= name (expand [input-alias input-alias] names slot)))
-    (is (= name (expand [(assoc input-alias :union [:null :text])] names slot)))
-    (is (= name (expand [input-alias] (dissoc names :core.refinements/nullable-keyword-map) slot)))
-    (is (= name (expand [input-alias] names (dissoc slot :source-slot-id))))))

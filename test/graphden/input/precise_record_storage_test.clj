@@ -10,7 +10,6 @@
     [graphden.input.source-named-types :as named]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.input.stored-named-types-test :as fixture]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.types :as records]
@@ -21,53 +20,6 @@
 (use-fixtures :each (fn [run]
                       (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
                                 types/*type-aliases-override* (atom {})] (run))))
-
-
-(deftest response-builder-headers-retain-their-physical-type-and-prior-receipt
-  (let [field (ids/slot-id (ids/fn-id "core.system" :_ring-response--w-headers) :headers)
-        source (ids/slot-id (ids/fn-id "core.collections" :assoc) :value)
-        text-map (ids/fn-id "core.refinements" :text-map)
-        old-token [history/tag (str field)]
-        old-domain [:union :null [:map [:union :keyword :text] :text]]
-        domain [:union :null [:map :any :any]]
-        physical (ids/primitive-fn-id :any)
-        resolve-type {:text-map text-map domain physical}
-        slot (history/immutable-slot {:kind :slot :id field :type-fn-id physical :source-slot-id source} resolve-type)]
-    (is (= text-map (:type-fn-id slot)))
-    (is (= (conj old-token 2) (history/token slot)))
-    (is (= old-domain (history/logical-body (history/resolve-token old-token))))
-    (is (= domain (history/logical-body (history/resolve-token (history/token slot)))))))
-
-
-(deftest response-record-keeps-the-authored-header-revision
-  (let [field (ids/slot-id (ids/fn-id "core.system" :ring-response-shape) :headers)
-        text-map (ids/fn-id "core.refinements" :text-map)
-        revisions [[[:union :null [:map [:union :keyword :text] :text]] [history/tag (str field)]]
-                   [[:union :null [:map :any :any]] [history/tag (str field) 2]]]]
-    (doseq [[domain token] revisions]
-      (let [rows (parse/parse-fn-def {:namespace "core.system" :name :ring-response-shape
-                                      :type {:headers domain}}
-                                     {:text-map text-map})
-            slot (some #(when (= field (:id %)) %) rows)]
-        (is (= text-map (:type-fn-id slot)))
-        (is (= token (history/token slot)))
-        (is (= domain (history/logical-body (history/resolve-token (history/token slot)))))))))
-
-
-(deftest action-result-admits-partial-maps-under-its-historical-field
-  (let [field (ids/slot-id (ids/fn-id "web.crud" :html-action-response) :result)
-        source (ids/slot-id (ids/fn-id "web.crud" :_action-status) :result)
-        partial-result (ids/fn-id "web.crud" :_partial-response-shape)
-        domain [:union :null [:map :any :any]]
-        physical (ids/primitive-fn-id :any)
-        resolve-type {:_partial-response-shape partial-result domain physical}
-        slot (history/immutable-slot {:kind :slot :id field :type-fn-id physical
-                                      :source-slot-id source :required false} resolve-type)
-        stored-contract (history/resolve-token (history/token slot))]
-    (is (= partial-result (:type-fn-id slot)))
-    (is (true? (:required slot)))
-    (is (false? (:after-required stored-contract)))
-    (is (= domain (history/logical-body stored-contract)))))
 
 
 (defn- force-value

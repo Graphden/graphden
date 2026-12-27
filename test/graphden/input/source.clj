@@ -24,7 +24,6 @@
     [graphden.input.source-rich-types :as rich]
     [graphden.input.source-surface :as surface]
     [graphden.packages.rebase :as rebase]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.slot-resolution :as slots]
@@ -1431,17 +1430,8 @@
 
 
 (defn verify-forwarding-candidate
-  "A revised slot needs its immutable source link to validate the field
-   receipt. Keep the two input addresses free until a projection is proved."
-  [context {owner :identity :as original} fields prepare]
-  (let [links (into {} (keep (fn [{:keys [id kind source-slot-id] :as row}]
-                               (when (and (= :slot kind) (contains? fields id) (history/token row))
-                                 [id source-slot-id])))
-                    (get-in original [:legacy :records]))
-        candidate (prepare (omit-forwarded-links original (apply disj fields (keys links))))
-        context (cond-> context
-                  (seq links) (assoc-in [::source-context/composed-owner owner]
-                                        {:links links :syntax (select-keys (:proposed candidate) [:parent :parents :input :bind :configure])}))]
+  [context original fields prepare]
+  (let [candidate (prepare (omit-forwarded-links original fields))]
     (first (:definitions (verify-module {:definitions [candidate]} context)))))
 
 

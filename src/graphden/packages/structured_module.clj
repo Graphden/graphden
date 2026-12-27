@@ -18,7 +18,6 @@
     [graphden.input.scoped-source :as scoped]
     [graphden.input.source-rich-types :as rich]
     [graphden.input.staged-module :as staged]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as records]
     [graphden.packages.records.types :as types]
@@ -503,18 +502,10 @@
 
 
 (defn- native-context
-  "Apply only a registered ABI revision matching this exact declared type.
-   The declaration reader verifies field and membership IDs before issuing
-   a revision receipt on the input record."
   [source names]
   (let [fields (native/abi-fields source)
-        resolve-type #(types/resolve-type-ref % names)
         rows (into (records/base-declaration-records source fields names)
-                   (types/inline-fn-type-rows-from-fn-def source))
-        rows (mapv (fn [row]
-                     (if-let [spec (and (= :slot (:kind row)) (get fields (keyword (:name row))))]
-                       (history/immutable-slot row resolve-type (if (map? spec) (:type spec) spec))
-                       row)) rows)]
+                   (types/inline-fn-type-rows-from-fn-def source))]
     (native-context/native source rows names)))
 
 

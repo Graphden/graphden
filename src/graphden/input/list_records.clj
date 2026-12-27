@@ -8,9 +8,7 @@
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.list-positions :as positions]
     [graphden.input.migration :as migration]
-    [graphden.input.precise-storage :as precise]
     [graphden.input.rows :as rows]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as types]
     [graphden.schema.versioned.schema :as versioned]
@@ -31,9 +29,8 @@
            (= type-id (ids/primitive-fn-id :sequence)))
     (assoc field :type builder/merge-constructor-type)
     (if-let [branch (and (shapes/union-type? type) (shapes/vector-binding-type type))]
-      (let [prior (history/prior-declaration-type id type)]
-        (when-not (or (= type-id (types/resolve-type-ref type names))
-                      (and prior (= type-id (types/resolve-type-ref prior names))))
+      (do
+        (when-not (= type-id (types/resolve-type-ref type names))
           (reject! :list-element-declarations-required))
         (assoc field :type branch :type-id (types/resolve-type-ref branch names)))
       field)))
@@ -337,7 +334,7 @@
 (defn- ordinary-contribution
   "Read the current fragment against frozen list ancestry. Reconstruct the
    complete chain before exporting this contribution's own declarations."
-  [{:keys [fn-id scope binding-id name->id list-history list-type-names contract list-inline-at declaration-records origin-ledger explicit-list-binding?]} field form]
+  [{:keys [fn-id scope binding-id name->id list-history list-type-names contract list-inline-at origin-ledger explicit-list-binding?]} field form]
   (let [target (:id field)
         path [target]
         prior (get list-history path)
@@ -350,10 +347,7 @@
     (let [fragment (cond-> (merge origin (builder/parse-fragment (:binding-id origin) form name->id fn-id (get list-inline-at path) contract))
                      explicit-list-binding? (assoc :explicit-binding? true))
           names (or list-type-names name->id)
-          original (get-in origin-ledger [:precise-fields target :original-row])
-          logical-id (when original
-                       (precise/correction-type-id (group-by :id (conj declaration-records original)) names (:type-id contract) field))
-          descriptor (or (:field archive) {:type (:type field) :type-id (or logical-id (:type-id field))})
+          descriptor (or (:field archive) (select-keys field [:type :type-id]))
           fragments (conj prior fragment)
           records (materialize-chain fragments descriptor names)]
       (when-not (every? (set (map :id (:fields contract))) (keep :source-id (:items fragment)))

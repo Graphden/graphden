@@ -2,7 +2,6 @@
   "Versioned local field domains. Immutable slot FKs and memberships remain
    authoritative; a receipt cannot redirect either relation."
   (:require
-    [graphden.packages.records.field-history :as history]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes]
     [graphden.types.nominal :as nominal]))
@@ -45,11 +44,9 @@
 (defn decode
   "Resolve only authorized nominal FKs, then check the complete closed form."
   [type resolve-type consume!]
-  (if-let [revision (history/resolve-token type)]
-    (nominal/decode (history/logical-body revision) resolve-type consume!)
-    (let [decoded (nominal/decode type resolve-type consume!)]
-      (when-not (closed-form? decoded) (reject! :invalid-field-type-receipt))
-      decoded)))
+  (let [decoded (nominal/decode type resolve-type consume!)]
+    (when-not (closed-form? decoded) (reject! :invalid-field-type-receipt))
+    decoded))
 
 
 (defn- schema!
@@ -104,7 +101,7 @@
                            (when-not (and (vector? entry) (= 5 (count entry))) (reject! :invalid-field-type-receipt))
                            (let [[field fk member position type] entry]
                              (when-not (nat-int? position) (reject! :invalid-field-type-receipt))
-                             (when-not (history/resolve-token type) (schema! type remaining))
+                             (schema! type remaining)
                              {:field-id (uuid-text field) :type-id (uuid-text fk) :membership-id (uuid-text member)
                               :position position :type type})) fields)]
         (when-not (and (= (count parsed) (count (set (map :field-id parsed))))
@@ -127,12 +124,7 @@
                         (when-not (and (= field-id (:id field)) (= type-id (:type-fn-id field))
                                        (= membership-id (:id member)) (= (:id row) (:fn-id member))
                                        (= field-id (:slot-id member)) (= position (:position member))
-                                       (if-let [revision (history/resolve-token type)]
-                                         (and (= (:id revision) (history/revision-id field))
-                                              (= type-id (or (:before-id revision) (erasure (:before revision))))
-                                              (or (not (contains? revision :before-required))
-                                                  (= (:before-required revision) (:required field))))
-                                         (= type-id (erasure type))))
+                                       (= type-id (erasure type)))
                           (reject! :field-type-receipt-mismatch))
                         [field-id type]))) parsed))))
 
@@ -141,6 +133,6 @@
   [row]
   (let [constraint (:constraint row)
         domains (bindings constraint)
-        types (concat (map #(if-let [r (history/resolve-token (:type %))] (history/logical-body r) (:type %)) (entries constraint))
+        types (concat (map :type (entries constraint))
                       (map :domain domains))]
     (into (set (map :owner domains)) (mapcat #(nominal/references {:constraint %})) types)))

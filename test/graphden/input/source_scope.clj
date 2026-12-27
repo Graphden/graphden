@@ -41,7 +41,6 @@
     [graphden.input.source-use-paths :as use-paths]
     [graphden.input.source-writer-cells :as writer-cells]
     [graphden.input.variables :as variables]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.types.check.literals :as literals]
     [graphden.types.core :as types]
@@ -95,17 +94,12 @@
   [snapshot source {:keys [source-path policy] :as argument} binding]
   (let [{:keys [type] :as raw} (get-in source source-path)
         id (:type-override-fn-id binding)
-        slot (get-in snapshot [:fields (:slot-id binding)])
-        revision (when (and id (history/token slot)) (history/revision slot))]
+        slot (get-in snapshot [:fields (:slot-id binding)])]
     (when (and (map? raw) (= #{:ref :type} (set (keys raw)))
                (uuid? (:ref-fn-id binding)) (uuid? id)
                (= {:type-override-fn-id id} policy)
                (= id (:type-fn-id slot))
-               (or (migration/same-edn? type (get-in argument [:target :type]))
-                   (and revision (= (:slot-id binding) (:id slot)) (= id (:before-id revision))
-                        (= (:source-slot-id slot) (:source revision))
-                        (= type (:before revision))
-                        (= (:after revision) (::history/logical-type (meta slot)) (get-in argument [:target :type])))))
+               (migration/same-edn? type (get-in argument [:target :type])))
       {:type type})))
 
 

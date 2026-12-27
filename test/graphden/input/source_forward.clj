@@ -8,7 +8,6 @@
     [graphden.input.source-forward-generic :as generic]
     [graphden.input.source-rich-types :as rich]
     [graphden.packages.rebase :as rebase]
-    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.slot-resolution :as slots]
@@ -39,22 +38,6 @@
   (rebase/rewrite-type-references type #(parse/normalize-ref % (:name->id prepared) (:namespace source))))
 
 
-(defn revised-declaration?
-  "Match both the immutable slot and its authored replacement. An erased
-   logical FK alone cannot identify the authored union."
-  [slot spec name->id]
-  (let [resolve-type #(record-types/resolve-type-ref % name->id)
-        revision (when (history/revision-id slot) (history/resolve-token (history/token slot)))]
-    (and (boolean? (:before-required revision)) (boolean? (:after-required revision))
-         (= (:id slot) (:id revision))
-         (= (:source-slot-id slot) (:source revision))
-         (= (:type-fn-id slot) (:before-id revision))
-         (= (:type spec) (:after revision) (::history/logical-type (meta slot)))
-         (= (:required slot) (:before-required revision))
-         (= (:required spec) (:after-required revision))
-         (= (resolve-type (:type spec)) (history/declared-field-id slot resolve-type)))))
-
-
 (defn linked-declaration
   "Verify the original authored field and its stored source link."
   [{owner-id :identity :keys [source legacy blockers]} field name->id]
@@ -71,10 +54,7 @@
                    (migration/same-edn? spec (:spec argument))
                    (or (format/configuration-type? (:type spec))
                        (rich/authored-callable-field? (group-by :id rows) (:type-fn-id slot) (:type spec)))
-                   (if (::history/logical-type (meta slot))
-                     (and (keyword? (:name source)) (= owner-id (ids/fn-id (:namespace source) (:name source)))
-                          (revised-declaration? slot spec name->id))
-                     (= (:type-fn-id slot) (record-types/resolve-type-ref (:type spec) name->id)))
+                   (= (:type-fn-id slot) (record-types/resolve-type-ref (:type spec) name->id))
                    (= (name field) (:name slot))
                    (= (:source-slot-id argument) (:source-slot-id slot))
                    (uuid? (:source-slot-id slot)) (not= slot-id (:source-slot-id slot))
@@ -321,24 +301,6 @@
       [(cond-> base (and (not direct?) (seq paths)) (assoc :authored-reader-path (:path (first paths))))])))
 
 
-(defn- expand-revised-reader
-  "Only unfold a named union backed by the same frozen declaration as
-   the revised field. Keep unrelated nominal reader types intact."
-  [{:keys [fn-defs name->id] :as prepared} {:keys [slot type]} {:keys [field-type] :as target}]
-  (if-let [id (and (vector? type) (= :union (first type)) (keyword? field-type)
-                   (history/token slot) (get name->id field-type))]
-    (let [[{:keys [name union] ns-label :namespace :as input-alias} & more] (filter #(= id (:fn-id %)) fn-defs)
-          revision (history/revision slot)]
-      (if (and input-alias (empty? more) (vector? union) (string? ns-label)
-               (= field-type name (:before revision)) (= type (:after revision))
-               (= id (:before-id revision) (:type-fn-id slot)
-                  (ids/fn-id ns-label name) (get name->id (keyword ns-label (clojure.core/name name))))
-               (= type (qualified-type prepared input-alias (into [:union] union))))
-        (assoc target :field-type type)
-        target))
-    target))
-
-
 (defn verify-forwarded-uses
   "Find the original slot and candidate reference uses for one declared field.
    Distinct references can reach the same declared slot. The frozen graph
@@ -356,8 +318,7 @@
                                           (named-reader-paths prepared field (:targets eligible) target-ref [] #{})))) refs)
                   refs)
         multiple? (> (count targets) 1)
-        declaration (assoc declaration :type (qualified-type prepared (:source entry) type))
-        targets (mapv #(expand-revised-reader prepared declaration %) targets)]
+        declaration (assoc declaration :type (qualified-type prepared (:source entry) type))]
     (when-not (and (seq targets)
                    (or (nil? eligible)
                        (and (= (:targets eligible) (set (map :field-id targets)))

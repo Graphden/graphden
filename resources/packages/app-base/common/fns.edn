@@ -53,7 +53,7 @@
    :input {:method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :path {:type :any, :description nil, :required false}}
    :bind {:items [:list-builder {:tail :closed, :items [[:project [:path]] [:ref :app.common/method-map]]}], [:items :item-1 :method] [:project [:method]]}
    :alias-order [:method :path]
-   :alias-sources {:method {:path [:items :item-1 :method], :type :core.refinements/keyword-or-text}}}
+   :alias-sources {:method {:path [:items :item-1 :method], :type :any}}}
 
   ;; Level 4: HTTP method shortcuts (`get-route`, `post-route`, …) live in
   ;; `app.routes.method`. They keep the `-route` suffix because bare
@@ -81,7 +81,7 @@
    :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — bound to a concrete value by `:*-route-with-middleware` shortcuts.", :required false, :default nil}, :middleware {:type [:union :null [:list :any]], :description "Reitit middleware spec list — composed around the route handler.", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
    :bind {:items [:list-builder {:tail :append-only, :items [[:project [:path]] [:ref :app.common/_method-map-with-middleware]]}], [:items :item-1 :map :method] [:project [:method]], [:items :item-1 :middleware] [:project [:middleware]]}
    :alias-order [:method :middleware :path]
-   :alias-sources {:method {:path [:items :item-1 :map :method], :type :core.refinements/keyword-or-text, :via :membership}, :middleware {:path [:items :item-1 :middleware], :type :sequence, :via :membership}}}
+   :alias-sources {:method {:path [:items :item-1 :map :method], :type :any, :via :membership}, :middleware {:path [:items :item-1 :middleware], :type :any, :via :membership}}}
 
   ;; Method shortcuts (`get-route-with-middleware`, …) live in
   ;; `app.routes.method` next to their plain-method twins.

@@ -283,7 +283,9 @@
                    (= id binding-id (ids/binding-id owner target-id))
                    (if migrated?
                      (and (= [active] (:target-path edge)) (migrated-target? fields origin local-declaration))
-                     (= return-id (:type-id local-declaration))))
+                     (or (= return-id (:type-id local-declaration))
+                         (and (types/union-type? (:type local-declaration))
+                              (= return-id (:type-id (lists/constructor-field local-declaration {})))))))
       (reject! :unsupported-export-list))
     ;; Evaluate disclosure on the resolved type. Materialization needs
     ;; the named element to preserve the installed operand type ID.

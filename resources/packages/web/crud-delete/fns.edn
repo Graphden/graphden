@@ -117,7 +117,7 @@
    :input {:request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}, :value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}, :param-name {:type :text, :description nil, :required true}}
    :bind {:value [:ref :web.crud/_query-param-string-key], :default [:ref :web.crud/_anon-b49fc7dd65c18498], [:value :param-name] [:project [:param-name]], [:default :value :path :item-1 :param-name] [:project [:param-name]], [:default :default :query-string :request] [:project [:request]], [:default :default :param-name] [:project [:param-name]], [:value :request] [:project [:request]], [:default :value :request] [:project [:request]]}
    :alias-order [:request :param-name]
-   :alias-sources {:param-name {:path [:value :param-name], :type :text}, :request {:path [:value :request], :type :web.ring-adapter/ring-request-shape}}
+   :alias-sources {:param-name {:path [:value :param-name], :type :text}, :request {:path [:value :request], :type :any}}
    :return-type :nullable-text}
 
   ;; --- :_delete-parsed — graph composition:

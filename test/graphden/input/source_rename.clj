@@ -7,6 +7,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.nullable-operands :as nullable]
     [graphden.input.source-lexical-rename :as lexical]
+    [graphden.input.source-mapping :as mapping]
     [graphden.input.source-positional-type :as positional-type]
     [graphden.input.source-rich-types :as rich]
     [graphden.input.variables :as variables]
@@ -304,8 +305,8 @@
           slot (some #(when (and (= :slot (:kind %)) (= exposed-name (:id %))) %) declarations)]
       (when-not (projection-of-slot? row slot)
         (throw (ex-info "Projection differs from the legacy rename" {:code :rename-origin-mismatch})))
-      (migration/legacy-binding (-> row (assoc :expression-kind nil) (dissoc :projection-path :projection-scope-path))))
-    (migration/legacy-binding row)))
+      (mapping/legacy-binding (-> row (assoc :expression-kind nil) (dissoc :projection-path :projection-scope-path))))
+    (mapping/legacy-binding row)))
 
 
 (defn preserved-pin?

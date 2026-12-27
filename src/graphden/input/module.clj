@@ -11,7 +11,6 @@
     [graphden.input.public-cell-form :as cell-form]
     [graphden.input.rows :as rows]
     [graphden.input.scoped-source :as scoped]
-    [graphden.input.source-annotations :as annotations]
     [graphden.input.source-rich-types :as rich]
     [graphden.input.syntax :as syntax]
     [graphden.packages.rebase :as rebase]
@@ -218,7 +217,7 @@
 
       (and (not (contains? state [scope path])) (get field-annotations names))
       (let [annotation (get field-annotations names)
-            original (annotations/configuration annotation)
+            original (select-keys annotation [:type :description])
             matches? (or (= spec original)
                          (and (= (dissoc spec :type) (dissoc original :type))
                               (keyword? type) (keyword? (:type original)) (ifn? resolve-config-type)

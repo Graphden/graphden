@@ -61,9 +61,8 @@
         memberships (group-by :fn-id (:fn-slot grouped))]
     (when-not (and owner (map? (:input source)) (empty? (:parent-ids owner)))
       (context/reject! :missing-owner-declaration {:fn-id id}))
-    (precise/adapt {:definition-by-id {id source} :records-of (constantly rows) :context {:name->id names}}
-                   [{:owner owner :records grouped}]
-                   (declaration owner rows names (fields slots memberships id (:input source)) (memberships id)))))
+    (precise/native-declaration id rows names
+                                (declaration owner rows names (fields slots memberships id (:input source)) (memberships id)))))
 
 
 (defn child

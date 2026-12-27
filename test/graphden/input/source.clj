@@ -8,13 +8,14 @@
     [graphden.input.list-positions :as positions]
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
-    [graphden.input.precise-storage :as precise]
     [graphden.input.source-annotations :as annotations]
     [graphden.input.source-context :as source-context]
     [graphden.input.source-forward :as forward]
     [graphden.input.source-list :as source-list]
+    [graphden.input.source-mapping :as mapping]
     [graphden.input.source-positional-type :as positional-type]
     [graphden.input.source-public-cells :as public-cells]
+    [graphden.input.source-receipts :as precise]
     [graphden.input.source-rename :as rename]
     [graphden.input.source-restored-input :as restored]
     [graphden.input.source-rich-types :as rich]
@@ -745,11 +746,11 @@
                            (let [{:keys [row slot-id]} (originals (:id binding))]
                              (when-not (migration/same-edn? row binding)
                                (throw (ex-info "Legacy initializer differs from replay" {:code :legacy-leaf-binding-mismatch})))
-                             (assoc (migration/legacy-binding binding) :slot-id slot-id))
+                             (assoc (mapping/legacy-binding binding) :slot-id slot-id))
                            (lexical-renames binding)
                            (rename/legacy-binding (:declaration-records parsed) (assoc binding :scope-path []))
                            (contains? certified binding)
-                           (migration/legacy-binding (assoc binding :scope-path []))
+                           (mapping/legacy-binding (assoc binding :scope-path []))
                            :else (rename/legacy-binding (:declaration-records parsed) binding)))
                        (remove (into derived generated) (ordinary-bindings (:bindings parsed) traces)))]
     (assoc (authored-meaning definition parsed bindings)
@@ -921,7 +922,7 @@
                    (when-not (and original (empty? more) (= slot-id (:slot-id original))
                                   (= (:id row) (ids/binding-id fn-id slot-id))
                                   (migration/same-edn? (binding-meaning original)
-                                                       (binding-meaning (assoc (migration/legacy-binding row) :slot-id slot-id))))
+                                                       (binding-meaning (assoc (mapping/legacy-binding row) :slot-id slot-id))))
                      (throw (ex-info "Legacy initializer origin changed" {:code :legacy-leaf-origin-mismatch})))
                    (assoc (cond-> context caller (assoc :verified-initializer {:address [scope target] :slot-id slot-id :row row})) :binding-id (fn [requested-scope path]
                                                                                                                                                   (if (= [scope target] [requested-scope path])
@@ -970,7 +971,7 @@
                             {:kind :binding :id (ids/binding-id id (ids/slot-id (ids/fn-id "core.collections" :get) :default))
                              :fn-id id :slot-id (ids/slot-id (ids/fn-id "core.collections" :get) :default)})
                       (into (if (= owner-id id) bindings (inline-binding-origins environment lowered))
-                            (map #(migration/legacy-binding (:writer-row %))) (:public-cells legacy-leaf)))
+                            (map #(mapping/legacy-binding (:writer-row %))) (:public-cells legacy-leaf)))
             anchors (into {} (mapcat (fn [proof]
                                        (cond-> [[(get-in proof [:row :target-path]) (:slot-id proof)]]
                                          (get-in proof [:caller :public-identity])

@@ -36,6 +36,7 @@
     [graphden.input.source-public-cells :as public-cells]
     [graphden.input.source-query-parameters :as query-parameters]
     [graphden.input.source-reader-writers :as writers]
+    [graphden.input.source-receipts :as receipts]
     [graphden.input.source-reference-alias :as reference-alias]
     [graphden.input.source-rename :as rename]
     [graphden.input.source-rich-types :as rich]
@@ -856,7 +857,7 @@
                                                    (optional-alias-field-default? type-rows entry field)
                                                    (proven-public-field-default? entry field))))
                                       (or (descriptor/stored-source-type? type type-id named-ids)
-                                          (precise/corrected-source-field? type-rows named-ids entry field)
+                                          (receipts/corrected-source-field? type-rows named-ids entry field)
                                           (and (uuid? type-id) (= type-id (get named-ids type)))
                                           (rich/callable-field? type-rows type-id type named-ids)
                                           (rich/callback-list-field? type-rows type-id type named-ids)

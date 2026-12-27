@@ -6,11 +6,12 @@
     [graphden.input.list-signature :as list-signature]
     [graphden.input.migration :as migration]
     [graphden.input.persisted-type :as persisted]
-    [graphden.input.precise-storage :as precise]
     [graphden.input.source-annotations :as annotations]
     [graphden.input.source-forward :as forward]
     [graphden.input.source-legacy-readers :as-alias legacy-readers]
+    [graphden.input.source-mapping :as mapping]
     [graphden.input.source-positional-type :as positional-type]
+    [graphden.input.source-receipts :as precise]
     [graphden.input.source-rename :as rename]
     [graphden.input.source-rich-types :as rich]
     [graphden.packages.rebase :as rebase]
@@ -361,7 +362,7 @@
         id (:id owner)
         descriptor (migration/input-type-record owner)
         input-id (:id descriptor)
-        mapping (migration/identity-mapping {id members} binding-origins)
+        mapping (mapping/identity-mapping {id members} binding-origins)
         occupied (get-in source-environment [::occupied-reference-aliases id])
         mapping (cond-> mapping (seq links) (assoc :native-field-links links)
                         occupied (assoc :occupied-reference-aliases {(:id (:alias-slot occupied)) occupied}))]
@@ -376,7 +377,7 @@
                                                 (assoc :input-default (defaults (:slot-id row))))))
                                 (remove (comp hidden :slot-id) members))
      :origin-ledger {:source-owner id :mapping mapping}
-     :binding-id (partial migration/binding-origin {:mapping mapping})}))
+     :binding-id (partial mapping/binding-origin {:mapping mapping})}))
 
 
 (defn- original-self-pin

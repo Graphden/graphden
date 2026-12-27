@@ -8,6 +8,7 @@
     [graphden.input.inheritance :as inh]
     [graphden.input.migration :as migration]
     [graphden.input.module :as mod]
+    [graphden.input.source-mapping :as mapping]
     [graphden.input.source-reader-writers :as writers]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -246,7 +247,7 @@
         fields (mapv (fn [f] (or (parent-fields (:id f)) (build-field f (get-in draft [:input (:name f)])))) storage-fields)
         contract {:type-id input-id :fields fields :type (into {} (map (juxt :name :type)) fields)}
         old-members (mapcat #(get-in graph [:fn-slots-by-fn %]) (inh/declaration-order (context/build-context after) owner))
-        mapping (migration/identity-mapping {owner old-members} (get-in graph [:bindings-by-fn owner]))
+        mapping (mapping/identity-mapping {owner old-members} (get-in graph [:bindings-by-fn owner]))
         ctx {:fn-id owner :scope root :input-type-id input-id :contract contract :declaration-records local-added
              :binding-id (fn [scope path] (when (= root scope) (:id (get local path))))
              :origin-ledger {:source-owner owner :mapping mapping} :name->id names :scoped-inputs certs :inherited-scoped-refs inherited-refs}

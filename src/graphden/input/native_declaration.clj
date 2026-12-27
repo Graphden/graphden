@@ -1,5 +1,5 @@
 (ns graphden.input.native-declaration
-  "Shared input declaration checks for native implementations and offline analysis.")
+  "Shared input declaration checks for native implementations.")
 
 
 (defn- native-field?
@@ -41,15 +41,3 @@
                           (if (and (map? field) (contains? field :default))
                             (assoc (dissoc field :default) :value (:default field))
                             field)))))
-
-
-(defn migration-source
-  "Offline only. Project native fields onto the original source ABI so the
-   migration of a dependent module can resolve them. Never lower bindings."
-  [module]
-  (if (module? module)
-    (-> module
-        (dissoc :input-format)
-        (update :fns (fn [defs]
-                       (mapv #(assoc (dissoc % :input) :args (abi-fields %)) defs))))
-    module))

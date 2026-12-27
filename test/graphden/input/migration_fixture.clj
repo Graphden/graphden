@@ -15,6 +15,18 @@
   (edn/read-string (slurp (io/resource "fixtures/input-migration/pins.edn") :encoding "UTF-8")))
 
 
+(defn- migration-source
+  "Offline only. Project native fields onto the original source ABI so the
+   migration of a dependent module can resolve them. Never lower bindings."
+  [module]
+  (if (native/module? module)
+    (-> module
+        (dissoc :input-format)
+        (update :fns (fn [defs]
+                       (mapv #(assoc (dissoc % :input) :args (native/abi-fields %)) defs))))
+    module))
+
+
 (defn original-module
   [resource]
   (let [pin (get pins resource)
@@ -24,4 +36,4 @@
     (when-not (and pin module)
       (throw (ex-info "Missing historical migration fixture" {:resource resource})))
     (with-open [stream (io/input-stream (io/resource (str "fixtures/input-migration/" module ".edn")))]
-      (native/migration-source (staged/read-pinned-package (InputStream/.readAllBytes stream) pin)))))
+      (migration-source (staged/read-pinned-package (InputStream/.readAllBytes stream) pin)))))

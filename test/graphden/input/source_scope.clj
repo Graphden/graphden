@@ -26,6 +26,7 @@
     [graphden.input.source-literal-checks :as literal-checks]
     [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-mapped-reader :as mapped-reader]
+    [graphden.input.source-mapping :as mapping]
     [graphden.input.source-nullable-readers :as nullable-readers]
     [graphden.input.source-original-callables :as original-callables]
     [graphden.input.source-original-operands :as operands]
@@ -81,7 +82,7 @@
                                                   (map? payload) (:inline-fn-id arg))]
                                      (and (uuid? target) (= target (:ref-fn-id binding))))
                               nil (when-let [row (get-in arg [:scoped-annotation :row])]
-                                    (migration/same-edn? (meaning binding) (meaning (migration/legacy-binding row))))
+                                    (migration/same-edn? (meaning binding) (meaning (mapping/legacy-binding row))))
                               false)]
     (when-not (and expected-expression (= owner-id (:fn-id binding) (get-in arg [:origin :fn-id]))
                    (= (:slot-id binding) (get-in arg [:origin :slot-id]))
@@ -661,7 +662,7 @@
                   (and (= (:id row) (:binding-id added)) (= (:fn-id binding) (:origin-fn-id added))
                        (migration/same-edn? expression (:expression added))))
                 (migration/same-edn? (meaning binding)
-                                     (meaning (migration/legacy-binding (assoc row :scope-path [] :id (:id binding))))))))))
+                                     (meaning (mapping/legacy-binding (assoc row :scope-path [] :id (:id binding))))))))))
 
 
 (defn- nested-field-check

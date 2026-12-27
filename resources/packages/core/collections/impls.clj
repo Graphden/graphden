@@ -522,15 +522,23 @@
       (first elem-types)
 
       :else
-      (or (when (some types/map-type? elem-types)
-            (let [maps (mapv types/strip-null (remove #{:null} elem-types))]
-              (when (every? types/map-type? maps)
-                (some (fn [candidate]
-                        (when (every? #(and (= (types/map-key candidate) (types/map-key %))
-                                            (types/subtype? (types/map-val %) (types/map-val candidate)))
-                                      maps)
-                          candidate))
-                      maps))))
+      (or (when (some #(or (types/map-type? %) (types/record-type? %)) elem-types)
+            (let [sources (mapv types/strip-null (remove #{:null} elem-types))]
+              (some (fn [candidate]
+                      (when (and (types/map-type? candidate)
+                                 (every? (fn [source]
+                                           (cond
+                                             (types/map-type? source)
+                                             (and (= (types/map-key candidate) (types/map-key source))
+                                                  (types/subtype? (types/map-val source) (types/map-val candidate)))
+
+                                             (types/record-type? source)
+                                             (and (= :keyword (types/map-key candidate))
+                                                  (every? keyword? (keys source))
+                                                  (every? #(types/subtype? % (types/map-val candidate)) (vals source)))))
+                                         sources))
+                        candidate))
+                    sources)))
           default-ret))))
 
 
@@ -622,6 +630,7 @@
         {val-elems :elem-types checked-vals :list-elements} (:vals bindings-info)
         keys-form (cond
                     (vector? checked-keys) (when (every? :value-present checked-keys) checked-keys)
+                    (get-in bindings-info [:keys :elem-types]) keys-form
                     (get-in bindings-info [:keys :value-present])
                     (when (and (vector? keys-form) (every? keyword? keys-form))
                       (mapv #(hash-map :value %) keys-form))

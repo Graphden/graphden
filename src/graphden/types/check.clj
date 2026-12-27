@@ -2481,6 +2481,20 @@
   (apply-args-only-rule :nav-types-rule fn-def primary-parent parent-args))
 
 
+(defn- record-with-dynamic-fields?
+  "A record can contain both a precise literal and a dynamic lookup.
+   Check all known fields in the usual direction. Only explicit holes
+   may use the declared field type, never a missing field or callback."
+  [actual declared]
+  (and (types/record-type? actual) (types/record-type? declared)
+       (= (set (keys actual)) (set (keys declared)))
+       (every? (fn [[key t]]
+                 (let [expected (get declared key)]
+                   (or (types/subtype? t expected)
+                       (and (= :any t) (not (types/type-any? types/fn-type? expected))))))
+               actual)))
+
+
 (defn- enforce-declared-return!
   "When a fn-def pins `:return-type T`, verify the computed return is a
    subtype of T. The declared T is then what the registry stores —
@@ -2498,6 +2512,7 @@
   (let [declared (some-> fn-def :return-type types/resolve-alias)
         computed-ok? (and (execution/claim-compatible? computed-return declared)
                           (or (types/subtype? computed-return declared)
+                              (record-with-dynamic-fields? computed-return declared)
                               (and (types/secret-type? computed-return)
                                    (types/subtype? (types/secret-inner computed-return)
                                                    declared))

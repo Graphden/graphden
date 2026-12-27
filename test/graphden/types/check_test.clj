@@ -1613,6 +1613,14 @@
         (is (= :types/sweep-regression (:type (ex-data thrown))))))))
 
 
+(deftest declared-record-keeps-known-fields-when-a-lookup-is-dynamic
+  (let [declared {:value [:union :null :int] :message [:union :null :text]}
+        check-record #'check/enforce-declared-return!]
+    (is (= (types-core/resolve-alias declared) (check-record :outcome {:return-type declared} {:value :null :message :any})))
+    (doseq [actual [{:value :null :message :bool} {:value :null} {:value :keyword :message :any}]]
+      (is (thrown? clojure.lang.ExceptionInfo (check-record :outcome {:return-type declared} actual))))))
+
+
 (deftest declared-return-type-narrowing-assertion-stays-sound
   (testing "narrowing-assertion only accepts when declared ⊆ computed; unrelated narrowing still rejects"
     (registry/record-rich-types!

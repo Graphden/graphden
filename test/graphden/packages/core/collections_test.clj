@@ -627,6 +627,9 @@
           nullable [:union :null dict]
           typed [:map :keyword :int]]
       (is (= dict (infer {:maps {:list-elements [{:type nullable} {:type typed}]}} loose)))
+      (is (= dict (infer {:maps {:list-elements [{:type nullable} {:type {:rows [:list :text]}}]}} loose)))
+      (is (= typed (infer {:maps {:elem-types [typed {:n :int}]}} loose)))
+      (is (= loose (infer {:maps {:elem-types [typed {:n :text}]}} loose)))
       (is (= loose (infer {:maps {:elem-types [nullable :null]}} loose)))
       (is (= loose (infer {:maps {:elem-types [nullable [:map :text :int]]}} loose)))))
   (testing ":into a literal {} is a fresh open map, not the declared union"

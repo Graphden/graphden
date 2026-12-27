@@ -67,7 +67,7 @@
   ;; Multiple graph branches can inspect the same one-shot stream. Cache
   ;; its decode, including nil or malformed input, in this invocation only.
   (let [body (:body request)
-        ^java.util.IdentityHashMap bodies (:graphden.executor.compile-runtime/layout-bodies ctx)]
+        ^java.util.IdentityHashMap bodies (:graphden.executor.compile-runtime/request-bodies ctx)]
     (if (and bodies (instance? java.io.InputStream body))
       (force (or (.get bodies body)
                  (let [decoded (delay (request/read-json-body request))]
@@ -175,7 +175,7 @@
   {:_fn-branch-local-seed _fn-branch-local-seed
    :_fn-slot-seal-facts _fn-slot-seal-facts
    :_load-graph-cached {:impl _load-graph-cached :materialized-result? true}
-   :_layout-read-json-body {:impl _layout-read-json-body :taint-propagate? true}
+   :_layout-read-json-body {:impl _layout-read-json-body :taint-propagate? true :request-body-reader? true}
    :_layout-parse-expansions {:impl _layout-parse-expansions :taint-propagate? true}
    :_layout-parse-uuid {:impl _layout-parse-uuid :taint-propagate? true}
    :_layout-value-class {:impl _layout-value-class :taint-propagate? true}

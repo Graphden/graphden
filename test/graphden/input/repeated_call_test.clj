@@ -187,3 +187,21 @@
         (is (empty? (repeated/groups p analysis)))
         (is (thrown? clojure.lang.ExceptionInfo
               (repeated/guarded-groups p analysis {anchor [left right]})))))))
+
+
+(deftest direct-native-reads-require-the-same-program-and-captured-cell
+  (let [{:keys [left right anchor plan analysis]} (scenario)
+        native (get-in plan [:scopes left :base-fn-id])
+        direct (-> plan
+                   (update :scopes update-vals #(assoc % :target-id native))
+                   (update :expressions update-vals #(cond-> % (= :invoke (:op %)) (assoc :target-id native))))
+        groups (repeated/groups direct analysis)
+        cell (delay (throw (ex-info "Unexpected read" {})))
+        key-for #(memo/invocation-input-key {:ir {::memo/repeated groups} :cells {anchor %1}
+                                             ::memo/frame-key (Object.) :input-keys identity} %2)]
+    (is (= #{left right} (set (keys groups))))
+    (is (= (key-for cell left) (key-for cell right)))
+    (is (not= (key-for cell left) (key-for (delay :other) right)))
+    (is (not (realized? cell)))
+    (is (empty? (repeated/groups (update-in direct [:scopes left :root-entry] dissoc :share-read?) analysis)))
+    (is (empty? (repeated/groups (assoc-in direct [:scopes right :root-entry :effects] #{:db :time}) analysis)))))

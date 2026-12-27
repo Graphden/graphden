@@ -304,7 +304,7 @@
    :update-entity {:impl update-entity-fn :taint-propagate? true}
    :free-arg-slot-map free-arg-slot-map
    :with-graph-load-memo {:impl with-graph-load-memo :taint-propagate? true}
-   :_free-arg-facts _free-arg-facts
+   :_free-arg-facts {:impl _free-arg-facts :share-read? true}
    :service-blocking-free-args service-blocking-free-args
    :_graph-tree-facts {:impl graph-tree-facts :materialized-result? true}
    :_project-graph-cohort project-graph-cohort

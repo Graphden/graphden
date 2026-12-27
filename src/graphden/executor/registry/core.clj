@@ -515,6 +515,7 @@
                    ;; propagation centrally on this base-fn's results.
                    (:taint-propagate? fn-def)  (assoc :taint-propagate? true)
                    (true? (:share-read? fn-def)) (assoc :share-read? true)
+                   (true? (:request-body-reader? fn-def)) (assoc :request-body-reader? true)
                    ;; Traversing the native result's checked fields does
                    ;; not force delayed computations.
                    (:materialized-result? fn-def) (assoc :materialized-result? true)

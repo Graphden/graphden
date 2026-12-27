@@ -25,10 +25,8 @@
 
 (def ^:private list-id (ids/fn-id "core.collections" :list))
 (def ^:private editor-route (ids/fn-id "app.routes" :editor))
-(def ^:private stock-application (ids/fn-id "app.server" :_app-ring-response))
-(def ^:private stock-router (ids/fn-id "app.server" :_router))
-(def ^:private stock-query (ids/fn-id "storage.pg" :pg-query))
-(def ^:private router-port (ids/slot-id (ids/fn-id "web.ring-adapter" :router-ring-response) :func))
+(def ^:private router-parent (ids/fn-id "web.ring-adapter" :router-ring-response))
+(def ^:private router-port (ids/slot-id router-parent :func))
 (def ^:private optional-parent (ids/fn-id "web.ring-adapter" :router-result-or-nil))
 (def ^:private result-parent (ids/fn-id "web.ring-adapter" :router-result))
 (def ^:private optional-router-port (ids/slot-id optional-parent :func))
@@ -36,24 +34,6 @@
 (def ^:private mounts-port (ids/slot-id (ids/fn-id "web.reitit" :ring-router) :routes))
 (def ^:private request-port (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request))
 (def ^:private storage-port (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query))
-
-
-(def ^:private stock-applications
-  (let [app-root (ids/fn-id "app.routes.groups" :all)
-        registry (partial ids/fn-id "app.registry")
-        registry-root (registry :_registry-routes)
-        mcp (partial ids/fn-id "app.mcp")
-        mcp-root (mcp :_mcp-routes)]
-    {stock-application
-     {:router stock-router :router-port router-port :backend stock-query :mount-root app-root
-      :groups (into #{app-root} (map (partial ids/fn-id "app.routes"))
-                    [:api-routes :entity-routes :sequence-routes :bindings-routes :graph-routes :types-routes])}
-     (registry :_registry-ring-response)
-     {:router (registry :registry-router) :router-port optional-router-port
-      :mount-root registry-root :groups #{registry-root (registry :_registry-api-routes)}}
-     (mcp :_mcp-ring-response)
-     {:router (mcp :mcp-router) :router-port optional-router-port :backend stock-query
-      :mount-root mcp-root :groups #{mcp-root}}}))
 
 
 (def ^:dynamic ^:private *application-request* nil)
@@ -124,12 +104,62 @@
     (realize-items (:children tree))))
 
 
+(defn- list-descendants
+  "Resolve constructor ancestry in batches under the route source policy."
+  [storage authorize! targets]
+  (loop [rows {} pending targets depth 0]
+    (when (> depth 64) (reject! (first pending)))
+    (let [batch (view/authorized-functions storage pending authorize!)
+          rows (merge rows batch)
+          more (into #{} (comp (mapcat :parent-ids) (remove #(contains? rows %))) (vals batch))]
+      (if (seq more)
+        (recur rows more (inc depth))
+        (letfn [(list-constructor?
+                  [id]
+                  (loop [id id seen #{}]
+                    (let [[parent & others] (:parent-ids (rows id))]
+                      (cond
+                        (= list-id id) true
+                        (or (seen id) (nil? parent) (seq others)) false
+                        :else (recur parent (conj seen id))))))]
+          (into #{} (filter list-constructor?) targets))))))
+
+
+(defn- discover-groups
+  "A route and a prefix group both construct lists. A group references
+   child routes, while a leaf pairs a path with a method map."
+  [storage root authorize!]
+  (loop [groups #{} seen #{} pending #{root} depth 0 remaining 4096]
+    (when (> depth 32) (reject! root))
+    (let [snapshot (view/collect-route-topology storage pending authorize!)
+          by-owner (group-by :fn-id (vals (:bindings snapshot)))
+          children (context/call-with-types snapshot
+                                            #(into {} (map (fn [id] [id (:operands (items snapshot by-owner id))])) pending))
+          remaining (- remaining (reduce + (map count (vals children))))
+          seen (into seen pending)
+          targets (into #{} (comp cat (keep :ref-fn-id)) (vals children))]
+      (when (neg? remaining) (reject! root))
+      (let [routes (if (seq targets) (list-descendants storage authorize! targets) #{})
+            group? (fn [[id operands]] (or (= root id) (some #(routes (:ref-fn-id %)) operands)))
+            groups (into groups (comp (filter group?) (map key)) children)
+            candidates (set/difference routes seen)
+            declarations (when (seq candidates) (view/authorized-functions storage candidates authorize!))
+            nested (into #{} (keep (fn [[id row]]
+                                     (when (and (= [list-id] (:parent-ids row))
+                                                (= 1 (count (view/owner-bindings storage id authorize!))))
+                                       id))) declarations)]
+        (if (seq nested)
+          (recur groups seen nested (inc depth) remaining)
+          groups)))))
+
+
 (defn prepare
   "Prepare every mount's checked factory before route values are available.
    prepare-factory receives the full occurrence from the same authorized
    branch snapshot. The result can build the ordered values for a router."
   [storage root groups authorize! prepare-factory]
-  (let [tree (topology (view/collect-route-topology storage groups authorize!) root groups)
+  (let [groups (or groups (discover-groups storage root authorize!))
+        tree (topology (view/collect-route-topology storage groups authorize!) root groups)
         leaves (filter :target (tree-seq :group :children tree))
         factories (into {} (map (fn [{:keys [owner path] :as occurrence}]
                                   (let [factory (prepare-factory occurrence)]
@@ -215,8 +245,7 @@
     (let [cut (view/collect-for-removal storage owner allocation authorize!)
           raw (:detached-binding cut)
           factory-view (dissoc cut :detached-binding)]
-      (when-not (and (= row (some-> raw rows/normalize)) (ambient/matches-factory? factory-view owner factory-hash
-                                                                                   (::ambient/public-labels (meta (:base-fns ctx)))))
+      (when-not (and (= row (some-> raw rows/normalize)) (= factory-hash (ambient/factory-hash factory-view owner)))
         (reject! owner))
       (let [{factory :invoke declaration :analysis} (compile/compile-boot-stored (:base-fns ctx) factory-view owner)
             [port & more] (for [[path info] (get-in declaration [:public-input :routes])
@@ -416,9 +445,38 @@
     (fn [inputs] (run (assoc-in inputs router-path ring)))))
 
 
+(defn- reference-at
+  [owner rows port]
+  (let [matches (filter #(and (empty? (:scope-path %)) (= [port] (:target-path %))) rows)
+        row (first matches)]
+    (when row
+      (when-not (and (not (next matches)) (plain-row? row)
+                     (= owner (:fn-id row)) (= (ids/binding-id owner port) (:id row))
+                     (= "ref" (:expression-kind row)) (uuid? (:ref-fn-id row)))
+        (reject! owner))
+      (:ref-fn-id row))))
+
+
+(defn- application-options
+  [storage authorize! handler]
+  (let [parents (get-in (view/authorized-functions storage #{handler} authorize!) [handler :parent-ids])
+        port (get {[router-parent] router-port [optional-parent] optional-router-port [result-parent] result-port} parents)]
+    (when port
+      (let [rows (view/owner-bindings storage handler authorize!)
+            router (reference-at handler rows port)
+            backend (reference-at handler rows storage-port)]
+        (when router
+          (let [root (reference-at router (view/owner-bindings storage router authorize!) mounts-port)]
+            (when-not root (reject! router))
+            {:router router :router-port (if (= result-port port) optional-router-port port)
+             :backend backend :mount-root root :mount-binding (ids/binding-id router mounts-port)}))))))
+
+
 (defn- compile-application
-  [ctx storage authorize! handler {:keys [router] :as router-options}]
-  (let [stock (stock-applications handler)
+  [ctx storage authorize! handler router-options]
+  (let [stock (when (nil? router-options) (application-options storage authorize! handler))
+        router-options (or router-options stock (reject! handler))
+        router (:router router-options)
         expected (get stock :router-port router-port)
         needs-backend? (or (nil? stock) (some? (:backend stock)))
         storage-id (ids/binding-id handler storage-port)
@@ -486,10 +544,10 @@
 (defn prepare-application
   "Prepare one branch's stored Ring handler and route tree in a shared source
    snapshot. Enter the compiled handler with the request and its mounted router."
-  [{:keys [stock-application-source] :as ctx} handler {:keys [router] :as router-options}]
+  [{:keys [stock-application-source] :as ctx} handler router-options]
   (let [compile-entry (fn [storage authorize!]
                         (prepare-application-in-snapshot ctx storage authorize! handler router-options))
-        build (if (and stock-application-source (uuid? router) (= router (:router (stock-applications handler))))
+        build (if (and stock-application-source (nil? router-options))
                 (stock-source/with-shared-application-snapshot ctx stock-application-source compile-entry)
                 (stock-source/with-snapshot ctx compile-entry))]
     (build)))
@@ -499,16 +557,13 @@
   "Use the same checked route topology for a shipped Ring entry point on
    an immutable remote bundle. The caller supplies its disclosure guard."
   [ctx storage authorize! handler]
-  (when-let [{:keys [router] :as options} (stock-applications handler)]
-    (let [build (prepare-application-in-snapshot ctx storage authorize! handler
-                                                 (assoc options :mount-binding (ids/binding-id router mounts-port)))
+  (when (application-options storage authorize! handler)
+    (let [build (prepare-application-in-snapshot ctx storage authorize! handler nil)
           serve (build)]
       (runtime/named-input-closure (fn [{:keys [request]} _] (serve request)) [:request]))))
 
 
 (defn prepare-stock-application
-  "Prepare a shipped Ring application or one of its installed fall-through routers."
+  "Prepare a Ring application from the authorized handler and router declarations."
   [ctx handler]
-  (let [{:keys [router] :as options} (stock-applications handler)]
-    (when-not options (reject! handler))
-    (prepare-application ctx handler (assoc options :mount-binding (ids/binding-id router mounts-port)))))
+  (prepare-application ctx handler nil))

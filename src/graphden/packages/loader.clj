@@ -365,7 +365,7 @@
    loader simply hands impl-fn through."
   [fn-def impl-entry]
   (let [{:keys [impl return-type-rule slot-types-rule nav-types-rule local-type-rules local-type-rule-aliases
-                taint-propagate? lazy-seq-args compile-time-value? materialized-result? share-read?]}
+                taint-propagate? lazy-seq-args compile-time-value? materialized-result? share-read? request-body-reader?]}
         (impl-entry->parts impl-entry)]
     (cond-> {:args (normalize-args (native/abi-fields fn-def))
              :return-type (:return-type fn-def)
@@ -401,6 +401,7 @@
       ;; Only native implementations can opt into sharing a read across
       ;; identical uses in the same invocation. The :db effect covers writes too.
       (true? share-read?) (assoc :share-read? true)
+      (true? request-body-reader?) (assoc :request-body-reader? true)
       materialized-result?  (assoc :materialized-result? true)
       ;; `:tags` — declarative capability / shape markers; consumed by
       ;; policy callers (e.g. admin-only-vault gate) via

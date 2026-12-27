@@ -326,17 +326,17 @@
    :debug-catch-disarm!        debug-catch-disarm!
    :debug-catch-status         debug-catch-status
    :_execute-apply             {:impl _execute-apply :taint-propagate? true}
-   :_execution-read-facts      _execution-read-facts
+   :_execution-read-facts {:impl _execution-read-facts :share-read? true}
    :cancel-execution!          cancel-execution!
    :resolve-fn-version-id      resolve-fn-version-id
    :_reconcile-services-apply  _reconcile-services-apply
    :running-entry              running-entry
    :running-state              running-state
-   :fn-stats-raw fn-stats-raw
-   :usage-org-summary usage-org-summary
-   :_usage-org-daily-raw _usage-org-daily-raw
-   :_usage-org-fn-stats-raw _usage-org-fn-stats-raw
-   :_usage-all-org-stats-raw _usage-all-org-stats-raw
+   :fn-stats-raw {:impl fn-stats-raw :share-read? true}
+   :usage-org-summary {:impl usage-org-summary :share-read? true}
+   :_usage-org-daily-raw {:impl _usage-org-daily-raw :share-read? true}
+   :_usage-org-fn-stats-raw {:impl _usage-org-fn-stats-raw :share-read? true}
+   :_usage-all-org-stats-raw {:impl _usage-all-org-stats-raw :share-read? true}
    :_recent-failure-facts _recent-failure-facts
    :recent-executions          recent-executions
    :failure-ack failure-ack

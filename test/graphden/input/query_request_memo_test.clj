@@ -1,9 +1,8 @@
 (ns graphden.input.query-request-memo-test
   (:require
-    [clojure.test :refer [deftest is testing]]
+    [clojure.test :refer [deftest is]]
     [graphden.crud.entities :as entities]
     [graphden.executor.compile-runtime :as executor]
-    [graphden.input.ambient-method :as method]
     [graphden.input.hof-memo :as hof-memo]
     [graphden.input.memo :as memo]
     [graphden.input.package-identity :as package-identity]
@@ -211,91 +210,6 @@
     (is (not= (main ordinary) (callback ordinary)))))
 
 
-(deftest request-entity-lookup-keys-use-the-owning-invocation
-  (let [[owner handler callback producer parse request-slot item-slot] (repeatedly 7 random-uuid)
-        frame [owner [handler]]
-        inner [owner [handler callback]]
-        lookup [owner [handler callback producer]]
-        parser [owner [handler callback producer parse]]
-        field [request-slot]
-        direct [frame field]
-        nested [parser field]
-        item [inner [item-slot]]
-        get-entity (ids/fn-id "web.crud" :get-entity)
-        paths (into {} (map #(vector % [(ids/slot-id get-entity %)])) [:entity-type :id])
-        id [lookup (:id paths)]
-        seed {:base-fn-id get-entity :argument-paths paths
-              :root-entry {:fn-id get-entity :namespace "web.crud" :name :get-entity :effects #{:db}
-                           :return [:union :null [:map :keyword :any]] :args {:entity-type :text :id :uuid}}}
-        analysis {:scopes {(second lookup) {:signature-source seed}}}
-        plan {:closures {frame {:scope frame :call-sites [{:address direct :name :request} {:address nested :name :request}]}
-                         inner {:scope inner :enclosing-requests {nested frame}}}
-              :scopes {lookup seed parser {:argument-paths {:request field} :root-entry {:effects #{}}}}
-              :expressions {id {:op :invoke :scope parser}
-                            [lookup (:entity-type paths)] {:op :literal :value "fn"}
-                            direct {:op :supplied}
-                            nested {:op :supplied}
-                            item {:op :supplied}}}
-        compiled (memo/with-query-read-keys plan analysis)
-        anchor (get-in compiled [:query-read-keys lookup :anchor])
-        requested-id (random-uuid)
-        request-cell (delay (throw (ex-info "The request cell supplies identity only" {})))
-        invocation (fn [request resolved-id]
-                     {:ir compiled :input-keys {lookup :ordinary}
-                      :cells {anchor request id (delay resolved-id)}})
-        key-for #(memo/invocation-input-key % lookup)
-        first-key (key-for (invocation request-cell requested-id))]
-    (is (contains? #{direct nested} anchor))
-    (is (= first-key (key-for (invocation request-cell requested-id))))
-    (is (not= first-key (key-for (invocation request-cell (random-uuid)))))
-    (is (not= first-key (key-for (invocation (delay nil) requested-id))))
-    (testing "A positional input or an effect in the ID expression retains the ordinary invocation key"
-      (doseq [changed [(assoc-in plan [:expressions nested] {:op :read :source item})
-                       (assoc-in plan [:scopes parser :root-entry :effects] #{:time})
-                       (assoc-in plan [:expressions id :resolver-call?] true)]]
-        (let [ir (memo/with-query-read-keys changed analysis)]
-          (is (= :ordinary (key-for {:ir ir :input-keys {lookup :ordinary}}))))))))
-
-
-(deftest history-rollups-share-only-the-same-request-function-and-window
-  (let [root (ids/fn-id "app.routes" :partial-execute-history)
-        handler (ids/fn-id "app.editor" :_partial-execute-history-handler)
-        stats (ids/fn-id "app.execution" :fn-stats-raw)
-        callback [root [(random-uuid)]]
-        reader [root (conj (second callback) (random-uuid))]
-        creator [[root []] [(random-uuid)]]
-        request [callback [(random-uuid)]]
-        args {:fn-id [(ids/slot-id stats :fn-id)] :days [(ids/slot-id stats :days)]}
-        fn-id [reader (:fn-id args)]
-        days [reader (:days args)]
-        native {:base-fn-id stats :argument-paths args
-                :root-entry {:fn-id stats :namespace "app.execution" :name :fn-stats-raw :effects #{:db}
-                             :args {:fn-id [:union :null :uuid] :days :int}
-                             :return {:runs :int :failed :int :cancelled :int :duration-ms-sum :int}}}
-        analysis {:fn-id root :scopes {(second reader) {:signature-source native}}}
-        plan {:closures {creator {:scope callback :parameters [:arg] :raw-envelope-parameters [:storage-query :fn-id :request]
-                                  :call-sites [{:address request :name :arg :value-path []}]}}
-              :scopes {reader native}
-              :expressions {creator {:op :closure :scope callback :target-id handler}
-                            request {:op :supplied :type [:map :any :any]}
-                            fn-id {:op :read :source request}
-                            days {:op :literal :value 7}}}
-        ir (memo/with-query-read-keys plan analysis)
-        requested (random-uuid)
-        request-cell (delay (throw (ex-info "Do not force the request" {})))
-        frame {:ir ir :input-keys {reader :ordinary}
-               :cells {request request-cell fn-id (delay requested) days (delay 7)}}
-        key-for #(memo/invocation-input-key % reader)
-        expected (key-for frame)]
-    (is (not= :ordinary expected))
-    (is (= expected (key-for (assoc-in frame [:cells fn-id] (delay requested)))))
-    (is (not= expected (key-for (assoc-in frame [:cells fn-id] (delay nil)))))
-    (is (not= expected (key-for (assoc-in frame [:cells days] (delay 8)))))
-    (is (not= expected (key-for (assoc-in frame [:cells request] (delay nil)))))
-    (let [dynamic-days (assoc-in plan [:expressions days] {:op :read :source request})]
-      (is (= :ordinary (key-for (assoc frame :ir (memo/with-query-read-keys dynamic-days analysis))))))))
-
-
 (deftest version-reads-require-the-original-storage-callable
   (let [root (ids/fn-id "app.branches" :list-fn-versions)
         versions (ids/fn-id "app.branches" :_lfv-versions)
@@ -412,80 +326,3 @@
       (is (nil? (reads (assoc-in plan [:expressions entity :value] "other")))))
     (with-redefs [package-identity/known? #{}]
       (is (nil? (reads plan))))))
-
-
-(deftest asset-override-reads-share-only-the-same-request-and-filter
-  (let [owner (ids/fn-id "app.routes" :partial-asset-edit)
-        handler (ids/fn-id "app.editor" :_partial-asset-edit-handler)
-        query (ids/fn-id "web.crud" :query-entities)
-        callback [owner [(random-uuid)]]
-        request [callback [(random-uuid)]]
-        fields (mapv #(vector % [callback [(random-uuid)]]) method/request-keys)
-        [left right :as reads] (repeatedly 2 #(vector owner [(random-uuid)]))
-        paths (into {} (map #(vector % [(ids/slot-id query %)])) [:entity-type :where])
-        native {:target-id query :base-fn-id query :argument-paths paths
-                :root-entry {:fn-id query :namespace "web.crud" :name :query-entities :effects #{:db}
-                             :return [:list [:map :keyword :any]] :args {:entity-type :text :where [:map :keyword :any]}}}
-        analysis {:fn-id owner :scopes (zipmap (map second reads) (repeat {:signature-source native}))}
-        plan {:closures {callback {:returned-route-method? true :parameters [:request]
-                                   :call-sites (conj (mapv (fn [[k a]] {:address a :name k}) fields)
-                                                     {:name :request :address request})}}
-              :scopes (zipmap reads (repeat native))
-              :expressions (reduce (fn [m s]
-                                     (assoc m [s (:entity-type paths)] {:op :literal :value "resource-override"}
-                                            [s (:where paths)] {:op :record :fields fields}))
-                                   (assoc (zipmap (map second fields) (repeat {:op :supplied}))
-                                          callback {:target-id handler} request {:op :supplied}) reads)}
-        compile-reads #(memo/with-query-read-keys % analysis)]
-    (with-redefs [package-identity/known? #{query}]
-      (let [ir (compile-reads plan)
-            cell (delay nil)
-            read-key (fn [s anchor path]
-                       (memo/invocation-input-key
-                         {:ir ir :input-keys {s :ordinary}
-                          :cells {request anchor [s (:entity-type paths)] (delay "resource-override")
-                                  [s (:where paths)] (delay {:path path})}} s))]
-        (is (= request (get-in ir [:query-read-keys left :anchor])))
-        (is (= (:query-read-keys ir)
-               (:query-read-keys (compile-reads (update-in plan [:closures callback]
-                                                           #(-> % (dissoc :returned-route-method?)
-                                                                (assoc :raw-ring-method? true)))))))
-        (is (= (read-key left cell "a") (read-key right cell "a")))
-        (is (not= (read-key left cell "a") (read-key right cell "b")))
-        (is (not= (read-key left cell "a") (read-key right (delay nil) "a"))))
-      (doseq [changed [(assoc-in plan [:expressions [left (:where paths)] :fields] (pop fields))
-                       (assoc-in plan [:scopes callback :root-entry :effects] #{:db})
-                       (assoc-in plan [:expressions [left (:entity-type paths)] :value] "other")]]
-        (is (empty? (:query-read-keys (compile-reads changed))))))))
-
-
-(deftest preview-title-and-banner-use-the-public-request
-  (let [page (ids/fn-id "app.editor" :_pv-page-html)
-        site [(random-uuid) [(random-uuid)]]
-        call {:base-fn-id (ids/fn-id "web.crud" :get-entity) :target-id (ids/fn-id "app.lookups" :_frbi-row)}
-        plan {:expressions {site {:op :supplied}} :scopes {:title call :banner call}}
-        analysis {:scopes {[] {:declaration-order [page]}}
-                  :public-input {:routes {[:request] {:address site :required true :required-now? true}}}}
-        anchors #'memo/preview-request]
-    (is (= {site site} (anchors plan analysis)))
-    (is (nil? (anchors plan (assoc-in analysis [:scopes [] :declaration-order] []))))
-    (is (nil? (anchors plan (assoc-in analysis [:public-input :routes [:request] :required-now?] false))))
-    (is (nil? (anchors (assoc-in plan [:scopes :banner :target-id] (random-uuid)) analysis)))
-    (is (nil? (anchors (assoc-in plan [:expressions site :op] :invoke) analysis)))))
-
-
-(deftest whole-preview-record-uses-a-cell-from-this-invocation
-  (let [page (ids/fn-id "app.editor" :_pv-page-html)
-        site [(random-uuid) [(random-uuid)]]
-        fields (mapv #(vector % [site [(random-uuid)]]) method/request-keys)
-        call {:base-fn-id (ids/fn-id "web.crud" :get-entity) :target-id (ids/fn-id "app.lookups" :_frbi-row)}
-        plan {:expressions (assoc (zipmap (map second fields) (repeat {:op :supplied}))
-                                  site {:op :record :fields fields})
-              :scopes {:title call :banner call}}
-        analysis {:scopes {[] {:declaration-order [page]}}
-                  :public-input {:routes {[:request] {:address site :required true :required-now? true}}}}
-        uri (:uri (into {} fields))
-        anchors #'memo/preview-request]
-    (is (= {site uri} (anchors plan analysis)))
-    (is (nil? (anchors (assoc-in plan [:expressions uri :op] :invoke) analysis)))
-    (is (nil? (anchors (assoc-in plan [:expressions site :fields] (pop fields)) analysis)))))

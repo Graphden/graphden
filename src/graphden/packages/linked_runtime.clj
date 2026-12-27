@@ -1,7 +1,6 @@
 (ns graphden.packages.linked-runtime
   "Native ABI and public names from a pinned, linked module set."
   (:require
-    [graphden.input.ambient-method :as ambient]
     [graphden.input.method-defaults :as defaults]
     [graphden.packages.owned :as owned]
     [graphden.packages.sync :as sync]))
@@ -25,10 +24,9 @@
   "Take identities only from the verified local layout. The remote bundle
    supplies live rows and cannot declare native ownership."
   [{:keys [structured-graph] :as packages}]
-  (let [catalog {:fn (vals (:fns structured-graph)) :input-binding (vals (:bindings structured-graph))}
+  (let [catalog {:fn (vals (:fns structured-graph))}
         prepared (sync/prepare-base-fns-from-packages! packages)]
     (owned/record-owned-ids! (map :id (:fn catalog)))
     (-> prepared
         (update :base-fns installed-inputs catalog)
-        (update :base-fns vary-meta assoc ::defaults/switches (defaults/switches (:base-fn-defs packages)))
-        (update :base-fns vary-meta assoc ::ambient/public-labels (ambient/public-labels (:input-binding catalog))))))
+        (update :base-fns vary-meta assoc ::defaults/switches (defaults/switches (:base-fn-defs packages))))))

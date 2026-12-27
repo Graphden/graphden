@@ -70,36 +70,6 @@
                                 :required :terminal :public-name :public-root :org-id] (vals bindings))})))
 
 
-(defn public-labels
-  "Index nested public names added by the final package admission pass."
-  [bindings]
-  (group-by :fn-id (filter #(and (:public-root %) (:public-name %) (nil? (:expression-kind %))) bindings)))
-
-
-(defn stored-factory-hash
-  "Bind the complete stored middleware including its own public labels.
-   Distinguish this proof from a package seal made before label admission."
-  [view owner]
-  (migration/fingerprint {:stored-factory [{:id owner :value (factory-hash view owner)}]}))
-
-
-(defn matches-factory?
-  "Check nested root labels against the installed package independently of
-   the earlier executable seal. A label on the method itself, a projection
-   or any other executable change still participates in the method seal."
-  [{:keys [fns bindings] :as view} owner seal installed]
-  (let [expected (mapcat #(get installed %) (remove #{owner} (keys fns)))
-        actual (mapcat val (dissoc (public-labels (vals bindings)) owner))
-        digest #(migration/fingerprint {:input-binding %})]
-    (or (and (= (count actual) (count expected))
-             (= (digest actual) (digest expected))
-             (= seal (factory-hash (update view :bindings #(reduce dissoc % (map :id actual))) owner)))
-        (try
-          (= seal (stored-factory-hash view owner))
-          (catch clojure.lang.ExceptionInfo error
-            (if (= :input/invalid-row (:type (ex-data error))) false (throw error)))))))
-
-
 (defn request-paths
   "Resolve every certified native decoder read to its whole public Ring input.
    Explicit overrides and changes to the set of physical reads fail closed."

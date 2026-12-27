@@ -66,36 +66,14 @@
     (is (not= (seal view) (seal (assoc-in view [:fns primitive] {:id (random-uuid)}))))))
 
 
-(deftest nested-labels-require-the-independent-package-declaration
-  (let [owner (random-uuid) nested (random-uuid) id (random-uuid)
-        row {:id id :fn-id nested :scope-path [(random-uuid)] :target-path [(random-uuid)]
-             :value-present false :public-name "display" :public-root true}
-        base {:fns {owner {:id owner} nested {:id nested}} :bindings {}}
-        sealed (method/factory-hash base owner)
-        installed (method/public-labels [row])
-        matches? (fn [value labels]
-                   (method/matches-factory? (assoc-in base [:bindings id] value) owner sealed labels))]
-    (is (matches? row installed))
-    (is (not (matches? row {})))
-    (is (not (method/matches-factory? base owner sealed installed)))
-    (is (not (matches? (assoc row :public-name "changed") installed)))
-    (is (not (matches? (assoc row :scope-path []) installed)))
-    (is (not (matches? (assoc row :expression-kind "ref" :ref-fn-id owner) installed)))
-    (let [local (assoc row :fn-id owner)]
-      (is (not (matches? local (method/public-labels [local])))))
-    (let [projection (-> row (dissoc :public-name) (assoc :expression-kind "projection" :projection-path (:target-path row) :projection-scope-path [(random-uuid)]))]
-      (is (not (matches? projection (method/public-labels [projection])))))))
-
-
 (deftest stored-middleware-includes-its-own-labels-in-the-seal
   (let [[owner target edge] (repeatedly 3 random-uuid)
         label {:id edge :fn-id target :scope-path [(random-uuid)] :target-path [(random-uuid)]
                :value-present false :public-root true :public-name "request"}
         view {:fns {owner {:id owner} target {:id target}} :bindings {edge label}}
-        seal (method/stored-factory-hash view owner)
-        matches? #(method/matches-factory? % owner seal {})]
+        seal (method/factory-hash view owner)
+        matches? #(= seal (method/factory-hash % owner))]
     (is (matches? view))
-    (is (not= seal (method/factory-hash view owner)))
     (is (not (matches? (assoc view :bindings {}))))
     (is (not (matches? (assoc-in view [:bindings edge :public-name] "other"))))
     (is (not (matches? (assoc-in view [:fns target :parent-ids] [(random-uuid)]))))))

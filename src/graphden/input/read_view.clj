@@ -287,6 +287,15 @@
     ctx))
 
 
+(defn authorized-functions
+  "Read only the authorized declaration rows for a bounded set of endpoints."
+  [storage ids authorize!]
+  (when (> (count ids) max-functions) (context/reject! :stored-input-function-limit {}))
+  (let [{:keys [owners fns]} (authorized-source storage authorize! (exact-rows storage :fn ids))]
+    (when-not (= owners ids) (context/reject! :input-source-interface-only {}))
+    fns))
+
+
 (defn owner-bindings
   "Read one checked owner's V2 rows without opening its reference targets."
   [storage owner authorize!]

@@ -43,9 +43,7 @@
            [scope frame])
          (group-by #(get-in scopes [(first %) :target-id]))
          (keep (fn [[target uses]]
-                 (when (and target (next uses))
-                   (let [calls (remove #(= target (:base-fn-id (scopes (first %)))) uses)]
-                     (when (next calls) calls))))))))
+                 (when (and target (next uses)) uses))))))
 
 
 (defn- program-index

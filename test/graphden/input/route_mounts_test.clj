@@ -292,3 +292,37 @@
       (is (not (valid? (vary-meta base dissoc ::owned/native-signatures)))))
     (with-redefs [owned/owned-impl? (constantly false)]
       (is (not (valid? base))))))
+
+
+(deftest ring-mounts-follow-checked-ports-on-arbitrary-owners
+  (let [[handler router backend root] (repeatedly 4 random-uuid)
+        parent (ids/fn-id "web.ring-adapter" :router-result-or-nil)
+        router-field (ids/slot-id parent :func)
+        routes-field (ids/slot-id (ids/fn-id "web.reitit" :ring-router) :routes)
+        storage-field (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query)
+        wire (fn [id port target]
+               {:id (ids/binding-id id port) :fn-id id :target-path [port] :scope-path []
+                :expression-kind "ref" :ref-fn-id target})
+        mount (wire router routes-field root)
+        route (wire handler router-field router)
+        query (wire handler storage-field backend)
+        options (fn [edges]
+                  (with-redefs [view/authorized-functions (fn [_ ids _] (select-keys {handler {:parent-ids [parent]}} ids))
+                                view/owner-bindings (fn [_ owner _] (get {handler edges router [mount]} owner))]
+                    (#'mounts/application-options nil nil handler)))]
+    (is (= {:router router :router-port router-field :backend backend :mount-root root :mount-binding (:id mount)}
+           (options [route query])))
+    (is (nil? (:backend (options [route]))))
+    (is (nil? (options [query])))
+    (doseq [edges [[route route] [(assoc route :fn-id root)] [(assoc query :id (random-uuid)) route]
+                   [(assoc route :resolver-fn-id (random-uuid))]]]
+      (is (thrown? clojure.lang.ExceptionInfo (options edges))))))
+
+
+(deftest route-lists-follow-parent-chains-without-treating-method-maps-as-groups
+  (let [[leaf wrapper method loop-id] (repeatedly 4 random-uuid)
+        list-id (ids/fn-id "core.collections" :list)
+        rows {leaf {:parent-ids [wrapper]} wrapper {:parent-ids [list-id]} list-id {}
+              method {:parent-ids []} loop-id {:parent-ids [loop-id]}}]
+    (with-redefs [view/authorized-functions (fn [_ ids _] (select-keys rows ids))]
+      (is (= #{leaf} (#'mounts/list-descendants nil nil #{leaf method loop-id}))))))

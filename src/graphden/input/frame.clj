@@ -10,7 +10,6 @@
     [graphden.input.keyword-lookup :as keyword-lookup]
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.memo :as memo]
-    [graphden.input.package-identity :as package-identity]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.ring-arguments :as ring]
     [graphden.input.runtime :as input]
@@ -41,9 +40,6 @@
                {} paths)))
 
 
-(def ^:private layout-reader (ids/fn-id "app.layout" :_layout-read-json-body))
-
-
 (declare ^:private realize-form!)
 
 
@@ -52,7 +48,7 @@
    Root orchestration remains graphden.executor.compile-runtime/execute."
   [frame scope ctx]
   (executor/check-cancel!)
-  (let [{:keys [impl argument-paths record-constructor? base-fn-id] :as descriptor} (get-in frame [:ir :scopes scope])
+  (let [{:keys [impl argument-paths record-constructor? root-entry] :as descriptor} (get-in frame [:ir :scopes scope])
         args (if record-constructor?
                ;; The registry constructor expects IDeref values, unlike defbase's
                ;; tagged thunks. Missing native fields still contribute a nil key.
@@ -68,13 +64,13 @@
                (assoc args :fallback (input/field-thunk (get-in frame [:cells title])))
                args)
         result (impl args (cond-> ctx
-                            (= layout-reader base-fn-id)
-                            (assoc ::executor/layout-bodies (:layout-bodies frame))
+                            (:request-body-reader? root-entry)
+                            (assoc ::executor/request-bodies (:request-bodies frame))
                             (contains? (get-in frame [:ir ::memo/registry-reads]) scope)
                             (assoc ::executor/registry-version-reads (:registry-version-reads frame))))]
     ;; A small array map can retain its lazy key without hashing it.
-    ;; Finish the two worklist fields before the callback lifetime ends.
-    (when (::visit-key descriptor) (dorun 2 result))
+    ;; Realize only the statically closed tuple before leaving the callback.
+    (when-let [size (::key-size descriptor)] (dorun size result))
     (when (::form-vector descriptor) (realize-form! result))
     result))
 
@@ -339,8 +335,8 @@
                                      (when (seq (:closures ir))
                                        {:thread (Thread/currentThread) :open? (volatile! true)}))}
                 (seq (::memo/repeated ir)) (assoc ::memo/frame-key (Object.))
-                (::layout-reads ir)
-                (assoc :layout-bodies (or (:layout-bodies parent) (IdentityHashMap.)))
+                (::body-readers ir)
+                (assoc :request-bodies (or (:request-bodies parent) (IdentityHashMap.)))
                 (some (or (::memo/registry-reads ir) #{}) scopes) (assoc :registry-version-reads (volatile! {}))
                 ;; The authored registry lookup has no arguments. Its reads
                 ;; in recursive form callbacks share their request's memo.
@@ -373,10 +369,6 @@
    (instantiate-frame ir validators (:root-scope ir) supplied sources nil nil ctx)))
 
 
-(def ^:private form-renderers
-  (into #{} (map #(ids/fn-id "app.forms" %)) [:build-form :_render-leaf :_render-exact]))
-
-
 (def ^:private hiccup [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]])
 (def ^:private map-id (ids/fn-id "core.hof" :map))
 (def ^:private vec-id (ids/fn-id "core.collections" :vec))
@@ -407,26 +399,25 @@
       plan)))
 
 
-(defn- visit-keys
+(defn- tuple-keys
   [{:keys [scopes expressions] :as plan} analysis]
-  (let [mark (ids/fn-id "app.registry" :_inst-visited-marked)
-        visit (ids/fn-id "app.registry" :_inst-visit-key)
-        child (fn [s k] (list-domain/value-scope analysis expressions [s (get-in scopes [s :argument-paths k])]))]
+  (let [child (fn [s k] (list-domain/value-scope analysis expressions [s (get-in scopes [s :argument-paths k])]))
+        assoc-id (ids/fn-id "core.collections" :assoc)
+        list-id (ids/fn-id "core.collections" :list)]
     (reduce-kv
-      (fn [ir scope {:keys [target-id]}]
-        (if (and (= mark target-id) (package-identity/known? mark) (package-identity/known? visit))
+      (fn [ir scope {:keys [base-fn-id]}]
+        (if (= assoc-id base-fn-id)
           (let [key-scope (child scope :key)
                 items (when key-scope (child key-scope :items))
                 producer (scopes items)
+                size (count (get-in producer [:generated-list :operands]))
                 tail (expressions [items (get-in producer [:argument-paths :tail])])]
-            (if (and (= visit (get-in scopes [key-scope :target-id]))
-                     (list-domain/native? analysis scopes scope (ids/fn-id "core.collections" :assoc)
+            (if (and (pos? size)
+                     (list-domain/native? analysis scopes scope assoc-id
                                           '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{})
-                     (list-domain/native? analysis scopes key-scope (ids/fn-id "core.collections" :list)
-                                          {:items [:list :any]} [:list :any] #{})
-                     (= [:item-0 :item-1] (get-in producer [:generated-list :operands]))
+                     (list-domain/native? analysis scopes key-scope list-id {:items [:list :any]} [:list :any] #{})
                      (= :literal (:op tail)) (or (nil? (:value tail)) (= [] (:value tail))))
-              (assoc-in ir [:scopes key-scope ::visit-key] true)
+              (assoc-in ir [:scopes key-scope ::key-size] size)
               ir))
           ir))
       plan scopes)))
@@ -435,12 +426,11 @@
 (defn with-ui-boundaries
   "Identify one-shot body readers and typed form outputs once per plan."
   [plan analysis]
-  (let [{:keys [fn-id signature]} (get-in analysis [:scopes []])]
-    (cond-> (mapped-nodes (visit-keys plan analysis) analysis)
-      (some #(= layout-reader (:base-fn-id %)) (vals (:scopes plan)))
-      (assoc ::layout-reads true)
-      (and (form-renderers fn-id) (= hiccup (:return signature)))
-      (assoc ::form-result true))))
+  (cond-> (mapped-nodes (tuple-keys plan analysis) analysis)
+    (some #(get-in % [:root-entry :request-body-reader?]) (vals (:scopes plan)))
+    (assoc ::body-readers true)
+    (= hiccup (get-in analysis [:scopes [] :signature :return]))
+    (assoc ::form-result true)))
 
 
 (defn- realize-form!

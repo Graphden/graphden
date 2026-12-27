@@ -3149,7 +3149,7 @@
 
 
 (deftest only-typed-form-roots-finish-lazy-children-before-closing-callbacks
-  (let [renderer (ids/fn-id "app.forms" :build-form)
+  (let [renderer (random-uuid)
         hiccup [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]
         run (fn [id result-type]
               (let [open? (volatile! true)
@@ -3165,7 +3165,7 @@
                 @seen))]
     (is (= [[:child true]] (run renderer hiccup)))
     (is (empty? (run renderer :any)))
-    (is (empty? (run (random-uuid) hiccup)))))
+    (is (= [[:child true]] (run (random-uuid) hiccup)))))
 
 
 (deftest routing-wide-nested-records-preserves-each-lazy-cell
@@ -3561,7 +3561,7 @@
     (is (= [[:child true]] (run mapper :invoke hiccup [:list hiccup])))
     (is (= [[:child true]] (run root :read hiccup hiccup)))
     (is (empty? (run root :read hiccup :any)))
-    (is (empty? (run root :read :any hiccup)))
+    (is (= [[:child true]] (run root :read :any hiccup)))
     (is (empty? (run root :read hiccup [:list hiccup])))
     (is (empty? (run root :invoke :any [:list hiccup])))
     (is (empty? (run mapper :invoke :any [:list hiccup])))))

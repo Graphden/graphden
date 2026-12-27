@@ -2,7 +2,6 @@
   "Nonforcing input keys for the checked fixture IR. These keys describe
    computation provenance relative to one memoized target, never result values."
   (:require
-    [graphden.input.ambient-method :as method]
     [graphden.input.capture :as capture]
     [graphden.input.guarded-lookup :as guarded]
     [graphden.input.hof-memo :as hof-memo]
@@ -15,7 +14,6 @@
     [graphden.input.repeated-call :as repeated]
     [graphden.input.retry-memo :as retry]
     [graphden.input.runtime :as input]
-    [graphden.input.scoped-program-memo :as scoped]
     [graphden.input.test-run-memo :as test-run]
     [graphden.input.variables :as variables]
     [graphden.packages.owned :as owned]
@@ -101,243 +99,6 @@
                     (assoc result address (assoc closure :original-mapped-callback? true))
                     result)))
               closures closures))))
-
-
-(def ^:private entity-read (ids/fn-id "web.crud" :get-entity))
-(def ^:private execution-read (ids/fn-id "app.execution" :_execution-read-facts))
-(def ^:private detail-method (ids/fn-id "app.editor" :_partial-inspector-detail-handler))
-(def ^:private free-arg-facts (ids/fn-id "web.crud" :_free-arg-facts))
-
-
-(def ^:private free-arg-result
-  {:entries [:list {:ext-name :keyword :slot-id :uuid :optional? :bool
-                    :captured? [:union :bool :null] :via [:union :null :uuid]}]
-   :via-names [:map :uuid [:union :null :text]]})
-
-
-(def ^:private overview-method (ids/fn-id "app.editor" :_partial-inspector-overview-handler))
-(def ^:private execution-method (ids/fn-id "app.editor" :_partial-execute-result-handler))
-(def ^:private history-method (ids/fn-id "app.editor" :_partial-execute-history-handler))
-(def ^:private history-route (ids/fn-id "app.routes" :partial-execute-history))
-(def ^:private stats-read (ids/fn-id "app.execution" :fn-stats-raw))
-(def ^:private usage-route (ids/fn-id "app.routes" :partial-stats))
-(def ^:private usage-method (ids/fn-id "app.editor" :_partial-stats-handler))
-(def ^:private usage-summary (ids/fn-id "app.execution" :usage-org-summary))
-(def ^:private usage-summary-caller (ids/fn-id "app.editor" :_pstats-summary))
-
-
-(def ^:private usage-read-signatures
-  (let [counts {:runs :int :failed :int :duration-ms-sum :int}]
-    (into {} (map (fn [[name args result]] [(ids/fn-id "app.execution" name) [args result]]))
-          [[:usage-org-summary {:days :int} counts]
-           [:_usage-org-daily-raw {:days :int} [:list (assoc counts :day :text)]]
-           [:_usage-org-fn-stats-raw {:days :int :limit :int} [:list (assoc counts :fn-id :uuid :fn-name :text)]]
-           [:_usage-all-org-stats-raw {:days :int :limit :int} [:list (assoc counts :org :text)]]])))
-
-
-(def ^:private execution-result
-  [:union :null
-   {:row [:map :keyword :any]
-    :arg-rows [:list [:map :keyword :any]]
-    :arg-item-rows [:list [:map :keyword :any]]
-    :child-rows [:list [:map :keyword :any]]
-    :fn-id-by-version [:map :uuid [:union :null :uuid]]
-    :fn-name-by-id [:map :uuid [:union :null :text]]}])
-
-
-(defn- request-anchors
-  [closures]
-  (let [proved (into {} (mapcat :enclosing-requests) (vals closures))
-        fields (reduce-kv (fn [by-frame [_ field] frame] (update by-frame frame (fnil conj #{}) field)) {} proved)]
-    (into {}
-          (mapcat (fn [{:keys [scope call-sites]}]
-                    (when-let [ports (fields scope)]
-                      (let [readers (sort (keep (fn [{:keys [name address]}]
-                                                  (when (and (= :request name) (ports (second address))) address))
-                                                call-sites))]
-                        (when-let [anchor (first readers)]
-                          (for [item readers] [item anchor]))))))
-          (vals closures))))
-
-
-(defn- method-request-anchors
-  [{:keys [closures expressions]} method]
-  (into {}
-        (mapcat (fn [[address {:keys [call-sites parameters returned-route-method?]}]]
-                  (when (and returned-route-method? (= [:request] parameters)
-                             (= method (:target-id (expressions address)))
-                             (or (= method detail-method)
-                                 (every? #(and (= :request (:name %)) (empty? (:value-path %))) call-sites)))
-                    ;; The detail method also has individual Ring record leaves.
-                    ;; Only whole-request cells represent the same invocation.
-                    (let [readers (sort (keep #(when (and (= :request (:name %)) (empty? (:value-path %)))
-                                                 (:address %)) call-sites))]
-                      (when-let [anchor (first readers)]
-                        (for [item readers] [item anchor]))))))
-        closures))
-
-
-(defn- execution-request-anchors
-  [plan]
-  (method-request-anchors plan execution-method))
-
-
-(defn- history-request-anchors
-  [{:keys [closures expressions]} analysis]
-  (when (= history-route (:fn-id analysis))
-    (into {}
-          (keep (fn [[creator {:keys [scope call-sites parameters raw-envelope-parameters]}]]
-                  (let [[{:keys [name address value-path]} & others] call-sites
-                        expression (expressions creator)]
-                    (when (and (= [:closure history-method scope] ((juxt :op :target-id :scope) expression))
-                               (= scope (first address))
-                               (= [:arg] parameters) (= [:storage-query :fn-id :request] raw-envelope-parameters)
-                               (= :arg name) (empty? value-path) (empty? others)
-                               (= [:supplied [:map :any :any]] ((juxt :op :type) (expressions address))))
-                      [address address]))))
-          closures)))
-
-
-(defn- query-input-anchors
-  [{:keys [expressions scopes]} anchors target]
-  (letfn [(arguments
-            [address depth]
-            (when (pos? depth)
-              (let [{:keys [op source scope resolver-call?]} (expressions address)
-                    native (get scopes scope)]
-                (case op
-                  :literal #{}
-                  (:supplied :record) (when-let [anchor (anchors address)] #{anchor})
-                  :read (arguments source (dec depth))
-                  :invoke (when (and (not resolver-call?) (= #{} (get-in native [:root-entry :effects]))
-                                     (not-any? native [:record-constructor? :delayed-list?]))
-                            (reduce (fn [input-anchors path]
-                                      (if-let [inputs (arguments [scope path] (dec depth))]
-                                        (into input-anchors inputs)
-                                        (reduced nil)))
-                                    #{} (vals (:argument-paths native))))
-                  nil))))]
-    (arguments target 128)))
-
-
-(defn- request-record-anchors
-  [expressions sites]
-  (let [names (into {} (map (juxt :address :name)) sites)
-        records (for [[address {:keys [op fields]}] expressions
-                      :when (and (= :record op) (= (count method/request-keys) (count fields))
-                                 (= method/request-keys (set (map first fields)))
-                                 (every? (fn [[k field]]
-                                           (and (= k (names field)) (= :supplied (:op (expressions field)))))
-                                         fields))]
-                  address)
-        whole (keep #(when (and (= :request (:name %)) (empty? (:value-path %))) (:address %)) sites)]
-    (when-let [anchor (first (sort whole))]
-      (zipmap (concat records whole) (repeat anchor)))))
-
-
-(defn- override-reads
-  [{:keys [scopes closures expressions] :as plan} analysis]
-  (when (= (ids/fn-id "app.routes" :partial-asset-edit) (:fn-id analysis))
-    (let [handler (ids/fn-id "app.editor" :_partial-asset-edit-handler)
-          query (ids/fn-id "web.crud" :query-entities)
-          [callback & extra] (for [[address entry] closures
-                                   :when (and (or (:returned-route-method? entry) (:raw-ring-method? entry))
-                                              (= handler (:target-id (expressions address)))
-                                              (= [:request] (:parameters entry)))] entry)
-          anchors (request-record-anchors expressions (:call-sites callback))
-          calls (for [[scope {:keys [target-id argument-paths base-fn-id]}] scopes
-                      :when (= query base-fn-id)
-                      :let [entity [scope (:entity-type argument-paths)]
-                            where [scope (:where argument-paths)]
-                            [anchor & more] (query-input-anchors plan anchors where)]]
-                  (when (and anchor (empty? more) (package-identity/known? target-id)
-                             (= {:op :literal :value "resource-override"}
-                                (select-keys (expressions entity) [:op :value]))
-                             (list-domain/native? analysis scopes scope query
-                                                  {:entity-type :text :where [:map :keyword :any]}
-                                                  [:list [:map :keyword :any]] #{:db}))
-                    [scope {:anchor anchor :arguments [entity where]}]))]
-      (when (and (seq anchors) (empty? extra)
-                 (every? (fn [{:keys [root-entry base-fn-id]}]
-                           (or (empty? (:effects root-entry)) (= query base-fn-id)
-                               (= (ids/fn-id "core.system" :read-resource-or-nil) base-fn-id)))
-                         (vals scopes))
-                 (= 2 (count calls)) (every? some? calls)
-                 (apply = (map #(get-in scopes [(first %) :target-id]) calls)))
-        (into {} calls)))))
-
-
-(def ^:private branch-handler (ids/fn-id "app.branches" :get-branch-handler))
-(def ^:private branch-row (ids/fn-id "app.branches" :_get-branch-row))
-
-
-(def ^:private branch-queries
-  {(ids/fn-id "app.branches" :_branch-by-id) {:id :uuid}
-   (ids/fn-id "app.branches" :_branch-by-name) {:ref :text}})
-
-
-(defn- branch-read-keys
-  "The existence check and JSON renderer resolve the same branch. Share
-   only the native query, keyed by its actual argument and request cell."
-  [{:keys [scopes root-scope frame-layouts]} {:keys [fn-id] :as analysis}]
-  (when (and (= branch-handler fn-id) (package-identity/known? fn-id) (package-identity/known? branch-row))
-    (let [frame (set (get-in frame-layouts [root-scope :scopes]))
-          [request & extra] (filter #(= :request (:name %)) (get-in analysis [:public-input :root :fields]))
-          [left right & others] (keep (fn [[scope row]] (when (= branch-row (:target-id row)) scope)) scopes)
-          queries (filter #(seq (get-in % [1 :root-entry :effects])) scopes)
-          indirect #{(ids/fn-id "core.system" :call) (ids/fn-id "core.system" :invoke)}
-          result [:union :null {:id :uuid :name :text :base-branch-id [:union :null :uuid]}]]
-      (when (and (= :input-field (:kind request)) (empty? extra) (frame (first (:address request)))
-                 (empty? others) (frame left) (frame right) (= 4 (count queries))
-                 (not (or (inside? left right) (inside? right left)))
-                 (not-any? (comp indirect :base-fn-id) (vals scopes))
-                 (every? (fn [root]
-                           (= (set (keys branch-queries))
-                              (into #{} (keep (fn [[scope row]] (when (inside? root scope) (:base-fn-id row)))) queries)))
-                         [left right])
-                 (every? (fn [[scope {:keys [base-fn-id]}]]
-                           (and (frame scope) (branch-queries base-fn-id)
-                                (list-domain/native? analysis scopes scope base-fn-id (branch-queries base-fn-id) result #{:db})))
-                         queries))
-        (into {} (map (fn [[scope {:keys [argument-paths]}]]
-                        [scope {:anchor (:address request) :arguments [[scope (first (vals argument-paths))]]}]))
-              queries)))))
-
-
-(defn- usage-read-keys
-  [{:keys [closures expressions scopes] :as plan} analysis]
-  (when (and (= usage-route (:fn-id analysis)) (every? package-identity/known? [usage-route usage-method]))
-    (let [[method & others] (keep (fn [[address closure]]
-                                    (when (= [:closure usage-method (:scope closure)]
-                                             ((juxt :op :target-id :scope) (expressions address)))
-                                      closure)) closures)
-          {:keys [scope parameters call-sites external-captures]} method
-          readers (sort (map :address call-sites))
-          request (first readers)
-          request-type (:type (expressions request))
-          record (types/strip-null request-type)]
-      (when (and request (empty? others) (= [:request] parameters) (empty? external-captures)
-                 (map? record) (= method/request-keys (set (keys record)))
-                 ;; One callback parameter can feed multiple independently
-                 ;; declared ports. Only whole Ring values share a read.
-                 (every? #(and (= :request (:name %)) (empty? (:value-path %))) call-sites)
-                 (every? (fn [[at path :as address]]
-                           (and (= 1 (count path)) (uuid? (first path)) (inside? scope at)
-                                (= [:supplied request-type] ((juxt :op :type) (expressions address))))) readers))
-        (let [anchors (zipmap readers (repeat request))]
-          (into {}
-                (keep (fn [[at {:keys [base-fn-id target-id argument-paths]}]]
-                        (when-let [[fields returned] (usage-read-signatures base-fn-id)]
-                          (let [days [at (argument-paths :days)]
-                                limit (when (fields :limit) [at (argument-paths :limit)])]
-                            (when (and (inside? scope at)
-                                       (= target-id (if (= usage-summary base-fn-id) usage-summary-caller base-fn-id))
-                                       (every? package-identity/known? [base-fn-id target-id])
-                                       (list-domain/native? analysis scopes at base-fn-id fields returned #{:db})
-                                       (= #{request} (query-input-anchors plan anchors days))
-                                       (or (nil? limit) (= #{} (query-input-anchors plan anchors limit))))
-                              [at {:anchor request :arguments (cond-> [days] limit (conj limit))}])))))
-                scopes))))))
 
 
 (defn- install-step-reads?
@@ -641,65 +402,11 @@
             scopes))))
 
 
-(defn- preview-request
-  [{:keys [expressions scopes]} analysis]
-  (when (some #{(ids/fn-id "app.editor" :_pv-page-html)} (get-in analysis [:scopes [] :declaration-order]))
-    (let [{:keys [address required required-now?]} (get-in analysis [:public-input :routes [:request]])
-          lookups (filter #(= entity-read (:base-fn-id %)) (vals scopes))
-          {:keys [op fields]} (expressions address)
-          anchor (case op
-                   :supplied address
-                   :record (when (and (= method/request-keys (set (map first fields)))
-                                      (every? #(= :supplied (:op (expressions (second %)))) fields))
-                             (get (into {} fields) :uri))
-                   nil)]
-      (when (and required required-now? anchor
-                 (next lookups) (every? #(= (ids/fn-id "app.lookups" :_frbi-row) (:target-id %)) lookups))
-        {address anchor}))))
-
-
-(defn- detail-reads
-  "The inspector reads one fn through its row, visibility and registry
-   adapters. Use the actual UUID within this invocation of the method."
-  [{:keys [closures expressions scopes]} analysis]
-  (when (= (ids/fn-id "app.routes" :partial-inspector-detail) (:fn-id analysis))
-    (let [[method & others] (for [[at c] closures
-                                  :when (and (= detail-method (:target-id (expressions at)))
-                                             (:returned-route-method? c) (= [:request] (:parameters c)))]
-                              (:scope c))
-          anchor [method [(ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request)]]
-          nullable [:union :null [:map :keyword :any]]
-          by-id {:fn-id [:union :null :uuid]}
-          adapters {(ids/fn-id "app.editor" :_insp-entry) [(ids/fn-id "web.crud" :rich-type-of-id) by-id nullable #{}]
-                    (ids/fn-id "app.editor" :_insp-visible?) [(ids/fn-id "web.crud" :fn-impl-visible?) by-id :bool #{:db}]
-                    (ids/fn-id "app.editor" :_insp-row) [entity-read {:entity-type :text :id :uuid} nullable #{:db}]}]
-      (when (and method (empty? others) (= :record (:op (expressions anchor))))
-        (into {}
-              (keep (fn [[scope {:keys [target-id argument-paths]}]]
-                      (when-let [[native args result effects] (adapters target-id)]
-                        (let [id [scope (or (:fn-id argument-paths) (:id argument-paths))]]
-                          (when (and (scoped/inside? method scope)
-                                     (package-identity/known? target-id) (= :invoke (:op (expressions id)))
-                                     (list-domain/native? analysis scopes scope native args result effects)
-                                     (or (not= native entity-read)
-                                         (= [:literal "fn"] (mapv (expressions [scope (:entity-type argument-paths)]) [:op :value]))))
-                            [scope {:anchor anchor :arguments [id]}])))))
-              scopes)))))
-
-
 (defn with-query-read-keys
   "Keep checked queries in the invocation that supplies their input."
-  [{:keys [closures expressions scopes] :as plan} analysis]
-  (let [detail-anchors (when (= (ids/fn-id "app.routes" :partial-inspector-detail) (:fn-id analysis))
-                         (method-request-anchors plan detail-method))
-        entity-anchors (merge (request-anchors closures) detail-anchors (preview-request plan analysis)
-                              (when (= (ids/fn-id "app.routes" :partial-inspector-overview) (:fn-id analysis))
-                                (method-request-anchors plan overview-method)))
-        execution-anchors (execution-request-anchors plan)
-        history-anchors (history-request-anchors plan analysis)
-        reference-reads (reference-query/reads plan analysis)
-        query-reads (or (branch-read-keys plan analysis) (usage-read-keys plan analysis) (override-reads plan analysis)
-                        (reference-query/gallery-lookups plan analysis reference-reads) (detail-reads plan analysis))
+  [plan analysis]
+  (let [reference-reads (reference-query/reads plan analysis)
+        query-reads (reference-query/gallery-lookups plan analysis reference-reads)
         guarded (repeated/guarded-groups plan analysis (::guarded/required analysis))
         leaf-reads (merge (hof-memo/panel-reads plan analysis) reference-reads (retry/reads plan analysis) (provenance-reads plan))
         repeated (repeated/groups plan analysis)
@@ -707,53 +414,17 @@
         test-runs (test-run/reads plan analysis)
         writes (mirror-writes plan analysis)
         registry-reads (registry-version-read-scopes plan analysis)
-        form-registry-reads (form-registry-read-scopes plan analysis)
-        plan (cond-> plan
-               (seq leaf-reads) (assoc ::leaf-reads leaf-reads)
-               (seq guarded) (assoc ::guarded guarded)
-               (seq repeated) (assoc ::repeated repeated)
-               (seq journals) (assoc ::journals journals)
-               (seq test-runs) (assoc ::test-runs test-runs)
-               (seq writes) (assoc ::mirror-writes writes)
-               (seq registry-reads) (assoc ::registry-reads registry-reads)
-               (seq form-registry-reads) (assoc ::form-registry-reads form-registry-reads)
-               (seq query-reads) (assoc :query-read-keys query-reads))]
-    (if (or (seq entity-anchors) (seq execution-anchors) (seq history-anchors))
-      (update plan :query-read-keys merge
-              (into {} (keep (fn [[scope {:keys [argument-paths]}]]
-                               (let [entity [scope (:entity-type argument-paths)]
-                                     stats? (and (seq history-anchors)
-                                                 (list-domain/native? analysis scopes scope stats-read
-                                                                      {:fn-id [:union :null :uuid] :days :int}
-                                                                      {:runs :int :failed :int :cancelled :int :duration-ms-sum :int}
-                                                                      #{:db}))
-                                     facts? (and (seq detail-anchors)
-                                                 (list-domain/native? analysis scopes scope free-arg-facts
-                                                                      {:fn-id [:union :null :uuid]} free-arg-result #{:db}))
-                                     id [scope (if (or stats? facts?) (:fn-id argument-paths) (:id argument-paths))]
-                                     days [scope (:days argument-paths)]
-                                     anchors (cond
-                                               facts? detail-anchors
-
-                                               (and stats? (= #{} (query-input-anchors plan history-anchors days)))
-                                               history-anchors
-
-                                               (and (seq entity-anchors)
-                                                    (= {:op :literal :value "fn"} (select-keys (expressions entity) [:op :value]))
-                                                    (list-domain/native? analysis scopes scope entity-read {:entity-type :text :id :uuid}
-                                                                         [:union :null [:map :keyword :any]] #{:db}))
-                                               entity-anchors
-
-                                               (and (seq execution-anchors)
-                                                    (list-domain/native? analysis scopes scope execution-read {:id [:union :null :uuid]}
-                                                                         execution-result #{:db}))
-                                               execution-anchors)]
-                                 (when anchors
-                                   (let [[anchor & other] (query-input-anchors plan anchors id)]
-                                     (when (and anchor (empty? other))
-                                       [scope {:anchor anchor :arguments (cond-> [id] stats? (conj days))}]))))))
-                    scopes))
-      plan)))
+        form-registry-reads (form-registry-read-scopes plan analysis)]
+    (cond-> plan
+      (seq leaf-reads) (assoc ::leaf-reads leaf-reads)
+      (seq guarded) (assoc ::guarded guarded)
+      (seq repeated) (assoc ::repeated repeated)
+      (seq journals) (assoc ::journals journals)
+      (seq test-runs) (assoc ::test-runs test-runs)
+      (seq writes) (assoc ::mirror-writes writes)
+      (seq registry-reads) (assoc ::registry-reads registry-reads)
+      (seq form-registry-reads) (assoc ::form-registry-reads form-registry-reads)
+      (seq query-reads) (assoc :query-read-keys query-reads))))
 
 
 (defn invocation-input-key

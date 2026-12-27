@@ -82,21 +82,6 @@
     (is (not (matches? (assoc-in f [:ir :expressions [(get-scope right) (:coll paths)] :value] {:missing "override"}))))))
 
 
-(deftest stored-execution-query-keys-use-the-whole-mounted-request
-  (let [handler [[:root []] [:handler]]
-        first-read [[:root [:method :left]] [:request]]
-        other-read [[:root [:method :right]] [:request]]
-        method (ids/fn-id "app.editor" :_partial-execute-result-handler)
-        plan {:expressions {handler {:target-id method}}
-              :closures {handler {:returned-route-method? true :parameters [:request]
-                                  :call-sites [{:address other-read :name :request} {:address first-read :name :request}]}}}
-        anchors #'memo/execution-request-anchors]
-    (is (= {first-read first-read other-read first-read} (anchors plan)))
-    (is (empty? (anchors (assoc-in plan [:closures handler :returned-route-method?] false))))
-    (is (empty? (anchors (assoc-in plan [:expressions handler :target-id] (random-uuid)))))
-    (is (empty? (anchors (assoc-in plan [:closures handler :call-sites 0 :value-path] [:query-params]))))))
-
-
 (deftest returned-ring-method-keys-opaque-requests-by-invocation-cell
   (let [root [(random-uuid) []]
         target (random-uuid)
@@ -468,21 +453,6 @@
     (is (not-any? realized? (vals (:cells model))))))
 
 
-(deftest inspector-detail-shares-only-whole-request-cells
-  (let [method (ids/fn-id "app.editor" :_partial-inspector-detail-handler)
-        handler [:method :handler]
-        plan {:expressions {handler {:target-id method}}
-              :closures {handler {:returned-route-method? true :parameters [:request]
-                                  :call-sites [{:address :uri :name :uri}
-                                               {:address :a :name :request}
-                                               {:address :b :name :request}
-                                               {:address :c :name :request :value-path [:body]}]}}}
-        anchors #(#'memo/method-request-anchors % method)]
-    (is (= {:a :a :b :a} (anchors plan)))
-    (is (empty? (anchors (assoc-in plan [:closures handler :parameters] [:arg]))))
-    (is (empty? (anchors (assoc-in plan [:closures handler :returned-route-method?] false))))))
-
-
 (deftest deferred-list-items-use-the-invocation-cell-without-realizing-pairs
   (let [scope [(random-uuid) []]
         address [scope [:items]]
@@ -731,38 +701,6 @@
       (is (nil? (reads plan))))))
 
 
-(deftest usage-query-keys-follow-the-whole-callback-argument
-  (let [root (ids/fn-id "app.routes" :partial-stats)
-        method (ids/fn-id "app.editor" :_partial-stats-handler)
-        native (ids/fn-id "app.execution" :_usage-org-daily-raw)
-        entry [[root []] [(random-uuid)]]
-        scope [root [(random-uuid)]]
-        left [scope [(random-uuid)]]
-        right [scope [(random-uuid)]]
-        anchor (first (sort [left right]))
-        shape {:request-method :keyword :uri :text :query-string :text
-               :headers :any :body :any :async-channel :any}
-        supplied {:op :supplied :type shape}
-        plan {:closures {entry {:scope scope :parameters [:request]
-                                :call-sites (mapv #(hash-map :address % :name :request) [left right])}}
-              :expressions {entry {:op :closure :scope scope :target-id method}
-                            left supplied right supplied}
-              :scopes {scope {:target-id native :base-fn-id native :argument-paths {:days (second right)}}}}
-        declarations {:declarations [{:fn-id root} {:fn-id method}] :native-ids #{native}}
-        proof (fn [packages p]
-                (package-identity/verify-with-packages
-                  packages #(with-redefs [list-domain/native? (constantly true)]
-                              (#'memo/usage-read-keys p {:fn-id root}))))]
-    (is (= {scope {:anchor anchor :arguments [right]}} (proof declarations plan)))
-    (is (empty? (proof (assoc declarations :native-ids #{}) plan)))
-    (doseq [changed [(assoc-in plan [:closures entry :call-sites 1 :name] :other)
-                     (assoc-in plan [:closures entry :call-sites 0 :value-path] [:body])
-                     (assoc-in plan [:closures entry :external-captures] [left])
-                     (assoc-in plan [:expressions right :op] :literal)
-                     (assoc-in plan [:expressions left :type] :any)]]
-      (is (empty? (proof declarations changed))))))
-
-
 (deftest projected-host-map-uses-only-the-current-call-cell
   (let [scope [:root []]
         address [scope [:state]]
@@ -846,36 +784,6 @@
     (is (empty? (groups (assoc-in plan [:scopes b :effects] #{:random}))))))
 
 
-(deftest branch-query-keys-require-two-read-only-lookups-in-one-frame
-  (let [handler @#'memo/branch-handler
-        row @#'memo/branch-row
-        queries @#'memo/branch-queries
-        root [handler []]
-        anchor [root [(random-uuid)]]
-        paths [[(random-uuid)] [(random-uuid)]]
-        calls (into {} (for [path paths [id args] queries
-                             :let [field (first (keys args))]]
-                         [[handler (conj path id)]
-                          {:base-fn-id id :root-entry {:effects #{:db}}
-                           :argument-paths {field [(ids/slot-id id field)]}}]))
-        scopes (merge calls (into {} (for [path paths] [[handler path] {:target-id row}])))
-        plan {:root-scope root :scopes scopes :frame-layouts {root {:scopes (conj (set (keys scopes)) root)}}}
-        analysis {:fn-id handler :public-input {:root {:fields [{:kind :input-field :name :request :address anchor}]}}}
-        check #(#'memo/branch-read-keys % analysis)
-        scope (ffirst calls)]
-    (with-redefs [package-identity/known? #{handler row}
-                  list-domain/native? (fn [_ entries s id args _ effects]
-                                        (and (= args (queries id)) (= effects (get-in entries [s :root-entry :effects]))))]
-      (let [result (check plan)]
-        (is (= (set (keys calls)) (set (keys result))))
-        (doseq [[s {:keys [argument-paths]}] calls]
-          (is (= {:anchor anchor :arguments [[s (first (vals argument-paths))]]} (result s)))))
-      (is (nil? (check (update-in plan [:frame-layouts root :scopes] disj scope))))
-      (is (nil? (check (assoc-in plan [:scopes scope :root-entry :effects] #{:write}))))
-      (is (nil? (check (update plan :scopes dissoc scope))))
-      (is (nil? (check (assoc-in plan [:scopes root :root-entry :effects] #{:db})))))))
-
-
 (deftest pin-updates-reuse-only-immutable-package-version-rows
   (let [registry (partial ids/fn-id "app.registry")
         root (registry :_update-result)
@@ -937,26 +845,26 @@
     (is (empty? (reads (assoc-in scopes [arg :root-entry :effects] #{:db}))))))
 
 
-(deftest visited-map-keys-finish-their-two-elements-within-the-invocation
-  (let [registry (partial ids/fn-id "app.registry")
-        mark (registry :_inst-visited-marked)
-        visit (registry :_inst-visit-key)
+(deftest closed-map-keys-finish-their-elements-within-the-invocation
+  (let [mark (random-uuid)
+        visit (random-uuid)
         key-scope [mark [(random-uuid)]]
         items [mark (conj (second key-scope) (random-uuid))]
         calls (atom [])
         tail [(random-uuid)]
-        scopes {[mark []] {:target-id mark :argument-paths {:key [:key]}}
+        scopes {[mark []] {:target-id mark :base-fn-id (ids/fn-id "core.collections" :assoc) :argument-paths {:key [:key]}}
                 key-scope {:target-id visit :argument-paths {:items [:items]}
                            :impl (fn [_ _] (map #(do (swap! calls conj %) %) '("pkg" "1")))}
                 items {:generated-list {:operands [:item-0 :item-1]} :argument-paths {:tail tail}}}
         prepare (fn [s t]
-                  (with-redefs [package-identity/known? #{mark visit}
-                                list-domain/native? (constantly true)
+                  (with-redefs [list-domain/native? (constantly true)
                                 list-domain/value-scope (fn [_ _ [_ path]] ({[:key] key-scope [:items] items} path))]
-                    (#'frames/visit-keys {:scopes s :expressions {[items tail] t}} {})))]
-    (is (nil? (get-in (prepare scopes {:op :read}) [:scopes key-scope ::frames/visit-key])))
-    (is (nil? (get-in (prepare (assoc-in scopes [key-scope :target-id] (random-uuid)) {:op :literal})
-                      [:scopes key-scope ::frames/visit-key])))
+                    (#'frames/tuple-keys {:scopes s :expressions {[items tail] t}} {})))]
+    (is (nil? (get-in (prepare scopes {:op :read}) [:scopes key-scope ::frames/key-size])))
+    (is (nil? (get-in (prepare (assoc-in scopes [[mark []] :base-fn-id] (random-uuid)) {:op :literal})
+                      [:scopes key-scope ::frames/key-size])))
+    (is (= 3 (get-in (prepare (assoc-in scopes [items :generated-list :operands] [:x :y :z]) {:op :literal})
+                     [:scopes key-scope ::frames/key-size])))
     (frames/invoke-scope {:ir (prepare scopes {:op :literal :value []}) :present {} :cells {}} key-scope {})
     (is (= ["pkg" "1"] @calls))))
 

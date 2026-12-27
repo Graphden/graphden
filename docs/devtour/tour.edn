@@ -979,7 +979,7 @@
            Each named write requires fresh source and branch authorization. Each action has its
            own preview basis. Stale or unavailable commands receive value-free errors."
      :see [[:crud "with-current-binding!"] [:crud "with-plan"] [:crud "proposal"]]}
-    {:ns graphden.input.mcp-request-memo :defn operations-for-request
+    {:ns graphden.input.repeated-call :defn groups
      :say "The MCP handler tests a command result and then reports success or failure.
            These reads share one invocation when their checked programs and request source
            agree. A new request gets a fresh cache, so replaying a stale edit still runs
@@ -1216,7 +1216,7 @@
            route factories can be reused across branches that share the same verified
            installation. Each mounted handler keeps its own branch storage and each
            request gets its own invocation cache."
-     :see [[:packages "register-linked-types!"] [:crud "operations-for-request"]]}
+     :see [[:packages "register-linked-types!"] [:crud "groups"]]}
     {:ns graphden.packages.sync :defn sync-fn-entities-from-packages!
      :say "Synchronizes packaged definitions into storage, repairs moved identities, removes unused
            retired definitions, and checks types in [dependency order](#term/topological-order).

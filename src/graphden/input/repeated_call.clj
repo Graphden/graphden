@@ -1,6 +1,8 @@
 (ns graphden.input.repeated-call
   "Recognize repeated calls to the same checked database program in one frame."
   (:require
+    [graphden.input.callback-map :as callback]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.scoped-program-memo :as scoped]))
 
 
@@ -51,22 +53,71 @@
         (vals closures)))
 
 
+(defn- projection-source
+  [analysis plan start]
+  (loop [address start seen #{}]
+    (let [{:keys [op source enclosing-projection] :as expr} (get-in plan [:expressions address])
+          {:keys [expression reference]} (get-in analysis [:scopes (second (first address)) :bindings address])]
+      (if (and (= :read op) source (not (seen source))
+               (every? #{:op :source :binding-id :type :enclosing-projection} (keys expr))
+               (or (nil? enclosing-projection) (= enclosing-projection (first source)))
+               (every? #{:any} (get-in plan [:value-obligations address]))
+               (empty? (get-in plan [:container-obligations address]))
+               (nil? (get-in plan [:whole-record-inputs address]))
+               (nil? (get-in plan [:host-input-domains address]))
+               (= [:projection source] ((juxt :mode :source) reference))
+               (= {:kind :projection :scope (first source) :path (second source)} expression))
+        (recur source (conj seen address))
+        address))))
+
+
+(defn- canonical-inputs
+  "Remove transparent projection hops from comparison only. Keep the
+   original expressions and every read check in the executable program."
+  [analysis plan nodes scopes]
+  (let [outside? #(and % (not (contains? scopes (first %))))]
+    (update-vals nodes
+                 (fn [{:keys [source op] :as expr}]
+                   (if (and (= :read op) (outside? source))
+                     (-> expr
+                         (assoc :source (projection-source analysis plan source))
+                         (dissoc :enclosing-projection))
+                     expr)))))
+
+
+(defn- external-inputs
+  [nodes scopes]
+  (into #{} (comp (mapcat (juxt :source :default-source)) (filter some?)
+                  (remove #(contains? scopes (first %)))) (vals nodes)))
+
+
+(defn- optional-inputs
+  [analysis nodes]
+  (into {} (filter (fn [[_ {:keys [address kind required]}]]
+                     (and (= :input-field kind) (false? required)
+                          (= {:op :supplied :type :any} (nodes address)))))
+        (get-in analysis [:public-input :routes])))
+
+
 (defn- checked
   [analysis plan {:keys [children by-scope creators]} inputs root]
   (let [local (children root)
         scopes (select-keys (:scopes plan) local)]
     (when (every? #(and (contains? #{#{} #{:db}} (get-in % [:root-entry :effects]))
                         (every? #{:db} (:effects %))) (vals scopes))
-      (let [nodes (into {} (mapcat by-scope) local)
+      (let [nodes (canonical-inputs analysis plan (into {} (mapcat by-scope) local) scopes)
             closed (into #{} (comp (keep (:closures plan {})) (mapcat :call-sites) (map :address)) (keys nodes))
             supplied (into [] (comp (filter #(= :supplied (:op (val %)))) (map key) (remove closed)) nodes)
-            external (into #{} (comp (mapcat (juxt :source :default-source)) (filter some?)
-                                     (remove #(contains? scopes (first %)))) (vals nodes))]
-        (when (and (or (seq external) (seq supplied)) (every? inputs supplied))
-          (when-let [program (scoped/program analysis (assoc plan :scopes scopes :expressions nodes)
+            external (external-inputs nodes scopes)
+            optional (when-not (every? inputs supplied) (optional-inputs analysis nodes))
+            omitted (set (map :address (vals optional)))
+            verified (if (seq optional) (update-in analysis [:public-input :routes] #(apply dissoc % (keys optional))) analysis)]
+        (when (and (or (seq external) (some inputs supplied)) (every? #(or (inputs %) (omitted %)) supplied))
+          (when-let [program (scoped/program verified (assoc plan :scopes scopes :expressions nodes)
                                              root external creators (constantly true))]
-            [program (into {} (map (fn [[[_ path] fields :as address]]
-                                     [[(subvec path (count (second root))) fields] (inputs address)])) supplied)]))))))
+            {:code [program (into {} (map (fn [[[_ path] fields :as address]]
+                                            [[(subvec path (count (second root))) fields] (inputs address)])) supplied)]
+             :omitted omitted}))))))
 
 
 (defn groups
@@ -78,10 +129,65 @@
       (let [index (program-index plan (into #{} (mapcat second) candidates))
             ports (frame-ports (:closures plan))]
         (reduce (fn [result [frame calls]]
-                  (let [program #(checked analysis plan index (get ports frame {}) %)]
-                    (reduce (fn [result [code matches]]
-                              (if (and code (next matches))
-                                (into result (zipmap matches (repeat (Object.))))
+                  (let [program #(checked analysis plan index (get ports frame {}) %)
+                        checked-calls (keep (fn [scope] (when-let [p (program scope)] (assoc p :scope scope))) calls)]
+                    (reduce (fn [result matches]
+                              (if (next matches)
+                                (let [omitted (into #{} (mapcat :omitted) matches)
+                                      group {:token (Object.) :omitted omitted}]
+                                  (into result (map #(vector (:scope %) group)) matches))
                                 result))
-                            result (group-by program calls))))
+                            result (vals (group-by :code checked-calls)))))
                 {} candidates)))))
+
+
+(defn- selector-input?
+  [analysis {:keys [scopes expressions]} external {:keys [op lexical-value-owner target-id scope]}]
+  (when (and (= :invoke op) lexical-value-owner (= callback/selector-id target-id)
+             (domain/native? analysis scopes scope target-id
+                             {:envelope :any :preferred :any :secondary :any :fallback :any} :any #{}))
+    (let [argument #(expressions [scope (get-in scopes [scope :argument-paths %])])
+          envelope (argument :envelope)
+          carrier (:source envelope)]
+      (and (= :read (:op envelope)) (external carrier) (= lexical-value-owner (first carrier))
+           (every? #(= :literal (:op (argument %))) [:preferred :secondary :fallback])
+           (nil? (:value (argument :fallback)))))))
+
+
+(defn- guard-program
+  [analysis plan {:keys [children by-scope creators]} root]
+  (let [local (children root)
+        scopes (select-keys (:scopes plan) local)
+        nodes (canonical-inputs analysis plan (into {} (mapcat by-scope) local) scopes)
+        external (external-inputs nodes scopes)
+        allowed #{#{} #{:db}}]
+    (when (and (seq external) (get scopes root)
+               (every? #(allowed (get-in % [:root-entry :effects])) (vals scopes))
+               (not-any? #(or (= :supplied (:op %)) (:resolver-call? %)) (vals nodes)))
+      (let [relative (update-vals nodes #(if (selector-input? analysis plan external %)
+                                           (dissoc % :lexical-value-owner) %))]
+        (when-let [program (scoped/program analysis (assoc plan :scopes scopes :expressions relative)
+                                           root external creators (constantly true))]
+          [(:target-id (scopes root)) external program])))))
+
+
+(defn guarded-groups
+  "A guard may narrow a later read only when both execute the same checked
+   program on the same captured cells."
+  [plan analysis reads]
+  (when (seq reads)
+    (let [roots (into #{} (mapcat second) reads)
+          index (program-index plan roots)
+          guard-code (memoize (partial guard-program analysis plan index))
+          verify (fn [address [test selected]]
+                   (let [a (guard-code test)]
+                     (when-not (and a (= a (guard-code selected)))
+                       (throw (ex-info "Guard and selected input differ"
+                                       {:type :input/compile-rejected :address address
+                                        :code :guarded-branch-sharing-required})))
+                     a))
+          by-program (group-by (fn [[address pair]] (verify address pair)) reads)]
+      (into {} (mapcat (fn [[[_ captures] pairs]]
+                         (let [key {:token (Object.) :captures (vec captures)}]
+                           (map #(vector % key) (mapcat second pairs)))))
+            by-program))))

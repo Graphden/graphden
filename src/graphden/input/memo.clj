@@ -8,13 +8,12 @@
     [graphden.input.execution-history-memo :as execution-history]
     [graphden.input.execution-lookup-memo :as execution-lookup]
     [graphden.input.form-validation-memo :as form-validation]
+    [graphden.input.guarded-lookup :as guarded]
     [graphden.input.history-method-memo :as history-methods]
     [graphden.input.hof-memo :as hof-memo]
     [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
     [graphden.input.list-read-domain :as list-domain]
-    [graphden.input.mcp-request-memo :as mcp-request]
-    [graphden.input.mcp-upsert-guard :as mcp-guard]
     [graphden.input.package-identity :as package-identity]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.reference-query-memo :as reference-query]
@@ -710,14 +709,8 @@
         history-reads (when (= 1 (count history-anchors))
                         (execution-history/reads plan analysis (ffirst history-anchors)))
         branch-operations (or (branch-diff/reads plan analysis)
-                              (history-methods/operations-for-request plan analysis)
-                              (mcp-request/operations-for-request plan analysis))
-        _ (doseq [[address [test selected]] (::mcp-guard/required analysis)]
-            (let [key (get branch-operations test)]
-              (when-not (and key (= key (get branch-operations selected)))
-                (ir/reject! :guarded-branch-sharing-required {:address address}))))
-        _ (when-let [address (mcp-request/decoded-bundle-mismatch plan analysis)]
-            (ir/reject! :decoded-bundle-program-required {:address address}))
+                              (history-methods/operations-for-request plan analysis))
+        guarded (repeated/guarded-groups plan analysis (::guarded/required analysis))
         leaf-reads (merge (hof-memo/panel-reads plan analysis) (form-validation/reads plan analysis) reference-reads (secret-list/reads plan analysis) (retry/reads plan analysis) (provenance-reads plan))
         repeated (repeated/groups plan analysis)
         journals (journal-inputs plan (:fn-id analysis))
@@ -729,6 +722,7 @@
                (seq history-reads) (assoc ::history-reads history-reads)
                (seq branch-operations) (assoc ::branch-operations branch-operations)
                (seq leaf-reads) (assoc ::leaf-reads leaf-reads)
+               (seq guarded) (assoc ::guarded guarded)
                (seq repeated) (assoc ::repeated repeated)
                (seq journals) (assoc ::journals journals)
                (seq test-runs) (assoc ::test-runs test-runs)
@@ -777,7 +771,9 @@
 (defn invocation-input-key
   "Find the key for a checked read in the current request frame."
   [{:keys [ir cells input-keys] :as frame} scope]
-  (or (execution-lookup/input-key frame scope)
+  (or (when-let [{:keys [token captures]} (get-in ir [::guarded scope])]
+        (into [token] (map #(or (cells %) (ir/reject! :callback-outside-invocation {:scope scope}))) captures))
+      (execution-lookup/input-key frame scope)
       (when-let [[address entity-id carrier absent] (get-in ir [::branch-operations scope])]
         (when (and absent (or (not (cells address))
                               (some #(or (contains? (:supplied frame) %)
@@ -797,9 +793,11 @@
         (if-let [request (cells anchor)]
           (into [::query-read request] (map #(deref (cells %))) arguments)
           (ir/reject! :callback-outside-invocation {:scope scope}))
-        (if-let [group (get-in ir [::repeated scope])]
-          [group (::frame-key frame)]
-          (input-keys scope)))))
+        (let [{:keys [token omitted]} (get-in ir [::repeated scope])]
+          (if (and token (not-any? #(or (contains? (:supplied frame) %)
+                                        (contains? (:input-sources frame) %)) omitted))
+            [token (::frame-key frame)]
+            (input-keys scope))))))
 
 
 (defn- postgres-json?

@@ -26,7 +26,6 @@
     [graphden.input.mapped-sequence :as mapped-records]
     [graphden.input.materialized-choice :as materialized-choice]
     [graphden.input.materialized-record :as materialized-record]
-    [graphden.input.mcp-upsert-guard :as mcp-guard]
     [graphden.input.metadata :as metadata]
     [graphden.input.migration :as migration]
     [graphden.input.native-cell :as cell]
@@ -1970,8 +1969,13 @@
                                     (lookup-abi/literal-result-type analysis address bound expected-type))))))
                       (when (empty? additional-types)
                         (conditional/positive-branch-read-type analysis expressions scopes address expected-type))
-                      (when (empty? additional-types)
-                        (mcp-guard/decoded-vector-type analysis address expected-type op))
+                      (when (and (= :invoke op) (empty? additional-types)
+                                 (types/list-type? expected-type)
+                                 (when-let [scope (list-domain/value-scope analysis expressions address)]
+                                   (list-domain/native? analysis scopes scope (ids/fn-id "core.system" :parse-edn)
+                                                        {:string [:union :null :text]} :any #{}))
+                                 (validatable-type? expected-type))
+                        expected-type)
                       (when (and (= :read op) (empty? additional-types))
                         (let [binding (get-in analysis [:scopes (second (first address)) :bindings address])
                               checked (:disjunction-read-type binding)]

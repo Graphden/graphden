@@ -8,12 +8,14 @@
     [graphden.input.offline-form-aliases :as form]
     [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
+    [graphden.types.field-receipt :as receipt]
     [graphden.ui.migration-targets :as targets]
     [graphden.versioning.storage.input :as inputs]))
 
@@ -225,3 +227,145 @@
   (mounted/replay source plan history original trusted
                   {:operations {presence true} :labels [:input :coll] :observe-at presence-inputs
                    :version-kind :theme-key-input}))
+
+
+(def ^:private sync-template (ids/fn-id "app.ui-theme" :_ui-theme-create-sync))
+(def ^:private handler (ids/fn-id "app.ui-theme" :_ui-theme-create-handler))
+(def ^:private dispatch (ids/fn-id "app.ui-theme" :_ui-theme-create-dispatch))
+(def ^:private fallback (ids/slot-id (ids/fn-id "core.collections" :get) :default))
+
+
+(defn- default-member
+  [t owner]
+  (let [input (get-in t [:fns owner :input-type-fn-id])
+        members (get-in t [:members input])]
+    (prove! (and input (not-any? #(= fallback (:slot-id %)) members)))
+    {:id (ids/fn-slot-id input fallback) :fn-id input :slot-id fallback
+     :position (inc (reduce max -1 (keep :position members)))}))
+
+
+(defn- path-defaults
+  "Forward only the generated omissions in the inherited namespace walk.
+   A stored nil authored by the user must remain a literal."
+  [t owner stamp]
+  (let [base (ids/fn-id "app.lookups" :fn-ns-path)
+        omissions (sort-by :scope-path (filter #(= [fallback] (:target-path %)) (get-in t [:bindings base])))
+        member (default-member t owner)]
+    (prove! (and (= [base] (get-in t [:fns owner :parent-ids])) (= 8 (count omissions))))
+    {:owner owner :input (:fn-id member) :members [member] :events [stamp]
+     :routes (mapv (fn [{:keys [id scope-path] :as row}]
+                     (prove! (and (= id (migration/derived-id :archived-ns-path-default base scope-path fallback))
+                                  (= ["value" true nil] (mapv row [:expression-kind :value-present :value]))))
+                     (assoc (paths/project owner fallback [scope-path [fallback]])
+                            :id (migration/derived-id :forwarded-lookup-default owner scope-path fallback id)))
+                   omissions)}))
+
+
+(defn- installed-envelope
+  "The installed membership check has one JSON input. The package now
+   distinguishes a map test and a lookup. Verify the old input below."
+  [t frame]
+  (let [[left right & others] (filter #(not (get-in t [:fields (first (:target-path %))])) (:routes frame))
+        via (:scope-path left)
+        owner (get-in t [:by-id (peek via) :ref-fn-id])
+        field (paths/slot t owner "input")
+        source (one (:projection-path left))]
+    (prove! (and left right (empty? others) (= via (:scope-path right))
+                 (= [source] (:projection-path right))
+                 (= [(ids/fn-id "core.collections" :contains?)] (get-in t [:fns owner :parent-ids]))
+                 (= (ids/primitive-fn-id :jsonb) (get-in t [:fields field :type-fn-id]))))
+    (update frame :routes #(conj (vec (remove #{left right} %)) (paths/project envelope source [via [field]])))))
+
+
+(defn- published
+  [t analyze owner names]
+  (let [a (analyze t owner)
+        fields (filter #(= :input-field (:kind (val %))) (get-in a [:public-input :routes]))
+        shared (when (= envelope owner) (filter #(= :default (peek (key %))) fields))
+        other (remove (set shared) fields)
+        ports (into {} (map (fn [[path {[_ [slot]] :address}]] [slot (peek path)])) other)
+        labels (public/labels owner ports (assoc-in a [:public-input :routes] (into {} other)))]
+    (prove! (and (= :checked (:status a)) (= names (set (map (comp peek key) fields)))
+                 (= (count labels) (count other))
+                 (= (if (= envelope owner) 2 0) (count shared))))
+    {:owner owner :input (get-in t [:fns owner :input-type-fn-id])
+     :members (when (seq shared) [(default-member t owner)])
+     :routes (into labels (for [[_ {[[_ via] path] :address}] (sort-by key shared)]
+                            (do (prove! (= [fallback] path))
+                                (paths/project owner fallback [via path]))))}))
+
+
+(defn- checked-writers
+  [{:keys [graph list-paths]} t analyze]
+  (let [path (one (filter #(= "ref" (:expression-kind %)) (get-in t [:bindings parent])))
+        uses (assoc @list-paths (:id path) {:path (conj (:scope-path path) (:id path))})
+        links (fn [id] (into {} (map (juxt :from :source)) (:projections (analyze t id))))
+        inner (links reserved)
+        outer (links envelope)
+        branch (one (filter #(= dispatch (:ref-fn-id %)) (get-in t [:bindings envelope])))
+        sites (:readers (routes/supplied-reader-ownership graph dispatch :input))
+        field (paths/slot t envelope "input")]
+    (prove! (and (= 8 (count sites))
+                 (every? #(= [[envelope []] [field]]
+                             (paths/terminal outer uses envelope (update % :uses (fn [p] (into [(:id branch)] p))))) sites)))
+    (doseq [[name n] [["created" 1] ["destination" 5]]
+            :let [slot (paths/slot t reserved name)
+                  reads (paths/original-reads graph (paths/local-row t reserved slot))]]
+      (prove! (and (= n (count reads))
+                   (every? #(= [[reserved []] [slot]] (paths/terminal inner uses reserved %)) reads))))))
+
+
+(defn- dated
+  [{:keys [target projected root member-events]} stamp frame]
+  (let [start (fn [row]
+                (let [events (map #(revisions/single-root-event root (projected %)) (:scope-path row))]
+                  (prove! (and (every? some? events) (empty? (projected (:id row)))
+                               (not (get-in target [:by-id (:id row)]))))
+                  (last (sort-by (juxt :created-at :id) (conj events stamp)))))]
+    (prove! (not-any? #(seq (member-events (:id %))) (:members frame)))
+    (assoc frame :adapter-stamps (into {} (map #(vector (:id %) (start %))) (:routes frame)))))
+
+
+(defn- theme-frames
+  [{:keys [target installed original] :as ctx} {:keys [candidate add-frame analyze list-revision]} issues]
+  (let [rows (map #(get-in target [:by-id (:id %)]) issues)
+        sync-frame (candidate sync-template)
+        revision (list-revision ctx sync-frame (one (receipt/bindings (:constraint sync-frame))))
+        base (candidate reserved)
+        body (installed-envelope target (candidate envelope))
+        child (targets/theme :_ui-theme-create-destination)
+        frames [(assoc sync-frame :input-revision revision) base body
+                (path-defaults target parent revision) (path-defaults target child revision)]
+        owners (concat (map :owner frames) [handler endpoint])]
+    (prove! (and revision (= 3 (count rows))
+                 (= (set (map (juxt :fn-id :target-path) rows))
+                    (set (for [f [base body] m (:members f)] [(:owner f) [(:slot-id m)]])))
+                 (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) owners)
+                 (every? #(and (not-any? % [:request :retirement]) (not-any? seq ((juxt :edits :slots :defaults) %))) frames)))
+    (loop [t (reduce add-frame target frames)
+           result (vec frames)
+           pending [[reserved #{:input :default}] [envelope #{:request :default :limit}]
+                    [handler #{:request :default :limit}] [endpoint #{:default :limit}]]]
+      (if-let [[owner names] (first pending)]
+        (let [f (assoc (published t analyze owner names) :events [revision])
+              updated (add-frame t f)
+              checked (analyze updated owner)]
+          (prove! (and (= :checked (:status checked))
+                       (= names (set (map :name (get-in checked [:public-input :root :fields]))))))
+          (recur updated (conj result f) (next pending)))
+        (do (checked-writers ctx t analyze)
+            (mapv (partial dated ctx revision) result))))))
+
+
+(defn installed-create
+  "Restore both try scopes together so that rollback and success share
+   the same reserved namespace and the two walks share the caller default."
+  [{:keys [target] :as ctx} plan {publish :install :as ops}]
+  (let [issues (filter #(and (= :cross-reference-input (:code %))
+                             (#{reserved envelope} (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))]
+    (or (when (= 3 (count issues))
+          (try
+            (publish target plan (theme-frames ctx ops issues) issues)
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (= ::paths/unsupported (:type (ex-data error))) (throw error)))))
+        plan)))

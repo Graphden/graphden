@@ -13,6 +13,7 @@
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
@@ -369,6 +370,13 @@
     {:owner owner :field field :edits {(:id relay) {:scope-path [] :target-path dest}}}))
 
 
+(defn- wrapper-context
+  "Check the current addresses of deferred readers without publishing them
+   before the middleware moves. Existing writers still take precedence."
+  [ctx plan]
+  (assoc ctx :origins (get-in (scoped/index-final-readers plan) [:mapping :binding-origins])))
+
+
 (defn- checked-wrappers
   [{:keys [target stock installed original timeline graph root projected] :as ctx} plan
    {:keys [analyze install resolve-plan]} owners]
@@ -413,7 +421,7 @@
                                (when (#{[secure] [realize-body]} (get-in target [:fns i :parent-ids])) i))))
                      (:exceptions plan))]
     (if (seq owners)
-      (try (checked-wrappers ctx plan ops owners)
+      (try (checked-wrappers (wrapper-context ctx plan) plan ops owners)
            (catch clojure.lang.ExceptionInfo e
              (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e))))
       plan)))

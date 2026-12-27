@@ -3546,7 +3546,20 @@
                      (assoc-in [:histories :item item] [latest prior])
                      (#'frames/with-reader-history) :list-paths deref)]
       (is (= (assoc ordinary item (second (proof ctx))) (paths ctx)))
-      (is (= ordinary (paths (update-in ctx [:projected item] rest)))))
+      (is (= ordinary (paths (update-in ctx [:projected item] rest))))
+      (let [issue {:code :cross-reference-input :id edge}
+            replay (fn [ctx]
+                     (with-redefs-fn {#'frames/writer-family
+                                      (fn [current plan _ _ _]
+                                        (when (= latest (get-in @(:list-paths current) [item :reader-event]))
+                                          [current (assoc plan :exceptions [])]))}
+                       #(#'frames/replay-writers (-> ctx
+                                                     (assoc :list-paths (delay ordinary))
+                                                     (assoc-in [:histories :item item] [latest prior])
+                                                     (assoc-in [:target :by-id edge :fn-id] owner))
+                                                 {:exceptions [issue]} nil)))]
+        (is (empty? (:exceptions (replay ctx))))
+        (is (= [issue] (:exceptions (replay (update-in ctx [:projected item] rest)))))))
     (doseq [changed [(update-in ctx [:projected item] rest)
                      (assoc-in ctx [:projected item 0 :ref-fn-id] callee)
                      (assoc-in ctx [:installed owner 4 0 :position] 1)

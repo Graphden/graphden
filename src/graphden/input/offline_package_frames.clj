@@ -5277,15 +5277,6 @@
                   [actual result])))))))))
 
 
-(defn- replay-writers
-  [ctx plan trusted]
-  (let [issues (filter #(= :cross-reference-input (:code %)) (:exceptions plan))
-        groups (group-by #(get-in ctx [:target :by-id (:id %) :fn-id]) issues)]
-    (second (reduce (fn [[current result :as state] [owner pending]]
-                      (or (writer-family current result trusted owner pending) state))
-                    [ctx plan] (sort-by key groups)))))
-
-
 (defn- install-filter-defaults
   "Existing memberships keep their old versions. Add the defaults at
    the actual installation revision, retaining the current positions."
@@ -5834,6 +5825,18 @@
   [{:keys [histories list-paths] :as ctx}]
   (assoc ctx :list-paths
          (delay (merge @list-paths (into {} (keep (partial switched-operand ctx)) (:item histories))))))
+
+
+(defn- replay-writers
+  "Prove the writer before deriving new public inputs. A replaced list
+   operand may still carry reads of that writer in its current revision."
+  [ctx plan trusted]
+  (let [ctx (with-reader-history ctx)
+        issues (filter #(= :cross-reference-input (:code %)) (:exceptions plan))
+        groups (group-by #(get-in ctx [:target :by-id (:id %) :fn-id]) issues)]
+    (second (reduce (fn [[current result :as state] [owner pending]]
+                      (or (writer-family current result trusted owner pending) state))
+                    [ctx plan] (sort-by key groups)))))
 
 
 (defn- usage-reports
@@ -6440,7 +6443,7 @@
                                      (reduce-kv (fn [paths id evidence]
                                                   (assoc paths id (numbered-reader ctx id evidence)))
                                                 {} @(:list-paths ctx)))))
-    plan trusted (partial mounted-labels ctx trusted)
+    plan trusted (partial mounted-labels (with-reader-history ctx) trusted)
     (fn [trial {{caller :fn-id owner :ref-fn-id} :source :keys [direct-relays] :as proposal}]
       (when-let [{:keys [target] :as current} (installed-context ctx source trial)]
         (let [pending (filter #(and (= :cross-reference-input (:code %))
@@ -6455,7 +6458,8 @@
               result (install-support target trial support (concat rename (when literal pending)))
               actual (if (seq support) (installed-context ctx source result) current)]
           (when (and (or (not direct-relays) frame) actual
-                     (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted %)) [owner caller]))
+                     (let [proof (with-reader-history actual)]
+                       (every? #(= :ordered (checked-inputs proof graph (:target actual) trusted %)) [owner caller])))
             result))))
     (when published? (partial conditional-requests/installed-arguments ctx))))
 

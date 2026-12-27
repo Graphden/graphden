@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-server-handlers :as server]
     [graphden.packages.records.ids :as ids]))
 
@@ -47,6 +48,13 @@
                                         (assoc projection :id relay :projection-path lexical)]
                                  parent [(assoc projection :id shared :projection-path [dest])]}}}
         proposal #(#'server/inherited-request % owner)]
+    (let [row (assoc projection :id relay :fn-id owner :projection-path lexical)
+          plan (scoped/defer-readers {:additions {:input-binding [row]} :mapping {:binding-origins {}}} [row])
+          deferred #(#'server/wrapper-context (assoc ctx :origins {}) %)]
+      (is (= (proposal ctx) (proposal (deferred plan))))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (proposal (deferred (assoc-in plan [:mapping :binding-origins [[owner [edge]] [field]]] source)))))
+      (is (thrown? clojure.lang.ExceptionInfo (proposal (deferred (dissoc plan ::scoped/reader-ids))))))
     (is (= {relay {:scope-path [] :target-path [dest]}} (:edits (proposal ctx))))
     (is (thrown? clojure.lang.ExceptionInfo (proposal (assoc-in ctx [:origins [[owner []] [dest]]] source))))
     (is (thrown? clojure.lang.ExceptionInfo (proposal (assoc-in ctx [:projected shared] (event shared 3000)))))

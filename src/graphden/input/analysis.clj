@@ -150,7 +150,7 @@
    recursive availability. Missing required fields and incomplete checking
    are separate outputs. All effective/residual values remain recomputable."
   ([ctx fn-id] (analyze-input ctx fn-id {}))
-  ([ctx fn-id {:keys [check-expression scope additional-rows defer-reference-checks? legacy-list-ends implementations incoming]}]
+  ([ctx fn-id {:keys [check-expression scope additional-rows defer-reference-checks? implementations incoming]}]
    (context/call-with-types
      ctx
      (fn []
@@ -178,10 +178,7 @@
                                  additional-rows (get-in ctx [::use-bindings fn-id])))
              owned (callback-map/with-query-readers ctx scope owned)
              implementation (get implementations fn-id)
-             append-only-tail (lists/invocation-tail-default fn-id implementation)
-             terminal (or append-only-tail
-                          (get legacy-list-ends scope)
-                          (lists/certified-terminal-row ctx fn-id scope contract implementation))
+             terminal (lists/invocation-tail-default fn-id implementation)
              local-rows (filterv #(empty? (:scope-path %)) owned)
              ;; An explicit projection into an inherited field supplies an
              ;; override. Keep the alias as its fallback in this occurrence.
@@ -197,7 +194,7 @@
                         (ring/literal-call implementations implementation))
              terminal-overridden? (when terminal
                                     (some #(and (= (:target-path terminal) (:target-path %))
-                                                (or (nil? append-only-tail) (rows/occupied? %))) local))
+                                                (rows/occupied? %)) local))
              local (if (and (= fn-id (:fn-id terminal)) (not terminal-overridden?))
                      (conj local terminal)
                      local)

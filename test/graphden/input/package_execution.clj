@@ -7,18 +7,14 @@
     [graphden.input.form-query :as form-query]
     [graphden.input.generated-source :as generated]
     [graphden.input.ir :as ir]
-    [graphden.input.list-builder :as builder]
     [graphden.input.list-execution :as list-execution]
-    [graphden.input.metadata :as metadata]
     [graphden.input.query-lookup-inline :as query-inline]
     [graphden.input.query-lookup-package :as query]
     [graphden.input.record-constructor :as constructor]
-    [graphden.input.recursion-abi :as recursion]
     [graphden.input.response-signature :as response-signature]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.input.staged-module :as staged]
-    [graphden.packages.records.ids :as ids]
-    [graphden.types.core :as types]))
+    [graphden.packages.records.ids :as ids]))
 
 
 (defn- compile-frozen
@@ -37,69 +33,6 @@
     {:context context :analysis checked
      :invoke (compile/compile-named checked {:context context :implementations implementations
                                              :detached-closures? true})}))
-
-
-(def ^:private zipmap-list-slots
-  (set (map #(ids/slot-id (ids/fn-id "core.collections" :zipmap) %) [:keys :vals])))
-
-
-(def ^:private state-list-slots
-  #{(ids/slot-id (ids/fn-id "core.collections" :vec) :coll)
-    (ids/slot-id (ids/fn-id "core.collections" :list) :items)})
-
-
-(defn- inside-producer?
-  [producers path]
-  (some #(and (<= (count %) (count path)) (= % (subvec path 0 (count %)))) producers))
-
-
-(defn- checked-dictionary-producers
-  [checked]
-  (into #{} (keep (fn [{:keys [from to mode]}]
-                    (when (= :value mode)
-                      (let [node (get-in checked [:scopes (second (first from))])
-                            binding (get-in node [:bindings from])]
-                        (when (= [:map :text :text] (metadata/asserted-read-type node binding (get-in binding [:reference :actual-type])))
-                          (second to))))))
-        (:dependencies checked)))
-
-
-(defn- check-legacy-invocation
-  "Append remains open for composition. At V1 invocation the final unused
-   zipmap continuation contributes no items. Specialize only an unresolved
-   public tail of that exact generated use, then rerun the ordinary checker.
-   Numeric additions with an asserted index also have an ordinary empty V1 continuation."
-  [{:keys [context options]} root staged?]
-  (let [checked (analysis/analyze-effective-input context root options)
-        recursive (when staged? (recursion/state-constructors checked))
-        producers (when staged? (into (checked-dictionary-producers checked) recursive))
-        ends (into {}
-                   (for [{:keys [name kind type required whole-bindable? origin-field-id address]}
-                         (when (= :checked (:status checked)) (vals (get-in checked [:public-input :routes])))
-                         :when (and (= :input-field kind) (= :tail name) (false? required) whole-bindable?
-                                    (types/list-type? type))
-                         :let [[scope path] address
-                               node (get-in checked [:scopes (second scope)])
-                               id (:fn-id node)
-                               {:keys [owner-id target-id tail] :as fragment} (get-in context [:source-list-fragments id])
-                               abi (:signature-source node)]
-                         :when (and (= :open tail) (uuid? owner-id)
-                                    (= id (:builder-id fragment) (:base-fn-id abi))
-                                    (= owner-id (get-in abi [:generated-list :owner-id]))
-                                    (= path [origin-field-id] [(:tail-id fragment)] (get-in abi [:argument-paths :tail]))
-                                    (or (and (zipmap-list-slots target-id) (types/type-var? (types/list-elem type))
-                                             (true? (get-in abi [:generated-list :infer-return?]))
-                                             (or (not staged?) (inside-producer? producers (second scope))))
-                                        (and (state-list-slots target-id) (types/type-var? (types/list-elem type))
-                                             (inside-producer? recursive (second scope)))
-                                        (and (= [:list :numeric] type) (false? (get-in abi [:generated-list :infer-return?]))
-                                             (some #(= :int (:guarded-read-type %)) (vals (:bindings node)))))
-                                    (= (builder/origin owner-id target-id)
-                                       (select-keys fragment [:owner-id :target-id :binding-id :builder-id :tail-id])))]
-                     [scope (builder/empty-tail-binding fragment)]))]
-    (if (seq ends)
-      (analysis/analyze-effective-input context root (assoc options :legacy-list-ends ends))
-      checked)))
 
 
 (defn- compile-normalized
@@ -132,7 +65,7 @@
                          (response-signature/prepare package root roots))]
     (compile-normalized expansion root implementations)
     (let [frozen (snapshot/freeze-invocation package root roots)]
-      (compile-frozen frozen (check-legacy-invocation frozen root false) implementations))))
+      (compile-frozen frozen (analysis/analyze-effective-input (:context frozen) root (:options frozen)) implementations))))
 
 
 (defn- require-visible-root!
@@ -207,7 +140,7 @@
                       (and (= target-id base-fn-id) (contains? visible-targets (:owner-id generated-list)))
                       (and (contains? visible-targets target-id) (contains? visible-fn-ids base-fn-id)))
             (ir/reject! :staged-function-not-visible {:fn-id target-id :base-fn-id base-fn-id})))
-        (cond-> (assoc (compile-frozen frozen (check-legacy-invocation frozen root true) implementations)
+        (cond-> (assoc (compile-frozen frozen (analysis/analyze-effective-input (:context frozen) root (:options frozen)) implementations)
                        :staged-source {:sha256 sha256 :namespace (:namespace module)})
           generated-source (assoc :generated-source (select-keys generated-source [:sha256])))))))
 

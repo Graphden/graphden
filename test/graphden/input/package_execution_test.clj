@@ -1449,20 +1449,14 @@
         (is (= (str "left=" label ";right=" label) (legacy args) (canonical args)))))))
 
 
-(deftest migrated-zipmap-closes-only-the-final-unbound-legacy-continuation
+(deftest appended-zipmap-inputs-have-no-public-tail
   (let [prefix {:namespace "fixture" :name :base-row :parent :zipmap
                 :args {:keys [{:value :first}] :vals [{:value "a"}]}}
         suffix {:namespace "fixture" :name :extended-row :parent :base-row
-                :args {:keys {:append [{:value :second}]} :vals {:append [{:value "b"}]}}}
+                :args {:keys {:append [{:value :second}] :closed true} :vals {:append [{:value "b"}] :closed true}}}
         originals (into (declarations "packages/core/collections/fns.edn" #{:zipmap}) [prefix suffix])
         root (ids/fn-id "fixture" :extended-row)
-        compile-root (fn [package id roots impls]
-                       (let [{:keys [context options]} (snapshot/freeze-source-analysis package [id] roots)
-                             open (analysis/analyze-effective-input context id options)]
-                         (is (= 2 (count (filter #(= [:input-field :tail true] ((juxt :kind :name :whole-bindable?) %))
-                                                 (vals (get-in open [:public-input :routes]))))))
-                         (execution/compile-package package id roots impls)))
-        {:keys [legacy canonical analysis]} (runtimes originals root compile-root)
+        {:keys [legacy canonical analysis]} (runtimes originals root)
         public (set (map :name (get-in analysis [:public-input :root :fields])))]
     (is (= :checked (:status analysis)))
     (is (= {:first "a" :second "b"} (legacy {}) (canonical {})))
@@ -1909,6 +1903,13 @@
       (is (= expected (legacy args) (canonical args))))))
 
 
+(defn- fixed-list-inputs
+  [definition]
+  (if (:args definition)
+    (update definition :args update-vals #(if (vector? %) {:append % :closed true} %))
+    definition))
+
+
 (deftest branch-chain-preserves-one-input-and-one-query-per-step
   (let [module-ns "storage.branches"
         root (ids/fn-id module-ns :branch-chain)
@@ -1920,15 +1921,15 @@
                                  :_branch-chain-hsql-where :_branch-chain-cur-id :_branch-chain-recurse
                                  :_branch-chain-next-state :_branch-chain-extended-chain :_branch-chain-cur-chain
                                  :_branch-chain-result})
-        source (into branches (concat (declarations "packages/core/recursion/fns.edn" #{:fix})
-                                      (declarations "packages/core/logic/fns.edn" #{:if :some?})
-                                      (declarations "packages/core/system/fns.edn" #{:invoke})
-                                      (declarations "packages/core/collections/fns.edn" #{:first :list :vec :get :conj :zipmap})
-                                      (declarations "packages/core/refinements/fns.edn"
-                                                    #{:keyword-map :keyword-or-text :nullable-keyword-map :nullable-uuid
-                                                      :positive-int :non-negative-int})
-                                      (declarations "packages/storage/versioned/fns.edn" #{:branch-row-shape})
-                                      (declarations "packages/storage/pg/fns.edn" #{:pg-query :decode-row})))
+        source (into (mapv fixed-list-inputs branches) (concat (declarations "packages/core/recursion/fns.edn" #{:fix})
+                                                               (declarations "packages/core/logic/fns.edn" #{:if :some?})
+                                                               (declarations "packages/core/system/fns.edn" #{:invoke})
+                                                               (declarations "packages/core/collections/fns.edn" #{:first :list :vec :get :conj :zipmap})
+                                                               (declarations "packages/core/refinements/fns.edn"
+                                                                             #{:keyword-map :keyword-or-text :nullable-keyword-map :nullable-uuid
+                                                                               :positive-int :non-negative-int})
+                                                               (declarations "packages/storage/versioned/fns.edn" #{:branch-row-shape})
+                                                               (declarations "packages/storage/pg/fns.edn" #{:pg-query :decode-row})))
         reads (atom [])
         rows (atom {})
         natives (-> (:base-fn-defs (native-packages/load-native ["storage"]))
@@ -2452,7 +2453,7 @@
                                 [{:namespace "fixture" :name :find-position :parent :position-in
                                   :args {:coll {:value [3 5]} :value {:as :needle}}}
                                  {:namespace "fixture" :name :advance :parent :add
-                                  :args {:nums [{:ref :find-position :type :int} 1]}}]))
+                                  :args {:nums {:append [{:ref :find-position :type :int} 1] :closed true}}}]))
         root (ids/fn-id "fixture" :advance)
         compile-staged (fn [{:keys [prepared]} owner roots impls]
                          (let [{:keys [package plan]} (certification/verify-plan prepared originals {} roots)
@@ -2476,16 +2477,16 @@
 
 (deftest uri-segment-keeps-the-local-index-assertion-lazy
   (let [root (ids/fn-id "app.branches" :_branches-target-ref)
-        originals (vec (mapcat (fn [[package names]] (declarations (str "packages/" package "/fns.edn") names))
-                               [["core/refinements" #{:nullable-int :nullable-text :positive-int :non-negative-int :text-map :path-segment}]
-                                ["core/logic" #{:const :not :some? :if}]
-                                ["core/collections" #{:vec :get :position-in}]
-                                ["core/strings" #{:str-split :non-blank? :blank?}]
-                                ["core/hof" #{:filter}] ["core/arithmetic" #{:add}]
-                                ["web/ring-adapter" #{:ring-request-shape :ring-uri :ring-request-field :ring-request
-                                                      :_uri-split :_uri-filtered-segments :_uri-segments :_uri-marker-pos
-                                                      :_uri-marker-found? :_uri-marker-next-pos :_uri-marker-next-segment :uri-segment-after}]
-                                ["app/branches" #{:_branches-target-ref}]]))]
+        originals (mapv fixed-list-inputs (mapcat (fn [[package names]] (declarations (str "packages/" package "/fns.edn") names))
+                                                  [["core/refinements" #{:nullable-int :nullable-text :positive-int :non-negative-int :text-map :path-segment}]
+                                                   ["core/logic" #{:const :not :some? :if}]
+                                                   ["core/collections" #{:vec :get :position-in}]
+                                                   ["core/strings" #{:str-split :non-blank? :blank?}]
+                                                   ["core/hof" #{:filter}] ["core/arithmetic" #{:add}]
+                                                   ["web/ring-adapter" #{:ring-request-shape :ring-uri :ring-request-field :ring-request
+                                                                         :_uri-split :_uri-filtered-segments :_uri-segments :_uri-marker-pos
+                                                                         :_uri-marker-found? :_uri-marker-next-pos :_uri-marker-next-segment :uri-segment-after}]
+                                                   ["app/branches" #{:_branches-target-ref}]]))]
     (binding [types/*type-aliases-override* (atom {})]
       (sync/register-type-aliases! originals)
       (let [{:keys [analysis legacy canonical]} (runtimes originals root (partial compile-certified-staged originals))

@@ -186,9 +186,12 @@
     (if issue
       (update plan :exceptions conj issue)
       (let [accounted (into bindings (map :id) issues)
-            origins (into {} (keep (fn [{:keys [id fn-id scope-path target-path]}]
-                                     (when (bindings id) [[[fn-id scope-path] target-path] id])))
-                          (:input-binding additions))]
+            ;; A positional reader that becomes a lookup also emits a
+            ;; public label below the operand. The parser needs its own
+            ;; stable identity, without displacing an existing writer.
+            address (juxt (juxt :fn-id :scope-path) :target-path)
+            origins (into {} (comp (filter (comp bindings :id)) (map (juxt address :id))) (:input-binding additions))
+            labels (into {} (comp (filter :public-root) (map (juxt address :id))) (:input-binding additions))]
         (-> plan
             (update :exceptions #(filterv (fn [{:keys [code id]}]
                                             (not (and (= :list-builder-required code) (accounted id)))) %))
@@ -197,7 +200,7 @@
             (update-in [:additions :input-binding-version] #(filterv (comp not versions :id) %))
             (update :additions #(merge-with into % additions))
             (update-in [:mapping :binding-origins]
-                       #(into (into {} (remove (comp bindings val)) %) origins)))))
+                       #(into (into labels (remove (comp bindings val)) %) origins)))))
     plan))
 
 

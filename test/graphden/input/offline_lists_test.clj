@@ -4,6 +4,8 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.list-records :as records]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline :as offline]
     [graphden.input.offline-list-permutations :as permutations]
     [graphden.input.offline-lists :as lists]
     [graphden.packages.records.ids :as ids]
@@ -605,5 +607,14 @@
     (is (= [owner [edge operand] [replacement] "item" true]
            (mapv label [:fn-id :scope-path :target-path :public-name :public-root])))
     (is (= (:id label) (:input-binding-id label-version)))
+    (let [scope [owner [edge operand]]
+          writer (random-uuid)
+          replay (fn [origins]
+                   (#'offline/list-plan {:mapping {:binding-origins origins}}
+                                        {:bindings #{edge} :versions #{} :issues []
+                                         :additions {:input-binding [label item]}}))]
+      (is (= (:id label) (migration/binding-origin (replay {}) scope [replacement])))
+      (is (= writer (migration/binding-origin (replay {[scope [replacement]] writer}) scope [replacement])))
+      (is (nil? (migration/binding-origin (replay {}) [owner []] [replacement]))))
     (is (= [(:id end) operand "ref" reader] (mapv lookup [:id :input-binding-id :expression-kind :ref-fn-id])))
     (is (not-any? lookup [:projection-path :projection-scope-path :change-id :change-revision]))))

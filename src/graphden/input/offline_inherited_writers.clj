@@ -6,6 +6,7 @@
     [graphden.input.offline-forwarded-defaults :as forwarded]
     [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-native-links :as links]
+    [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -321,3 +322,118 @@
                             [frame [issue writer]]))))
                     (:exceptions plan))]
     (if (seq pairs) (install target plan (map first pairs) (mapcat second pairs)) plan)))
+
+
+(defn- search-inputs
+  "The archived search writer predates the cohort selector. Wait for
+   its projections before placing that writer under the response."
+  [{:keys [target projected root]} rows]
+  (let [search (ids/fn-id "web.crud" :graph-search)
+        calls (keep #(get-in target [:by-id % :ref-fn-id]) (mapcat :scope-path rows))
+        projections (filter #(= "projection" (:expression-kind %)) (get-in target [:bindings search]))
+        names (set (map #(get-in target [:fields (first (:projection-path %)) :name]) projections))]
+    (when (and (some #(= [search] (get-in target [:fns % :parent-ids])) calls)
+               (= #{"q" "descriptions?"} names))
+      (mapv #(revisions/single-root-event root (projected (:id %))) projections))))
+
+
+(defn- response-activation
+  "Keep earlier response versions at their original address. The last
+   callee and every reader in the enclosing path must exist together."
+  [{:keys [histories root projected] :as ctx} writer label rows]
+  (let [id (:id writer)
+        events (sort-by :created-at (get-in histories [:binding id]))
+        current (last events)
+        path (disj (set (mapcat :scope-path rows)) id)
+        steps (mapv #(revisions/single-root-event root (projected %)) (sort path))
+        prior (revisions/single-root-event root (projected (:id label)))
+        search? (= (:fn-id writer) (ids/fn-id "app.mcp" :_mcp-tool-search-fns))
+        inputs (when search? (search-inputs ctx rows))]
+    (when (and current prior
+               (or (not search?) (and (seq inputs) (every? #(= "projection" (:expression-kind %)) inputs)))
+               (seq steps) (every? #(= "ref" (:expression-kind %)) steps)
+               (= (:ref-fn-id current) (:ref-fn-id writer))
+               (= (count events) (count (set (map :created-at events))))
+               (every? #(and (revisions/historical-event root [%])
+                             (= [id (:fn-id writer) (:target-path writer)] [(:binding-id %) (:fn-id %) [(:slot-id %)]])
+                             (uuid? (:ref-fn-id %))) events)
+               (migration/same-edn? (mapv #(migration/path-binding {} % true) events)
+                                    (vec (sort-by :created-at (projected id)))))
+      (let [stamp (last (sort-by (juxt :created-at :id) (into (conj steps prior current) inputs)))]
+        (when (or (= 1 (count events)) (pos? (compare (:created-at stamp) (:created-at current))))
+          stamp)))))
+
+
+(defn- response-readers?
+  [{:keys [graph list-paths]} a owner id via names]
+  (let [sites (concat (:readers (routes/supplied-reader-ownership graph owner :request))
+                      (when (some #{:default} names) (routes/captured-readers graph owner :default)))
+        links (into {} (map (juxt :from :source)) (:projections a))
+        ;; The inherited label already carries expanded list addresses.
+        readers (apply dissoc @list-paths via)
+        terminal (fn [site]
+                   (paths/terminal links readers owner
+                                   (cond-> site (= id (first (:uses site))) (update :uses #(into via %)))))]
+    (and (= :checked (:status a)) (= names (mapv :name (get-in a [:public-input :root :fields])))
+         (= (set names) (set (map :name sites)))
+         (= #{true false} (set (map #(= id (first (:uses %))) sites)))
+         (every? #(= (terminal %) (get-in a [:public-input :routes [(:name %)] :address])) sites))))
+
+
+(defn- response-frame
+  [{:keys [target graph projected origins] :as ctx} {:keys [analyze add-frame]} writer label]
+  (let [{owner :fn-id id :id} writer
+        input (get-in target [:fns owner :input-type-fn-id])
+        entries (surface/public-free-entries owner graph)
+        names (mapv :ext-name entries)
+        field (:slot-id (first entries))
+        via (:scope-path label)
+        move {:owner owner :input input :edits {id {:scope-path via}}}
+        routes (:routes (:public-input (analyze (add-frame target move) owner)))
+        leaves (for [[k v] routes :when (= :input-field (:kind v))
+                     :let [[[_ path] port] (:address v)]]
+                 [(peek k) path port])]
+    (when (and input (#{[:request] [:request :default]} names)
+               (not-any? #(= field (:slot-id %)) (get-in target [:members input]))
+               (= (frequencies (conj names :request)) (frequencies (map first leaves)))
+               (every? (fn [[k path port]]
+                         (and (seq path) (= 1 (count port)) (= (name k) (get-in target [:fields (first port) :name]))
+                              (not (origins [[owner path] port])))) leaves))
+      (let [rows (mapv (fn [[k path port]]
+                         (if (= k :request)
+                           (paths/project owner field [path port])
+                           {:id (migration/derived-id :inherited-response-default owner path port)
+                            :fn-id owner :scope-path path :target-path port :value-present false
+                            :public-root true :public-name "default"})) (sort leaves))
+            stamp (response-activation ctx writer label rows)]
+        (when (and stamp (not-any? #(projected (:id %)) rows))
+          (let [versions (sort-by :created-at (projected id))
+                current (last versions)
+                frame (assoc move :members [{:id (ids/fn-slot-id input field) :fn-id input :slot-id field :position 0}]
+                             :routes rows :events [stamp] :adapter-stamps (zipmap (map :id rows) (repeat stamp)))
+                frame (if (= (:created-at current) (:created-at stamp))
+                        frame
+                        (assoc frame :transition
+                               (ordinary/projection-version stamp (assoc (dissoc writer :author-id :author-label) :scope-path via))))]
+            (when (response-readers? ctx (analyze (add-frame target frame) owner) owner id via names)
+              frame)))))))
+
+
+(defn installed-responses
+  "Forward the same request to both the JSON-RPC envelope and its payload."
+  [{:keys [target origins timeline] :as ctx} plan {:keys [install] :as ops}]
+  (let [mcp (partial ids/fn-id "app.mcp")
+        supported #{(mcp :_mcp-tool-search-fns) (mcp :_mcp-tool-describe-fn-found) (mcp :_mcp-err-platform-protected)}
+        propose (fn [{:keys [id code] :as issue}]
+                  (let [{owner :fn-id path :target-path :as writer} (get-in target [:by-id id])]
+                    (when (and (= :cross-reference-input code) (supported owner) (= "ref" (:expression-kind writer))
+                               (= [] (:scope-path writer)) (= id (origins [[owner []] path])))
+                      (let [parent (only (get-in target [:fns owner :parent-ids]))
+                            label (only (filter #(and (= path (:target-path %)) (:public-root %)) (get-in target [:bindings parent])))]
+                        (when (and (seq (:scope-path label)) (nil? (:expression-kind label))
+                                   (not (origins [[owner (:scope-path label)] path]))
+                                   (every? (:reader-isolated? @timeline) [parent owner]))
+                          (when-let [frame (response-frame ctx ops writer label)]
+                            [issue frame]))))))
+        pairs (keep propose (:exceptions plan))]
+    (if (seq pairs) (install target plan (map second pairs) (map first pairs)) plan)))

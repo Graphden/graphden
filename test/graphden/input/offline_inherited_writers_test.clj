@@ -114,3 +114,24 @@
     (is (nil? (check ctx (assoc row :ref-fn-id target) {})))
     (is (nil? (check (assoc-in ctx [:projected edge 0 :created-at] (java.util.Date. 1300)) row {})))
     (is (nil? (check (assoc-in ctx [:projected label 0 :scope-path] []) row {})))))
+
+
+(deftest response-reader-activation-keeps-the-latest-callee-and-label
+  (let [[root owner slot id parent edge first-id last-id] (repeatedly 8 random-uuid)
+        event (fn [ms] {:id (random-uuid) :branch-id root :created-at (java.util.Date. ms)})
+        reference (fn [ms target]
+                    (merge (event ms) {:fn-id owner :binding-id id :slot-id slot :value-present false :ref-fn-id target}))
+        current (reference 3000 last-id)
+        prior (reference 1000 first-id)
+        writer {:id id :fn-id owner :target-path [slot] :ref-fn-id last-id}
+        ctx {:root root :histories {:binding {id [current prior]}}
+             :projected {id (mapv #(migration/path-binding {} % true) [prior current])
+                         edge [(assoc (event 2000) :expression-kind "ref")] parent [(event 2000)]}}
+        active (assoc-in ctx [:projected parent] [(event 4000)])
+        check #(#'writers/response-activation % writer {:id parent} [{:scope-path [edge id]}])]
+    (is (nil? (check ctx)))
+    (let [late (event 4000)]
+      (is (= late (check (assoc-in ctx [:projected parent] [late])))))
+    (is (nil? (check (assoc-in active [:projected id 0 :ref-fn-id] last-id))))
+    (is (nil? (check (update active :projected dissoc edge))))
+    (is (nil? (check (assoc-in active [:histories :binding id 0 :created-at] (:created-at prior)))))))

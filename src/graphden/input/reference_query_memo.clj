@@ -586,6 +586,35 @@
           (zipmap uses (repeat anchor)))))))
 
 
+(def ^:private describe-found (ids/fn-id "app.mcp" :_mcp-tool-describe-fn-found))
+
+
+(defn- description-reads
+  "The four response fields come from one rich type lookup for the
+   requested function. Keep the lookup local to that request."
+  [{:keys [expressions scopes] :as plan} analysis]
+  (let [anchor (get-in analysis [:public-input :routes [:request] :address])
+        rich (ids/fn-id "app.mcp" :_mcp-describe-rich)
+        uses (filterv #(= rich (get-in scopes [% :target-id])) (keys scopes))
+        calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+        creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+        allowed? (fn [local]
+                   (let [[query & more] (filter #(seq (get-in scopes [% :root-entry :effects])) local)]
+                     (and query (empty? more)
+                          (domain/native? analysis scopes query (crud :query-entities)
+                                          {:entity-type :text :where [:map :keyword :any]}
+                                          [:list [:map :keyword :any]] #{:db}))))]
+    (when (and anchor (= :supplied (:op (expressions anchor))) (= 4 (count uses))
+               (every? package-identity/known? [describe-found rich])
+               (every? #(and (= 1 (count (creators %))) (= :invoke (:op (expressions (first (creators %)))))
+                             (domain/native? analysis scopes % (crud :rich-type-of-id)
+                                             {:fn-id [:union :null :uuid]} [:union :null [:map :keyword :any]] #{})) uses))
+      (let [canonical (scoped/canonical-plan plan (request-relays plan anchor) anchor)
+            programs (mapv #(scoped/program analysis canonical % #{anchor} creators allowed?) uses)]
+        (when (and (first programs) (apply = programs))
+          (zipmap uses (repeat anchor)))))))
+
+
 (def ^:private deletion (crud :process-delete-entity))
 
 
@@ -717,6 +746,7 @@
     (contains? #{(editor :_api-lint-ok) (editor :api-lint-handler) (ids/fn-id "app.routes" :api-lint)} fn-id)
     (lint-response-reads plan analysis)
     (preview-roots fn-id) (preview-reads plan analysis)
+    (= describe-found fn-id) (description-reads plan analysis)
     (= inspector fn-id) (inspector-reads plan analysis)
     (= validation fn-id) (validation-reads plan analysis)
     (update-roots fn-id) (when-let [scope (update-scope plan analysis)] (process-reads plan analysis scope))

@@ -481,3 +481,25 @@
     (is (nil? (check (update plan :expressions dissoc anchor) false)))
     (is (nil? (check (assoc-in plan [:scopes root :root-entry :effects] #{:db}) false)))
     (is (nil? (check (assoc-in plan [:expressions [root [:body]] :op] :closure) false)))))
+
+
+(deftest description-fields-must-use-the-same-function-lookup
+  (let [owner (ids/fn-id "app.mcp" :_mcp-tool-describe-fn-found)
+        rich (ids/fn-id "app.mcp" :_mcp-describe-rich)
+        root [owner []]
+        anchor [root [:request]]
+        uses (mapv #(vector owner [%]) (range 4))
+        analysis {:fn-id owner :public-input {:routes {[:request] {:address anchor}}}}
+        calls (into {anchor {:op :supplied :type :any}}
+                    (map (fn [s] [[root (second s)] {:op :invoke :scope s :target-id rich}])) uses)
+        plan {:root-scope root :expressions calls :scopes (zipmap uses (repeat {:target-id rich}))}
+        check (fn [p different]
+                (with-redefs [package-identity/known? (constantly true)
+                              domain/native? (constantly true)
+                              scoped/program (fn [_ _ scope inputs _ _]
+                                               (when (= inputs #{anchor}) (if (= different scope) :other :type)))]
+                  (memo/reads p analysis)))]
+    (is (= (zipmap uses (repeat anchor)) (check plan nil)))
+    (is (nil? (check plan (last uses))))
+    (is (nil? (check (update plan :expressions dissoc anchor) nil)))
+    (is (nil? (check (assoc-in plan [:expressions [root [1]] :op] :closure) nil)))))

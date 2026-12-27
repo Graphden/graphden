@@ -21,6 +21,9 @@
 
 (def ^:private owners
   #{(ids/fn-id "app.routes" :api-execute)
+    (ids/fn-id "app.execution" :_execute-validation-http)
+    (ids/fn-id "app.execution" :execute)
+    (ids/fn-id "app.execution" :execute-handler)
     (ids/fn-id "app.mcp" :_mcp-tool-execute)
     (ids/fn-id "app.mcp" :_mcp-exec-validation)})
 

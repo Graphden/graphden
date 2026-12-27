@@ -4,6 +4,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
     [graphden.input.offline-public-inputs :as public]
+    [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
@@ -235,3 +236,165 @@
     (when (and (seq batch) (every? #(revisions/single-root-event root [%]) batch)
                (apply = (map (juxt :change-id :change-revision :author-id :author-label) batch)))
       (first (sort-by :id batch)))))
+
+
+(def ^:private execution (partial ids/fn-id "app.execution"))
+(def ^:private http-validator (execution :_execute-validation-http))
+(def ^:private http-execute (execution :execute))
+(def ^:private handler (execution :execute-handler))
+
+
+(defn- http-observation
+  [graph id writers]
+  (try
+    (assoc (public/observed-reads graph id {})
+           :references (update-vals writers #(set (paths/original-reads graph %))))
+    (catch clojure.lang.ExceptionInfo e
+      (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data e))) (throw e)))))
+
+
+(defn- http-activation
+  [{:keys [timeline graph root] :as ctx} family id writers switched]
+  (let [at (:graph @timeline)
+        expected (http-observation graph id writers)
+        matches? #(= expected (http-observation (at %) id writers))]
+    (when (and expected (= [[:storage-query false] [:request false]]
+                           (mapv (comp vec rest) (:names expected))))
+      (let [cut (last (take-while matches? (reverse (revisions/closure-cuts ctx family))))
+            [event & extra] (filter #(= cut (:created-at %)) (revisions/closure-events ctx family))]
+        (when (and event (empty? extra) (:item-id event) (revisions/historical-event root [event])
+                   (= event (get-in switched [(:item-id event) :reader-event])))
+          [event (:references expected)])))))
+
+
+(defn- rebase-export
+  [id edge row]
+  (let [via (into [edge] (:scope-path row))
+        key (if (:public-name row) :public-root :public-reader)]
+    (cond-> (assoc row :id (migration/derived-id key id via (:target-path row))
+                   :fn-id id :scope-path via)
+      (:projection-path row) (update :projection-scope-path #(into [edge] %)))))
+
+
+(defn- checked-http
+  [{:keys [target projected]} {:keys [analyze add-frame]} candidate-frame stamp]
+  (let [{id :owner :keys [routes]} candidate-frame
+        ids (set (map :id routes))]
+    (when (and (seq ids) (= (count routes) (count ids))
+               (not-any? #(or (projected %) (get-in target [:by-id %])) ids))
+      (let [result (add-frame target candidate-frame)
+            a (analyze result id)]
+        (when (and (= :checked (:status a))
+                   (= [[:storage-query true] [:request false]]
+                      (mapv (juxt :name :required) (get-in a [:public-input :root :fields]))))
+          [(assoc candidate-frame :adapter-stamps (zipmap ids (repeat stamp))) result])))))
+
+
+(defn- http-validation
+  [{:keys [target graph list-paths] :as ctx} {:keys [candidate add-frame analyze] :as ops} row stamp readers]
+  (when-let [candidate-frame (candidate http-validator)]
+    (let [slot (first (:target-path row))
+          [request & extra] (:routes candidate-frame)
+          a (analyze (add-frame target candidate-frame) http-validator)
+          captures (public/captured-record-projections a @list-paths http-validator slot :parsed readers)]
+      (when (and (seq captures) request (empty? extra)
+                 (= [(:id row)] (:scope-path request))
+                 (= (:target-path request) (:projection-path request)))
+        (let [local (update candidate-frame :routes into captures)
+              checked (analyze (add-frame target local) http-validator)
+              entries (surface/public-free-entries http-validator graph)
+              exports (public/supplied-labels http-validator entries checked graph @list-paths)]
+          (when (and (seq exports) (every? :public-root exports)
+                     (= ["storage-query"] (keep :public-name exports)))
+            (checked-http ctx ops (update local :routes into exports) stamp)))))))
+
+
+(defn- same-validation?
+  "Both arms changed from the open validator to its HTTP specialization
+   together. Share only if each archived pair is the same unmodified call."
+  [{:keys [projected root]} then validation]
+  (let [events #(sort-by :created-at (projected (:id %)))
+        versions (events validation)
+        shape (juxt :branch-id :change-id :change-revision :created-at :ref-fn-id)]
+    (and (= [(execution :_execute-validation) http-validator] (mapv :ref-fn-id versions))
+         (= (mapv shape versions) (mapv shape (events then)))
+         (every? #(and (= root (:branch-id %)) (= [] (:scope-path %))
+                       (= "ref" (:expression-kind %))
+                       (not-any? some? (map % [:deleted-at :type-override-fn-id :required :resolver-fn-id :terminal])))
+                 (concat versions (events then))))))
+
+
+(defn- execute-frame
+  [{:keys [target list-paths projected root member-events] :as ctx} ops validator stamp writers reads]
+  (let [{:keys [parsed validation]} writers
+        input (get-in target [:fns http-execute :input-type-fn-id])
+        existing (get-in target [:members input])
+        field #(first (:target-path %))
+        conditional (ids/fn-id "core.logic" :if)
+        by-slot (into {} (map (juxt field identity)) (get-in target [:bindings http-execute]))
+        then (by-slot (ids/slot-id conditional :then))
+        members (mapv (fn [position row]
+                        {:fn-id input :slot-id (field row) :position position :id (ids/fn-slot-id input (field row))})
+                      (range (count existing) (+ 2 (count existing))) [validation parsed])
+        birth #(first (sort-by :created-at (projected (:id %))))
+        births (into {} (map (juxt field birth)) [validation parsed])
+        request (:target-path (first (:routes validator)))
+        capture (fn [name]
+                  (for [site (reads name)]
+                    (paths/project http-execute (field (writers name))
+                                   (scoped/replay-address @list-paths [(:uses site) [(:slot-id site)]]))))
+        via [(:id parsed)]
+        label {:id (migration/derived-id :public-root http-execute via request)
+               :fn-id http-execute :scope-path via :target-path request
+               :public-name "request" :public-root true :value-present false}
+        reader (assoc (projection http-execute (first request) [[(:id validation)] request])
+                      :public-root true :projection-scope-path via)]
+    (when (and (= [conditional] (get-in target [:fns http-execute :parent-ids]))
+               (= 3 (count existing)) (= 5 (count by-slot))
+               (= (execution :_execute-rejected?) (:ref-fn-id (by-slot (ids/slot-id conditional :test))))
+               (= (execution :_execute-apply-bound) (:ref-fn-id (by-slot (ids/slot-id conditional :else))))
+               (= (execution :_execute-parsed) (:ref-fn-id parsed))
+               (same-validation? ctx then validation)
+               (revisions/single-root-event root (projected (:id parsed)))
+               (not-any? #(or (member-events (:id %)) (some (comp #{(:slot-id %)} :slot-id) existing)) members)
+               (= [2 1] (mapv (comp count reads) [:parsed :validation]))
+               (every? #(empty? (:callbacks %)) (mapcat val reads)))
+      (let [routes (into (vec (concat (capture :parsed) (capture :validation) [label reader]))
+                         (map (partial rebase-export http-execute (:id validation)))
+                         (filter :public-root (:routes validator)))
+            candidate-frame {:owner http-execute :input input :members members :births births
+                             :edits {(:id then) {:expression-kind "projection" :ref-fn-id nil
+                                                 :projection-scope-path [] :projection-path (:target-path validation)}}
+                             :routes routes}]
+        (checked-http ctx ops candidate-frame stamp)))))
+
+
+(defn installed-http
+  "Recover the parser, validation and response as one checked pipeline.
+   An invalid request reuses the result that selected the rejection arm."
+  [{:keys [target installed original graph timeline] :as ctx} plan {:keys [install family switched] :as ops}]
+  (let [ids [http-validator http-execute handler]
+        issues (filterv #(some #{(get-in target [:by-id (:id %) :fn-id])} ids) (:exceptions plan))
+        rows (map #(get-in target [:by-id (:id %)]) issues)
+        by-owner (group-by :fn-id rows)
+        validation (only (by-owner http-validator))
+        writers (into {} (map (fn [row] [(keyword (get-in target [:fields (first (:target-path row)) :name])) row]))
+                      (by-owner http-execute))
+        response (only (get-in target [:bindings handler]))]
+    (or
+      (when (and (= 3 (count issues)) (every? #(= :cross-reference-input (:code %)) issues)
+                 (= (execution :_execute-parsed) (:ref-fn-id validation))
+                 (= #{:parsed :validation} (set (keys writers)))
+                 (= http-execute (:ref-fn-id response))
+                 (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) ids))
+        (let [closure (family handler)]
+          (when (and (seq closure) (every? (:reader-isolated? @timeline) (filter (:fn-map graph) closure)))
+            (when-let [[stamp sites] (http-activation ctx closure http-validator {:parsed validation} switched)]
+              (when-let [[same reads] (http-activation ctx closure http-execute writers switched)]
+                (when (= stamp same)
+                  (when-let [[v t] (http-validation ctx ops validation stamp (:parsed sites))]
+                    (when-let [[e x] (execute-frame (assoc ctx :target t) ops v stamp writers reads)]
+                      (let [exports (mapv (partial rebase-export handler (:id response)) (filter :public-root (:routes e)))]
+                        (when-let [[h] (checked-http (assoc ctx :target x) ops {:owner handler :routes exports} stamp)]
+                          (install target plan [v e h] issues)))))))))))
+      plan)))

@@ -5281,3 +5281,31 @@
     (is (= restored (check [restored source])))
     (is (nil? (check [source gap])))
     (is (nil? (check [source gap (assoc restored :change-id (random-uuid))])))))
+
+
+(deftest execute-reuses-only-identical-validation-histories
+  (let [[root left right] (repeatedly 3 random-uuid)
+        events (mapv (fn [n name]
+                       {:branch-id root :created-at (java.util.Date. n)
+                        :ref-fn-id (ids/fn-id "app.execution" name) :scope-path [] :expression-kind "ref"})
+                     [1 2] [:_execute-validation :_execute-validation-http])
+        match? (fn [other]
+                 (#'validation-inputs/same-validation? {:root root :projected {left events right other}}
+                                                       {:id left} {:id right}))]
+    (is (match? (reverse events)))
+    (doseq [changed [(pop events) (assoc-in events [1 :required] true)
+                     (assoc-in events [0 :ref-fn-id] (random-uuid))
+                     (assoc-in events [1 :created-at] (java.util.Date. 3))
+                     (assoc-in events [0 :branch-id] (random-uuid))]]
+      (is (not (match? changed))))))
+
+
+(deftest execute-exports-rebase-both-ends-of-a-shared-read
+  (let [[handler edge child source slot] (repeatedly 5 random-uuid)
+        row {:scope-path [child] :projection-scope-path [source]
+             :projection-path [slot] :target-path [slot] :public-root true}
+        moved (#'validation-inputs/rebase-export handler edge row)]
+    (is (= handler (:fn-id moved)))
+    (is (= [edge child] (:scope-path moved)))
+    (is (= [edge source] (:projection-scope-path moved)))
+    (is (not= (:id moved) (:id (#'validation-inputs/rebase-export handler (random-uuid) row))))))

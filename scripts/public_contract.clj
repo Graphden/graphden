@@ -193,7 +193,7 @@
         structured? (= 2 (:input-format module))
         pin (delay
               (let [entry (get @pins (subs path (count "resources/")))]
-                (when-not (= (:converted entry) (ids/digest-hex "SHA-256" content))
+                (when-not (= (:sha256 entry) (ids/digest-hex "SHA-256" content))
                   (throw (ex-info "Public input snapshot does not match the module" {:source-file path})))
                 entry))]
     (when-not (and (map? module) (vector? (:fns module)))
@@ -215,7 +215,7 @@
                     (if sha
                       (git-output root "show" (str sha ":" path))
                       (slurp (str (fs/path root path)) :encoding "UTF-8")))
-        pins (delay (edn/read-string (read-path "test/fixtures/input-migration/checker-pairs.edn")))]
+        pins (delay (edn/read-string (read-path "tools/public-inputs.edn")))]
     (into [] (mapcat #(read-module % (read-path %) pins)) paths)))
 
 

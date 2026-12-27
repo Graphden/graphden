@@ -161,7 +161,7 @@
                                                 :type-fn-id (records/primitive-fn-id :text)
                                                 :source-slot-id (random-uuid)}}}
         report (fn [text contract]
-                 (let [pins (delay {path {:converted (ids/digest-hex "SHA-256" source)
+                 (let [pins (delay {path {:sha256 (ids/digest-hex "SHA-256" source)
                                           :public-inputs {:semver-rank contract}}})
                        defs (#'contract/read-module (str "resources/" path) text pins)]
                    (contract/compare-definitions [identity-definition rank] (cons identity-definition defs))))]

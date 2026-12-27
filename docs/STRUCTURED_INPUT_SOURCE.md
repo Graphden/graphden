@@ -42,6 +42,21 @@ installation. For example, a receipt without mathx cannot authorize a boot
 with the default mathx manifest. Additional primitive modules require their
 own input admissions and a matching combined installation receipt.
 
+### Public input review
+
+Regenerate the public input snapshot from the approved release when the
+stock modules change. Use the layout digest from the separate manifest.
+
+```sh
+clojure -J-Xmx6g -M:dev:structured-release public-contracts \
+  /private/release/modules "$LAYOUT_SHA256" tools/public-inputs.edn
+bb public-contract-check --base "$BASE_COMMIT"
+```
+
+Commit the snapshot with the modules. Each entry binds the module bytes to
+the fields owned by its public compositions. The comparison excludes inherited
+fields and reports type changes for review.
+
 ### Browser source for a pinned installation
 
 The release layout records the authored field UUIDs and the exact structural

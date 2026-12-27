@@ -59,9 +59,9 @@
                (native-arguments frame scope argument-paths))
         captured (get-in frame [:ir ::raw-ring/captured-keys scope])
         args (if (and captured (contains? (:supplied frame) captured)) (dissoc args :secondary) args)
-        title (get-in frame [:ir ::raw-ring/title-fallbacks scope])
-        args (if (and title (contains? (:supplied frame) title))
-               (assoc args :fallback (input/field-thunk (get-in frame [:cells title])))
+        fallback (get-in frame [:ir ::raw-ring/captured-fallbacks scope])
+        args (if (and fallback (contains? (:supplied frame) fallback))
+               (assoc args :fallback (input/field-thunk (get-in frame [:cells fallback])))
                args)
         result (impl args (cond-> ctx
                             (:request-body-reader? root-entry)

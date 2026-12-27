@@ -1,6 +1,7 @@
 (ns graphden.input.archived-alias-reads
   "Replay explicit, versioned alias precedence at an inherited reader."
   (:require
+    [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]))
 
 
@@ -54,16 +55,44 @@
       (:id original))))
 
 
+(defn- forwarded-omission
+  [{:keys [bindings]} [owner path] local]
+  (when (and (seq path) (some #(and (:public-root %) (= "projection" (:expression-kind %))) local))
+    (let [id (migration/derived-id :archived-child-code-attrs (peek path))
+          original (some-> (bindings id) rows/normalize)
+          field (:target-path original)
+          [omission] (filter #(= id (:id %)) local)
+          [forward & more] (filter #(and (= field (:target-path %)) (not= id (:id %))
+                                         (rows/occupied? %)) local)
+          source (:projection-scope-path forward)
+          label (when (and (vector? source) (seq source))
+                  (bindings (migration/derived-id :method-option owner source field)))]
+      (when (and original omission forward (empty? more) label
+                 (= [id "value" true nil] (mapv original [:id :expression-kind :value-present :value]))
+                 (= (:fn-id original) (:origin-fn-id omission))
+                 (= path (into (:origin-use-path omission) (:scope-path original)))
+                 (= 2 (count (:scope-path original)))
+                 (not-any? some? (map original [:resolver-fn-id :required :terminal :type-override-fn-id :public-name]))
+                 (= [owner source field true "attrs"] (mapv label [:fn-id :scope-path :target-path :public-root :public-name]))
+                 (< (count source) (count path)) (= source (subvec path 0 (count source)))
+                 (= [owner [] true "projection" field] (mapv forward [:origin-fn-id :origin-use-path :public-root
+                                                                      :expression-kind :projection-path]))
+                 (= (:id forward) (migration/derived-id :method-capture owner path field id)))
+        id))))
+
+
 (defn with-precedence
   "Replace the single inherited projection identified by the owning declaration."
-  [ctx [_ path] local]
-  (if (some (fn [{:keys [origin-fn-id]}]
-              (let [receipt (get-in ctx [:fns origin-fn-id :constraint])]
-                (and (vector? receipt) (= tag (first receipt))))) local)
-    (let [occupied (group-by :target-path (filter rows/occupied? local))
-          removed (into #{} (keep (fn [[_ [first-row second-row :as alternatives]]]
-                                    (when (= 2 (count alternatives))
-                                      (or (replaced ctx path alternatives)
-                                          (replaced ctx path [second-row first-row]))))) occupied)]
-      (if (seq removed) (filterv #(not (removed (:id %))) local) local))
-    local))
+  [ctx [_ path :as scope] local]
+  (if-let [omission (forwarded-omission ctx scope local)]
+    (filterv #(not= omission (:id %)) local)
+    (if (some (fn [{:keys [origin-fn-id]}]
+                (let [receipt (get-in ctx [:fns origin-fn-id :constraint])]
+                  (and (vector? receipt) (= tag (first receipt))))) local)
+      (let [occupied (group-by :target-path (filter rows/occupied? local))
+            removed (into #{} (keep (fn [[_ [first-row second-row :as alternatives]]]
+                                      (when (= 2 (count alternatives))
+                                        (or (replaced ctx path alternatives)
+                                            (replaced ctx path [second-row first-row]))))) occupied)]
+        (if (seq removed) (filterv #(not (removed (:id %))) local) local))
+      local)))

@@ -3,6 +3,8 @@
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.ambient-method :as method]
+    [graphden.input.archived-alias-reads :as alias-reads]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-action-frames :as actions]
     [graphden.input.offline-method-queries :as queries]
     [graphden.input.offline-method-readers :as readers]
@@ -140,3 +142,66 @@
     (is (thrown? clojure.lang.ExceptionInfo (check [captured captured] [])))
     (is (thrown? clojure.lang.ExceptionInfo (check [(assoc captured :callbacks [])] [])))
     (is (thrown? clojure.lang.ExceptionInfo (check [captured] ["request"])))))
+
+
+(deftest renderer-activation-keeps-the-list-batch-and-all-later-cuts
+  (let [[owner root writer change] (repeatedly 4 random-uuid)
+        event {:branch-id root :change-id change :change-revision 7 :binding-id writer}
+        edge (assoc event :fn-id owner :id (random-uuid) :created-at (java.util.Date. 1))
+        item (assoc event :id (random-uuid) :created-at (java.util.Date. 2))
+        later (assoc edge :id (random-uuid) :created-at (java.util.Date. 3))
+        stamp (fn [items]
+                (#'readers/renderer-stamp
+                 {:root root :source {:binding-version [edge later] :binding-list-item-version items}} #{owner}))
+        [activation cuts] (stamp [item])]
+    (is (= item activation))
+    (is (= (set (map :created-at [item later])) (set cuts)))
+    (is (nil? (stamp [])))
+    (is (nil? (stamp [(assoc item :deleted-at (:created-at item))])))
+    (is (nil? (stamp [item (assoc item :id (random-uuid) :change-id (random-uuid))])))))
+
+
+(deftest omitted-children-need-an-empty-value-at-the-exact-tag
+  (let [[owner parent edge item field] (repeatedly 5 random-uuid)
+        port {:address [[owner [edge item]] [field]] :whole-bindable? true :required false}
+        stamp {:created-at (java.util.Date. 1)}
+        child {:scope-path [edge item] :target-path [field] :expression-kind "value" :value-present true :value []}
+        emit (fn [p proof]
+               (#'readers/renderer-port {:target {:by-id {edge {:fn-id parent}}} :projected {} :origins {}}
+                                        {parent {:routes [proof]}} owner [edge] stamp [[:children] p]))]
+    (with-redefs-fn {#'readers/stable-step (constantly stamp)}
+      (fn []
+        (is (= [] (:value (emit port child))))
+        (is (nil? (emit (assoc port :required true) child)))
+        (is (nil? (emit port (assoc child :scope-path [edge (random-uuid)]))))
+        (is (nil? (emit port (assoc child :value nil))))))))
+
+
+(deftest only-an-explicit-root-capture-replaces-a-generated-omission
+  (let [[owner target outer inner edge item slot] (repeatedly 7 random-uuid)
+        source [outer]
+        path [outer inner edge item]
+        field [slot]
+        id (migration/derived-id :archived-child-code-attrs item)
+        label (migration/derived-id :method-option owner source field)
+        projection (migration/derived-id :method-capture owner path field id)
+        stored {:id id :fn-id target :scope-path [edge item] :target-path field
+                :expression-kind "value" :value-present true :value nil}
+        ctx {:bindings {id stored label {:id label :fn-id owner :scope-path source :target-path field
+                                         :public-root true :public-name "attrs"}}}
+        omitted (assoc stored :scope-path [] :origin-fn-id target :origin-use-path [outer inner])
+        forwarded {:id projection :origin-fn-id owner :origin-use-path [] :scope-path [] :target-path field
+                   :projection-scope-path source :projection-path field :expression-kind "projection"
+                   :value-present false :public-root true}
+        local [omitted forwarded]
+        resolve-rows #(alias-reads/with-precedence %1 [owner path] %2)]
+    (is (= [forwarded] (resolve-rows ctx local)))
+    (is (= [omitted] (resolve-rows ctx [omitted])))
+    (doseq [changed [(assoc-in ctx [:bindings id :value] {:class "explicit"})
+                     (assoc-in ctx [:bindings label :public-name] "other")
+                     (update ctx :bindings dissoc label)]]
+      (is (= local (resolve-rows changed local))))
+    (doseq [changed [(conj local (assoc forwarded :id (random-uuid)))
+                     (assoc-in local [1 :id] (random-uuid))
+                     (assoc-in local [1 :public-root] false)]]
+      (is (= changed (resolve-rows ctx changed))))))

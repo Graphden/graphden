@@ -249,7 +249,7 @@
     (let [handler (ids/fn-id "app.editor" :_partial-asset-edit-handler)
           query (ids/fn-id "web.crud" :query-entities)
           [callback & extra] (for [[address entry] closures
-                                   :when (and (:returned-route-method? entry)
+                                   :when (and (or (:returned-route-method? entry) (:raw-ring-method? entry))
                                               (= handler (:target-id (expressions address)))
                                               (= [:request] (:parameters entry)))] entry)
           anchors (request-record-anchors expressions (:call-sites callback))

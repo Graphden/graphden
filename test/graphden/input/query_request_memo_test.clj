@@ -662,6 +662,10 @@
                           :cells {request anchor [s (:entity-type paths)] (delay "resource-override")
                                   [s (:where paths)] (delay {:path path})}} s))]
         (is (= request (get-in ir [:query-read-keys left :anchor])))
+        (is (= (:query-read-keys ir)
+               (:query-read-keys (compile-reads (update-in plan [:closures callback]
+                                                           #(-> % (dissoc :returned-route-method?)
+                                                                (assoc :raw-ring-method? true)))))))
         (is (= (read-key left cell "a") (read-key right cell "a")))
         (is (not= (read-key left cell "a") (read-key right cell "b")))
         (is (not= (read-key left cell "a") (read-key right (delay nil) "a"))))

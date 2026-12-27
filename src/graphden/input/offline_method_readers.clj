@@ -7,7 +7,8 @@
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
-    [graphden.input.source-env-routes :as routes]))
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]))
 
 
 (defn method-scope
@@ -275,3 +276,130 @@
       (when-let [event (revisions/single-root-event root (projected edge))]
         (when (and (= scope (:scope-path event)) (not (pos? (compare (:created-at event) (:created-at activation)))))
           (literal-frame ctx owner id {:scope scope :activation activation}))))))
+
+
+(defn- renderer-stamp
+  "The last list-item batch completes the installed renderer. Use its own
+   change stamp, leaving earlier incomplete callback graphs untouched."
+  [{:keys [root] :as ctx} closure]
+  (let [events (group-by :created-at (revisions/closure-events ctx closure))
+        cut (last (sort (keep (fn [[t batch]] (when (some #(and (:binding-id %) (not (:fn-id %))) batch) t)) events)))
+        batch (events cut)]
+    (when (and (seq batch) (apply = (map (juxt :change-id :change-revision) batch))
+               (every? #(and (:binding-id %) (revisions/single-root-event root [%])) batch))
+      [(first (sort-by :id batch)) (filter #(not (neg? (compare % cut))) (keys events))])))
+
+
+(defn- renderer-port
+  [{:keys [target projected origins] :as ctx} empty-children owner prefix stamp [path port]]
+  (let [[[_ via] [slot :as fields]] (:address port)
+        k (last path)
+        id (migration/derived-id :method-option owner via fields)]
+    (when (and (= owner (ffirst (:address port))) (= 1 (count fields)) (uuid? slot)
+               (= prefix (vec (take (count prefix) via))) (:whole-bindable? port)
+               (not (:required port)) (not (:required-now? port))
+               (not (origins (:address port))) (not (projected id)) (not (get-in target [:by-id id]))
+               (every? (fn [step]
+                         (when-let [event (stable-step ctx step)]
+                           (not (pos? (compare (:created-at event) (:created-at stamp)))))) via))
+      (let [row {:id id :fn-id owner :scope-path via :target-path fields}]
+        (if (= k :children)
+          (let [[edge item] (take-last 2 via)
+                parent (get-in target [:by-id edge :fn-id])
+                children (:routes (empty-children parent))]
+            (when (some #(= [[edge item] fields "value" true []]
+                            (mapv % [:scope-path :target-path :expression-kind :value-present :value])) children)
+              (assoc row :expression-kind "value" :value-present true :value [])))
+          (assoc row :public-name (name k) :public-root true :value-present false))))))
+
+
+(defn- renderer-reads
+  [{:keys [target list-paths]} g {:keys [fn-id ref-fn-id id]} scope labels]
+  (let [callback [fn-id method/method-port ref-fn-id id]
+        entries (surface/public-free-entries fn-id g)
+        fields (keep #(when (:public-name %) [(keyword (:public-name %)) (first (:target-path %)) ref-fn-id true true]) labels)]
+    (when (and (= scope (method-scope g @list-paths fn-id id ref-fn-id))
+               (= ["request"] (get-in g [:fn-map ref-fn-id :lambda-params]))
+               (= fields (map (juxt :ext-name :slot-id :via :captured? :optional?) entries)))
+      (let [reads (for [{:keys [scope-path public-name target-path]} labels
+                        :let [slot (first target-path)
+                              sites (routes/captured-readers g fn-id (if public-name (keyword public-name) :children))]]
+                    (when (and (= (boolean public-name) (boolean (seq sites)))
+                               (every? (fn [site]
+                                         (let [[local] (scoped/replay-address @list-paths [(:uses site) target-path])
+                                               path (into scope local)]
+                                           (and (= callback (first (:callbacks site))) (= slot (:slot-id site))
+                                                (<= (count scope-path) (count path))
+                                                (every? identity (map (partial same-reader-step? target) path scope-path))))) sites))
+                      (set sites)))]
+        (when (every? some? reads) (vec reads))))))
+
+
+(defn- nested-attributes
+  [{:keys [target list-paths projected origins]} owner scope labels reads]
+  (let [attrs (first labels)
+        field (:target-path attrs)
+        paths (set (for [site (first reads) :when (next (:callbacks site))]
+                     (into (:scope-path attrs) (drop (count (:scope-path attrs)) (into scope (first (scoped/replay-address @list-paths [(:uses site) field])))))))
+        [path & others] paths]
+    (if (= "attrs" (:public-name attrs))
+      (when (and path (empty? others))
+        (let [omitted (migration/derived-id :archived-child-code-attrs (peek path))
+              row (get-in target [:by-id omitted])
+              id (migration/derived-id :method-capture owner path field omitted)]
+          (when (and row (= [field "value" true nil] (mapv row [:target-path :expression-kind :value-present :value]))
+                     (= (:scope-path row) (vec (take-last 2 path)))
+                     (not (origins [[owner path] field])) (not (projected id)) (not (get-in target [:by-id id])))
+            (conj labels {:id id :fn-id owner :scope-path path :target-path field :value-present false
+                          :public-root true :expression-kind "projection"
+                          :projection-path field :projection-scope-path (:scope-path attrs)}))))
+      labels)))
+
+
+(defn- renderer-frame
+  [{:keys [target stock installed original graph list-paths timeline] :as ctx} id expected
+   {:keys [analyze add-frame closure empty-children]}]
+  (let [{:keys [fn-id ref-fn-id] :as row} (get-in target [:by-id id])
+        scope (method-scope graph @list-paths fn-id id ref-fn-id)
+        base (when scope (placement ctx row scope []))]
+    (when (and base (= [[] [method/method-port]] (mapv row [:scope-path :target-path]))
+               (= [scope ref-fn-id] ((juxt :scope-path :ref-fn-id) (get-in stock [:by-id id])))
+               (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [fn-id ref-fn-id])
+               (= ["request"] (get-in target [:fns ref-fn-id :lambda-params])))
+      (when-let [family (closure fn-id)]
+        (when-let [[stamp cuts] (renderer-stamp ctx family)]
+          (let [moved (assoc base :input (get-in target [:fns fn-id :input-type-fn-id]))
+                check #(analyze (add-frame target %) fn-id)
+                ports (sort-by (comp last key) (filter #(= :input-field (:kind (val %))) (get-in (check moved) [:public-input :routes])))
+                labels (mapv (partial renderer-port ctx empty-children fn-id (conj scope id) stamp) ports)
+                names (remove #{:children} expected)]
+            (when (and (= expected (mapv (comp last key) ports)) (every? some? labels))
+              (let [proof #(renderer-reads ctx % row scope labels)
+                    observed (proof graph)
+                    routes (nested-attributes ctx fn-id scope labels observed)
+                    proposal (assoc moved :routes routes :adapter-stamps (zipmap (map :id routes) (repeat stamp))
+                                    :transition (ordinary/projection-version
+                                                  stamp (dissoc (assoc row :scope-path scope) :author-id :author-label :org-id)))
+                    checked (when routes (check proposal))
+                    reference (get-in checked [:scopes scope :bindings [[fn-id scope] [method/method-port]] :reference])]
+                (when (and observed (= :checked (:status checked)) (= :graph-callable (:mode reference))
+                           (:capture-resolved? reference) (= [:request] (keys (second (:callable-type reference))))
+                           (= (map #(vector % false) names)
+                              (map (juxt :name :required) (get-in checked [:public-input :root :fields])))
+                           (every? #(= observed (proof ((:graph @timeline) %))) cuts))
+                  proposal)))))))))
+
+
+(defn installed-renderers
+  "Keep optional renderer inputs at their physical readers inside the returned method."
+  [{:keys [target] :as ctx} plan {:keys [install] :as ops}]
+  (let [templates {(ids/fn-id "app.routes" :partial-execute-result) [:attrs :default]
+                   (ids/fn-id "app.routes" :partial-asset-edit) [:children]}
+        pairs (for [{:keys [id code entity] :as issue} (:exceptions plan)
+                    :when (and (= :binding entity) (= :cross-reference-input code))
+                    :let [expected (templates (get-in target [:by-id id :fn-id]))]
+                    :when expected
+                    :let [proposal (renderer-frame ctx id expected ops)]
+                    :when proposal]
+                [proposal issue])]
+    (or (when (seq pairs) (install target plan (mapv first pairs) (mapv second pairs))) plan)))

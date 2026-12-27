@@ -2580,7 +2580,8 @@
                     (or (verify-plan trial [fn-id ref-fn-id]) current))
                   current))
               plan
-              (sort-by :id (filter #(and (= handler (:slot-id %)) (:ref-fn-id %) (pending (:id %)))
+              (sort-by :id (filter #(and (= handler (:slot-id %)) (:ref-fn-id %) (pending (:id %))
+                                         (or (nil? (:request-owner ctx)) (= (:request-owner ctx) (:fn-id %))))
                                    (vals (:source-rows context))))))
     plan))
 

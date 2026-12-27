@@ -3,6 +3,7 @@
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-callback-maps :as callbacks]
     [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-public-inputs :as inputs]
     [graphden.input.offline-reader-paths :as paths]
@@ -101,4 +102,75 @@
                       current (assoc ctx :target (add-frame target edit))]
                   (when-let [result (request-frame current moved frame stamp ops)]
                     (install target plan [edit result] issues))))))))
+      plan)))
+
+
+(def ^:private handler (ids/fn-id "app.editor" :_partial-mismatch-handler))
+(def ^:private route (ids/fn-id "app.routes" :partial-mismatch-explainer))
+
+
+(defn- handler-paths
+  "The inherited ring-response projection and the handler's body writer
+   describe the same reads. Require a matching suffix for every use."
+  [{:keys [graph target projected root list-paths]}]
+  (let [groups (group-by (comp first :uses) (:readers (routes/supplied-reader-ownership graph handler :request)))
+        [body & other] (get-in target [:bindings handler])
+        relay (get-in target [:by-id (first (remove #{(:id body)} (keys groups)))])
+        suffixes #(frequencies (map (fn [site] [(next (:uses site)) (:slot-id site)]) %))
+        [moved] (get-in target [:bindings expected])]
+    (when (and body relay moved (empty? other) (= 2 (count groups))
+               (seq (groups (:id body))) (apply = (map suffixes (vals groups)))
+               (= "ref" (:expression-kind body)) (= "projection" (:expression-kind relay))
+               (= [] (:scope-path body) (:scope-path relay) (:projection-scope-path relay))
+               (= (:target-path body) (:projection-path relay))
+               (every? #(revisions/single-root-event root (projected (:id %))) [body relay]))
+      (assoc @list-paths (:id relay) {:path [(:id body)]}
+             (:id moved) {:path (conj (:scope-path moved) (:id moved))}))))
+
+
+(defn- handler-frame
+  [{:keys [graph target timeline member-events projected origins root] :as ctx} {:keys [closure analyze]}]
+  (let [input (get-in target [:fns handler :input-type-fn-id])
+        ports (get-in target [:members input])
+        id (ids/fn-slot-id input request)
+        prior (get-in target [:fns reason :input-type-fn-id])
+        stamp (revisions/single-root-event root (member-events (ids/fn-slot-id prior request)))
+        family (closure handler)]
+    (when (and stamp family (= 4 (count ports)) (not (member-events id))
+               (not-any? #(= request (:slot-id %)) ports))
+      (when-let [paths (handler-paths ctx)]
+        (let [analysis (analyze target handler)
+              {:keys [found visible]} (inputs/supplied-addresses handler graph paths analysis :request)
+              readers #(:readers (routes/supplied-reader-ownership % handler :request))
+              current (readers graph)
+              cuts (revisions/closure-cuts ctx family)]
+          (when (and (= 228 (count current)) (= 35 (count visible)) (= visible found)
+                     (contains? cuts (:created-at stamp))
+                     (every? #(= current (readers ((:graph @timeline) %))) (subseq cuts >= (:created-at stamp))))
+            (let [rows (mapv (fn [[[_ via] to]] (mounted/forwarded (paths/project handler request [via to]))) (sort visible))]
+              (when-not (some #(or (origins [[handler (:scope-path %)] (:target-path %)])
+                                   (projected (:id %)) (get-in target [:by-id (:id %)])) rows)
+                {:owner handler :input input :members [{:id id :fn-id input :slot-id request :position 4}]
+                 :events [stamp] :routes rows :adapter-stamps (zipmap (map :id rows) (repeat stamp))}))))))))
+
+
+(defn installed-handler
+  [{declarations :installed :keys [original target] :as ctx} plan {:keys [trusted install resolve-plan analyze] :as ops}]
+  (let [pending (some #(and (= :cross-reference-input (:code %))
+                            (= handler (get-in target [:by-id (:id %) :ref-fn-id]))) (:exceptions plan))]
+    (or
+      (when (and pending (every? #(and (declarations %) (migration/same-edn? (declarations %) (original %))) [handler route]))
+        (when-let [frame (handler-frame ctx ops)]
+          (callbacks/replay-installed-requests
+            (assoc ctx :request-owner route) plan trusted
+            (fn [trial owners]
+              (when (= [route handler] owners)
+                (let [updated (install target trial [frame] [])
+                      after (:target (resolve-plan updated))
+                      inputs (fn [id]
+                               (let [a (analyze after id)]
+                                 (when (= :checked (:status a))
+                                   (mapv (juxt :name :required) (get-in a [:public-input :root :fields])))))]
+                  (when (and (= [[:request true]] (inputs handler)) (= [] (inputs route)))
+                    updated)))))))
       plan)))

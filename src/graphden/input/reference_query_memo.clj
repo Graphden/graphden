@@ -592,6 +592,46 @@
               scopes)))))
 
 
+(def ^:private mismatch-handler (editor :_partial-mismatch-handler))
+(def ^:private mismatch-endpoint (ids/fn-id "app.routes" :partial-mismatch-explainer))
+
+
+(defn- mismatch-reads
+  "Share equivalent reads of the same slot within one Ring invocation.
+   A mounted handler receives a new request cell for every call."
+  [{:keys [root-scope scopes expressions] :as plan} analysis]
+  (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+        creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+        [handler & more] (if (= mismatch-handler (:fn-id analysis)) [root-scope]
+                             (for [[_ e] calls :when (and (= :closure (:op e)) (= mismatch-handler (:target-id e)))]
+                               (:scope e)))
+        anchor [handler [(ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request)]]
+        record (expressions anchor)
+        aliases (into #{} (keep (fn [[address expr]]
+                                  (when (and (= expr {:op :read :source anchor :type (:type record)})
+                                             (empty? (get-in plan [:value-obligations address]))
+                                             (= (set (keys (:type record))) (set (get-in plan [:container-obligations address :required]))))
+                                    address))) expressions)
+        groups {(editor :_partial-mismatch-current-value) (ids/fn-id "app.forms" :current-slot-value)
+                (editor :_partial-mismatch-expected-type) (ids/fn-id "app.forms" :_slot-effective-type-raw)}]
+    (when (and handler (empty? more) (= :record (:op record)) (= 1 (count aliases))
+               (every? package-identity/known? (conj (keys groups) mismatch-handler)))
+      (let [checked (scoped/canonical-plan plan aliases anchor)
+            verify (fn [[target native]]
+                     (let [uses (vec (for [[_ e] calls :when (= target (:target-id e))] (:scope e)))
+                           approved? (fn [local]
+                                       (= [[native native #{:db}]]
+                                          (for [scope local :let [{:keys [base-fn-id root-entry]} (scopes scope)]
+                                                :when (seq (:effects root-entry))]
+                                            [base-fn-id (:fn-id root-entry) (:effects root-entry)])))]
+                       (when (and (= 9 (count uses) (count (set uses))) (every? (partial scoped/inside? handler) uses))
+                         (let [programs (mapv #(scoped/program analysis checked % #{anchor} creators approved?) uses)]
+                           (when (and (first programs) (apply = programs)) uses)))))
+            matches (mapv verify groups)]
+        (when (every? some? matches)
+          (zipmap (mapcat identity matches) (repeat anchor)))))))
+
+
 (defn reads
   "Share verified reads at their original invocation boundaries."
   [plan {:keys [fn-id] :as analysis}]
@@ -601,6 +641,7 @@
     (= inspector fn-id) (inspector-reads plan analysis)
     (= validation fn-id) (validation-reads plan analysis)
     (update-roots fn-id) (when-let [scope (update-scope plan analysis)] (process-reads plan analysis scope))
+    (#{mismatch-handler mismatch-endpoint} fn-id) (mismatch-reads plan analysis)
     (= gallery fn-id) (gallery-reads plan analysis)
     (= deletion fn-id) (deletion-reads plan analysis)
     (usage-roots fn-id) (row-reads plan analysis)

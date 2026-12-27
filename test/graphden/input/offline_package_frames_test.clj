@@ -5207,3 +5207,25 @@
                      (assoc-in ctx [:origins [[owner [via]] [field]]] (random-uuid))
                      (assoc-in ctx [:projected via 0 :created-at] (java.util.Date. 2))]]
       (is (nil? (move changed))))))
+
+
+(deftest inherited-response-reads-match-the-body-writer
+  (let [[root body relay slot reader leaf parsed step] (repeatedly 8 random-uuid)
+        owner (ids/fn-id "app.editor" :_partial-mismatch-handler)
+        expected (ids/fn-id "app.editor" :_partial-mismatch-expected-type)
+        event {:branch-id root :created-at (java.util.Date. 1)}
+        ctx {:root root :list-paths (delay {})
+             :projected {body [(assoc event :id (random-uuid))] relay [(assoc event :id (random-uuid))]}
+             :target {:bindings {owner [{:id body :expression-kind "ref" :scope-path [] :target-path [slot]}]
+                                 expected [{:id parsed :scope-path [step]}]}
+                      :by-id {relay {:id relay :expression-kind "projection" :scope-path []
+                                     :projection-scope-path [] :projection-path [slot]}}}}
+        sites [{:uses [body reader] :slot-id leaf} {:uses [relay reader] :slot-id leaf}]
+        replay (fn [state rows]
+                 (with-redefs [routes/supplied-reader-ownership (fn [_ _ _] {:readers rows})]
+                   (#'mismatch/handler-paths state)))]
+    (is (= {relay {:path [body]} parsed {:path [step parsed]}} (replay ctx sites)))
+    (is (nil? (replay ctx (assoc-in sites [1 :uses 1] (random-uuid)))))
+    (is (nil? (replay ctx (assoc-in sites [1 :slot-id] (random-uuid)))))
+    (is (nil? (replay ctx (conj sites (first sites)))))
+    (is (nil? (replay (assoc-in ctx [:target :by-id relay :projection-path] [leaf]) sites)))))

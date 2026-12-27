@@ -3680,15 +3680,14 @@
         fixed (fixed-projections context id owner reads)]
     (when (and generated fixed)
       (when-let [route (installed-route context writer scope record generated fixed)]
-        (pack-form-readers
-          (callback-map/pack (assoc route :source writer :activation activation :additions additions
-                                    :relocated {} :borrowed []) []))))))
+        (assoc route :source writer :activation activation :additions additions
+               :relocated {} :borrowed [])))))
 
 
 (defn install-mcp
   "Keep storage query selectors inside each execution so all trace paths
    share the same request program."
-  [{:keys [origins] :as ctx} plan trusted writer prepare capture]
+  [{:keys [origins] :as ctx} plan trusted writer prepare direct capture]
   (when-let [{:keys [graph functions callers] :as base} (installed-context ctx trusted)]
     (let [{caller :fn-id owner :ref-fn-id id :id} writer
           [scope & others] (route-reference-scopes base caller)
@@ -3703,6 +3702,10 @@
           (when (and (seq reads) (= (count absent) (count reads)) (every? #(= 1 (count %)) (vals absent)))
             (let [[context stamp] (prepare base reads)]
               (when (and stamp (installed-scope? context scope birth stamp))
-                (when-let [proposal (some-> (mcp-layout context writer scope reads stamp) capture)]
-                  (when-let [trial (install-at-activation plan context proposal)]
-                    [trial proposal]))))))))))
+                (when-let [raw (mcp-layout context writer scope reads stamp)]
+                  (let [{:keys [labels branch]} (direct raw)
+                        shared (share-public-addresses raw labels)]
+                    (when (= 50 (count (:direct-relays shared)))
+                      (when-let [proposal (some-> shared pack-form-readers capture (assoc :branch branch))]
+                        (when-let [trial (install-at-activation plan context proposal)]
+                          [trial proposal])))))))))))))

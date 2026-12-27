@@ -6,6 +6,7 @@
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-callback-maps :as callbacks]
+    [graphden.input.offline-editor-queries :as queries]
     [graphden.input.offline-reader-paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.read-view :as view]
@@ -57,17 +58,48 @@
     (callback/pack proposal (mapv #(if (= selected %) (assoc % 3 [0 (str field)]) %) encoded))))
 
 
+(defn- direct-labels
+  [{:keys [graph target]} trusted {:keys [constraint]}]
+  (let [frozen (view/collect-frozen handler target)
+        parts (scopes/partitions (assoc-in frozen [:fns handler :constraint] constraint) handler)
+        entries (surface/public-free-entries handler graph)]
+    (prove! (and (seq parts) (= [[:request false] [:storage-query false] [:branch-row false] [:default true]]
+                                (mapv (juxt :ext-name :optional?) entries))))
+    (let [a (:analysis (compile/analyze-stored (assoc frozen ::scopes/partitions parts) handler trusted))
+          labels (queries/panel-labels handler entries a nil)
+          branch (one (filter #(= "branch-row" (:public-name %)) labels))
+          others (remove #(contains? #{"branch-row" "default"} (:public-name %)) labels)]
+      (prove! (and (= 100 (count labels)) (= 98 (count others))))
+      {:labels others :branch branch})))
+
+
 (defn- mounted
-  [{:keys [target member-events origins projected]} writer field {:keys [scope activation]}]
+  [{:keys [target member-events origins projected]} writer field {:keys [scope activation branch]}]
   (let [input (get-in target [:fns handler :input-type-fn-id])
         via (conj scope (:id writer))
         member {:id (ids/fn-slot-id input field) :fn-id input :slot-id field :position 1 :input-default {:value nil}}
+        branch-slot (ids/slot-id handler :branch-row)
+        [physical] (:target-path branch)
+        original (get-in target [:fields physical])
+        slot (assoc original :id branch-slot :required true)
+        branch-member {:id (ids/fn-slot-id input branch-slot) :fn-id input :slot-id branch-slot :position 2}
+        relay (-> branch
+                  (dissoc :public-name :public-root)
+                  (assoc :id (migration/derived-id :public-reader handler (:scope-path branch) [physical])
+                         :expression-kind "projection" :projection-scope-path [] :projection-path [branch-slot]))
+        omission {:id (migration/derived-id :mounted-callback-default route (:id writer) branch-slot)
+                  :fn-id route :scope-path via :target-path [branch-slot] :expression-kind "value" :value nil :value-present true}
         label {:id (migration/derived-id :public-root route via [field]) :fn-id route :scope-path via
                :target-path [field] :value-present false :public-name "default" :public-root true}]
     (prove! (and (= [0] (mapv :position (get-in target [:members input])))
-                 (not (member-events (:id member))) (not (origins [[route via] [field]])) (not (projected (:id label)))))
-    [{:owner handler :input input :members [member] :events [activation]}
-     {:owner route :routes [label] :adapter-stamps {(:id label) activation}}]))
+                 (= "branch-row" (:name original)) (false? (:required original))
+                 (not (get-in target [:fields branch-slot]))
+                 (not-any? #(member-events (:id %)) [member branch-member])
+                 (not-any? #(or (projected (:id %)) (origins [[(:fn-id %) (:scope-path %)] (:target-path %)]))
+                           [label relay omission])))
+    [{:owner handler :input input :members [member branch-member] :events [activation]
+      :slots {branch-slot slot} :routes [relay] :adapter-stamps {(:id relay) activation}}
+     {:owner route :routes [label omission] :adapter-stamps {(:id label) activation (:id omission) activation}}]))
 
 
 (defn- mounted-omissions
@@ -76,7 +108,7 @@
   [{:keys [origins projected]} writer {:keys [scope activation]} analysis]
   (let [prefix (conj scope (:id writer))
         ports (for [[path port] (get-in analysis [:public-input :routes])
-                    :when (and (= :input-field (:kind port)) (not= [:default] path))]
+                    :when (and (= :input-field (:kind port)) (not= [:default] path) (not= prefix (second (first (:address port)))))]
                 port)
         seals (mapv (fn [{:keys [address required required-now?]}]
                       (let [[[owner via] path] address
@@ -89,7 +121,7 @@
                          :required false :terminal true :value-present false}))
                     (sort-by :address ports))]
     (prove! (and (= :checked (:status analysis))
-                 (= {:request 49 :storage-query 1 :branch-row 1} (frequencies (map :name ports)))
+                 (= {:request 49 :storage-query 1} (frequencies (map :name ports)))
                  (= (count seals) (count (set (map :id seals))))))
     {:owner route :routes seals :adapter-stamps (zipmap (map :id seals) (repeat activation))}))
 
@@ -97,7 +129,7 @@
 (defn- installed-plan
   [{:keys [graph target] :as ctx} plan {:keys [trusted install resolve-plan]} writer]
   (let [{:keys [slot-id ext-name optional? captured?]} (one (surface/public-free-entries route graph))
-        [trial proposal] (callbacks/install-mcp ctx plan trusted writer prepare (partial capture slot-id))]
+        [trial proposal] (callbacks/install-mcp ctx plan trusted writer prepare (partial direct-labels ctx trusted) (partial capture slot-id))]
     (prove! (and proposal (= :default ext-name) optional? captured?))
     (let [result (install target trial (mounted ctx writer slot-id proposal) [])
           frozen (view/collect-frozen route (:target (resolve-plan result)))
@@ -107,9 +139,15 @@
             prior (:analysis (compile/analyze-stored checked route trusted))
             omissions (mounted-omissions ctx writer proposal prior)
             complete (install target result [omissions] [])
-            after (view/collect-frozen route (:target (resolve-plan complete)))
+            current (:target (resolve-plan complete))
+            after (view/collect-frozen route current)
+            direct (view/collect-frozen handler current)
+            calls (scopes/partitions direct handler)
+            checked-handler (:analysis (compile/compile-stored (assoc direct ::scopes/partitions calls) handler trusted))
             a (:analysis (compile/compile-stored (assoc after ::scopes/partitions parts) route trusted))]
-        (prove! (and (= :checked (:status a))
+        (prove! (and (= :checked (:status a) (:status checked-handler))
+                     (= {:request true :storage-query true :branch-row true :default false}
+                        (into {} (map (juxt :name :required-now?)) (get-in checked-handler [:public-input :root :fields])))
                      (= [[:default false]] (mapv (juxt :name :required-now?) (get-in a [:public-input :root :fields])))))
         complete))))
 

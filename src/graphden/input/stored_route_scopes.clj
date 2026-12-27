@@ -151,14 +151,13 @@
   (conj (input-rows/uuid-path scope-path) id))
 
 
-(defn mcp-partitions
-  "Match the exact MCP route and run branches against boot ownership or the archived source set."
-  [{:keys [bindings fns] :as ctx} known?]
+(defn- mcp-paths
+  [{:keys [bindings fns] :as ctx} known? direct?]
   (let [handler (ids/binding-id mcp-route (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
         row (bindings handler)
         [entry & others] (callback-map/entries (fns mcp-dispatch))]
     (when (and (every? known? (into [mcp-route mcp-dispatch mcp-here mcp-tools] archived-tools))
-               (= [handler mcp-route mcp-dispatch "ref"] (mapv row [:id :fn-id :ref-fn-id :expression-kind]))
+               (or direct? (= [handler mcp-route mcp-dispatch "ref"] (mapv row [:id :fn-id :ref-fn-id :expression-kind])))
                (empty? others) (= [handler mcp-route] (vec (take 2 entry))))
       (context/call-with-types
         ctx
@@ -176,13 +175,19 @@
                 branches (mapv second (partition 2 operands))
                 targets (mapv :ref-fn-id branches)]
             (when (and here tools builder (= (* 2 (count targets)) (count operands))
-                       (or (= targets archived-tools) (and (= targets tool-order) (every? known? targets)))
+                       (or (= targets archived-tools) (and (not direct?) (= targets tool-order) (every? known? targets)))
                        (every? #(= "ref" (:expression-kind %)) branches))
-              (let [here-path (into (handler-path row) here)
+              (let [here-path (if direct? (vec here) (into (handler-path row) here))
                     tools-path (into here-path tools)
                     tool-paths (into {} (map #(vector (:ref-fn-id %) (conj tools-path builder (:id %)))) branches)]
                 (when-let [runs (run-partitions ctx by-owner known? (tool-paths mcp-execute))]
                   (into #{here-path tools-path} (concat (vals tool-paths) runs)))))))))))
+
+
+(defn mcp-partitions
+  "Match the exact MCP route and run branches against boot ownership or the archived source set."
+  [ctx known?]
+  (mcp-paths ctx known? false))
 
 
 (def ^:private single-command (ids/fn-id "app.inheritance" :_inheritance-wire-single))
@@ -437,9 +442,9 @@
 (defn partitions
   "Keep the normal analysis bound for each authenticated method or tool occurrence."
   [ctx owner]
-  (if (= mcp-route owner)
+  (if (#{mcp-route mcp-dispatch} owner)
     (try
-      (mcp-partitions ctx package/known?)
+      (mcp-paths ctx package/known? (= owner mcp-dispatch))
       (catch clojure.lang.ExceptionInfo error
         (when-not (contains? #{"input" "types"} (some-> error ex-data :type namespace))
           (throw error))))

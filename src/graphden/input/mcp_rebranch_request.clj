@@ -61,7 +61,7 @@
 (defn materialized?
   "Keep the original requests and validate their fields at the redispatch boundary."
   [analysis expressions scopes [scope path :as address] expected]
-  (when (and (= (mcp :mcp-route) (:fn-id analysis))
+  (when (and (contains? #{(mcp :mcp-route) (mcp :_mcp-dispatch)} (:fn-id analysis))
              (= path [(ids/slot-id dispatch :request)])
              (= expected (types/resolve-alias :ring-request-shape))
              (domain/native? analysis scopes scope dispatch {:router :any :request expected}

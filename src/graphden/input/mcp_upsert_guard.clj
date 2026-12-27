@@ -10,6 +10,7 @@
 
 (def ^:private tool (ids/fn-id "app.mcp" :_mcp-tool-upsert))
 (def ^:private route (ids/fn-id "app.mcp" :mcp-route))
+(def ^:private dispatch (ids/fn-id "app.mcp" :_mcp-dispatch))
 (def ^:private applied (ids/fn-id "app.mcp" :_mcp-upsert-applied))
 (def ^:private branch (ids/fn-id "app.mcp" :_mcp-upsert-target-branch))
 
@@ -37,7 +38,13 @@
     (let [[scope] address
           {:keys [expression reference] :as entry} (get-in scopes [(second scope) :bindings address])]
       (if (= address [[fn-id root] request])
-        (when (nil? entry) address)
+        (when (or (nil? entry)
+                  (and (= dispatch fn-id (:origin-fn-id entry))
+                       (= (:binding-id entry) (migration/derived-id :public-reader dispatch root request))
+                       (= :projection (:mode reference))
+                       (= (:source reference) [(:scope expression) (:path expression)])
+                       (not-any? reference [:nil-when-absent? :presence-source])))
+          address)
         (when-let [[source-scope fields :as source] (:source reference)]
           (when (and (not (seen address)) (= :projection (:mode reference))
                      (= request (second address) fields) (= fn-id (first source-scope))
@@ -139,7 +146,7 @@
   "Keep a runtime UUID check for the branch selected after the native nil guard.
    The compiled invocation must also share the checked branch program."
   [{:keys [fn-id] :as graph} path implementations]
-  (if-let [{:keys [address reads bundle]} (when (and (#{tool route} fn-id)
+  (if-let [{:keys [address reads bundle]} (when (and (#{tool route dispatch} fn-id)
                                                      (= applied (get-in graph [:scopes path :fn-id]))
                                                      (every? package/known? [fn-id tool branch applied]))
                                             (branch-read graph path implementations))]

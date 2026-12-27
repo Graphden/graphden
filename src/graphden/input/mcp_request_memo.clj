@@ -101,7 +101,9 @@
         outside? #(and % (not (inside? scope (first %))))
         external (into #{} (comp (map (comp :source val)) (filter outside?)) local)
         anchors (into {} (keep (fn [source]
-                                 (cond (= source carrier) [source carrier]
+                                 (cond (or (= source carrier)
+                                           (and (= dispatch (:fn-id analysis)) carrier
+                                                (domain/direct-query? analysis plan carrier source))) [source carrier]
                                        (request-route? plan analysis source anchor) [source anchor])))
                       external)]
     (when (and (seq anchors) (= external (set (keys anchors))) (some #{anchor} (vals anchors))
@@ -134,7 +136,7 @@
          (domain/native? analysis scopes scope call-id '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
          (= :read op) (= [:projection source] ((juxt :mode :source) reference))
          (= {:kind :projection :scope (first source) :path (second source)} expression)
-         (if (= execute-tool (:fn-id analysis))
+         (if (#{execute-tool dispatch} (:fn-id analysis))
            (domain/direct-query? analysis plan carrier address)
            (carrier-selector? analysis plan carrier :storage-query (expressions source))))))
 
@@ -259,11 +261,13 @@
 (defn operations-for-request
   "Use one memo per checked operation and original request frame."
   [{:keys [expressions] :as plan} {:keys [fn-id scopes] :as analysis}]
-  (when (and (#{tool route execute-tool} fn-id) (package/known? fn-id))
+  (when (and (#{tool route dispatch execute-tool} fn-id) (package/known? fn-id))
     (let [local-calls (calls expressions)
           local-creators (creators local-calls)
           groups (group-by (comp :target-id val) (filter #(= :invoke (:op (val %))) local-calls))
-          carrier (request-carrier plan analysis)]
+          direct? (= dispatch fn-id)
+          ports (get-in analysis [:public-input :routes])
+          carrier (if direct? (:address (ports [:storage-query])) (request-carrier plan analysis))]
       (if (= execute-tool fn-id)
         (when (next (groups execute-run))
           (or (direct-execution plan analysis local-creators groups)
@@ -285,8 +289,12 @@
                           (if (and (= route fn-id) (= configure-tool owner) (seq (groups configure)))
                             (configure-keys plan analysis local-creators carrier groups (first anchor))
                             (when (seq operations)
-                              (let [entries (when (and (= :supplied (:op (expressions anchor)))
-                                                       (or (nil? carrier) (inside? (first carrier) (first anchor))))
+                              (let [entries (when (if direct?
+                                                    (and carrier (domain/direct-query? analysis plan carrier carrier)
+                                                         (= :read (:op (expressions anchor)))
+                                                         (request-route? plan analysis anchor (:address (ports [:request]))))
+                                                    (and (= :supplied (:op (expressions anchor)))
+                                                         (or (nil? carrier) (inside? (first carrier) (first anchor)))))
                                               (into [] (mapcat (partial operation-keys plan analysis local-creators anchor carrier groups))
                                                     operations))]
                                 (if (= (reduce + (map second operations)) (count entries))

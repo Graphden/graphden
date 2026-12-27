@@ -44,3 +44,23 @@
       (is (= :trace-execution-sharing-required
              (try (memo/operations-for-request twice analysis)
                   (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))
+
+
+(deftest dispatch-cannot-execute-three-trace-arms-without-a-shared-request
+  (let [owner @#'memo/dispatch
+        via [(random-uuid)]
+        query [[owner []] [(random-uuid)]]
+        request [[owner []] [(random-uuid)]]
+        local [[owner via] [@#'memo/request]]
+        scopes {via {:fn-id @#'memo/execute-tool}}
+        calls (into {} (for [n (range 3)]
+                         [[[owner via] [n]] {:op :invoke :target-id @#'memo/execute-run
+                                             :scope [owner (conj via n)]}]))
+        analysis {:fn-id owner :scopes scopes
+                  :public-input {:routes {[:storage-query] {:address query} [:request] {:address request}}}}
+        expressions (assoc calls query {:op :supplied :type [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]}
+                           local {:op :read :source request :type :any :nil-when-absent? true})]
+    (with-redefs [package/known? (constantly true)]
+      (is (= :trace-execution-sharing-required
+             (try (memo/operations-for-request {:expressions expressions :container-obligations {} :value-obligations {}} analysis)
+                  (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))

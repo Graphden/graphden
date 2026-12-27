@@ -29,7 +29,7 @@
   "The native trace facts supply flags only when true. Keep the two required fields
    checked without asking the archived declaration to materialize the flags."
   [analysis expressions scopes address expected]
-  (when (and (= (mcp :mcp-route) (:fn-id analysis)) (= {:trace archived} expected))
+  (when (and (contains? #{(mcp :mcp-route) (mcp :_mcp-dispatch)} (:fn-id analysis)) (= {:trace archived} expected))
     (let [outcome (domain/value-scope analysis expressions address)
           trace (when outcome (domain/value-scope analysis expressions (argument outcome :value)))
           facts (when trace (domain/value-scope analysis expressions (argument trace :map)))

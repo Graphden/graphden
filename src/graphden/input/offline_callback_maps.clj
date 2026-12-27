@@ -3550,3 +3550,81 @@
                 (when-let [trial (install-at-activation plan context proposal)]
                   [trial activation (delete-label caller [(into (conj scope id) (:scope-path (first (:direct-relays proposal))))
                                                           [delete-default]] :default nil)])))))))))
+
+
+(defn- gallery-default
+  "The installed gallery already forwards the archived nil default.
+   Its enclosing selector covers the same physical key at all 24 sites."
+  [context writer owner {:keys [reader fallback] field-keys :keys}]
+  (let [field (ids/slot-id (ids/fn-id "core.collections" :get) :default)]
+    (when (and (= [field :default] field-keys) (= :absent (:kind fallback)))
+      (let [address (reader-address context writer owner reader)
+            [[prefix row] [_ old] & extra] (when address (local-writers context owner address))]
+        (when (and old (empty? extra)
+                   (= (ids/fn-id "app.editor" :_anon-24960ac77e7ca3c7) (:fn-id row))
+                   (= [field] (:target-path row) (:target-path old))
+                   (= [(ids/fn-id "app.lookups" :fn-ns-path) "value" true nil]
+                      (mapv old [:fn-id :expression-kind :value-present :value]))
+                   (callback-map/exact-projection-fallback? [] [field] row)
+                   (= (:id row) (migration/derived-id :forwarded-lookup-default (:fn-id row) (:scope-path row) field (:id old))))
+          {:address [prefix [field]] :id (:id row)})))))
+
+
+(defn- preview-layout
+  [context {:keys [ref-fn-id id] :as writer} scope activation labels prepared]
+  (let [owner ref-fn-id
+        {:keys [field record additions]} (private-input owner id)
+        hidden (partial gallery-default context id owner)
+        gallery (keep hidden (:remaining prepared))
+        events (mapv #(revisions/single-root-event (:branch context) (get-in context [:projected (:id %)])) gallery)
+        start (last (sort-by :created-at (conj events activation)))
+        reads (remove hidden (:remaining prepared))
+        titles (map #(preview-selection owner field (:address %) (:keys %) (:fallback %) (:projection %)) (:titles prepared))
+        selections (fn [protected address claims]
+                     (or (preview-group context owner field protected address claims)
+                         (query-selections context owner field protected address claims)))
+        dictionary (forwarded-dictionary-projections context id owner field reads selections)
+        sites (:request-sites dictionary)
+        address (juxt :scope-path :target-path)
+        relays (filter #(sites (address %)) labels)
+        requests (mapcat #(ordered-lookup owner field (address %) [:request (first (:target-path %))]
+                                          {:expression-kind "value" :value-present true :value nil}) relays)
+        fixed (fixed-projections context id owner reads)]
+    (when (and (= 24 (count gallery)) (apply = (map :address gallery))
+               (every? #(and % (= (:change-id activation) (:change-id %))
+                             (= (:change-revision activation) (:change-revision %))) events)
+               (some #(and (= (:address (first gallery)) (address %)) (= selector (:ref-fn-id %))) (:rows dictionary))
+               (= 3 (count titles)) (= 20 (count sites) (count relays))
+               (= (count (:request-parts dictionary)) (count (:query-edges dictionary)))
+               (some? fixed))
+      (when-let [route (installed-route context writer scope record
+                                        (apply merge-with into (update dictionary :rows into requests) titles) fixed)]
+        (let [proposal (share-public-addresses
+                         (assoc route :source writer :activation start :additions additions :relocated {}) labels)]
+          (when (empty? (:direct-relays proposal)) proposal))))))
+
+
+(defn install-preview
+  "Verify the installed callback against the staged query and gallery writers."
+  [{:keys [origins timeline] :as ctx} plan trusted writer labels html capture]
+  (when-let [{:keys [graph functions callers] :as base} (installed-context ctx trusted)]
+    (let [{caller :fn-id owner :ref-fn-id id :id} writer
+          [scope & others] (route-reference-scopes base caller)
+          birth (installed-use base id)
+          entry (original-handler-entry graph caller writer)
+          abi (original-handler-abi graph caller writer)]
+      (when (and birth scope (empty? others) (= #{caller} (callers owner))
+                 (= id (origins [[caller []] [handler]])) (= writer (:row abi))
+                 (= [:storage-query :request] (:parameters abi) (published-parameters (functions owner)))
+                 (every? (:reader-isolated? @timeline) [caller owner]))
+        (when-let [{:keys [stamp] :as proof}
+                   (query-key/prepare (assoc base ::query-key/reuse? true) plan (fn [c row] (installed-use c (:id row))))]
+          (let [absent (observed graph caller entry abi #{})
+                reads (map-reads graph caller entry abi absent)]
+            (when (and (seq reads) (= (count absent) (count reads)) (every? #(= 1 (count %)) (vals absent))
+                       (installed-scope? base scope birth stamp))
+              (let [prepared (html base id reads)
+                    context (query-view (update base :list-uses merge (:uses prepared)) proof)]
+                (when-let [proposal (some-> (preview-layout context writer scope stamp labels prepared) capture)]
+                  (when-let [trial (install-at-activation plan context proposal)]
+                    [trial proposal]))))))))))

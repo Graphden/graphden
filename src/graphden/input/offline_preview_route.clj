@@ -1,9 +1,12 @@
 (ns graphden.input.offline-preview-route
   "Match HTML list operands to their checked writers before installing /preview."
   (:require
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-callback-maps :as callbacks]
+    [graphden.input.offline-editor-queries :as queries]
+    [graphden.input.offline-method-captures :as captures]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
@@ -114,6 +117,77 @@
   (let [pending (set (keep #(when (= :cross-reference-input (:code %)) (:id %)) (:exceptions plan)))]
     (if (and (:graph history) (some #(and (= route (:fn-id %)) (pending (:id %))) (:binding source)))
       (try (restore source plan history original trusted selection)
+           (catch clojure.lang.ExceptionInfo error
+             (if (contains? #{"graphden.input.offline-reader-paths" "graphden.input.source-env-routes" "input" "types" "compile"}
+                            (some-> error ex-data :type namespace))
+               plan
+               (throw error))))
+      plan)))
+
+
+(defn- capture-default
+  [field proposal]
+  (let [selected (into #{} (keep #(when (= ["keyword" "default"] (nth % 2)) (first %)))
+                       (get-in proposal [:constraint 2]))]
+    (when (= 19 (count selected))
+      (when-let [constraint (captures/capture-selectors proposal selected field :default field)]
+        (assoc proposal :constraint constraint)))))
+
+
+(defn- mounted-arguments
+  [{:keys [target member-events origins projected]} writer entries {:keys [scope activation]}]
+  (let [input (get-in target [:fns handler :input-type-fn-id])
+        via (conj scope (:id writer))
+        members (mapv (fn [{:keys [slot-id ext-name]} pos]
+                        (cond-> {:id (ids/fn-slot-id input slot-id) :fn-id input :slot-id slot-id :position pos}
+                          (= :default ext-name) (assoc :input-default {:value nil})))
+                      entries (range 1 4))
+        labels (mapv (fn [{:keys [slot-id ext-name]}]
+                       {:id (migration/derived-id :public-root route via [slot-id])
+                        :fn-id route :scope-path via :target-path [slot-id] :value-present false
+                        :public-name (name ext-name) :public-root true}) entries)]
+    (prove! (and (= [0] (mapv :position (get-in target [:members input])))
+                 (not-any? #(member-events (:id %)) members)
+                 (not-any? #(or (origins [[route via] (:target-path %)]) (projected (:id %))) labels)))
+    [{:owner handler :input input :members members :events [activation]}
+     {:owner route :routes labels :adapter-stamps (zipmap (map :id labels) (repeat activation))}]))
+
+
+(defn- installed-plan
+  [{:keys [target graph] :as ctx} plan {:keys [analyze trusted install resolve-plan]} writer]
+  (let [entries (surface/public-free-entries handler graph)
+        ports (surface/public-free-entries route graph)
+        analysis (analyze target handler)
+        shared (queries/panel-labels handler (remove #(#{:title :body} (:ext-name %)) entries) analysis nil)
+        names (juxt :slot-id :ext-name)]
+    (prove! (and (= [:request :title :default :body :storage-query] (mapv :ext-name entries))
+                 (= [:title :default :body] (mapv :ext-name ports))
+                 (every? #(and (:optional? %) (:captured? %)) ports)
+                 (= [handler (ids/fn-id "app.lookups" :_nsp-step) handler] (mapv :via ports))
+                 (= (mapv names ports) (mapv names (filter :optional? entries)))
+                 (= 46 (count shared))))
+    (let [[trial proposal] (callbacks/install-preview ctx plan trusted writer shared (partial html analysis)
+                                                      (partial capture-default (:slot-id (second ports))))]
+      (prove! proposal)
+      (let [frames (mounted-arguments ctx writer ports proposal)
+            result (install target trial frames [])
+            after (:target (resolve-plan result))]
+        (doseq [[id original] [[route ports] [handler entries]]]
+          (let [checked (analyze after id)
+                fields (get-in checked [:public-input :root :fields])]
+            (prove! (and (= :checked (:status checked))
+                         (= (frequencies (map (juxt :ext-name (comp not :optional?)) original))
+                            (frequencies (map (juxt :name :required-now?) fields)))))))
+        result))))
+
+
+(defn installed
+  [{:keys [graph original] installed-row :installed :as ctx} plan ops]
+  (let [[writer & extra] (filter #(= handler (:ref-fn-id %)) (get-in graph [:bindings-by-fn route]))]
+    (if (and writer (empty? extra)
+             (some #(= [:cross-reference-input (:id writer)] ((juxt :code :id) %)) (:exceptions plan))
+             (every? #(and (installed-row %) (migration/same-edn? (installed-row %) (original %))) [handler route]))
+      (try (installed-plan ctx plan ops writer)
            (catch clojure.lang.ExceptionInfo error
              (if (contains? #{"graphden.input.offline-reader-paths" "graphden.input.source-env-routes" "input" "types" "compile"}
                             (some-> error ex-data :type namespace))

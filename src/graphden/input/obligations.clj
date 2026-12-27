@@ -298,14 +298,21 @@
 
 
 (defn- selected-host-source
-  "Follow one explicit same-field relay from a nested call to its enclosing
+  "Follow one explicit same-field or typed alias relay from a nested call to its enclosing
    selector. Both host return obligations stay on the original call."
   [graph [[owner path] fields :as address] expected]
   (let [node (get-in graph [:scopes path :bindings address])
         {[[root prefix] source-fields :as source] :source :keys [mode actual-type] :as routing} (:reference node)]
-    (if (and (= :projection mode) (= owner root) (= fields source-fields)
+    (if (and (= :projection mode) (= owner root)
+             (or (= fields source-fields)
+                 (let [field (descriptor/find-node (get-in graph [:scopes path :configured-contract]) fields)
+                       parent (descriptor/find-node (get-in graph [:scopes prefix :configured-contract]) source-fields)]
+                   (and (= 1 (count fields) (count source-fields))
+                        (uuid? (:type-id field)) (= (:type-id field) (:type-id parent))
+                        (keyword? (:name field)) (= (:name field) (:name parent))
+                        (= expected (:type field) (:type parent)))))
              (= expected (:expected-type node) actual-type)
-             (= (:expression node) {:kind :projection :scope [root prefix] :path fields})
+             (= (:expression node) {:kind :projection :scope [root prefix] :path source-fields})
              (not-any? routing [:nil-when-absent? :presence-source])
              (vector? prefix) (< (count prefix) (count path)) (= prefix (subvec path 0 (count prefix)))
              (= expected (get-in graph [:scopes prefix :bindings source :expected-type])))

@@ -63,6 +63,10 @@
                (legacy-arguments frame scope argument-paths))
         captured (get-in frame [:ir ::raw-ring/captured-keys scope])
         args (if (and captured (contains? (:supplied frame) captured)) (dissoc args :secondary) args)
+        title (get-in frame [:ir ::raw-ring/title-fallbacks scope])
+        args (if (and title (contains? (:supplied frame) title))
+               (assoc args :fallback (input/field-thunk (get-in frame [:cells title])))
+               args)
         result (impl args (cond-> ctx
                             (= layout-reader base-fn-id)
                             (assoc ::executor/layout-bodies (:layout-bodies frame))

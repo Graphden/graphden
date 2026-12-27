@@ -433,6 +433,40 @@
            (nil? (:org-id original)) (= (entity-id original) (entity-id operand))))))
 
 
+(defn- aligned-validation-reader?
+  "The installed validation list lacks one earlier test/result pair.
+   Check the installed clause and parser, not just the old item position."
+  [bindings writer {:keys [fn-id id scope-path target-path]}]
+  (when (and (= fn-id (ids/fn-id "app.editor" :_pv-validation))
+             (= (ids/fn-id "app.editor" :_pv-parsed) (:ref-fn-id writer))
+             (< 2 (count scope-path)))
+    (let [[via item] scope-path
+          clauses (some-> (bindings via) rows/normalize)
+          operand (some-> (bindings item) rows/normalize)
+          execution (partial ids/fn-id "app.execution")
+          branch (execution :_execute-validation)
+          pairs [:_execute-unknown-arg-rej? :_execute-unknown-arg-err
+                 :_execute-malformed-ref-rej? :_execute-malformed-ref-err]]
+      (and (= branch (:fn-id clauses)) (= (:ref-fn-id clauses) (:fn-id operand))
+           (= via (ids/binding-id branch (first (:target-path clauses))))
+           (= "ref" (:expression-kind clauses) (:expression-kind operand))
+           (some (fn [[index k]]
+                   (let [position (+ 10 index)
+                         previous (assoc scope-path 1 (ids/binding-list-item-id via (+ 2 position)))]
+                     (and (= (execution k) (:ref-fn-id operand))
+                          (= item (ids/binding-list-item-id via position))
+                          (or (= id (migration/derived-id :archived-ordinary-lexical-reader (:id writer) previous target-path))
+                              ;; Unknown-argument checks also cross a rebuilt nested list.
+                              ;; Verify its final consumer and exact parser field.
+                              (and (< index 2)
+                                   (some (fn [[leaf source]]
+                                           (and (= (execution leaf) (:ref-fn-id (bindings (peek scope-path))))
+                                                (= target-path [(ids/slot-id (execution source) :parsed)])))
+                                         [[:_execute-fn-row :resolve-fn]
+                                          [:_execute-parsed-args :_execute-parsed-args]]))))))
+                 (map-indexed vector pairs))))))
+
+
 (defn ordinary-lexical-reader?
   "Recognize a projection of an archived writer that kept its declared field."
   [bindings {:keys [id fn-id scope-path target-path] :as row}]
@@ -444,6 +478,7 @@
            (#{"ref" "value"} (:expression-kind writer))
            (not-any? some? (map writer [:org-id :resolver-fn-id :required :terminal :public-name]))
            (or (= id (migration/derived-id :archived-ordinary-lexical-reader writer-id scope-path target-path))
+               (and (not (:public-root row)) (aligned-validation-reader? bindings writer row))
                (and (= "ref" (:expression-kind writer)) (= writer-id (ids/binding-id fn-id field))
                     (not (:public-root writer)) (not (:public-root row))
                     (= id (migration/derived-id :public-reader fn-id scope-path target-path))))))))

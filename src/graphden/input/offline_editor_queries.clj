@@ -32,7 +32,7 @@
                :else {:expression-kind "projection" :projection-scope-path source :projection-path path})))))
 
 
-(defn- panel-labels
+(defn panel-labels
   [owner entries analysis trigger]
   (let [fields (for [[path route] (get-in analysis [:public-input :routes]) :when (and (= :input-field (:kind route)) (= 1 (count (second (:address route)))))]
                  (assoc route :path path))

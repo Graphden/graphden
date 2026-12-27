@@ -697,12 +697,12 @@
         supplied (lookup path target)]
     (and (= field [(:id receiver)]) (= target [(:id supplied)])
          (simple-keyword? (:name supplied)) (= (:name supplied) (:name receiver))
-         (not (contains? supplied :default)) (false? (:required receiver)) (nil? (:default receiver))
-         (or (and (true? (:required supplied)) (contains? receiver :default))
+         (not (contains? supplied :default)) (nil? (:default receiver))
+         (or (and (true? (:required supplied)) (false? (:required receiver)) (contains? receiver :default))
              ;; A whole Ring record becomes mandatory through its children.
              ;; same-public-field? also checks the effective public port.
-             (and (query-record? supplied) (query-record? receiver) (boolean? (:required supplied))
-                  (not (contains? receiver :default))))
+             (and (query-record? supplied) (query-record? receiver)
+                  (boolean? (:required supplied)) (boolean? (:required receiver))))
          (= domain (:type receiver)) (= actual (:type supplied) (nullable-record-member domain)))))
 
 
@@ -4907,6 +4907,7 @@
               :closures closures :frame-layouts layouts :presence-program program
               :record-parameter-leaves (into #{} (mapcat :record-parameter-leaves) (vals closures))
               ::keyword-lookup/operands (keyword-lookup/operands analysis expressions scopes)
+              ::raw-ring/title-fallbacks (raw-ring/preview-title-fallbacks analysis expressions scopes closures (::raw-ring/dictionary-selections checks))
               ::raw-ring/captured-keys (raw-ring/captured-keys analysis expressions scopes closures (::raw-ring/dictionary-selections checks))
               :guarded-host-inputs (guarded-host-inputs analysis expressions checks)
               :guarded-host-maps (guarded-host-maps analysis expressions checks)

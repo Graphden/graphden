@@ -695,3 +695,28 @@
     (doseq [bad [(assoc reader :scope-path []) (assoc reader :projection-path [(random-uuid)])
                  (assoc reader :required true)]]
       (is (thrown? clojure.lang.ExceptionInfo (rows/normalize bad))))))
+
+
+(deftest preview-title-only-replaces-the-mounted-page-fallback
+  (let [owner (ids/fn-id "app.routes" :preview-page)
+        field (ids/slot-id (ids/fn-id "web.html" :_html-title-children) :title)
+        page (ids/fn-id "app.editor" :_pv-page-html)
+        target (migration/derived-id :public-html-field (ids/slot-id (ids/fn-id "web.html" :html-page) :title))
+        via [(random-uuid)]
+        source [[owner via] [field]]
+        site [owner (conj via (random-uuid))]
+        at [site [target]]
+        scope [owner (conj (second site) (random-uuid))]
+        paths {:preferred [(random-uuid)] :secondary [(random-uuid)] :fallback [(random-uuid)]}
+        expressions {at {:scope scope} source {:op :supplied}
+                     [scope (:preferred paths)] {:op :literal :value field}
+                     [scope (:secondary paths)] {:op :literal :value nil}
+                     [scope (:fallback paths)] {:op :read :source [site [(ids/slot-id page :pv-title)]]}}
+        closures {at {:scope [owner via] :raw-envelope-parameters [:storage-query :request] :external-addresses #{source}}}
+        analysis {:public-input {:routes {[:title] {:address source}}}
+                  :scopes {via {:fn-id (ids/fn-id "app.editor" :_pv-handler)}}}
+        index #(raw-ring/preview-title-fallbacks analysis %1 {scope {:argument-paths paths}} %2 #{at})]
+    (is (= {scope source} (index expressions closures)))
+    (is (empty? (index expressions {})))
+    (is (empty? (index (assoc-in expressions [[scope (:fallback paths)] :source] source) closures)))
+    (is (empty? (index (assoc-in expressions [[scope (:secondary paths)] :value] :title) closures)))))

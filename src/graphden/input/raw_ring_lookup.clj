@@ -3,6 +3,7 @@
   (:require
     [graphden.input.descriptor :as descriptor]
     [graphden.input.lookup-abi :as lookup-abi]
+    [graphden.input.migration :as migration]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
@@ -309,6 +310,33 @@
                                  (or (= preferred field)
                                      (and (uuid? owner) (= field (ids/slot-id owner label)))))
                         [scope source]))))
+            selections))))
+
+
+(defn preview-title-fallbacks
+  "The captured HTML title precedes the computed page title only on
+   mounted calls. A physical key in the callback still takes precedence."
+  [analysis expressions scopes closures selections]
+  (let [source (get-in analysis [:public-input :routes [:title] :address])
+        [[owner via :as scope] path] source
+        field (ids/slot-id (ids/fn-id "web.html" :_html-title-children) :title)]
+    (when (and (= owner (ids/fn-id "app.routes" :preview-page))
+               (= (ids/fn-id "app.editor" :_pv-handler) (get-in analysis [:scopes via :fn-id]))
+               (= path [field]) (= :supplied (:op (expressions source)))
+               (some #(and (= scope (:scope %)) (= [:storage-query :request] (:raw-envelope-parameters %))
+                           (contains? (:external-addresses %) source)) (vals closures)))
+      (into {}
+            (keep (fn [[[_ prefix] target :as address]]
+                    (let [lookup (:scope (expressions address))
+                          operand #(expressions (argument scopes lookup %))
+                          fallback (operand :fallback)]
+                      (when (and (= target [(migration/derived-id :public-html-field (ids/slot-id (ids/fn-id "web.html" :html-page) :title))])
+                                 (= via (take (count via) prefix))
+                                 (literal? (operand :preferred) field) (literal? (operand :secondary) nil)
+                                 (= :read (:op fallback))
+                                 (= [[owner prefix] [(ids/slot-id (ids/fn-id "app.editor" :_pv-page-html) :pv-title)]]
+                                    (:source fallback)))
+                        [lookup source]))))
             selections))))
 
 

@@ -19,7 +19,6 @@
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
-    [graphden.storage.remote.core :as remote]
     [graphden.storage.tx :as tx]
     [graphden.tenancy.context :as tenancy]
     [graphden.types.check :as check]
@@ -196,10 +195,10 @@
   "Restore type-variable symbols only from an exact trusted type contract.
    JSONB keeps their spelling as strings. The original graph remains the source
    witness; this projection is used only to reconstruct checker declarations."
-  [{:keys [fns slots fn-slots bindings]}]
+  [{:keys [fns slots fn-slots input-bindings bindings]}]
   (let [slots-by-id (into {} (map (juxt :id identity)) slots)
         junctions (group-by :fn-id fn-slots)
-        bindings (group-by :fn-id bindings)]
+        bindings (group-by :fn-id (concat input-bindings bindings))]
     (mapv (fn [row]
             (if-let [contract (when (and (owned/owned-fn-id? (:id row))
                                          (contains? #{nil tenancy/public-org} (:org-id row)))
@@ -225,9 +224,7 @@
   ([snapshot]
    (snapshot-storage snapshot (reconstruction-fns (:graph snapshot))))
   ([{:keys [graph namespaces]} fns]
-   (remote/from-bundle {:fn fns :slot (:slots graph)
-                        :fn-slot (:fn-slots graph) :binding (:bindings graph)
-                        :binding-list-item (:list-items graph) :ns namespaces})))
+   (source/projected-storage (assoc graph :fns fns) namespaces)))
 
 
 (defn- seed-primitives!

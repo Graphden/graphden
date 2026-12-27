@@ -198,10 +198,9 @@
   (let [storage (setup/create-test-storage)
         c (test-ctx storage)]
     (try
-      (testing "load-graph-entities-uncached returns the five graph tables"
+      (testing "the shared graph cache contains declarations only"
         (let [g (ta/load-graph-entities-uncached storage)]
-          (is (every? #(contains? g %)
-                      [:fns :slots :fn-slots :bindings :list-items]))))
+          (is (= #{:fns :slots :fn-slots} (set (keys g))))))
 
       (testing "cached-or-load-graph fills the ctx cache on first call"
         (is (nil? (ctx/cached-graph c)))

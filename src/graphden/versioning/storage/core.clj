@@ -1578,21 +1578,15 @@
 
 
 (defn query-all-graph-entities
-  "Loads every entity of the slot/fn-slot/binding model with a shared
-   branch-chain cache. More efficient than calling `query-entities`
-   five times sequentially.
-
-   Returns {:fns [...] :slots [...] :fn-slots [...] :bindings [...]
-            :list-items [...]}."
-  [versioned-storage]
-  (let [{:keys [base-storage branch-id]} versioned-storage]
-    ;; Chain cache is process-wide; no per-call binding required.
-    {:fns        (vec (res/resolve-all-entities base-storage :fn branch-id {}))
-     :slots      (vec (sp/query-entities base-storage :slot {}))
-     :fn-slots   (vec (res/resolve-all-entities base-storage :fn-slot branch-id {}))
-     :bindings   (vec (res/resolve-all-entities base-storage :binding branch-id {}))
-     :list-items (vec (res/resolve-all-entities base-storage :binding-list-item
-                                                branch-id {}))}))
+  "Read branch declarations and the bindings of their visible owners."
+  [{:keys [base-storage branch-id]}]
+  (let [fns (vec (res/resolve-all-entities base-storage :fn branch-id {}))
+        owners (into #{} (map :id) fns)]
+    {:fns fns
+     :slots (vec (sp/query-entities base-storage :slot {}))
+     :fn-slots (vec (res/resolve-all-entities base-storage :fn-slot branch-id {}))
+     :input-bindings (filterv #(contains? owners (:fn-id %))
+                              (res/resolve-all-entities base-storage :input-binding branch-id {}))}))
 
 
 (defn- restore-input!

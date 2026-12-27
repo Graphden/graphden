@@ -204,10 +204,9 @@
   (let [base (base-storage)
         v    (vs/wrap-with-versioning base)]
     (try
-      (testing "returns the five slot/binding-model tables"
+      (testing "returns declarations and structured input bindings"
         (let [g (vs/query-all-graph-entities v)]
-          (is (every? #(contains? g %)
-                      [:fns :slots :fn-slots :bindings :list-items]))
+          (is (= #{:fns :slots :fn-slots :input-bindings} (set (keys g))))
           (is (every? vector? (vals g)))))
       (finally (sp/close base)))))
 

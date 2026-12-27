@@ -618,17 +618,9 @@
   (ns-path/path-map (sp/query-entities storage :ns {})))
 
 
-(defn- remote-rows
-  [storage]
-  (let [graph (graph-rows/read-all storage)
-        visible (into #{} (map :id) (:fns graph))]
-    (assoc graph :input-bindings
-           (into [] (filter #(contains? visible (:fn-id %))) (sp/query-entities storage :input-binding {})))))
-
-
 (defn read-graph
   "Fetch the graph for a remote executor as raw rows, keyed
-   `{:fns :slots :fn-slots :bindings :list-items :input-bindings}`. VersionedStorage resolves
+   `{:fns :slots :fn-slots :input-bindings}`. VersionedStorage resolves
    the current per-branch view; a plain storage reads the rows directly.
 
    Public because it IS the raw-rows bundle a remote / BYO executor bootstraps
@@ -638,8 +630,8 @@
   [storage]
   (let [pool (tx/datasource storage)]
     (if (and pool (not (instance? java.sql.Connection pool)))
-      (snapshot/call-with-snapshot storage nil (constantly nil) remote-rows)
-      (remote-rows storage))))
+      (snapshot/call-with-snapshot storage nil (constantly nil) graph-rows/read-all)
+      (graph-rows/read-all storage))))
 
 
 (defn- rows->records
@@ -698,7 +690,7 @@
   "Export visible types and resolve each composition from its structured
    inputs in the same snapshot. Only its identity is needed for selection."
   [storage conceal finish]
-  (let [raw (graph-rows/read-all storage)
+  (let [raw (graph-rows/read-declarations storage)
         visible (without-concealed-fns raw (conceal raw))
         paths (ns-id->path-map storage)
         ctx (index-records (rows->records (select-keys visible [:fns :slots :fn-slots]) paths))

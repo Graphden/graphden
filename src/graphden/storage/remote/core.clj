@@ -60,15 +60,13 @@
   {:fns :fn
    :slots :slot
    :fn-slots :fn-slot
-   :bindings :binding
-   :list-items :binding-list-item
    :input-bindings :input-binding})
 
 
 (defn fetch-graph-rows
   "GET the raw graph bundle from `hub-url` (authenticated with `token`)
    and return it keyed by ENTITY NAME: `{:fn [...] :slot [...] :fn-slot [...]
-   :binding [...] :binding-list-item [...] :input-binding [...]}`. Throws on a transport error or
+   :input-binding [...]}`. Throws on a transport error or
    non-200. `edn/read-string` (not `read`) parses the body — safe, no eval;
    `#uuid` / `#inst` are native edn tags, `#graphden/ref` decodes via
    `records.wire`.
@@ -101,7 +99,7 @@
 ;; =============================================================================
 
 (def ^:private indexed-fields
-  #{:id :fn-id :binding-id :slot-id :namespace-id :name})
+  #{:id :fn-id :slot-id :namespace-id :name})
 
 
 (defn- field-index
@@ -345,7 +343,7 @@
 
 (defn from-bundle
   "Build a RemoteStorage from an already-fetched raw-rows `bundle` (the plural-
-   keyed export shape `{:fns … :slots … :fn-slots … :bindings … :list-items … :input-bindings …}`
+   keyed export shape `{:fns … :slots … :fn-slots … :input-bindings …}`
    OR the entity-keyed shape). No HTTP — used by tests and by
    `create-remote-storage` after the fetch. `hub-url`/`token` are kept so
    `refresh!` can re-fetch (nil ⇒ refresh is a no-op-able snapshot)."

@@ -593,11 +593,11 @@
   (let [definition (first (filter #(= :call (:name %))
                                   (:fns (edn/read-string (slurp "resources/packages/core/system/fns.edn")))))
         row (first (filter #(and (= :fn (:kind %)) (contracts/contract (:id %)))
-                           (record-types/inline-fn-type-rows-from-form (get-in definition [:args :func :type]))))
+                           (record-types/inline-fn-type-rows-from-form (get-in definition [:input :func :type]))))
         row (dissoc row :kind)
         specs {:constraint {:type :jsonb}}
         stored (codec/decode-row (codec/encode-row row specs) specs)
-        captured {:graph {:fns [stored] :slots [] :fn-slots [] :bindings [] :list-items []}
+        captured {:graph {:fns [stored] :slots [] :fn-slots [] :input-bindings []}
                   :namespaces []}
         reconstruct #(sp/read-entity (#'snapshot/snapshot-storage %) :fn (:id row))
         constraint (:constraint stored)]
@@ -625,7 +625,7 @@
                       (assoc-in captured [:graph :fns 0 :namespace-id] (random-uuid))
                       (assoc-in captured [:graph :fns 0 :deleted-at] "tombstone")
                       (assoc-in captured [:graph :fns 0 :kind] :marker)
-                      (assoc-in captured [:graph :bindings] [{:fn-id (:id row) :value "forged"}])
+                      (assoc-in captured [:graph :input-bindings] [{:fn-id (:id row) :value "forged"}])
                       (assoc-in captured [:graph :fn-slots] [{:id (random-uuid) :fn-id (:id row) :slot-id (random-uuid)}])]]
         (is (= :type-contract-source-mismatch (:reason (failure #(reconstruct forged))))))
       (doseq [private [(assoc-in captured [:graph :fns 0 :org-id] "foreign")

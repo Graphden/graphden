@@ -1,9 +1,5 @@
 (ns graphden.versioning.graph-rows
-  "The whole-graph read: every row of the five slot/binding-model tables,
-   `{:fns :slots :fn-slots :bindings :list-items}`. One definition for the
-   type-API graph cache (`crud.types-api`), the layout loader
-   (`layout.data`) and the export / BYO bootstrap bundle
-   (`packages.export`) — each used to carry its own copy."
+  "Read declarations separately from execution data."
   (:require
     [graphden.storage.protocol.core :as sp]
     [graphden.versioning.storage.core :as vs])
@@ -12,15 +8,20 @@
       VersionedStorage)))
 
 
+(defn read-declarations
+  "Shared UI caches never contain binding values."
+  [storage]
+  {:fns (vec (sp/query-entities storage :fn {}))
+   :slots (vec (sp/query-entities storage :slot {}))
+   :fn-slots (vec (sp/query-entities storage :fn-slot {}))})
+
+
 (defn read-all
-  "Every graph row. A VersionedStorage resolves the current per-branch
-   view in one branch-chain-cached batch (`vs/query-all-graph-entities`);
-   any other storage answers five plain queries."
+  "Include execution data only for visible owners in the caller's snapshot."
   [storage]
   (if (instance? VersionedStorage storage)
     (vs/query-all-graph-entities storage)
-    {:fns        (vec (sp/query-entities storage :fn {}))
-     :slots      (vec (sp/query-entities storage :slot {}))
-     :fn-slots   (vec (sp/query-entities storage :fn-slot {}))
-     :bindings   (vec (sp/query-entities storage :binding {}))
-     :list-items (vec (sp/query-entities storage :binding-list-item {}))}))
+    (let [graph (read-declarations storage)
+          owners (into #{} (map :id) (:fns graph))]
+      (assoc graph :input-bindings
+             (filterv #(contains? owners (:fn-id %)) (sp/query-entities storage :input-binding {}))))))

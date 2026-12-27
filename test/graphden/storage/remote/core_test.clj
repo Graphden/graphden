@@ -10,12 +10,16 @@
   (:require
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.compile-runtime :as cr]
     [graphden.executor.context :as ectx]
     [graphden.executor.interface :as exec]
+    [graphden.executor.runtime :as runtime]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.access :as access]
+    [graphden.input.compile :as compiled]
+    [graphden.input.read-view :as view]
     [graphden.packages.export :as export]
     [graphden.packages.records :as records]
+    [graphden.packages.records.ids :as ids]
     [graphden.schema.graph.schema :as gds]
     [graphden.schema.malli.core :as mds]
     [graphden.schema.protocol.protocol :as ds]
@@ -39,8 +43,9 @@
         raw (pg/create-storage (pth/get-container-config container))]
     (sp/initialize raw (-> (mds/create-builder) (gds/extend-builder)
                            (vts/extend-builder) (vds/extend-builder) (ds/build)))
-    (sp/upsert-entities raw :fn (mapv #(dissoc % :kind) (records/boot-primitive-records)))
-    (vs/wrap-with-versioning raw "main")))
+    (let [storage (vs/wrap-with-versioning raw "main")]
+      (sp/upsert-entities storage :fn (mapv #(dissoc % :kind) (records/boot-primitive-records)))
+      storage)))
 
 
 ;; =============================================================================
@@ -54,7 +59,7 @@
              {:fn [{:id id1 :name "a" :fn-id nil}
                    {:id id2 :name "b" :fn-id id1}
                    {:id id3 :name "c" :fn-id id1}]
-              :binding [{:id binding-id :fn-id id1}]})]
+              :input-binding [{:id binding-id :fn-id id1}]})]
     (testing "empty where → all rows"
       (is (= 3 (count (sp/query-entities rs :fn {})))))
     (testing "scalar equality {:name v}"
@@ -65,9 +70,9 @@
       (is (= #{id2 id3} (set (map :id (sp/query-entities rs :fn {:fn-id [id1]}))))))
     (testing "bounded owner queries compile vector membership too"
       (is (= [binding-id]
-             (mapv :id (sp/query-identity-candidates rs :binding {:fn-id [id1]} nil 2))))
+             (mapv :id (sp/query-identity-candidates rs :input-binding {:fn-id [id1]} nil 2))))
       (is (= [binding-id]
-             (mapv :id (sp/query-bounded-entities rs :binding {:fn-id [id1]} 2)))))
+             (mapv :id (sp/query-bounded-entities rs :input-binding {:fn-id [id1]} 2)))))
     (testing "read-entity by id, read-entities by ids"
       (is (= "b" (:name (sp/read-entity rs :fn id2))))
       (is (nil? (sp/read-entity rs :fn (random-uuid))))
@@ -112,28 +117,33 @@
 ;; =============================================================================
 
 (deftest remote-storage-backs-compile-and-execute
-  (let [storage (versioned-storage!)]
-    (exec/register-base-fn! :echo-x (fn [args _ctx] (get args :x)))
-    (let [base (setup/create-base-fn! storage "echo-x" :any)
-          slot (setup/create-slot! storage "x" :any)
-          _ (setup/attach-slot! storage (:id base) (:id slot) 0)
-          composed (setup/create-composed-fn! storage "echo-42" (:id base))
-          _ (setup/bind-value! storage (:id composed) (:id slot) 42)
-          ;; Export the raw rows exactly as GET /api/export/graph-rows would,
-          ;; then hand them to a RemoteStorage — no PG, no HTTP from here on.
-          bundle (export/read-graph storage)
-          remote-storage (remote/from-bundle bundle)
-          ctx (ectx/create-context {:storage remote-storage
-                                    :base-fns (exec/get-default-registry)})]
-      (try
-        (testing "create-context accepts RemoteStorage (ExecutionGraph satisfy-gate)"
-          (is (some? ctx)))
-        (testing "the executor compiles the whole graph from RemoteStorage"
-          (let [reg (cr/rebuild! ctx)]
-            (is (contains? reg (:id composed)))))
-        (testing "and executes a fn read entirely from memory"
-          (is (= 42 (cr/execute ctx (:id composed) {}))))
-        (finally (sp/close storage))))))
+  (let [storage (versioned-storage!)
+        [base owner input field edge] (repeatedly 5 random-uuid)
+        integer (ids/primitive-fn-id :int)
+        impl (fn [args _] (runtime/resolve-arg args :x))
+        trusted {base {:signature {:name :echo-x :fn-id base :args {:x :int} :return :int :effects #{}}
+                       :impl impl}}]
+    (try
+      (sp/create-entity storage :fn {:id input :name "echo-input"})
+      (sp/create-entity storage :slot {:id field :name "x" :type-fn-id integer :required true})
+      (sp/create-entity storage :fn-slot {:fn-id input :slot-id field :position 0})
+      (binding [access/*package-input-types* {base input owner input}]
+        (sp/create-entity storage :fn {:id base :name "echo-x" :input-type-fn-id input :return-type-fn-id integer})
+        (sp/create-entity storage :fn {:id owner :name "echo-42" :parent-ids [base] :input-type-fn-id input}))
+      (access/with-binding-write
+        owner edge
+        #(sp/create-entity storage :input-binding {:id edge :fn-id owner :scope-path [] :target-path [field]
+                                                   :expression-kind "value" :value-present true :value 42}))
+      (let [bundle (export/read-graph storage)
+            rs (remote/from-bundle bundle)
+            ctx (ectx/create-context {:storage rs :base-fns {:echo-x impl}})
+            frozen (view/collect rs owner (constantly nil))
+            program (compiled/compile-stored frozen owner trusted)]
+        (is (= #{:fns :slots :fn-slots :input-bindings} (set (keys bundle))))
+        (is (= [edge] (mapv :id (:input-bindings bundle))))
+        (is (= :checked (get-in program [:analysis :status])))
+        (is (= 42 ((:invoke program) {} ctx))))
+      (finally (sp/close storage)))))
 
 
 ;; =============================================================================
@@ -143,7 +153,7 @@
 (deftest create-remote-storage-fetches-over-http
   (let [id (random-uuid)
         bundle {:fns [{:id id :name "over-http"}]
-                :slots [] :fn-slots [] :bindings [] :list-items []}
+                :slots [] :fn-slots [] :input-bindings []}
         seen-auth (atom nil)
         seen-branch (atom :unset)
         seen-cookie (atom :unset)
@@ -191,7 +201,7 @@
   ;; false and KEEP serving the previous snapshot, never blank the graph.
   (let [id (random-uuid)
         bundle {:fns [{:id id :name "sticky"}]
-                :slots [] :fn-slots [] :bindings [] :list-items []}
+                :slots [] :fn-slots [] :input-bindings []}
         mode (atom :ok)
         handler (fn [_]
                   (case @mode

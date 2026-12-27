@@ -34,7 +34,7 @@
    branch-cached batch when versioned, or as five vanilla queries
    otherwise. Same shape as the `:graph-cache` atom."
   [storage]
-  (graph-rows/read-all storage))
+  (graph-rows/read-declarations storage))
 
 
 (defn org-visible-slice

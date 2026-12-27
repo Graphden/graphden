@@ -605,12 +605,20 @@
                                         (collect-source storage roots authorize! false true nil (some? *identity-hints*)))))))))
 
 
+(defn projected-storage
+  "Index the browser compiler's already authorized expressions for checking
+   and cohort traversal. The remote graph wire format contains only stored rows."
+  [{:keys [fns slots fn-slots bindings list-items input-bindings]} namespaces]
+  (remote/from-bundle {:fn fns :slot slots :fn-slot fn-slots :ns namespaces
+                       :input-binding input-bindings :binding bindings :binding-list-item list-items}))
+
+
 (defn project-cohort
   "Traverse an already prepared compiler graph for preview or revision
    comparison. This never reads live storage or certifies persisted source.
    Keep the installed catalog in scope for the caller's authorization checks."
   [graph roots authorize! mode]
-  (let [storage (remote/from-bundle (select-keys graph [:fns :slots :fn-slots :bindings :list-items]))
+  (let [storage (projected-storage graph [])
         manifest? (case mode :manifest true :client false)]
     (collect-source storage roots authorize! manifest? (not manifest?) nil manifest? projected-expressions)))
 

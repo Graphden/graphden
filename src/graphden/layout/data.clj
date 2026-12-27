@@ -346,11 +346,11 @@
 
 
 (defn load-graph-entities-uncached
-  "Pure storage read — fetch every fn/slot/fn-slot/binding/list-item
+  "Pure storage read — fetch each declaration and field membership
    row and attach the derived `:args` slot views. Takes a plain
    storage; the `ctx`-aware cache wrapper lives in the defbase shim."
   [storage]
-  (let [graph (graph-rows/read-all storage)]
+  (let [graph (graph-rows/read-declarations storage)]
     (assoc graph :args (derive-fn-slot-views graph))))
 
 

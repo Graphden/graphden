@@ -80,6 +80,23 @@
                expected)))
 
 
+(defn projected-record-read?
+  "A computed record may leave scalar fields dynamic. Check them at
+   the demanding native argument, preserving earlier lazy rejection arms."
+  [expected actual]
+  (or (nullable-id-read? expected actual)
+      (and (types/record-type? expected) (types/record-type? actual)
+           (= (set (keys expected)) (set (keys actual)))
+           (not= expected actual)
+           (every? (fn [[key domain]]
+                     (let [field (get actual key)]
+                       (and (or (types/primitive? domain)
+                                (and (types/union-type? domain) (every? types/primitive? (types/union-members domain))))
+                            (or (= field domain)
+                                (and (= :any field) (#{:jsonb :int} domain))))))
+                   expected))))
+
+
 (defn record-union-arm?
   "A reader may demand a specific shallow record from a supplied union.
    Its read still needs a validator, even for an exact member."

@@ -674,7 +674,7 @@
   (cond
     (nil? actual) {:status :deferred :reason :missing-actual-type :substitution substitution}
     (or (and (= :projection (:kind expression)) (validator/record-union-arm? expected actual))
-        (and (= :projected-reference (:kind expression)) (validator/nullable-id-read? expected actual)))
+        (and (= :projected-reference (:kind expression)) (validator/projected-record-read? expected actual)))
     {:status :deferred :reason :runtime-type-obligation :substitution (or substitution {})}
     :else
     (let [expected (or (jsonb-binding-target expected actual) (map-binding-target expected actual))

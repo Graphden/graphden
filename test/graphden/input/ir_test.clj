@@ -3552,7 +3552,7 @@
                      (assoc-in expressions [source :target-id] (random-uuid))
                      (assoc-in expressions [source :op] :supplied)
                      (assoc-in expressions [address :source] address)]]
-      (is (not (#'ir/projected-id-read? analysis invalid address expected))))))
+      (is (not (#'ir/projected-record-read? analysis invalid address expected))))))
 
 
 (deftest a-dependency-can-materialize-the-exact-supplied-record
@@ -4108,3 +4108,17 @@
           completed (ring/complete-query request)]
       (is (= request (select-keys completed (keys request))))
       (is (identical? completed (ring/complete-query completed))))))
+
+
+(deftest projected-parser-fields-are-validated-on-read
+  (let [expected {:key [:union :null :text] :payload :jsonb :limit :int}
+        actual (assoc expected :payload :any :limit :any)
+        valid {:key nil :payload {:ids [1]} :limit 100}]
+    (is (validator/projected-record-read? expected actual))
+    (is (= valid (validator/validate! expected valid)))
+    (doseq [record [(assoc valid :limit "100") (assoc valid :payload (Object.))]]
+      (is (thrown? clojure.lang.ExceptionInfo (validator/validate! expected record))))
+    (doseq [other [(assoc actual :limit :text) (assoc actual :key :any)
+                   (dissoc actual :key) (assoc actual :extra :any)]]
+      (is (not (validator/projected-record-read? expected other))))
+    (is (not (validator/projected-record-read? (assoc expected :limit [:list :int]) actual)))))

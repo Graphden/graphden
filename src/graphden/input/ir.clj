@@ -2845,9 +2845,9 @@
         scopes))
 
 
-(defn- projected-id-read?
-  "Retain the UUID check at the native reader of a computed record.
-   A lazy branch that never calls the reader needs no identifier."
+(defn- projected-record-read?
+  "Check the computed record at its native reader. A skipped branch
+   must not force the producer or validate its dynamic fields."
   [analysis expressions [[_ path] field :as address] expected]
   (when (types/record-type? expected)
     (let [{:keys [signature signature-source bindings]} (get-in analysis [:scopes path])
@@ -2864,7 +2864,7 @@
            (= (:type fact) (get-in producer [:reference :actual-type]))
            (= (:binding-id producer) (get-in expressions [source :binding-id]))
            (= (get-in producer [:expression :fn-id]) (get-in expressions [source :target-id]))
-           (validator/nullable-id-read? expected (:type fact))))))
+           (validator/projected-record-read? expected (:type fact))))))
 
 
 (defn- projected-union-arm?
@@ -2934,7 +2934,7 @@
                 (and (or (= [:value-type :field-read] [kind trigger])
                          (= [:container-type :container-materialization] [kind trigger]))
                      (empty? additional-types)
-                     (or (projected-id-read? analysis expressions address expected-type)
+                     (or (projected-record-read? analysis expressions address expected-type)
                          (when (= :read (get-in expressions [address :op]))
                            (or (conditional/projected-read? analysis address expected-type)
                                (let [source (get-in expressions [address :source])]

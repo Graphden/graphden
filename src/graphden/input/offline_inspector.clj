@@ -1,6 +1,7 @@
 (ns graphden.input.offline-inspector
   "Restore captured lint suppression lists shared by inspector routes."
   (:require
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
     [graphden.input.offline-callback-maps :as callbacks]
     [graphden.input.offline-form-captures :as captures]
@@ -271,3 +272,82 @@
               (when (every? valid? [handler lint-route])
                 (install target plan frames []))))))
       plan)))
+
+
+(def ^:private inspector (partial ids/fn-id "app.ui-inspector"))
+(def ^:private usages (inspector :_usages-view))
+
+
+(defn- usage-readers
+  "Follow the physical reads of the installed renderer. The reference
+   package also has relays in intermediate components that are absent here."
+  [graph writer lists links]
+  (let [entries (surface/public-free-entries usages graph)
+        groups (paths/original-reads graph writer)
+        supplied #(:readers (routes/supplied-reader-ownership graph usages %))
+        sites #(set (map (partial paths/terminal links lists usages) %))
+        reads (mapv sites [groups (supplied :inputs) (supplied :state)])]
+    (prove! (and (= [:inputs :state] (mapv :ext-name entries))
+                 (every? #(= (inspector :_usage-group-rows) (:fn-id %)) groups)
+                 (= [15 14 4] (mapv count reads))))
+    [(mapv :slot-id entries) reads]))
+
+
+(defn- usages-plan
+  [{:keys [graph stock target root timeline member-events input-events projected origins list-paths] :as ctx}
+   plan {:keys [precision closure analyze add-frame install resolve-plan]} writer issues]
+  (let [owner (get-in target [:fns usages])
+        input (:input-type-fn-id owner)
+        constraint (precision ctx owner (get-in target [:fns input]) (get-in stock [:fns input]))
+        id (:id writer)
+        lexical (migration/derived-id :lexical-field id)
+        slot (get-in stock [:fields lexical])
+        nodes (closure usages)
+        stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx nodes)))
+        edit {:target-path [lexical]}
+        birth (revisions/single-root-event root (projected id))
+        declared (revisions/single-root-event root (input-events input))]
+    (prove! (and constraint slot birth declared (seq nodes) (revisions/single-root-event root [stamp])
+                 (every? #(neg? (compare (:created-at %) (:created-at stamp))) [birth declared])
+                 (= [lexical] (get-in stock [:by-id id :target-path]))
+                 (not (get-in target [:fields lexical])) (= (str "$lexical-" id) (:name slot))))
+    (let [members (sort-by :position (remove #(member-events (:id %)) (get-in stock [:members input])))
+          base {:owner usages :input input :constraint constraint :slots {lexical slot}
+                :members (vec members) :routes [] :edits {id edit} :events [stamp]}
+          analysis (analyze (add-frame target base) usages)
+          links (into {} (map (juxt :from :source)) (:projections analysis))
+          read-sites #(usage-readers % writer @list-paths links)
+          [[inputs state] sites :as current] (read-sites graph)
+          ports [lexical inputs state]
+          member {:id (ids/fn-slot-id input state) :fn-id input :slot-id state :position 4}
+          rows (into [] (mapcat (fn [[port reads]]
+                                  (map (fn [[[_ via] path]] (paths/project usages port [via path])) (sort reads))))
+                     (map vector ports sites))
+          revision (assoc (select-keys stamp [:created-at :branch-id :change-id :change-revision :author-id :author-label])
+                          :id (migration/derived-id :usage-group-type input (:id stamp)) :fn-id input :constraint constraint)
+          frame (assoc base :members (conj (:members base) member) :routes rows :input-revision revision
+                       :adapter-stamps (zipmap (map :id rows) (repeat stamp))
+                       :transition (ordinary/projection-version stamp (merge (dissoc writer :author-id :author-label) edit)))]
+      (prove! (and (= :checked (:status analysis))
+                   (= current (read-sites ((:graph @timeline) (:created-at stamp))))
+                   (= [[lexical 2] [inputs 3]] (mapv (juxt :slot-id :position) members))
+                   (not (member-events (:id member)))
+                   (not-any? #(or (projected (:id %)) (origins [[usages (:scope-path %)] (:target-path %)])) rows)))
+      (let [candidate (install target plan [frame] issues)
+            after (analyze (:target (resolve-plan candidate)) usages)]
+        (prove! (and (= :checked (:status after))
+                     (= [:inputs :state] (mapv :name (get-in after [:public-input :root :fields])))))
+        candidate))))
+
+
+(defn installed-usages
+  [{:keys [target] :as ctx} plan ops]
+  (let [writer (first (filter #(= (inspector :_usages-by-kind) (:ref-fn-id %)) (get-in target [:bindings usages])))
+        issues (filterv #(= [:cross-reference-input (:id writer)] ((juxt :code :id) %)) (:exceptions plan))]
+    (or (when (and writer (= 1 (count issues)))
+          (try
+            (usages-plan ctx plan ops writer issues)
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                (throw error)))))
+        plan)))

@@ -5322,3 +5322,21 @@
     (is (= [edge child] (:scope-path moved)))
     (is (= [edge source] (:projection-scope-path moved)))
     (is (not= (:id moved) (:id (#'validation-inputs/rebase-export handler (random-uuid) row))))))
+
+
+(deftest inspector-usage-reads-keep-distinct-group-and-state-occurrences
+  (let [[inputs state group] (repeatedly 3 random-uuid)
+        sites (fn [id n] (vec (repeatedly n #(hash-map :slot-id id :uses [(random-uuid)]))))
+        grouped (mapv #(assoc % :fn-id (#'inspector-lint/inspector :_usage-group-rows)) (sites group 15))
+        supplied {:inputs (sites inputs 14) :state (sites state 4)}
+        reads (fn [rows public]
+                (with-redefs [surface/public-free-entries (fn [& _]
+                                                            [{:slot-id inputs :ext-name :inputs}
+                                                             {:slot-id state :ext-name :state}])
+                              paths/original-reads (constantly rows)
+                              routes/supplied-reader-ownership (fn [_ _ name] {:readers (public name)})]
+                  (#'inspector-lint/usage-readers {} {} {} {})))]
+    (is (= [inputs state] (first (reads grouped supplied))))
+    (is (= [15 14 4] (mapv count (second (reads grouped supplied)))))
+    (is (thrown? clojure.lang.ExceptionInfo (reads (assoc-in grouped [0 :fn-id] (random-uuid)) supplied)))
+    (is (thrown? clojure.lang.ExceptionInfo (reads grouped (assoc-in supplied [:state 1] (first (:state supplied))))))))

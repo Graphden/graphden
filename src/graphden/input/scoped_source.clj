@@ -67,9 +67,9 @@
 
 
 (defn- root-link?
-  [{:keys [contract scope inherited-scoped-refs verified-initializer] binding-origin :binding-id installed-edge? ::installed-edge?
+  [{:keys [contract scope inherited-scoped-refs] binding-origin :binding-id installed-edge? ::installed-edge?
     installed-contract ::installed-contract :as ctx} state
-   {:keys [from name binding-id target-fn-id origin-fn-id source-legacy-slot] :as edge}]
+   {:keys [from name binding-id target-fn-id origin-fn-id] :as edge}]
   (let [[owner] scope
         input (if (and installed-contract (not= owner origin-fn-id))
                 (installed-contract (::snapshot-id ctx) owner (second from))
@@ -77,13 +77,11 @@
         slot (:path (input/resolve-address input scope [name]))
         local (get state from)
         inherited (get inherited-scoped-refs binding-id)]
-    (and (= from [scope slot]) (if source-legacy-slot
-                                 (and (= owner origin-fn-id) (= from (:address verified-initializer))
-                                      (= source-legacy-slot (:slot-id verified-initializer))
-                                      (= binding-id (get-in verified-initializer [:row :id]) (ids/binding-id origin-fn-id source-legacy-slot))
-                                      (= target-fn-id (get-in verified-initializer [:row :ref-fn-id])))
-                                 (or (= binding-id (if (and (= owner origin-fn-id) binding-origin) (binding-origin scope slot) (ids/binding-id origin-fn-id (first slot))))
-                                     (and installed-edge? (installed-edge? edge))))
+    (and (= from [scope slot])
+         (or (= binding-id (if (and (= owner origin-fn-id) binding-origin)
+                             (binding-origin scope slot)
+                             (ids/binding-id origin-fn-id (first slot))))
+             (and installed-edge? (installed-edge? edge)))
          (if (= owner origin-fn-id)
            (and (= binding-id (:binding-id local)) (= {:kind :ref :fn-id target-fn-id} (:expression local)))
            (and (nil? local) (= origin-fn-id (:fn-id inherited)) (= target-fn-id (:ref-fn-id inherited))
@@ -91,7 +89,7 @@
 
 
 (defn- edge-path?
-  [owner edges lexical binding-origin installed-edge?]
+  [owner edges binding-origin installed-edge?]
   (let [uses (mapv :binding-id edges)]
     (every? true?
             (map-indexed
@@ -102,8 +100,6 @@
                        (cond
                          source-list-operand (list-signature/source-operand? (get edges (dec index)) edge)
                          source-list-fragment (list-signature/source-link? edge)
-                         (:source-legacy-slot edge) (and (or (zero? index) (contains? lexical edge))
-                                                         (= binding-id (ids/binding-id origin-fn-id (:source-legacy-slot edge))))
                          :else (or (= binding-id (ids/binding-id origin-fn-id slot))
                                    (and installed-edge? (installed-edge? edge))
                                    (and (zero? index) (= owner origin-fn-id) binding-origin
@@ -119,7 +115,7 @@
     (when-not (and certificate (uuid? snapshot-id) (= (:public-path certificate) public-path)
                    (seq edges) (= (count public-path) (inc (count edges))) (every? simple-keyword? public-path)
                    (= (pop public-path) (mapv :name edges)) (uuid? field-owner)
-                   (= owner-parents parents) (edge-path? owner edges (:verified-lexical-edges ctx) (:binding-id ctx) (::installed-edge? ctx))
+                   (= owner-parents parents) (edge-path? owner edges (:binding-id ctx) (::installed-edge? ctx))
                    (root-link? ctx local-state (first edges)))
       (reject! :unverified-scoped-input public-path))
     (let [use-path (mapv :binding-id edges)
@@ -357,7 +353,7 @@
                    (migration/same-edn? expected row))
       (reject! :scoped-origin-mismatch path))
     [path (assoc spec :row expected :address address :target-path [field-id] :field-owner field-owner
-                 :legacy-path [(peek path)] :type-override-fn-id pin)]))
+                 :public-path path :type-override-fn-id pin)]))
 
 
 (defn parse-annotation

@@ -758,7 +758,7 @@
                        (remove (into derived generated) (ordinary-bindings (:bindings parsed) traces)))]
     (assoc (authored-meaning definition parsed bindings)
            :list-builders traces
-           :asserted-types (into {} (map (fn [[path assertion]] [(get assertion :legacy-path path) (:type assertion)]))
+           :asserted-types (into {} (map (fn [[path assertion]] [(if (:address assertion) [(peek path)] path) (:type assertion)]))
                                  configurations))))
 
 
@@ -918,7 +918,7 @@
 
 
 (defn- legacy-leaf-context
-  [{:keys [binding-id scope fn-id] :as context} {:keys [row slot-id other-initializers caller]} original-bindings]
+  [{:keys [binding-id scope fn-id] :as context} {:keys [row slot-id other-initializers]} original-bindings]
   (let [result (if (and row (= fn-id (:fn-id row)))
                  (let [[original & more] (filter #(= (:id row) (:id %)) original-bindings)
                        target (:target-path row)]
@@ -927,10 +927,10 @@
                                   (migration/same-edn? (binding-meaning original)
                                                        (binding-meaning (assoc (mapping/legacy-binding row) :slot-id slot-id))))
                      (throw (ex-info "Legacy initializer origin changed" {:code :legacy-leaf-origin-mismatch})))
-                   (assoc (cond-> context caller (assoc :verified-initializer {:address [scope target] :slot-id slot-id :row row})) :binding-id (fn [requested-scope path]
-                                                                                                                                                  (if (= [scope target] [requested-scope path])
-                                                                                                                                                    (:id row)
-                                                                                                                                                    (binding-id requested-scope path)))))
+                   (assoc context :binding-id (fn [requested-scope path]
+                                                (if (= [scope target] [requested-scope path])
+                                                  (:id row)
+                                                  (binding-id requested-scope path)))))
                  context)]
     (reduce #(legacy-leaf-context %1 %2 original-bindings) result other-initializers)))
 
@@ -1318,11 +1318,11 @@
                        (map (fn [cell] [(:helper-id cell) {:arguments [] :generated-cell cell}])) public-cells)
           options (if-not owner-value?
                     (let [scoped (into {} (map (juxt :public-path identity)) readers)
-                          lexical (into #{} (comp (mapcat (comp rest :edges)) (filter :source-legacy-slot)) readers)
                           context-for (fn [form]
                                         (let [[lowered rows] (source-context/lower-declarations environment form)]
                                           (-> (source-context/declaration-context environment lowered rows origins)
-                                              (assoc :scoped-inputs scoped :verified-lexical-edges lexical)
+                                              (assoc :scoped-inputs scoped)
+                                              (source-context/with-scoped-edges readers)
                                               (legacy-leaf-context initializer origins))))]
                       {:context-for context-for})
                     (module-options environment owner proofs origins))

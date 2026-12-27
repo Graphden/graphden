@@ -6,6 +6,7 @@
     [graphden.input.list-signature :as list-signature]
     [graphden.input.migration :as migration]
     [graphden.input.persisted-type :as persisted]
+    [graphden.input.scoped-source :as-alias scoped]
     [graphden.input.source-annotations :as annotations]
     [graphden.input.source-forward :as forward]
     [graphden.input.source-legacy-readers :as-alias legacy-readers]
@@ -624,6 +625,15 @@
             (reject! :reference-field-drift public-path)))))))
 
 
+(defn with-scoped-edges
+  [ctx certificates]
+  (let [edges (into #{} (comp (mapcat (comp rest :edges)) (filter :source-legacy-slot)) certificates)]
+    (assoc ctx ::scoped/installed-edge?
+           (fn [{:keys [origin-fn-id source-legacy-slot binding-id] :as edge}]
+             (and (contains? edges edge)
+                  (= binding-id (ids/binding-id origin-fn-id source-legacy-slot)))))))
+
+
 (defn scoped-reference-context
   "Check inherited root links, descendant references and the leaf membership
    against the current prepared package's declaration and binding rows."
@@ -644,9 +654,8 @@
                                                   link (source-list-link origins edge (:public-path certificate))]
                                               [(:id link) link]))))) certificates)]
         (run! (partial check-descendants! env) certificates)
-        {:scoped-inputs (into {} (map (juxt :public-path identity)) certificates)
-         :verified-lexical-edges (into #{} (comp (mapcat (comp rest :edges)) (filter :source-legacy-slot)) certificates)
-         :inherited-scoped-refs (merge links list-links)}))))
+        (with-scoped-edges {:scoped-inputs (into {} (map (juxt :public-path identity)) certificates)
+                            :inherited-scoped-refs (merge links list-links)} certificates)))))
 
 
 (defn own-field-declaration?

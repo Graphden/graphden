@@ -245,13 +245,13 @@
 
 (defn exact-scope?
   "Check the shape of a previously proved scoped metadata row."
-  [owner {:keys [address row legacy-path target-path field-owner type-override-fn-id] :as evidence}]
+  [owner {:keys [address row public-path target-path field-owner type-override-fn-id] :as evidence}]
   (let [owner-id (:id owner)
-        [name] legacy-path
+        name (peek public-path)
         [slot] target-path
         uses (:scope-path row)]
     (and (every? uuid? [owner-id field-owner slot])
-         (= [name] legacy-path) (simple-keyword? name)
+         (simple-keyword? name)
          (= [slot] target-path) (= slot (ids/slot-id field-owner name))
          (vector? uses) (seq uses) (every? uuid? uses)
          (= [[owner-id uses] target-path] address)

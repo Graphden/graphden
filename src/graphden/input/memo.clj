@@ -3,13 +3,10 @@
    computation provenance relative to one memoized target, never result values."
   (:require
     [graphden.input.ambient-method :as method]
-    [graphden.input.branch-diff-memo :as branch-diff]
     [graphden.input.capture :as capture]
-    [graphden.input.execution-history-memo :as execution-history]
     [graphden.input.execution-lookup-memo :as execution-lookup]
     [graphden.input.form-validation-memo :as form-validation]
     [graphden.input.guarded-lookup :as guarded]
-    [graphden.input.history-method-memo :as history-methods]
     [graphden.input.hof-memo :as hof-memo]
     [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
@@ -706,10 +703,6 @@
         reference-reads (reference-query/reads plan analysis)
         query-reads (or (branch-read-keys plan analysis) (usage-read-keys plan analysis) (override-reads plan analysis)
                         (reference-query/gallery-lookups plan analysis reference-reads) (detail-reads plan analysis))
-        history-reads (when (= 1 (count history-anchors))
-                        (execution-history/reads plan analysis (ffirst history-anchors)))
-        branch-operations (or (branch-diff/reads plan analysis)
-                              (history-methods/operations-for-request plan analysis))
         guarded (repeated/guarded-groups plan analysis (::guarded/required analysis))
         leaf-reads (merge (hof-memo/panel-reads plan analysis) (form-validation/reads plan analysis) reference-reads (secret-list/reads plan analysis) (retry/reads plan analysis) (provenance-reads plan))
         repeated (repeated/groups plan analysis)
@@ -719,8 +712,6 @@
         registry-reads (registry-version-read-scopes plan analysis)
         form-registry-reads (form-registry-read-scopes plan analysis)
         plan (cond-> (execution-lookup/attach plan analysis)
-               (seq history-reads) (assoc ::history-reads history-reads)
-               (seq branch-operations) (assoc ::branch-operations branch-operations)
                (seq leaf-reads) (assoc ::leaf-reads leaf-reads)
                (seq guarded) (assoc ::guarded guarded)
                (seq repeated) (assoc ::repeated repeated)
@@ -774,21 +765,9 @@
   (or (when-let [{:keys [token captures]} (get-in ir [::guarded scope])]
         (into [token] (map #(or (cells %) (ir/reject! :callback-outside-invocation {:scope scope}))) captures))
       (execution-lookup/input-key frame scope)
-      (when-let [[address entity-id carrier absent] (get-in ir [::branch-operations scope])]
-        (when (and absent (or (not (cells address))
-                              (some #(or (contains? (:supplied frame) %)
-                                         (contains? (:input-sources frame) %)) absent)))
-          (ir/reject! :configure-input-request-override {:scope scope}))
-        (when-let [request (cells address)]
-          (cond-> [::branch-operation request entity-id]
-            carrier (conj (or (cells carrier)
-                              (ir/reject! :callback-outside-invocation {:scope scope}))))))
       (when-let [address (get-in ir [::test-runs scope])]
         (when-let [request (cells address)]
           [::test-run request]))
-      (when-let [address (get-in ir [::history-reads scope])]
-        (when-let [request (cells address)]
-          [::history-read request]))
       (if-let [{:keys [anchor arguments]} (get-in ir [:query-read-keys scope])]
         (if-let [request (cells anchor)]
           (into [::query-read request] (map #(deref (cells %))) arguments)

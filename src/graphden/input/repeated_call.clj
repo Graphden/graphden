@@ -99,13 +99,42 @@
         (get-in analysis [:public-input :routes])))
 
 
+(defn- forwarded-nil?
+  "Follow only unmodified, unconstrained reads of a literal nil.
+   A presence check, resolver or nontrivial obligation stops the proof."
+  [{:keys [expressions scopes] :as plan} start]
+  (loop [[scope :as address] start seen #{}]
+    (when (and (not (seen address))
+               (= #{} (get-in scopes [scope :root-entry :effects]))
+               (every? #{:any} (get-in plan [:value-obligations address]))
+               (not-any? #(contains? (get plan %) address)
+                         [:container-obligations :whole-record-inputs :host-input-domains :closures]))
+      (let [{:keys [source] :as expr} (expressions address)]
+        (or (= {:op :literal :type :any :value nil} expr)
+            (when (and source (= {:op :read :type :any :source source} expr))
+              (recur source (conj seen address))))))))
+
+
+(defn- comparison-plan
+  [plan nodes]
+  (let [constants (into #{} (keep (fn [[address expr]]
+                                    (when (and (#{:read :literal} (:op expr)) (= :any (:type expr))
+                                               (forwarded-nil? plan address))
+                                      address))) nodes)]
+    (cond-> (assoc plan :expressions nodes)
+      (seq constants)
+      (-> (update :expressions merge (zipmap constants (repeat {:op :literal :type :any :value nil})))
+          (update :value-obligations #(apply dissoc % constants))))))
+
+
 (defn- checked
   [analysis plan {:keys [children by-scope creators]} inputs root]
   (let [local (children root)
         scopes (select-keys (:scopes plan) local)]
     (when (every? #(and (contains? #{#{} #{:db}} (get-in % [:root-entry :effects]))
                         (every? #{:db} (:effects %))) (vals scopes))
-      (let [nodes (canonical-inputs analysis plan (into {} (mapcat by-scope) local) scopes)
+      (let [comparison (comparison-plan plan (into {} (mapcat by-scope) local))
+            nodes (canonical-inputs analysis plan (:expressions comparison) scopes)
             closed (into #{} (comp (keep (:closures plan {})) (mapcat :call-sites) (map :address)) (keys nodes))
             supplied (into [] (comp (filter #(= :supplied (:op (val %)))) (map key) (remove closed)) nodes)
             external (external-inputs nodes scopes)
@@ -113,7 +142,7 @@
             omitted (set (map :address (vals optional)))
             verified (if (seq optional) (update-in analysis [:public-input :routes] #(apply dissoc % (keys optional))) analysis)]
         (when (and (or (seq external) (some inputs supplied)) (every? #(or (inputs %) (omitted %)) supplied))
-          (when-let [program (scoped/program verified (assoc plan :scopes scopes :expressions nodes)
+          (when-let [program (scoped/program verified (assoc comparison :scopes scopes :expressions nodes)
                                              root external creators (constantly true))]
             {:code [program (into {} (map (fn [[[_ path] fields :as address]]
                                             [[(subvec path (count (second root))) fields] (inputs address)])) supplied)]

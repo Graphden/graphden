@@ -90,3 +90,55 @@
     (doseq [source [:supplied :input-sources]
             address addresses]
       (is (= calls (keys-for (assoc model source {address nil})))))))
+
+
+(deftest forwarded-nil-keeps-the-same-program-without-forcing-a-cell
+  (let [{:keys [left right plan analysis]} (scenario)
+        field [(random-uuid)]
+        outer [(first left) []]
+        source [outer field]
+        reader [right field]
+        literal {:op :literal :type :any :value nil}
+        p (-> plan
+              (assoc-in [:scopes outer :root-entry :effects] #{})
+              (assoc-in [:expressions source] literal)
+              (assoc-in [:expressions reader] {:op :read :type :any :source source})
+              (assoc-in [:expressions [left field]] literal)
+              (assoc-in [:value-obligations reader] [:any]))
+        child (random-uuid)
+        entry (get-in p [:scopes left])
+        nested (fn [model [owner path :as scope]]
+                 (let [db [owner (conj path child)]]
+                   (-> model
+                       (assoc-in [:scopes scope :root-entry :effects] #{})
+                       (assoc-in [:scopes db] entry)
+                       (assoc-in [:expressions [scope [child]]] {:op :invoke :scope db :target-id (:target-id entry)}))))
+        pure (reduce nested p [left right])
+        groups #(repeated/groups % analysis)]
+    (is (= #{left right} (set (keys (groups pure)))))
+    (doseq [changed [p (assoc-in pure [:expressions source :value] false)
+                     (assoc-in pure [:scopes outer :root-entry :effects] #{:db})
+                     (assoc-in pure [:value-obligations reader] [:text])
+                     (assoc-in pure [:expressions reader :presence-source] source)
+                     (assoc-in pure [:expressions reader :source] reader)]]
+      (is (empty? (groups changed))))))
+
+
+(deftest native-reads-of-the-same-projected-arguments-share-only-within-one-invocation
+  (let [{:keys [left right anchor plan]} (scenario)
+        field (second anchor)
+        ir (reduce (fn [model scope]
+                     (-> model
+                         (assoc-in [:scopes scope :argument-paths] {:arg field})
+                         (assoc-in [:expressions [scope field]] {:op :read :type :any :source anchor})))
+                   plan [left right])
+        cell (delay (throw (ex-info "Unexpected read" {})))
+        key-for (fn [model]
+                  (memo/scope-key-reader {:ir model :cells {anchor cell} :invocation-key (Object.)
+                                          :present (zipmap (keys (:expressions model)) (repeat true))}))
+        k (key-for ir)
+        changed (key-for (assoc-in ir [:expressions [right field]] {:op :literal :type :any :value false}))]
+    (is (= (k left) (k right)))
+    (is (not= (k left) ((key-for ir) right)))
+    (is (not= (changed left) (changed right)))
+    (is (not (realized? cell)))))

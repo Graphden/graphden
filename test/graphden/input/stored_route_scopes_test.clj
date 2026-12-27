@@ -307,3 +307,19 @@
       (is (nil? (scopes/partitions ctx (random-uuid)))))
     (with-redefs [package/known? #{owner}]
       (is (nil? (scopes/partitions ctx owner))))))
+
+
+(deftest view-save-bounds-one-verified-namespace-check
+  (let [view (partial ids/fn-id "app.views")
+        owner (view :_view-save-command)
+        parser (view :parse-view-command)
+        check (view :_vc-command-namespace-id)
+        edge {:id (random-uuid) :fn-id parser :expression-kind "ref" :scope-path [] :ref-fn-id check}
+        extra (assoc edge :id (random-uuid))
+        ctx {:fns {owner {:parent-ids [parser]} parser {} check {}} :bindings {(:id edge) edge}}]
+    (with-redefs [package/known? #{owner parser check}]
+      (is (= #{[(:id edge)]} (scopes/partitions ctx owner)))
+      (is (nil? (scopes/partitions (assoc-in ctx [:bindings (:id extra)] extra) owner)))
+      (is (nil? (scopes/partitions (assoc-in ctx [:bindings (:id edge) :expression-kind] "value") owner))))
+    (with-redefs [package/known? #{owner}]
+      (is (nil? (scopes/partitions ctx owner))))))

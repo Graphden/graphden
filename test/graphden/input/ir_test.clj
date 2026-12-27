@@ -1776,6 +1776,13 @@
       (let [other [:union :null [:list [:union :jsonb :fn]]]]
         (is (nil? (read-type "core.hof" :map :coll other :any other)))))
     (let [items [:list [:union :jsonb :keyword :uuid]]]
+      (doseq [branch [:then :else]]
+        (let [check (mapped/build-check (read-type "core.logic" :if branch items items items))
+              checked (check (lazy-seq (list :first (Object.))))]
+          (is (= :first (first checked)))
+          (is (thrown? clojure.lang.ExceptionInfo (second checked)))))
+      (is (nil? (read-type "core.logic" :if :test items items items)))
+      (is (nil? (read-type "core.logic" :if :then items :any items)))
       (doseq [[module native] [["core.collections" :vec] ["core.collections" :distinct]
                                ["core.hof" :filter] ["core.hof" :map]]]
         (is (= items (read-type module native :coll items items))))

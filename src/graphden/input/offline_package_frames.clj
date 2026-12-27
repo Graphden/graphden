@@ -2209,6 +2209,7 @@
                   (scopes/partitions frozen id)
                   (or (scopes/validation-partitions frozen id)
                       (scopes/verified-filter-partitions frozen id)
+                      (scopes/view-save-partitions frozen id)
                       (scopes/cleanup-partitions frozen id)))]
       (:analysis (check (cond-> frozen paths (assoc ::scopes/partitions paths)) id trusted)))
     (catch clojure.lang.ExceptionInfo error

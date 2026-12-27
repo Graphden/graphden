@@ -870,6 +870,19 @@
             [:list :any]))))))
 
 
+(defn- selected-list-read
+  "Validate only the selected branch. A mapped result can be a sequence,
+   so keep element checks on demand and preserve its representation."
+  [analysis [[_ path] :as address] expected op]
+  (when (and (= :invoke op) (types/list-type? expected) (jsonb-scalar-union? (types/list-elem expected)))
+    (let [binding (get-in analysis [:scopes path :bindings address])]
+      (when (and (= :value (get-in binding [:reference :mode]))
+                 (= expected (:expected-type binding) (get-in binding [:reference :actual-type]))
+                 (or (native-argument? analysis address "core.logic" :if :then)
+                     (native-argument? analysis address "core.logic" :if :else)))
+        (mapped-records/->ComputedElements (types/list-elem expected))))))
+
+
 (defn- computed-collection-read
   [analysis [[_ scope] :as address] expected op]
   (when (= :invoke op)
@@ -1046,6 +1059,7 @@
                     actual-type)
                   (literal-lookup/keyword-map-read-type analysis address expected actual-type))))))
       (open-map-read analysis address expected op)
+      (selected-list-read analysis address expected op)
       (computed-collection-read analysis address expected op)
       (lookup-abi/collection-read-domain analysis address expected op)
       (lookup-abi/keys-map-read-domain analysis address expected op)

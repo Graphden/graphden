@@ -264,6 +264,21 @@
   (indexed-partitions ctx (reference-index ctx) owner expected))
 
 
+(def ^:private view-save-roots
+  (set (map #(ids/fn-id "app.views" %)
+            [:parse-view-command :_view-save-command :_view-save-result :api-view-save-handler :api-view-save])))
+
+
+(defn view-save-partitions
+  "Keep the namespace check and the remaining command validations independently
+   bounded. Require the same single occurrence through every stored caller."
+  [ctx owner]
+  (when (and (view-save-roots owner) (package/known? owner))
+    (let [check (ids/fn-id "app.views" :_vc-command-namespace-id)]
+      (when (package/known? check)
+        (exact-partitions ctx owner {check 1})))))
+
+
 (def ^:private delete-process (ids/fn-id "web.crud" :process-delete-entity))
 (def ^:private reference-total (ids/fn-id "web.crud" :_delete-fn-refs-total))
 
@@ -427,6 +442,7 @@
         (crud-partitions ctx owner)
         (when (and (command-roots owner) (package/known? owner) (package/known? single-command))
           (command-partitions ctx owner))
+        (view-save-partitions ctx owner)
         (deletion-partitions ctx owner)
         (owned-cleanup-partitions ctx owner)
         (verified-filter-partitions ctx owner)

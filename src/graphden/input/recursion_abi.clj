@@ -28,23 +28,6 @@
 (def ^:private query-id (ids/fn-id "storage.pg" :pg-query))
 
 
-(def ^:private branch-state-readers
-  (into {}
-        (map (fn [[name field]] [(ids/fn-id "storage.branches" name) field]))
-        [[:_branch-chain-cur-id #uuid "278fd297-807e-5cf7-a9a5-625da824f494"]
-         [:_branch-chain-cur-chain #uuid "a82490bc-a089-5835-b2e4-cc16aa7de6b9"]
-         [:_branch-chain-result #uuid "f7a5897a-63e5-5221-a697-45bb1a7201e2"]]))
-
-
-(defn- archived-state-reader?
-  [{:keys [fn-id configured-contract]} path bound type]
-  (when-let [field (branch-state-readers fn-id)]
-    (let [input (descriptor/find-node configured-contract path)]
-      (and (= :any type (:type input)) (= [field] path) (= :input (:name input))
-           (= (ids/binding-id fn-id (first lookup-path)) (:binding-id bound))
-           (= fn-id (:origin-fn-id bound))))))
-
-
 (defn step?
   "The native fix supplies the state and the unary re-entry function."
   [native [[_ scope] path] graph]
@@ -84,8 +67,7 @@
         operation (case parameter :input :get :self :invoke)
         argument (case parameter :input :coll :self :func)
         id (ids/fn-id module operation)
-        native-field [(ids/slot-id id argument)]
-        bound (get-in node [:bindings [scope native-field]])]
+        native-field [(ids/slot-id id argument)]]
     (and (= 1 (count path)) (uuid? (first path))
          (or (and (stores-self? node scope)
                   (case parameter
@@ -98,8 +80,7 @@
                   (reads-parameter? node scope native-field address)
                   (case parameter
                     :input (and (= native-field (:path (lookup/collection-argument root-entry 'a)))
-                                (or (archived-state-reader? node path bound type)
-                                    (and (= :any type)
+                                (or (and (= :any type)
                                          (keyword? (get-in node [:bindings [scope lookup-key] :expression :value]))
                                          (= :literal (get-in node [:bindings [scope lookup-key] :reference :mode])))
                                     (let [arms (set (types/union-members type))

@@ -111,3 +111,28 @@
     (is (not (allowed (assoc-in graph [:scopes [other] :bindings [[owner [other]] coll]] (project root)))))
     (is (not (allowed (assoc-in graph [:scopes [] :bindings address] (project root)))))
     (is (not (recursion/reader? graph address :self recursion/self-type)))))
+
+
+(deftest recursive-state-readers-check-the-key-even-on-installed-functions
+  (let [lookup (ids/fn-id "core.collections" :get)
+        coll [(ids/slot-id lookup :coll)]
+        key-field [(ids/slot-id lookup :key)]
+        signature {:fn-id lookup :namespace "core.collections" :name :get :effects #{} :return :any
+                   :args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}}]
+    (doseq [owner [(ids/fn-id "storage.branches" :_branch-chain-cur-id)
+                   (ids/fn-id "storage.branches" :_branch-chain-cur-chain)
+                   (ids/fn-id "storage.branches" :_branch-chain-result)
+                   (random-uuid)]]
+      (let [scope [owner []]
+            state (ids/slot-id owner :input)
+            address [scope [state]]
+            node {:fn-id owner :configured-contract {:fields [{:id state :name :input :type :any}]}
+                  :signature-source {:base-fn-id lookup :argument-paths {:coll coll} :root-entry signature}
+                  :bindings {[scope coll] {:binding-id (ids/binding-id owner (first coll)) :origin-fn-id owner
+                                           :expression {:kind :projection :scope scope :path [state]}
+                                           :reference {:mode :projection :source address}}
+                             [scope key-field] {:expression {:kind :value :value :cur} :reference {:mode :literal}}}}
+            allowed #(recursion/reader? {:scopes {[] %}} address :input :any)]
+        (is (allowed node))
+        (is (not (allowed (update node :bindings dissoc [scope key-field]))))
+        (is (not (allowed (assoc-in node [:bindings [scope key-field] :reference :mode] :ref))))))))

@@ -1048,7 +1048,7 @@
    :_callback-envelope-value {:impl callback-envelope-value :taint-propagate? true}
    :get-in {:impl get-in-fn :return-type-rule get-in-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :assoc {:impl assoc-any-fn :return-type-rule assoc-return-rule
+   :assoc {:impl assoc-any-fn :map-key-arg :key :return-type-rule assoc-return-rule
            :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :dissoc {:impl dissoc-fn :return-type-rule dissoc-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
@@ -1091,7 +1091,7 @@
                :return-type-rule update-in-return-rule :taint-propagate? true
                :slot-types-rule update-in-slot-rule
                :nav-types-rule update-in-nav-rule}
-   :list {:impl list-fn :return-type-rule list-return-rule
+   :list {:impl list-fn :forwards-arg :items :return-type-rule list-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :vec {:impl vec-fn :taint-propagate? true}
    :pairs->map {:impl pairs->map-fn :return-type-rule pairs->map-return-rule

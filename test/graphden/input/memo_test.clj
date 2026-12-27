@@ -706,8 +706,11 @@
         items [mark (conj (second key-scope) (random-uuid))]
         calls (atom [])
         tail [(random-uuid)]
-        scopes {[mark []] {:target-id mark :base-fn-id (ids/fn-id "core.collections" :assoc) :argument-paths {:key [:key]}}
-                key-scope {:target-id visit :argument-paths {:items [:items]}
+        scopes {[mark []] {:target-id mark :base-fn-id (random-uuid)
+                           :root-entry {:map-key-arg :index :args {:index :any}}
+                           :argument-paths {:index [:key]}}
+                key-scope {:target-id visit :argument-paths {:elements [:items]}
+                           :root-entry {:forwards-arg :elements :args {:elements [:list :any]}}
                            :impl (fn [_ _] (map #(do (swap! calls conj %) %) '("pkg" "1")))}
                 items {:generated-list {:operands [:item-0 :item-1]} :argument-paths {:tail tail}}}
         prepare (fn [s t]
@@ -715,7 +718,7 @@
                                 list-domain/value-scope (fn [_ _ [_ path]] ({[:key] key-scope [:items] items} path))]
                     (#'frames/tuple-keys {:scopes s :expressions {[items tail] t}} {})))]
     (is (nil? (get-in (prepare scopes {:op :read}) [:scopes key-scope ::frames/key-size])))
-    (is (nil? (get-in (prepare (assoc-in scopes [[mark []] :base-fn-id] (random-uuid)) {:op :literal})
+    (is (nil? (get-in (prepare (update-in scopes [[mark []] :root-entry] dissoc :map-key-arg) {:op :literal})
                       [:scopes key-scope ::frames/key-size])))
     (is (= 3 (get-in (prepare (assoc-in scopes [items :generated-list :operands] [:x :y :z]) {:op :literal})
                      [:scopes key-scope ::frames/key-size])))

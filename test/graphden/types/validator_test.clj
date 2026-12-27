@@ -201,3 +201,16 @@
     (is (= {:v 2} (validate-body {:v 2})))
     (is (= 3 (ByteArrayInputStream/.available stream)))
     (is (thrown? clojure.lang.ExceptionInfo (validate-body (Object.))))))
+
+
+(deftest repeated-record-vector-checks-are-isolated-by-identity
+  (let [check (validator/build [:list {:label [:union :text :null]}])
+        rows (mapv (fn [i] {:label (str i)}) (range 100))
+        invalid (assoc-in rows [99 :label] false)]
+    (is (identical? rows (check rows)))
+    (is (identical? rows (check rows)))
+    (dotimes [_ 2]
+      (is (= [99 :label]
+             (try (check invalid)
+                  (catch clojure.lang.ExceptionInfo e (get-in (ex-data e) [:errors 0 :path]))))))
+    (is (nil? (get-in (check (assoc-in rows [0 :label] nil)) [0 :label])))))

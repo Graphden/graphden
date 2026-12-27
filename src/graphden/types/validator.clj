@@ -7,7 +7,9 @@
     [graphden.types.expansion :as expansion])
   (:import
     (clojure.lang
-      PersistentHashMap)
+      PersistentArrayMap
+      PersistentHashMap
+      PersistentVector)
     (java.lang.ref
       WeakReference)))
 
@@ -108,17 +110,34 @@
                             (every? #{:keyword :text :bool :int :float :numeric :uuid} (vals %))) arms)))))
 
 
+(defn- scalar-record?
+  [t]
+  (and (types/record-type? t)
+       (every? (fn [field]
+                 (every? #{:keyword :text :bool :uuid :null}
+                         (or (types/union-members field) [field])))
+               (vals t))))
+
+
 (defn- compile-elements
   [t path seen]
   (let [element (second t)
         matches? (if (types/set-type? t) set? sequential?)
-        check (when-not (= :any element) (compile-type element (conj path :element) seen))]
+        check (when-not (= :any element) (compile-type element (conj path :element) seen))
+        ;; A callback may read the same vector on every row. Only reuse a
+        ;; successful check of immutable records containing scalar fields.
+        reusable? (scalar-record? element)
+        last-valid (volatile! (WeakReference. nil))]
     (fn [value p]
-      (if (matches? value)
-        (if check
-          (into [] (mapcat (fn [[i v]] (check v (conj p i)))) (map-indexed vector value))
-          [])
-        (error p :type-mismatch)))))
+      (cond
+        (not (matches? value)) (error p :type-mismatch)
+        (or (nil? check) (identical? value (.get ^WeakReference @last-valid))) []
+        :else
+        (let [errors (into [] (mapcat (fn [[i v]] (check v (conj p i)))) (map-indexed vector value))]
+          (when (and reusable? (empty? errors) (= PersistentVector (class value))
+                     (every? #(contains? #{PersistentArrayMap PersistentHashMap} (class %)) value))
+            (vreset! last-valid (WeakReference. value)))
+          errors)))))
 
 
 (defn- map-key-validator

@@ -12,8 +12,7 @@
     [graphden.input.memo :as memo]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.ring-arguments :as ring]
-    [graphden.input.runtime :as input]
-    [graphden.packages.records.ids :as ids])
+    [graphden.input.runtime :as input])
   (:import
     (clojure.lang
       MapEntry)
@@ -69,7 +68,7 @@
     ;; A small array map can retain its lazy key without hashing it.
     ;; Realize only the statically closed tuple before leaving the callback.
     (when-let [size (::key-size descriptor)] (dorun size result))
-    (when (::form-vector descriptor) (realize-form! result))
+    (when (and (::form-vector descriptor) (vector? result)) (realize-form! result))
     result))
 
 
@@ -369,53 +368,48 @@
 
 
 (def ^:private hiccup [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]])
-(def ^:private map-id (ids/fn-id "core.hof" :map))
-(def ^:private vec-id (ids/fn-id "core.collections" :vec))
-(def ^:private vec-input (ids/slot-id vec-id :coll))
 
 
-(defn- mapped-nodes
-  "A vector consumes the map but its children can still hold callback cells.
-   Mark the consuming vector, leaving any enclosing lazy sequence alone."
+(defn- form-boundaries
+  "Finish typed vectors before leaving a callback. Lazy streams remain
+   demand-driven until a consumer materializes them or they leave the root."
   [plan analysis]
   (let [result (fn [[_ via]] (get-in analysis [:scopes via :signature :return]))
-        mapped (into #{} (keep (fn [[[scope _] callback]]
-                                 (when (and (= map-id (get-in plan [:scopes scope :base-fn-id]))
-                                            (= hiccup (result (:scope callback)))
-                                            (= [:list hiccup] (result scope)))
-                                   scope))) (:closures plan))]
-    (if (seq mapped)
-      (reduce-kv (fn [ir scope {:keys [base-fn-id]}]
-                   (let [input (get-in plan [:expressions [scope [vec-input]]])]
-                     (if (and (= vec-id base-fn-id) (= :invoke (:op input)) (mapped (:scope input))
-                              (= [:list hiccup] (result scope)))
-                       (assoc-in ir [:scopes scope ::form-vector] true)
-                       ir)))
-                 (cond-> plan
-                   (or (mapped (:root-scope plan)) (= hiccup (result (:root-scope plan))))
-                   (assoc ::form-result true))
-                 (:scopes plan))
-      plan)))
+        root-type (result (:root-scope plan))]
+    (reduce-kv (fn [ir scope _]
+                 (if (= [:list hiccup] (result scope))
+                   (assoc-in ir [:scopes scope ::form-vector] true)
+                   ir))
+               (cond-> plan
+                 (or (= hiccup root-type) (= [:list hiccup] root-type))
+                 (assoc ::form-result true))
+               (:scopes plan))))
+
+
+(defn- native-argument
+  [analysis scopes scope role]
+  (let [{:keys [fn-id args return effects] :as entry} (get-in scopes [scope :root-entry])
+        k (role entry)]
+    (when (and k (contains? args k) (empty? effects)
+               (list-domain/native? analysis scopes scope fn-id args return effects))
+      k)))
 
 
 (defn- tuple-keys
+  "A closed list used as a map key must be hashable after its frame closes.
+   Only follow declared identity arguments and never force an open tail."
   [{:keys [scopes expressions] :as plan} analysis]
-  (let [child (fn [s k] (list-domain/value-scope analysis expressions [s (get-in scopes [s :argument-paths k])]))
-        assoc-id (ids/fn-id "core.collections" :assoc)
-        list-id (ids/fn-id "core.collections" :list)]
+  (let [child (fn [s role]
+                (when-let [k (native-argument analysis scopes s role)]
+                  (list-domain/value-scope analysis expressions [s (get-in scopes [s :argument-paths k])])))]
     (reduce-kv
-      (fn [ir scope {:keys [base-fn-id]}]
-        (if (= assoc-id base-fn-id)
-          (let [key-scope (child scope :key)
-                items (when key-scope (child key-scope :items))
+      (fn [ir scope _]
+        (if-let [key-scope (child scope :map-key-arg)]
+          (let [items (child key-scope :forwards-arg)
                 producer (scopes items)
                 size (count (get-in producer [:generated-list :operands]))
                 tail (expressions [items (get-in producer [:argument-paths :tail])])]
-            (if (and (pos? size)
-                     (list-domain/native? analysis scopes scope assoc-id
-                                          '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{})
-                     (list-domain/native? analysis scopes key-scope list-id {:items [:list :any]} [:list :any] #{})
-                     (= :literal (:op tail)) (or (nil? (:value tail)) (= [] (:value tail))))
+            (if (and (pos? size) (= :literal (:op tail)) (or (nil? (:value tail)) (= [] (:value tail))))
               (assoc-in ir [:scopes key-scope ::key-size] size)
               ir))
           ir))
@@ -425,7 +419,7 @@
 (defn with-ui-boundaries
   "Identify one-shot body readers and typed form outputs once per plan."
   [plan analysis]
-  (cond-> (mapped-nodes (tuple-keys plan analysis) analysis)
+  (cond-> (form-boundaries (tuple-keys plan analysis) analysis)
     (some #(get-in % [:root-entry :request-body-reader?]) (vals (:scopes plan)))
     (assoc ::body-readers true)
     (= hiccup (get-in analysis [:scopes [] :signature :return]))

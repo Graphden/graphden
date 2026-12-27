@@ -195,18 +195,13 @@ function _gdGhostLinkEl() {
   return svg;
 }
 
-// A literal counterpart is the same binding/list-item occurrence on the
-// compared branch, never a new fn identity or an editable canvas node.
-function _gdGhostLiteralEl(lk, want, branch) {
-  const binding = lk.bindingsByFn.get(want.fnId)?.find(row => row.id === want.bindingId);
-  if (!binding || binding['fn-id'] !== want.fnId || binding['slot-id'] !== want.slotId) return null;
-  const row = want.itemId ? lk.itemsByBinding?.get(binding?.id)?.find(item => item.id === want.itemId) : binding;
-  if (!row || row['ref-fn-id'] || row.value === undefined || row.value === null) return null;
+// Literal text and presence come from the same authorized diff snapshot.
+function _gdGhostLiteralEl(want, branch) {
+  if (!want.literal || !want.entityId || want.entityId !== want.bindingId) return null;
   const el = document.createElement('div');
   el.className = 'gd-ghost-cluster gd-ghost-literal';
   Object.assign(el.dataset, {anchorId: want.anchorId, entityId: want.entityId,
     fnId: want.fnId, slotId: want.slotId, bindingId: want.bindingId, branch});
-  if (want.itemId) el.dataset.itemId = want.itemId;
   el.style.width = GD_GHOST_CARD_W + 'px';
   el.setAttribute('role', 'group');
   el.setAttribute('aria-label', 'Replacement literal on "' + branch + '", read-only: ' + want.text);
@@ -300,13 +295,13 @@ function _gdGhostWants() {
     const d = gdDiffArgDetails(arg);
     const literal = typeof gdDiffLiteralChange === 'function' ? gdDiffLiteralChange(d) : null;
     if (!literal && (!d?.sourceRef || d.sourceRef === d.targetRef)) return;
-    const key = arg['fn-id'] + '|' + arg['slot-id'] + '|' + (arg['item-id'] || '') + '|' + anchorId;
+    const key = arg['fn-id'] + '|' + arg['slot-id'] + '|' + anchorId;
     if (seen.has(key)) return;
     seen.add(key);
-    const slot = arg.name + (arg['item-id'] ? '[' + d.position + ']' : '');
+    const slot = arg.name;
     wants.push({ fnId: arg['fn-id'], slot, anchorId, ref: d.sourceRef,
       ...(literal ? {literal: true, entityId: d.entityId, bindingId: d.bindingId,
-        itemId: d.itemId || null, slotId: arg['slot-id'], text: literal.source} : {}) });
+        slotId: arg['slot-id'], text: literal.source} : {}) });
   };
   for (const n of gv.nodes()) {
     if (n.data('type') === 'fn' && !n.data('isPlaceholder')) continue;
@@ -331,10 +326,11 @@ function gdDiffGhostsRender(container) {
   const host = container || (typeof getGraphLayer === 'function' ? getGraphLayer() : null);
   if (!host) return;
   for (const w of wants) {
-    gdDiffGhostSubtree(branch, w.literal ? w.fnId : w.ref).then((lk) => {
-      if (epoch !== _gdGhostEpoch || !lk) return;
+    const subtree = w.literal ? Promise.resolve(null) : gdDiffGhostSubtree(branch, w.ref);
+    subtree.then((lk) => {
+      if (epoch !== _gdGhostEpoch || (!w.literal && !lk)) return;
       if (!gv.node(w.anchorId)) return;
-      const el = w.literal ? _gdGhostLiteralEl(lk, w, branch)
+      const el = w.literal ? _gdGhostLiteralEl(w, branch)
         : _gdGhostClusterEl(lk, w.ref, branch, w.slot, w.anchorId);
       if (!el) return;
       const link = _gdGhostLinkEl();

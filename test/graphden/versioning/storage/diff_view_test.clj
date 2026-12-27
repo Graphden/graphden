@@ -7,6 +7,7 @@
    Storage stack mirrors `versioning.storage.core-test`."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.input.access :as access]
     [graphden.schema.graph.schema :as gds]
     [graphden.schema.malli.core :as mds]
     [graphden.schema.protocol.protocol :as ds]
@@ -37,6 +38,29 @@
         (sp/initialize-with-cleanup! schema))))
 
 
+(defn- bind-input!
+  [v owner field data]
+  (let [id (random-uuid)
+        fid (:id owner)
+        input (or (:input-type-fn-id (sp/read-entity v :fn fid))
+                  (:id (sp/create-entity v :fn {:name (str "input-" id)})))]
+    (sp/create-entity v :fn-slot {:fn-id input :slot-id (:id field)
+                                  :position (count (sp/query-entities v :fn-slot {:fn-id input}))})
+    (binding [access/*package-input-types* {fid input}]
+      (sp/update-entity v :fn fid {:input-type-fn-id input}))
+    (access/with-binding-write
+      fid id
+      #(sp/create-entity v :input-binding
+                         (merge {:id id :fn-id fid :scope-path [] :target-path [(:id field)]
+                                 :expression-kind "value" :value-present true} data)))))
+
+
+(defn- set-value!
+  [v row value]
+  (access/with-binding-write (:fn-id row) (:id row)
+                             #(sp/update-entity v :input-binding (:id row) {:value value})))
+
+
 (deftest diff-branches-view-test
   (let [base (base-storage)
         v    (vs/wrap-with-versioning base)]
@@ -52,14 +76,12 @@
             _     (sp/create-entity v :fn-slot {:fn-id (:id owner)
                                                 :slot-id (:id slot)
                                                 :position 0})
-            bnd   (sp/create-entity v :binding {:fn-id (:id owner)
-                                                :slot-id (:id slot)
-                                                :value 8080})
+            bnd   (bind-input! v owner slot {:value 8080})
             feature (vs/create-branch! v "dv-feature")
             vf      (vs/switch-branch v (:id feature))
             ;; On the feature branch: retune the binding, touch the fn's
             ;; description, and add a brand-new fn.
-            _ (sp/update-entity vf :binding (:id bnd) {:value 9090})
+            _ (set-value! vf bnd 9090)
             _ (sp/update-entity vf :fn (:id owner)
                                 {:description "d1-on-feature"})
             fresh (sp/create-entity vf :fn {:name "dv-fresh" :parent-ids []
@@ -81,9 +103,10 @@
           (is (false? (:branch-local? (first owner-rows))))
           (let [entries (map :entry owner-rows)
                 fn-e (first (filter #(= :fn (:entity-name %)) entries))
-                b-e  (first (filter #(= :binding (:entity-name %)) entries))]
+                b-e  (first (filter #(= :input-binding (:entity-name %)) entries))]
             (is (= :modified (:change fn-e)))
             (is (some #(= "description" (:field %)) (:fields fn-e)))
+            (is (true? (:source-literal b-e)))
             (is (= "port" (:slot-name b-e)) "binding labeled by its slot")
             (is (= (str (:id slot)) (:slot-id b-e)))
             (is (= (str (:id bnd)) (:binding-id b-e)))
@@ -115,7 +138,7 @@
         type-fn (sp/create-entity v :fn {:name "existing-public-type" :parent-ids []})
         counts #(into {} (map (fn [entity] [entity (count (sp/query-entities base entity {}))]))
                       [:branch :branch-merge :fn :fn-version :slot :fn-slot :fn-slot-version
-                       :binding :binding-version])
+                       :input-binding :input-binding-version])
         before (counts)]
     (try
       ;; Repeat the exact names, as a reader retaking the same lesson does.
@@ -125,20 +148,20 @@
               seed (sp/create-entity common :fn {:name "branch-demo" :parent-ids []})
               slot (sp/create-entity common :slot {:name "value" :type-fn-id (:id type-fn)})
               _ (sp/create-entity common :fn-slot {:fn-id (:id seed) :slot-id (:id slot) :position 0})
-              binding (sp/create-entity common :binding {:fn-id (:id seed) :slot-id (:id slot) :value 1})
+              binding (bind-input! common seed slot {:value 1})
               source (vs/create-branch! common "tutorial-branch")
               target (vs/create-branch! common "tutorial-merge-target")
               source-view (vs/switch-branch v (:id source))
               target-view (vs/switch-branch v (:id target))]
-          (sp/update-entity source-view :binding (:id binding) {:value 2})
+          (set-value! source-view binding 2)
           (sp/update-entity source-view :fn (:id seed) {:description "changed field"})
           (sp/create-entity source-view :fn {:name "branch-added" :parent-ids [(:id seed)]})
           (vs/merge-branch! target-view (:id source))
-          (is (= 2 (:value (sp/read-entity target-view :binding (:id binding)))))
+          (is (= 2 (:value (sp/read-entity target-view :input-binding (:id binding)))))
           (is (= "changed field" (:description (sp/read-entity target-view :fn (:id seed)))))
-          (sp/update-entity source-view :binding (:id binding) {:value 3})
+          (set-value! source-view binding 3)
           (vs/merge-branch! target-view (:id source))
-          (is (= 3 (:value (sp/read-entity target-view :binding (:id binding)))))
+          (is (= 3 (:value (sp/read-entity target-view :input-binding (:id binding)))))
           ;; The target has no children; removing it releases the source's
           ;; merge references. The common parent then has neither child.
           (doseq [branch [target source sandbox]]
@@ -168,11 +191,6 @@
 
 
 (deftest diff-branches-view-structural-test
-  ;; STRUCTURAL diff kinds — the graph's shape changing, not a value:
-  ;; a new slot exposed on the fn (fn-slot), a new binding that REFERS
-  ;; to another fn (ref-fn-id resolved to its name), and a list-item
-  ;; edit under a list binding. These are the entries the modal labels
-  ;; "slot …", "arg … ref → :name" and "item N of …".
   (let [base (base-storage)
         v    (vs/wrap-with-versioning base)]
     (try
@@ -181,18 +199,12 @@
                                              :description "t"})
             owner (sp/create-entity v :fn {:name "dvs-owner" :parent-ids []
                                            :description "d"})
-            ;; a LIST slot bound on main, with one item
             slot-c (sp/create-entity v :slot {:name "items"
                                               :type-fn-id (:id type-fn)})
             _ (sp/create-entity v :fn-slot {:fn-id (:id owner)
                                             :slot-id (:id slot-c)
                                             :position 0})
-            lb (sp/create-entity v :binding {:fn-id (:id owner)
-                                             :slot-id (:id slot-c)
-                                             :list-append true})
-            item (sp/create-entity v :binding-list-item {:binding-id (:id lb)
-                                                         :position 0
-                                                         :value 1})
+            item (bind-input! v owner slot-c {:value [1]})
             feature (vs/create-branch! v "dvs-feature")
             vf      (vs/switch-branch v (:id feature))
             ;; STRUCTURE grows on the branch: a new slot + a ref binding
@@ -201,11 +213,9 @@
             _ (sp/create-entity vf :fn-slot {:fn-id (:id owner)
                                              :slot-id (:id slot-b)
                                              :position 1})
-            _ (sp/create-entity vf :binding {:fn-id (:id owner)
-                                             :slot-id (:id slot-b)
-                                             :ref-fn-id (:id type-fn)})
-            ;; and the list ITEM is retuned
-            _ (sp/update-entity vf :binding-list-item (:id item) {:value 2})
+            ref-row (bind-input! vf owner slot-b {:expression-kind "ref" :value-present false
+                                                  :ref-fn-id (:id type-fn)})
+            _ (set-value! vf item [2])
             {:keys [rows]} (dv/diff-branches-view-facts base (:id feature) main-id)
             owner-rows (filter #(= (str (:id owner)) (:fn-id %)) rows)
             entries (map :entry owner-rows)
@@ -225,22 +235,19 @@
             (is (= "at position 1" (:preview fs)))))
 
         (testing "a new ref binding shows the referenced fn by NAME"
-          (let [b (first (get by-kind :binding))]
+          (let [b (first (filter #(= (str (:id ref-row)) (:entity-id %)) entries))]
             (is (some? b))
             (is (= :added-in-source (:change b)))
             (is (= "handler" (:slot-name b)))
             (is (= "ref → :dvs-ref-target" (:preview b)))))
 
-        (testing "a list-item edit → item entry with position + value pair"
-          (let [it (first (get by-kind :binding-list-item))]
-            (is (some? it))
+        (testing "list edits compare the complete input value"
+          (let [it (first (filter #(= (str (:id item)) (:entity-id %)) entries))]
             (is (= :modified (:change it)))
-            (is (= "items" (:slot-name it)) "labels via its owning binding's slot")
+            (is (= "items" (:slot-name it)))
             (is (= (str (:id slot-c)) (:slot-id it)))
-            (is (= (str (:id lb)) (:binding-id it)))
-            (is (= (str (:id item)) (:item-id it)))
-            (is (zero? (:position it)))
+            (is (= (str (:id item)) (:binding-id it)))
             (let [vf-field (first (filter #(= "value" (:field %)) (:fields it)))]
-              (is (= "2" (:source vf-field)))
-              (is (= "1" (:target vf-field)))))))
+              (is (= "[2]" (:source vf-field)))
+              (is (= "[1]" (:target vf-field)))))))
       (finally (sp/close base)))))

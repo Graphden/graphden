@@ -190,7 +190,7 @@ function gdDiffEntryVisible(e) {
 // Per-slot detail for one fn — what the canvas draws ON the arg (the
 // "there" line, the added ring) and what the ghost module needs (the
 // compared branch's ref id). `{slotId: {change, fields, sourceRef,
-// targetRef, preview, items}}`; `fields` are `{field, source, target}`
+// targetRef, preview, sourceLiteral}}`; `fields` are `{field, source, target}`
 // with source = THERE (the compared branch), target = HERE.
 function gdDiffSlotDetails(fnId) {
   const g = gdDiffVisibleGroup(fnId);
@@ -201,11 +201,12 @@ function gdDiffSlotDetails(fnId) {
     if (!slot || !gdDiffEntryVisible(e)) continue;
     if (!out[slot]) {
       out[slot] = { change: null, fields: [], sourceRef: null, targetRef: null,
-                    preview: null, items: 0, slotRow: null, itemDetails: Object.create(null) };
+                    preview: null, slotRow: null };
     }
     const d = out[slot];
     const en = e['entity-name'];
-    if (en === 'binding') {
+    if (en === 'input-binding') {
+      d.sourceLiteral = e['source-literal'] === true;
       d.entityId = e['entity-id'];
       d.bindingId = e['binding-id'] || e['entity-id'];
       d.change = e.change;
@@ -213,18 +214,6 @@ function gdDiffSlotDetails(fnId) {
       d.targetRef = e['target-ref'] || null;
       if (e.preview) d.preview = e.preview;
       for (const f of (e.fields || [])) d.fields.push(f);
-    } else if (en === 'binding-list-item') {
-      d.items += 1;
-      if (!d.change) d.change = 'modified';
-      const fields = (e.fields || []).map((f) => Object.assign({ position: e.position }, f));
-      if (!fields.length && e.preview) fields.push({ field: 'item', position: e.position,
-        source: e.change === 'added-in-source' ? e.preview : '∅',
-        target: e.change === 'added-in-target' ? e.preview : '∅' });
-      d.fields.push(...fields);
-      d.itemDetails[e['item-id']] = { change: e.change, fields, preview: e.preview || null,
-        entityId: e['item-id'], bindingId: e['binding-id'], itemId: e['item-id'],
-        sourceRef: e['source-ref'] || null, targetRef: e['target-ref'] || null,
-        slotRow: null, position: e.position };
     } else if (en === 'fn-slot') {
       d.slotRow = e.change;
     }
@@ -232,17 +221,15 @@ function gdDiffSlotDetails(fnId) {
   return Object.keys(out).length ? out : null;
 }
 
-// A list item is its own comparison use-site. Do not annotate every item
-// with the first replacement found elsewhere in the same slot.
+// Nested fields use the same path-based slot identity as layout.
 function gdDiffArgDetails(arg) {
-  const d = arg && gdDiffSlotDetails(arg['fn-id'])?.[arg['slot-id']];
-  return arg?.['item-id'] ? d?.itemDetails[arg['item-id']] || null : d || null;
+  return (arg && gdDiffSlotDetails(arg['fn-id'])?.[arg['slot-id']]) || null;
 }
 
-// The display projection is truncated and a literal string can itself be ∅.
-// The ghost renderer confirms the exact source row before drawing this field.
+// The server confirms presence on the exact source row. Display text alone
+// cannot distinguish absence, a protected argument or the literal string ∅.
 function gdDiffLiteralChange(detail) {
-  return detail?.change === 'modified' && detail.entityId && !detail.sourceRef
+  return detail?.change === 'modified' && detail.entityId && detail.sourceLiteral && !detail.sourceRef
     ? detail.fields.find(field => field.field === 'value') || null : null;
 }
 
@@ -288,8 +275,7 @@ function gdDiffSummaryParts(g) {
       continue;
     }
     if (en === 'resource-override') { parts.push('asset ~'); continue; }
-    const label = (slot || '?')
-      + (en === 'binding-list-item' ? '[' + (e.position ?? '') + ']' : '');
+    const label = slot || '?';
     if (e.change === 'modified') {
       for (const f of (e.fields || [])) {
         const isRef = f.field === 'ref-fn-id';
@@ -477,7 +463,7 @@ async function gdDiffModeFetch(otherBranch) {
   }
   // Anchored review comments → per-fn counts for the tree's 💬 markers.
   // Every diffed element's entity-id is in the groups, so a comment
-  // anchored to a binding/list-item attributes to its owning fn without
+  // anchored to an input attributes to its owning fn without
   // another lookup. The thread lives on the PROPOSAL side of the pair
   // (the branch whose base is the other side) — an author standing on
   // their feature branch comparing vs main must see the reviewer's

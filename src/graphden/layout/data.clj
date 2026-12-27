@@ -17,8 +17,8 @@
    that hierarchy (only on the executor's `compile.lookups` index helpers). The `ctx`-aware cache wrapper around
    `load-graph-entities-uncached` lives in the defbase shim, not here."
   (:require
-    [clojure.string :as str]
     [graphden.executor.compile.lookups :as compile.lookups]
+    [graphden.input.rows :as rows]
     [graphden.packages.records.types :as record-types]
     [graphden.versioning.graph-rows :as graph-rows]))
 
@@ -267,10 +267,9 @@
 (defn- nested-reference
   "A leaf field can occur under several record parents. Keep the entire
    address in the display identity without inventing an editable slot."
-  [{:keys [fn-id target-path ref-fn-id layout-label layout-type]}]
-  (let [key (str "input/" fn-id "/" (str/join "/" target-path))]
-    {:id (java.util.UUID/nameUUIDFromBytes (String/.getBytes key java.nio.charset.StandardCharsets/UTF_8))
-     :fn-id fn-id :name layout-label :type (record-types/storage-kind layout-type) :ref-id ref-fn-id}))
+  [{:keys [fn-id ref-fn-id layout-label layout-type] :as link}]
+  {:id (rows/display-slot-id link)
+   :fn-id fn-id :name layout-label :type (record-types/storage-kind layout-type) :ref-id ref-fn-id})
 
 
 (defn derive-fn-slot-views

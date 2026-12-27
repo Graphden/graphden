@@ -6,6 +6,8 @@
    model (`diff-view`) and the merge conflict payload (`merge`) — one
    rendering of \"what differs\", whichever surface asks."
   (:require
+    [clojure.string :as str]
+    [graphden.input.rows :as rows]
     [graphden.storage.protocol.core :as sp]
     [graphden.versioning.storage.resolution :as res]))
 
@@ -60,6 +62,38 @@
        (sort)))
 
 
+(defn field-value
+  "Render an explicit null distinctly from absence. Resolver arguments are private."
+  [fn-names row field]
+  (cond
+    (and (= :value field) (:resolver-fn-id row)) "•••"
+    (and (= :value field) (:value-present row) (nil? (:value row))) "null"
+    :else (display-value fn-names field (get row field))))
+
+
+(defn owner-id
+  [entity-name entity-id row]
+  (case entity-name
+    :fn entity-id
+    (:fn-slot :input-binding) (:fn-id row)
+    nil))
+
+
+(defn slot-path
+  [{:keys [entity-name source-version target-version]}]
+  (let [row (or source-version target-version)]
+    (case entity-name
+      :fn-slot (some-> (:slot-id row) vector)
+      :input-binding (some-> (:target-path row) rows/uuid-path)
+      nil)))
+
+
+(defn path-label
+  [slots path]
+  (when (seq path)
+    (str/join "." (map #(or (get-in slots [% :name]) (str "#" (short-id %))) path))))
+
+
 (defn field-entries
   "`[{:field \"name\" :source <display> :target <display>} …]` for the
    fields that differ between `sv` and `tv` — the wire shape of a
@@ -67,8 +101,8 @@
   [fn-names sv tv]
   (vec (for [f (changed-fields sv tv)]
          {:field (name f)
-          :source (display-value fn-names f (get sv f))
-          :target (display-value fn-names f (get tv f))})))
+          :source (field-value fn-names sv f)
+          :target (field-value fn-names tv f)})))
 
 
 (defn ref-ids

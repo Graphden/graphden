@@ -3,7 +3,7 @@
 
    `diff-branches-view-facts` enriches the flat symmetric `mrg/diff-branches`
    result with facts the fn graph groups for the editor. Each entry carries human
-   labels (slot name, item position) and — for `:modified` rows — the
+   labels (input paths) and — for `:modified` rows — the
    per-field before/after pairs (`field-diff`, shared with the merge
    conflict payload). Id-like values are resolved to names where one
    exists (owning fn, slot, fn-typed ref fields) and ids are
@@ -11,6 +11,7 @@
    app.branches fn graph; the flat v1 diff JSON remains unchanged."
   (:require
     [clojure.string :as str]
+    [graphden.input.rows :as rows]
     [graphden.storage.protocol.core :as sp]
     [graphden.util.ns-path :as ns-path]
     [graphden.versioning.branch-local :as bl]
@@ -25,42 +26,29 @@
 
 
 (defn- owner-fn-id
-  "The fn whose card a diff row belongs under. Mirrors
-   `mrg/conflict-owning-fn-id`, but over the already-resolved rows +
-   a pre-read bindings map (no per-row queries)."
-  [diff bindings-by-id]
-  (case (:entity-name diff)
-    :fn (:entity-id diff)
-    (:fn-slot :binding) (:fn-id (side-version diff))
-    :binding-list-item (:fn-id (get bindings-by-id
-                                    (:binding-id (side-version diff))))
-    nil))
+  [{:keys [entity-name entity-id] :as diff}]
+  (fd/owner-id entity-name entity-id (side-version diff)))
 
 
 (defn- entry-slot-id
-  [diff bindings-by-id]
-  (case (:entity-name diff)
-    (:fn-slot :binding) (:slot-id (side-version diff))
-    :binding-list-item (:slot-id (get bindings-by-id
-                                      (:binding-id (side-version diff))))
-    nil))
+  [diff]
+  (rows/display-slot-id (assoc (side-version diff) :target-path (fd/slot-path diff))))
 
 
 (defn- binding-preview
   "One-line description of a binding's present side — shown for rows
    that exist on only one branch (nothing to pair field-by-field)."
   [fn-names m]
-  (->> [(when (some? (:value m))
-          (str "value = " (fd/display-value fn-names :value (:value m))))
+  (->> [(when (:value-present m)
+          (str "value = " (fd/field-value fn-names m :value)))
+        (when (:public-name m) (str "name = " (:public-name m)))
         (when (:ref-fn-id m)
           (str "ref → " (fd/fn-label fn-names (:ref-fn-id m))))
         (when (:type-override-fn-id m)
           (str "type ⇒ " (fd/fn-label fn-names (:type-override-fn-id m))))
         (when (:terminal m) "terminal")
-        (when (:list-append m) "list-append")
-        (when (:list-closed m) "list-closed")
-        (when (some? (:description m))
-          (str "“" (fd/truncate (:description m) 60) "”"))]
+        (when (:resolver-fn-id m)
+          (str "resolver → " (fd/fn-label fn-names (:resolver-fn-id m))))]
        (remove nil?)
        (str/join " · ")
        (not-empty)))
@@ -72,14 +60,7 @@
     (case entity-name
       :fn (when-let [d (:description m)] (str "“" (fd/truncate d 80) "”"))
       :fn-slot (some->> (:position m) (str "at position "))
-      :binding (binding-preview fn-names m)
-      :binding-list-item
-      (->> [(when (some? (:value m))
-              (fd/display-value fn-names :value (:value m)))
-            (when (:ref-fn-id m) (str "→ " (fd/fn-label fn-names (:ref-fn-id m))))]
-           (remove nil?)
-           (str/join " ")
-           (not-empty))
+      :input-binding (binding-preview fn-names m)
       ;; Frontend-asset override (Operate → Assets) — no owning fn;
       ;; the served path is the whole story.
       :resource-override (some-> (:path m) str)
@@ -90,27 +71,26 @@
   "One display entry for a diff row: label parts + either the
    field-level before/after pairs (`:modified`) or a one-line preview
    of the present side."
-  [fn-names slots-by-id bindings-by-id
+  [fn-names slots-by-id
    {:keys [entity-name entity-id change source-version target-version]
     :as diff}]
-  (let [slot-id (entry-slot-id diff bindings-by-id)
+  (let [slot-id (entry-slot-id diff)
         fields (when (= :modified change)
                  (fd/field-entries fn-names source-version target-version))]
     (cond-> {:entity-name entity-name
              :entity-id (str entity-id)
              :change change}
       slot-id (assoc :slot-id (str slot-id)
-                     :slot-name (:name (get slots-by-id slot-id)))
-      (= :binding entity-name) (assoc :binding-id (str entity-id))
+                     :slot-name (fd/path-label slots-by-id (fd/slot-path diff)))
+      (= :input-binding entity-name) (assoc :binding-id (str entity-id))
+      (and (= :input-binding entity-name) (:value-present source-version)
+           (not (:resolver-fn-id source-version)))
+      (assoc :source-literal true)
       ;; The RAW ref ids beside the labels: the editor's compare mode
       ;; draws the compared branch's subtree for a replaced ref, and a
       ;; label cannot be fetched.
       (:ref-fn-id source-version) (assoc :source-ref (str (:ref-fn-id source-version)))
       (:ref-fn-id target-version) (assoc :target-ref (str (:ref-fn-id target-version)))
-      (= :binding-list-item entity-name)
-      (assoc :binding-id (str (:binding-id (side-version diff)))
-             :item-id (str entity-id)
-             :position (:position (side-version diff)))
       (seq fields) (assoc :fields fields)
       (not= :modified change)
       (assoc :preview (entry-preview fn-names diff)))))
@@ -139,22 +119,11 @@
   [base-storage source-branch-id target-branch-id]
   (let [{:keys [diffs]} (mrg/diff-branches base-storage
                                            source-branch-id target-branch-id)
-        li-binding-ids (->> diffs
-                            (filter #(= :binding-list-item (:entity-name %)))
-                            (keep #(:binding-id (side-version %)))
-                            (distinct)
-                            (vec))
-        bindings-by-id (if (seq li-binding-ids)
-                         (sp/read-entities base-storage :binding li-binding-ids)
-                         {})
-        slot-ids (->> diffs
-                      (keep #(entry-slot-id % bindings-by-id))
-                      (distinct)
-                      (vec))
+        slot-ids (into [] (comp (mapcat fd/slot-path) (distinct)) diffs)
         slots-by-id (if (seq slot-ids)
                       (sp/read-entities base-storage :slot slot-ids)
                       {})
-        rows (mapv #(assoc % ::owner (owner-fn-id % bindings-by-id)) diffs)
+        rows (mapv #(assoc % ::owner (owner-fn-id %)) diffs)
         ref-ids (fd/ref-ids (mapcat (juxt :source-version :target-version) diffs))
         name-ids (into ref-ids (keep ::owner rows))
         fn-names (fd/resolve-fn-names base-storage name-ids
@@ -187,7 +156,7 @@
                               (distinct (map ::owner rows))))
         prepared (mapv (fn [diff]
                          (assoc (get owner-info (::owner diff))
-                                :entry (entry fn-names slots-by-id bindings-by-id diff)))
+                                :entry (entry fn-names slots-by-id diff)))
                        rows)]
     {:source-branch-id source-branch-id
      :target-branch-id target-branch-id

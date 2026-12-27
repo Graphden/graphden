@@ -1,6 +1,7 @@
 (ns graphden.input.rows
   "Validated persisted addresses and expressions for offline structured inputs."
   (:require
+    [clojure.string :as str]
     [graphden.input.core :as input]))
 
 
@@ -120,3 +121,15 @@
     (if (= 1 (count scopes))
       (first (vals scopes))
       (into {} cat (vals scopes)))))
+
+
+(defn display-slot-id
+  "Match a root field or nested input address to its layout anchor."
+  [{:keys [fn-id target-path scope-path]}]
+  (when (seq target-path)
+    (if (or (seq scope-path) (next target-path))
+      (let [key (str "input/" fn-id "/"
+                     (when (seq scope-path) (str (str/join "/" scope-path) "/scope/"))
+                     (str/join "/" target-path))]
+        (java.util.UUID/nameUUIDFromBytes (String/.getBytes key java.nio.charset.StandardCharsets/UTF_8)))
+      (first target-path))))

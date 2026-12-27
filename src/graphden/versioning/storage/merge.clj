@@ -12,7 +12,7 @@
 
    Detects conflicts in any versioned entity — see
    `graphden.versioning.storage.resolution/entity-config` for the
-   authoritative list (fn / fn-slot / binding / binding-list-item /
+   authoritative list (fn / fn-slot / input-binding /
    resource-override)."
   (:require
     [clojure.set :as set]
@@ -227,34 +227,10 @@
            (res/extract-version-data version (:version-id-field (get res/entity-config entity-name))))))
 
 
-(defn- conflict-owning-fn-id
-  "The fn-id whose `:branch-local?` flag governs a conflicting entity.
-   `:fn` is its own owner; `:binding`/`:fn-slot` resolved rows carry
-   `:fn-id`; `:binding-list-item` chains through its owning binding
-   (`bindings-by-id`, read once for the whole scan). `:slot` is a global
-   identity shared across fns (no single owner), so nil — never filtered
-   as branch-local. Returns nil when no owner can be determined."
-  [bindings-by-id entity-name entity-id resolved]
-  (case entity-name
-    :fn entity-id
-    (:fn-slot :binding) (:fn-id resolved)
-    :binding-list-item (:fn-id (get bindings-by-id (:binding-id resolved)))
-    nil))
-
-
-(defn- conflict-slot-id
-  [bindings-by-id entity-name resolved]
-  (case entity-name
-    (:fn-slot :binding) (:slot-id resolved)
-    :binding-list-item (:slot-id (get bindings-by-id (:binding-id resolved)))
-    nil))
-
-
 (defn- conflict-rows
   "The `[{:entity-name :entity-id :source-version :target-version
    :slot-name :fields} …]` payload for `divergent-ids`' result: one
-   identity read per type, one read of the list-items' bindings and of
-   the slots named, one name resolution for the fn-typed refs — all
+   identity read per type, one read of the slots named, one name resolution for the fn-typed refs — all
    batched, and none of it runs when nothing diverged. Branch-local fns
    are dropped here (see `detect-conflicts`)."
   [base-storage {:keys [ids src tgt]} source-branch-id target-branch-id]
@@ -270,24 +246,15 @@
                {:entity-name entity-name :entity-id eid
                 :source-version sv :target-version tv})
         present (fn [{:keys [source-version target-version]}] (or source-version target-version))
-        item-binding-ids (into [] (comp (filter #(= :binding-list-item (:entity-name %)))
-                                        (keep #(:binding-id (present %)))
-                                        (distinct))
-                               rows)
-        bindings-by-id (if (seq item-binding-ids)
-                         (sp/read-entities base-storage :binding item-binding-ids)
-                         {})
-        slot-ids (into [] (comp (keep #(conflict-slot-id bindings-by-id (:entity-name %) (present %)))
-                                (distinct))
-                       rows)
+        slot-ids (into [] (comp (mapcat fd/slot-path) (distinct)) rows)
         slots-by-id (if (seq slot-ids) (sp/read-entities base-storage :slot slot-ids) {})
         fn-names (fd/resolve-fn-names base-storage
                                       (fd/ref-ids (mapcat (juxt :source-version :target-version) rows))
                                       source-branch-id target-branch-id)]
     (vec
       (for [{:keys [entity-name entity-id source-version target-version] :as row} rows
-            :let [owner (conflict-owning-fn-id bindings-by-id entity-name entity-id (present row))
-                  slot-id (conflict-slot-id bindings-by-id entity-name (present row))]
+            :let [owner (fd/owner-id entity-name entity-id (present row))
+                  path (fd/slot-path row)]
             ;; A branch-local fn's config is intentionally
             ;; per-branch — it must NEVER surface as a merge
             ;; conflict. The resolver already drops its
@@ -300,7 +267,7 @@
         (cond-> (assoc row :fields (if (and source-version target-version)
                                      (fd/field-entries fn-names source-version target-version)
                                      []))
-          slot-id (assoc :slot-name (:name (get slots-by-id slot-id))))))))
+          (seq path) (assoc :slot-name (fd/path-label slots-by-id path)))))))
 
 
 (defn- merge-conflicts
@@ -672,36 +639,23 @@
    whole ~thousands-of-fns registry (the recompile the next request
    would otherwise pay is the post-merge stall).
 
-   Mapping to the owner fn: `fn-version` / `fn-slot-version` /
-   `binding-version` all denormalise `:fn-id`; `binding-list-item-
-   version` carries only `:binding-id`, so we read those bindings to
-   recover their `:fn-id`. `:slot` is not versioned (absent from
-   `entity-config`), so there is no shared-slot fan-out to worry
-   about."
+   Each version stores the owning function identity directly."
   [base-storage source-branch-id]
   (let [own-fn-ids (fn [version-entity]
                      (into #{} (keep :fn-id)
                            (sp/query-entities base-storage version-entity
-                                              {:branch-id source-branch-id})))
-        item-binding-ids (into #{} (keep :binding-id)
-                               (sp/query-entities base-storage :binding-list-item-version
-                                                  {:branch-id source-branch-id}))
-        item-fn-ids (when (seq item-binding-ids)
-                      (into #{} (keep :fn-id)
-                            (vals (sp/read-entities base-storage :binding
-                                                    (vec item-binding-ids)))))]
+                                              {:branch-id source-branch-id})))]
     (set/union (own-fn-ids :fn-version)
                (own-fn-ids :fn-slot-version)
-               (own-fn-ids :binding-version)
-               (or item-fn-ids #{}))))
+               (own-fn-ids :input-binding-version))))
 
 
 (defn- assert-merge-preserves-uniqueness!
   "Guards the per-branch RESOLVED-VIEW uniqueness invariants across a
    merge. `detect-conflicts` keys on `[entity-name entity-id]`, so two
    DISTINCT entities independently created on divergent branches with the
-   same per-branch-unique key — a `:fn`'s `(namespace-id, name)` or a
-   `:binding-list-item`'s `(binding-id, position)` — are NOT a conflict.
+   same per-branch-unique key — a `:fn`'s `(namespace-id, name)` or an
+   input address — are NOT a conflict.
    Merging one branch into the other then surfaces BOTH onto the target,
    leaving a resolved view that direct create/update reject and that
    name→id resolution / sync (`:packages/ambiguous-ref`) treat as an error.
@@ -722,8 +676,6 @@
   (doseq [[entity-name version-entity id-field check!]
           [[:input-binding :input-binding-version :input-binding-id input-storage/check-collisions!]
            [:fn :fn-version :fn-id uniq/check-fn-name-collisions!]
-           [:binding-list-item :binding-list-item-version :item-id
-            uniq/check-list-item-position-collisions!]
            [:resource-override :resource-override-version :override-id
             uniq/check-resource-override-path-collisions!]]]
     (let [src-ids (into #{} (keep id-field)

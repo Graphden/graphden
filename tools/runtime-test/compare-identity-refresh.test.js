@@ -1,6 +1,6 @@
 'use strict';
 
-// Compare annotations keep slot/item identity, refresh the open surfaces and
+// Compare annotations keep slot/nested field identity, refresh the open surfaces and
 // discard stale async refreshes. Run: node tools/runtime-test/compare-identity-refresh.test.js
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -30,11 +30,11 @@ const ctx = vm.createContext({
 ctx.window = ctx;
 installWindowEvents(ctx);
 vm.runInContext(fs.readFileSync(path.join(EDITOR, 'editor-diff-mode.js'), 'utf8'), ctx);
-const binding = (slot, source) => ({ 'entity-name': 'binding', 'entity-id': 'b-' + slot,
+const binding = (slot, source) => ({ 'entity-name': 'input-binding', 'entity-id': 'b-' + slot,
   'slot-id': slot, 'slot-name': 'same-label', change: 'modified',
   fields: [{ field: 'value', source, target: 'old' }] });
-const item = (id, position, sourceRef, targetRef) => ({ 'entity-name': 'binding-list-item',
-  'entity-id': id, 'item-id': id, 'slot-id': 'list-slot', 'slot-name': 'items',
+const item = (id, position, sourceRef, targetRef) => ({ 'entity-name': 'input-binding',
+  'entity-id': id, 'slot-id': id, 'slot-name': 'items',
   change: 'modified', position, 'source-ref': sourceRef, 'target-ref': targetRef,
   fields: [{ field: 'ref-fn-id', source: sourceRef, target: targetRef }] });
 const group = { 'fn-id': 'owner', __kind: 'modified', entries: [
@@ -51,8 +51,8 @@ vm.runInContext('_gdDiffMode = fixture;', ctx);
   assert.equal(details['first-slot'].fields[0].source, 'first-new');
   assert.equal(details['second-slot'].fields[0].source, 'second-new');
   assert.equal(details['same-label'], undefined, 'Labels are never comparison keys');
-  assert.equal(details['list-slot'].sourceRef, null, 'An aggregate list has no first-item replacement');
-  const arg = (id) => ({ 'fn-id': 'owner', 'slot-id': 'list-slot', 'item-id': id });
+  assert.equal(details['list-slot'], undefined, 'An aggregate list has no first-item replacement');
+  const arg = (id) => ({ 'fn-id': 'owner', 'slot-id': id });
   assert.equal(ctx.gdDiffArgDetails(arg('item-zero')).sourceRef, 'new-zero');
   assert.equal(ctx.gdDiffArgDetails(arg('item-one')).sourceRef, 'new-one');
   assert.equal(ctx.gdDiffArgDetails(arg('unchanged-item')), null, 'Unchanged items have no false badge');
@@ -73,7 +73,7 @@ vm.runInContext('_gdDiffMode = fixture;', ctx);
   await pending;
   assert.equal(ctx.gdDiffModeActive(), false, 'An exited comparison is never resurrected');
   assert.equal(draws.length, 1, 'A stale refresh never rebuilds the current graph');
-  // Production ghost selection preserves item identity and each visual use.
+  // Production ghost selection preserves nested field identity and each visual use.
   vm.runInContext('_gdDiffMode = fixture;', ctx);
   ctx.argRowFromNode = (data) => data.arg;
   const edge = (id, itemId) => ({
@@ -89,7 +89,7 @@ vm.runInContext('_gdDiffMode = fixture;', ctx);
   const wants = ctx._gdGhostWants();
   assert.equal(wants.length, 3, 'Two uses and a different item each keep their own ghost');
   assert.deepEqual(Array.from(wants, (want) => want.ref), ['new-zero', 'new-zero', 'new-one']);
-  assert.equal(wants[2].slot, 'renamed-items[1]', 'A rename changes the label, never item matching');
+  assert.equal(wants[2].slot, 'renamed-items', 'A rename changes the label, never field matching');
   assert.match(ctx.gdDiffDetailSummary(ctx.gdDiffArgDetails(arg('item-one'))), /new-one/);
   assert.doesNotMatch(ctx.gdDiffDetailSummary(ctx.gdDiffArgDetails(arg('item-one'))), /new-zero/);
 

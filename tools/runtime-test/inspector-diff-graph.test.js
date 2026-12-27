@@ -15,7 +15,7 @@ function fixture() {
   document.body.appendChild(inspector);
   const group = {'fn-id': 'f', change: 'modified', __effects: 'pure → io',
     'branch-local?': true, entries: [
-      {'entity-name': 'binding', 'entity-id': 'b', 'slot-name': 'x', change: 'modified',
+      {'entity-name': 'input-binding', 'entity-id': 'b', 'slot-name': 'x', change: 'modified',
         fields: [{field: 'value', target: '1', source: '2'}]},
       {'entity-name': 'fn-slot', 'entity-id': 's', change: 'added-in-source', preview: 'added slot'},
     ]};

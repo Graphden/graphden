@@ -98,56 +98,37 @@
 ;; === ownership + slot resolution ============================================
 
 (deftest owner-fn-id-per-entity-type-test
-  (let [fid #uuid "bbbbbbbb-2222-4222-8222-222222222222"
-        bid #uuid "cccccccc-3333-4333-8333-333333333333"
-        bindings {bid {:id bid :fn-id fid :slot-id nil}}]
-    (testing "an fn row owns itself"
-      (is (= fid (owner-fn-id {:entity-name :fn :entity-id fid} {}))))
-    (testing "fn-slot / binding rows carry :fn-id — source side preferred"
-      (is (= fid (owner-fn-id {:entity-name :binding
-                               :source-version {:fn-id fid}} {}))))
-    (testing "target side is the fallback when the source is absent"
-      (is (= fid (owner-fn-id {:entity-name :fn-slot
-                               :source-version nil
-                               :target-version {:fn-id fid}} {}))))
-    (testing "list items resolve their owner through the bindings map"
-      (is (= fid (owner-fn-id {:entity-name :binding-list-item
-                               :source-version {:binding-id bid}}
-                              bindings))))
-    (testing "ownerless entity types answer nil"
-      (is (nil? (owner-fn-id {:entity-name :resource-override} {}))))))
+  (let [fid (random-uuid)]
+    (is (= fid (owner-fn-id {:entity-name :fn :entity-id fid})))
+    (is (= fid (owner-fn-id {:entity-name :input-binding :source-version {:fn-id fid}})))
+    (is (= fid (owner-fn-id {:entity-name :fn-slot :target-version {:fn-id fid}})))
+    (is (nil? (owner-fn-id {:entity-name :resource-override})))))
 
 
 (deftest entry-slot-id-test
-  (let [sid #uuid "dddddddd-4444-4444-8444-444444444444"
-        bid #uuid "eeeeeeee-5555-4555-8555-555555555555"]
-    (is (= sid (entry-slot-id {:entity-name :binding
-                               :source-version {:slot-id sid}} {})))
-    (is (= sid (entry-slot-id {:entity-name :binding-list-item
-                               :source-version {:binding-id bid}}
-                              {bid {:slot-id sid}})))
-    (is (nil? (entry-slot-id {:entity-name :fn} {})))))
+  (let [sid (random-uuid)
+        fid (random-uuid)
+        anchor (fn [path]
+                 (entry-slot-id {:entity-name :input-binding
+                                 :source-version {:fn-id fid :target-path path}}))]
+    (is (= sid (anchor [(str sid)])))
+    (is (not= (anchor [fid sid]) (anchor [sid sid])))
+    (is (= (anchor [fid sid]) (anchor [(str fid) (str sid)])))
+    (is (nil? (entry-slot-id {:entity-name :fn})))))
 
 
-;; === previews ===============================================================
-
-(deftest binding-preview-composes-facets-test
-  (let [r #uuid "aaaaaaaa-1111-4111-8111-111111111111"
-        t #uuid "bbbbbbbb-2222-4222-8222-222222222222"
-        names {r "handler" t "text"}]
-    (testing "every present facet joins with a middot"
-      (is (= (str "value = 8080 · ref → :handler · type ⇒ :text"
-                  " · terminal · list-append · list-closed · “tuned”")
-             (binding-preview names {:value 8080
-                                     :ref-fn-id r
-                                     :type-override-fn-id t
-                                     :terminal true
-                                     :list-append true
-                                     :list-closed true
-                                     :description "tuned"}))))
-    (testing "false is a VALUE (some?), absent facets vanish, empty map is nil"
-      (is (= "value = false" (binding-preview names {:value false})))
-      (is (nil? (binding-preview names {}))))))
+(deftest binding-preview-test
+  (let [r (random-uuid)
+        names {r "handler"}
+        secret {:value-present true :value "private-path" :resolver-fn-id r}]
+    (is (= "name = port" (binding-preview names {:public-name "port"})))
+    (is (= "value = false" (binding-preview names {:value-present true :value false})))
+    (is (= "value = null" (binding-preview names {:value-present true})))
+    (is (nil? (binding-preview names {})))
+    (is (= "value = ••• · resolver → :handler" (binding-preview names secret)))
+    (is (= [{:field "value" :source "•••" :target "•••"}]
+           (:fields (entry names {} {:entity-name :input-binding :entity-id r :change :modified
+                                     :source-version secret :target-version (assoc secret :value "other")}))))))
 
 
 (deftest entry-preview-per-entity-type-test
@@ -160,11 +141,11 @@
       (is (= "at position 2"
              (entry-preview {} {:entity-name :fn-slot
                                 :source-version {:position 2}}))))
-    (testing ":binding-list-item joins value and ref arrow"
-      (is (= "10 → :handler"
+    (testing "input names a referenced function"
+      (is (= "ref → :handler"
              (entry-preview {r "handler"}
-                            {:entity-name :binding-list-item
-                             :source-version {:value 10 :ref-fn-id r}}))))
+                            {:entity-name :input-binding
+                             :source-version {:ref-fn-id r}}))))
     (testing ":resource-override is just its served path"
       (is (= "/editor.css"
              (entry-preview {} {:entity-name :resource-override
@@ -180,11 +161,11 @@
   (let [eid #uuid "cccccccc-3333-4333-8333-333333333333"
         sid #uuid "dddddddd-4444-4444-8444-444444444444"
         slots {sid {:id sid :name "port"}}
-        e (entry {} slots {}
-                 {:entity-name :binding :entity-id eid :change :modified
-                  :source-version {:slot-id sid :value 9090}
-                  :target-version {:slot-id sid :value 8080}})]
-    (is (= {:entity-name :binding
+        e (entry {} slots
+                 {:entity-name :input-binding :entity-id eid :change :modified
+                  :source-version {:target-path [sid] :value 9090}
+                  :target-version {:target-path [sid] :value 8080}})]
+    (is (= {:entity-name :input-binding
             :entity-id (str eid)
             :change :modified
             :slot-id (str sid)
@@ -199,21 +180,12 @@
   (let [eid #uuid "cccccccc-3333-4333-8333-333333333333"
         bid #uuid "eeeeeeee-5555-4555-8555-555555555555"
         sid #uuid "dddddddd-4444-4444-8444-444444444444"
-        e (entry {} {sid {:name "nums"}} {bid {:slot-id sid}}
-                 {:entity-name :binding-list-item :entity-id eid
-                  :change :added-in-source
-                  :source-version {:binding-id bid :position 3 :value 10}
-                  :target-version nil})]
-    (is (= {:entity-name :binding-list-item
-            :entity-id (str eid)
-            :change :added-in-source
-            :slot-id (str sid)
-            :slot-name "nums"
-            :binding-id (str bid)
-            :item-id (str eid)
-            :position 3
-            :preview "10"}
-           e))
+        e (entry {} {sid {:name "port"} bid {:name "server"}}
+                 {:entity-name :input-binding :entity-id eid :change :added-in-source
+                  :source-version {:fn-id eid :target-path [bid sid] :value-present true :value 10}})]
+    (is (= "server.port" (:slot-name e)))
+    (is (= (str eid) (:binding-id e)))
+    (is (= "value = 10" (:preview e)))
     (is (not (contains? e :fields)))))
 
 
@@ -309,14 +281,14 @@
         fs1 #uuid "55555555-5555-4555-8555-555555555555"
         li1 #uuid "66666666-6666-4666-8666-666666666666"
         ro1 #uuid "77777777-7777-4777-8777-777777777777"
-        diffs [{:entity-name :binding-list-item :entity-id li1
+        diffs [{:entity-name :input-binding :entity-id li1
                 :change :added-in-source
-                :source-version {:binding-id b1 :position 3 :value 10}
+                :source-version {:fn-id fn-a :target-path [s1 s1] :value-present true :value 10}
                 :target-version nil}
-               {:entity-name :binding :entity-id b1 :change :modified
-                :source-version {:fn-id fn-a :slot-id s1 :value 9090
+               {:entity-name :input-binding :entity-id b1 :change :modified
+                :source-version {:fn-id fn-a :target-path [s1] :value 9090
                                  :ref-fn-id ref-x}
-                :target-version {:fn-id fn-a :slot-id s1 :value 8080
+                :target-version {:fn-id fn-a :target-path [s1] :value 8080
                                  :ref-fn-id nil}}
                {:entity-name :fn-slot :entity-id fs1
                 :change :added-in-source
@@ -336,8 +308,7 @@
         ns-web #uuid "0000000a-0000-4000-8000-0000000000aa"
         ns-http #uuid "0000000b-0000-4000-8000-0000000000bb"
         storage (read-only-storage
-                  {:binding {b1 {:id b1 :fn-id fn-a :slot-id s1}}
-                   :slot {s1 {:id s1 :name "port"}}
+                  {:slot {s1 {:id s1 :name "port"}}
                    :fn {fn-a {:id fn-a :name "alpha" :namespace-id ns-http}
                         fn-anon {:id fn-anon :name nil}}
                    :ns {ns-web {:id ns-web :name "web" :parent-id nil}
@@ -391,7 +362,7 @@
       (is (every? :branch-local? alpha-rows)))
 
     (testing "all entry kinds reach the graph for ordering"
-      (is (= #{:fn :fn-slot :binding :binding-list-item}
+      (is (= #{:fn :fn-slot :input-binding}
              (set (map :entity-name alpha-entries)))))
 
     (testing "modified fn row pairs before/after per changed field"
@@ -400,17 +371,16 @@
 
     (testing "slot names resolve through the pre-read slot rows, and a
               ref-fn-id resolved only on the TARGET branch still names"
-      (let [binding-e (first (filter #(= :binding (:entity-name %)) alpha-entries))]
+      (let [binding-e (first (filter #(= (str b1) (:entity-id %)) alpha-entries))]
         (is (= "port" (:slot-name binding-e)))
         (is (= [{:field "ref-fn-id" :source ":handler" :target "∅"}
                 {:field "value" :source "9090" :target "8080"}]
                (:fields binding-e)))))
 
-    (testing "list item resolves its slot through the binding pre-read"
-      (let [li-e (first (filter #(= :binding-list-item (:entity-name %)) alpha-entries))]
-        (is (= "port" (:slot-name li-e)))
-        (is (= 3 (:position li-e)))
-        (is (= "10" (:preview li-e)))))
+    (testing "nested fields resolve their entire path"
+      (let [nested (first (filter #(= (str li1) (:entity-id %)) alpha-entries))]
+        (is (= "port.port" (:slot-name nested)))
+        (is (= "value = 10" (:preview nested)))))
 
     (testing "ownerless asset override identifies the assets bucket"
       (is (true? (:assets-only? assets-row)))
@@ -457,22 +427,22 @@
         eid #uuid "33333333-0000-4000-8000-000000000003"
         names {r1 "left" r2 "right"}]
     (testing "a modified ref binding names both sides AND carries their ids"
-      (let [e (entry names {} {}
-                     {:entity-name :binding :entity-id eid :change :modified
+      (let [e (entry names {}
+                     {:entity-name :input-binding :entity-id eid :change :modified
                       :source-version {:ref-fn-id r1 :fn-id eid}
                       :target-version {:ref-fn-id r2 :fn-id eid}})]
         (is (= (str r1) (:source-ref e)))
         (is (= (str r2) (:target-ref e)))
         (is (= [{:field "ref-fn-id" :source ":left" :target ":right"}] (:fields e)))))
     (testing "a one-sided binding carries only the present side's id"
-      (let [e (entry names {} {}
-                     {:entity-name :binding :entity-id eid :change :added-in-source
+      (let [e (entry names {}
+                     {:entity-name :input-binding :entity-id eid :change :added-in-source
                       :source-version {:ref-fn-id r1 :fn-id eid}})]
         (is (= (str r1) (:source-ref e)))
         (is (not (contains? e :target-ref)))))
     (testing "a value binding has no ref keys at all"
       (is (not-any? #{:source-ref :target-ref}
-                    (keys (entry names {} {}
-                                 {:entity-name :binding :entity-id eid :change :modified
+                    (keys (entry names {}
+                                 {:entity-name :input-binding :entity-id eid :change :modified
                                   :source-version {:value 1 :fn-id eid}
                                   :target-version {:value 2 :fn-id eid}})))))))

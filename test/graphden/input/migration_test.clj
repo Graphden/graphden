@@ -242,3 +242,14 @@
         (is (nil? (origins (update-in plan [:additions :input-binding] conj (assoc row :id other)) target)))
         (is (nil? (origins (assoc-in plan [:additions :input-binding-version 0 :scope-path] [other]) target)))))
     (is (nil? (origins plan other)))))
+
+
+(deftest insert-keeps-ownership-and-authorship-on-their-own-tables
+  (let [base {:id (random-uuid) :org-id (random-uuid)}
+        version {:id (random-uuid) :author-id "owner" :author-label "Owner"}]
+    (doseq [entity [:fn-slot :input-binding]]
+      (is (= [base] (#'offline/insert-rows entity [(assoc base :author-id nil :author-label nil)])))
+      (is (thrown? clojure.lang.ExceptionInfo (#'offline/insert-rows entity [version]))))
+    (doseq [entity [:fn-slot-version :input-binding-version]]
+      (is (= [version] (#'offline/insert-rows entity [(assoc version :org-id nil)])))
+      (is (thrown? clojure.lang.ExceptionInfo (#'offline/insert-rows entity [base]))))))

@@ -705,6 +705,22 @@
     (sp/update-entities storage entity (vec batch))))
 
 
+(defn- insert-rows
+  "Resolved readers can carry nil placeholders from the other half of a
+   versioned entity. Keep ownership on identities and authors on versions."
+  [entity rows]
+  (let [foreign (case entity
+                  (:fn-slot :input-binding) [:author-id :author-label]
+                  (:fn-slot-version :input-binding-version) [:org-id]
+                  nil)]
+    (if foreign
+      (mapv (fn [row]
+              (when (some #(some? (get row %)) foreign)
+                (throw (ex-info "Misplaced version metadata" {:type :input/invalid-row :entity entity})))
+              (apply dissoc row foreign)) rows)
+      (vec rows))))
+
+
 (defn- write-plan!
   ([storage plan]
    (write-plan! storage plan (when (some #(get-in plan [:mapping %]) [:registry-adoption :inspector-return :inspector-lint-store :service-resolver])
@@ -712,7 +728,7 @@
   ([storage {:keys [changes additions] :as plan} source]
    (doseq [entity addition-order
            rows (partition-all storage-config/*max-batch-size* (get additions entity))]
-     (sp/create-entities storage entity (vec rows)))
+     (sp/create-entities storage entity (insert-rows entity rows)))
    (write-changes! storage plan changes source)))
 
 

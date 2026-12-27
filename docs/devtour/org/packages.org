@@ -148,26 +148,26 @@ Reads a module's [[file:glossary.org::#term/edn][EDN]] definitions while retaini
 :PROPERTIES:
 :CUSTOM_ID: packages/prepare-module
 :FILE: src/graphden/packages/records/parse.clj
-:LINE: 1185
+:LINE: 1186
 :MINS: 3.2
 :END:
 
 Prepares the module shared by production composition and its type sweep. References resolve within their namespace before dependency sorting, and inline functions expand before checker identities are attached. The public ~parse-module~ entry uses these same indexes to resolve inherited [[file:glossary.org::#term/slot][slot]] ownership before emitting stored rows.
 
-- source :: [[file:../../../src/graphden/packages/records/parse.clj::(defn prepare-module][src/graphden/packages/records/parse.clj:1185]]
+- source :: [[file:../../../src/graphden/packages/records/parse.clj::(defn prepare-module][src/graphden/packages/records/parse.clj:1186]]
 - same file :: [[file:packages.org::#packages/parse-composed][parse-composed]]
 
 * 12. parse-composed
 :PROPERTIES:
 :CUSTOM_ID: packages/parse-composed
 :FILE: src/graphden/packages/records/parse.clj
-:LINE: 736
+:LINE: 737
 :MINS: 4.2
 :END:
 
 Parses a composed function's parents and arguments. A bound argument creates a [[file:glossary.org::#term/binding][binding]] to an inherited [[file:glossary.org::#term/slot][slot]]; a type-only argument declaration can add an own [[file:glossary.org::#term/slot][slot]]. ~resolve-slot-owner~ determines which ancestor owns the targeted [[file:glossary.org::#term/slot][slot]].
 
-- source :: [[file:../../../src/graphden/packages/records/parse.clj::(defn- parse-composed][src/graphden/packages/records/parse.clj:736]]
+- source :: [[file:../../../src/graphden/packages/records/parse.clj::(defn- parse-composed][src/graphden/packages/records/parse.clj:737]]
 - same file :: [[file:packages.org::#packages/prepare-module][prepare-module]]
 
 * 13. resolve-slot-owner
@@ -273,14 +273,14 @@ Restores the type registry without writing graph rows on a pinned restart. The l
 :PROPERTIES:
 :CUSTOM_ID: packages/prepare-stock-application
 :FILE: src/graphden/input/route_mounts.clj
-:LINE: 484
+:LINE: 494
 :MINS: 1.0
 :END:
 
 Selects the installed application's router and its mount binding. The prepared route factories can be reused across branches that share the same verified installation. Each mounted handler keeps its own branch storage and each request gets its own invocation cache.
 
-- source :: [[file:../../../src/graphden/input/route_mounts.clj::(defn prepare-stock-application][src/graphden/input/route_mounts.clj:484]]
-- see also :: [[file:packages.org::#packages/register-linked-types!][register-linked-types!]], [[file:crud.org::#crud/operations-for-request][operations-for-request]]
+- source :: [[file:../../../src/graphden/input/route_mounts.clj::(defn prepare-stock-application][src/graphden/input/route_mounts.clj:494]]
+- see also :: [[file:packages.org::#packages/register-linked-types!][register-linked-types!]], [[file:crud.org::#crud/groups][groups]]
 
 * 21. sync-fn-entities-from-packages!
 :PROPERTIES:

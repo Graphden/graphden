@@ -7,7 +7,7 @@ Type expressions, compatibility, inference, and secret markings.
 
 after: executor
 
-[[file:index.org][index]] · ~115 min
+[[file:index.org][index]] · ~114 min
 
 * 1. bind-input
 :PROPERTIES:
@@ -53,25 +53,25 @@ Normalizes partial record maps and explicit value or reference expressions again
 :PROPERTIES:
 :CUSTOM_ID: types/require-v2!
 :FILE: src/graphden/input/format.clj
-:LINE: 632
+:LINE: 97
 :MINS: 0.8
 :END:
 
 Checks the module format before evaluating package code. A structured declaration uses an input descriptor and separate binding expressions.
 
-- source :: [[file:../../../src/graphden/input/format.clj::(defn require-v2!][src/graphden/input/format.clj:632]]
+- source :: [[file:../../../src/graphden/input/format.clj::(defn require-v2!][src/graphden/input/format.clj:97]]
 
 * 5. parse-module-v2
 :PROPERTIES:
 :CUSTOM_ID: types/parse-module-v2
 :FILE: src/graphden/input/module.clj
-:LINE: 463
-:MINS: 2.0
+:LINE: 483
+:MINS: 1.5
 :END:
 
 Checks each definition against its resolved input descriptor, then collects the records and bindings used to construct the stored input graph.
 
-- source :: [[file:../../../src/graphden/input/module.clj::(defn parse-module-v2][src/graphden/input/module.clj:463]]
+- source :: [[file:../../../src/graphden/input/module.clj::(defn parse-module-v2][src/graphden/input/module.clj:483]]
 - same file :: [[file:types.org::#types/emit-module-v2][emit-module-v2]]
 - referenced from :: [[file:packages.org::#packages/load-sources][load-sources]]
 
@@ -79,13 +79,13 @@ Checks each definition against its resolved input descriptor, then collects the 
 :PROPERTIES:
 :CUSTOM_ID: types/emit-module-v2
 :FILE: src/graphden/input/module.clj
-:LINE: 514
-:MINS: 1.5
+:LINE: 543
+:MINS: 0.8
 :END:
 
 Exports a module with its declared field paths and binding expressions.
 
-- source :: [[file:../../../src/graphden/input/module.clj::(defn emit-module-v2][src/graphden/input/module.clj:514]]
+- source :: [[file:../../../src/graphden/input/module.clj::(defn emit-module-v2][src/graphden/input/module.clj:543]]
 - same file :: [[file:types.org::#types/parse-module-v2][parse-module-v2]]
 
 * 7. resolve-contract
@@ -105,13 +105,13 @@ Resolves an authored input declaration inside a frozen type snapshot. Stable fie
 :PROPERTIES:
 :CUSTOM_ID: types/analyze-effective-input
 :FILE: src/graphden/input/analysis.clj
-:LINE: 298
-:MINS: 3.1
+:LINE: 338
+:MINS: 3.2
 :END:
 
 Builds a graph of evaluated reference uses. Each use has a binding-ID scope. Scoped overlays must fit its target's unoccupied fields. Identity refs do not import target inputs, and callable producers expose constructor inputs. Required addresses and typed projections expose their source inputs. Metadata narrows contracts; value cycles reject. Callable plans separate invocation parameters and captures by origin. Deferred field/container obligations remain explicit. Stored-value resolvers consume their own literal argument without capturing ambient caller fields.
 
-- source :: [[file:../../../src/graphden/input/analysis.clj::(defn analyze-effective-input][src/graphden/input/analysis.clj:298]]
+- source :: [[file:../../../src/graphden/input/analysis.clj::(defn analyze-effective-input][src/graphden/input/analysis.clj:338]]
 - referenced from :: [[file:types.org::#types/compile-stored][compile-stored]], [[file:crud.org::#crud/read-input][read-input]], [[file:crud.org::#crud/with-plan][with-plan]], [[file:crud.org::#crud/proposal][proposal]]
 
 * 9. export-closed
@@ -173,13 +173,13 @@ Matches a frozen stored declaration to the host's native implementation by UUID.
 :PROPERTIES:
 :CUSTOM_ID: types/compile-stored
 :FILE: src/graphden/input/compile.clj
-:LINE: 158
+:LINE: 168
 :MINS: 1.5
 :END:
 
 Runs the structured-input checker on an authorized stored snapshot and prepares a named invocation closure for the ordinary executor. The caller supplies the trusted implementations alongside their frozen signatures and owns the execution authorization boundary. The compiler checks a supplied unary callable in its own cell when a verified native projection carries it as a value. Direct nil predicates validate exact nullable records from materialized native results. A native map can validate the typed prefix returned by native take after the prefix has been realized.
 
-- source :: [[file:../../../src/graphden/input/compile.clj::(defn compile-stored][src/graphden/input/compile.clj:158]]
+- source :: [[file:../../../src/graphden/input/compile.clj::(defn compile-stored][src/graphden/input/compile.clj:168]]
 - see also :: [[file:types.org::#types/resolve-closure][resolve-closure]], [[file:types.org::#types/analyze-effective-input][analyze-effective-input]]
 - same file :: [[file:types.org::#types/compile-boot-stored][compile-boot-stored]]
 - referenced from :: [[file:types.org::#types/compile-boot-stored][compile-boot-stored]]
@@ -188,13 +188,13 @@ Runs the structured-input checker on an authorized stored snapshot and prepares 
 :PROPERTIES:
 :CUSTOM_ID: types/compile-boot-stored
 :FILE: src/graphden/input/compile.clj
-:LINE: 169
+:LINE: 179
 :MINS: 1.0
 :END:
 
 Compiles one authorized root with the native signatures registered at boot. Repeated catalog reads can share a checked program. Each selected call still runs against its own execution context. A private field escaping into the public surface forces compilation of the original graph.
 
-- source :: [[file:../../../src/graphden/input/compile.clj::(defn compile-boot-stored][src/graphden/input/compile.clj:169]]
+- source :: [[file:../../../src/graphden/input/compile.clj::(defn compile-boot-stored][src/graphden/input/compile.clj:179]]
 - see also :: [[file:types.org::#types/compile-stored][compile-stored]]
 - same file :: [[file:types.org::#types/compile-stored][compile-stored]]
 
@@ -215,13 +215,13 @@ Lists primitive value types and the special types ~:any~ and ~:never~. ~:any~ ac
 :PROPERTIES:
 :CUSTOM_ID: types/child-types
 :FILE: src/graphden/types/core/shapes.clj
-:LINE: 545
+:LINE: 542
 :MINS: 1.7
 :END:
 
 Returns the nested types inside each compound type: records, lists, maps, tuples, refinements, secrets, unions, and functions. This traversal shows the data representation used by the rest of the type checker.
 
-- source :: [[file:../../../src/graphden/types/core/shapes.clj::(defn child-types][src/graphden/types/core/shapes.clj:545]]
+- source :: [[file:../../../src/graphden/types/core/shapes.clj::(defn child-types][src/graphden/types/core/shapes.clj:542]]
 - same file :: [[file:types.org::#types/primitives][primitives]], [[file:types.org::#types/taint-with-secret-if-tainted][taint-with-secret-if-tainted]]
 
 * 17. well-formed?
@@ -357,13 +357,13 @@ Removes null from a top-level union; a type containing only null becomes ~:never
 :PROPERTIES:
 :CUSTOM_ID: types/taint-with-secret-if-tainted
 :FILE: src/graphden/types/core/shapes.clj
-:LINE: 613
+:LINE: 610
 :MINS: 3.5
 :END:
 
 Marks a return type as secret when an input contains a secret and the function's rule propagates that marker. The ~[:secret …]~ wrapper carries information needed for subsequent type checks and result [[file:glossary.org::#term/secret][redaction]]; it does not itself store the secret value.
 
-- source :: [[file:../../../src/graphden/types/core/shapes.clj::(defn taint-with-secret-if-tainted][src/graphden/types/core/shapes.clj:613]]
+- source :: [[file:../../../src/graphden/types/core/shapes.clj::(defn taint-with-secret-if-tainted][src/graphden/types/core/shapes.clj:610]]
 - see also :: [[file:types.org::#types/subtype?][subtype?]]
 - same file :: [[file:types.org::#types/primitives][primitives]], [[file:types.org::#types/child-types][child-types]]
 - referenced from :: [[file:crud.org::#crud/create-secret-facts!][create-secret-facts!]]

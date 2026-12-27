@@ -7,7 +7,7 @@ Request validation, stored edits, execution results, and views.
 
 after: storage, types
 
-[[file:index.org][index]] · ~73 min
+[[file:index.org][index]] · ~71 min
 
 * 1. extract-entity-params
 :PROPERTIES:
@@ -100,7 +100,7 @@ Opens the semantic graph writer transaction before acquiring the structured bind
 
 - source :: [[file:../../../src/graphden/input/storage.clj::(defn with-current-binding!][src/graphden/input/storage.clj:91]]
 - see also :: [[file:crud.org::#crud/with-plan][with-plan]]
-- referenced from :: [[file:crud.org::#crud/dispatch][dispatch]], [[file:crud.org::#crud/operations-for-request][operations-for-request]]
+- referenced from :: [[file:crud.org::#crud/dispatch][dispatch]], [[file:crud.org::#crud/groups][groups]]
 
 * 8. dispatch
 :PROPERTIES:
@@ -114,19 +114,19 @@ The graph route fixes the phase and supplies the authenticated request context. 
 
 - source :: [[file:../../../src/graphden/crud/structured_input_http.clj::(defn dispatch][src/graphden/crud/structured_input_http.clj:35]]
 - see also :: [[file:crud.org::#crud/with-current-binding!][with-current-binding!]], [[file:crud.org::#crud/with-plan][with-plan]], [[file:crud.org::#crud/proposal][proposal]]
-- referenced from :: [[file:crud.org::#crud/operations-for-request][operations-for-request]]
+- referenced from :: [[file:crud.org::#crud/groups][groups]]
 
-* 9. operations-for-request
+* 9. groups
 :PROPERTIES:
-:CUSTOM_ID: crud/operations-for-request
-:FILE: src/graphden/input/mcp_request_memo.clj
-:LINE: 261
-:MINS: 3.6
+:CUSTOM_ID: crud/groups
+:FILE: src/graphden/input/repeated_call.clj
+:LINE: 123
+:MINS: 1.9
 :END:
 
 The MCP handler tests a command result and then reports success or failure. These reads share one invocation when their checked programs and request source agree. A new request gets a fresh cache, so replaying a stale edit still runs the version check.
 
-- source :: [[file:../../../src/graphden/input/mcp_request_memo.clj::(defn operations-for-request][src/graphden/input/mcp_request_memo.clj:261]]
+- source :: [[file:../../../src/graphden/input/repeated_call.clj::(defn groups][src/graphden/input/repeated_call.clj:123]]
 - see also :: [[file:crud.org::#crud/dispatch][dispatch]], [[file:crud.org::#crud/with-current-binding!][with-current-binding!]]
 - referenced from :: [[file:packages.org::#packages/prepare-stock-application][prepare-stock-application]]
 

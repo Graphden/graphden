@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.list-builder :as lists]
     [graphden.input.offline-component-inputs :as components]
+    [graphden.input.read-view :as read-view]
     [graphden.packages.records.ids :as ids]
     [graphden.ui.migration-targets :as targets]))
 
@@ -74,3 +75,37 @@
     (doseq [[k v] [[:public-name "default"] [:scope-path []] [:target-path [fallback]]
                    [:expression-kind "ref"] [:public-root false]]]
       (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in stock [:bindings owner 0 k] v)))))))
+
+
+(deftest component-envelope-requires-an-exact-lexical-forward
+  (let [[owner target getter carrier input fallback copy field type] (repeatedly 9 random-uuid)
+        writer {:id getter :ref-fn-id target :target-path [copy]}
+        relay {:scope-path [] :target-path [field] :expression-kind "projection"
+               :projection-path [copy] :projection-scope-path []}
+        port (fn [slot] (assoc relay :target-path [slot] :scope-path [getter] :projection-path [slot]))
+        stock {:bindings {owner [writer relay (port input) (port fallback)]}
+               :by-id {getter writer}
+               :fns {target {:input-type-fn-id carrier}}
+               :members {carrier [{:slot-id input} {:slot-id fallback}]}
+               :fields {input {:name "input"} fallback {:name "default"}
+                        copy {:type-fn-id type} field {:type-fn-id type}}}
+        check #(#'components/lexical-labels % owner writer field)]
+    (is (= ["input" "default"] (mapv :public-name (check stock))))
+    (doseq [[at value] [[[:fields copy :type-fn-id] (random-uuid)]
+                        [[:bindings owner 1 :projection-path] [input]]
+                        [[:bindings owner 2 :scope-path] []]
+                        [[:bindings owner 3 :projection-path] [input]]]]
+      (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in stock at value)))))))
+
+
+(deftest component-envelope-waits-for-missing-descriptors
+  (let [[root owner descriptor other] (repeatedly 4 random-uuid)
+        event (fn [id ms] {:branch-id root :fn-id id :id (random-uuid) :created-at (java.util.Date. ms)})
+        writer (event owner 1)
+        birth (event descriptor 2)
+        versions [(event descriptor 4) (event other 5) writer birth (assoc (event descriptor 3) :branch-id other)]
+        check #(#'components/envelope-stamp {:source {:fn-version %} :root root} owner #{owner})]
+    (with-redefs [read-view/collect-frozen (constantly {:fns {owner {} descriptor {}}})]
+      (is (= birth (check versions)))
+      (let [edit (event owner 3)]
+        (is (= edit (check (conj versions edit))))))))

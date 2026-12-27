@@ -4,12 +4,14 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.list-builder :as lists]
     [graphden.input.list-constructor-receipt :as receipt]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-forwarded-inputs :as forwarded]
     [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.read-view :as read-view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
     [graphden.ui.migration-targets :as targets]
@@ -213,6 +215,61 @@
           rows)))
 
 
+(defn- lexical-labels
+  "The package can name a lexical copy of the input record. Recover the
+   original direct writer only if the copy exists solely to forward it."
+  [stock owner writer stock-field]
+  (let [row (get-in stock [:by-id (:id writer)])
+        [copy] (:target-path row)
+        relay (paths/local-row stock owner stock-field)
+        ports (remove #{relay row} (get-in stock [:bindings owner]))
+        shape #(select-keys (get-in stock [:fields %]) [:type-fn-id :required])]
+    (prove! (and (= [copy] (:target-path row)) (uuid? copy) (not= copy stock-field) (= (shape copy) (shape stock-field))
+                 (= ["projection" [] [copy]] (mapv relay [:expression-kind :projection-scope-path :projection-path]))
+                 (= 2 (count ports))))
+    (mapv (fn [k]
+            (let [field (paths/slot stock (:ref-fn-id writer) k)
+                  port (one (filter #(= [field] (:target-path %)) ports))]
+              (prove! (= ["projection" [(:id writer)] [] [field]]
+                         (mapv port [:expression-kind :scope-path :projection-scope-path :projection-path])))
+              {:fn-id owner :id (migration/derived-id :envelope-label owner (:id writer) field) :scope-path [(:id writer)] :target-path [field]
+               :public-name k :public-root true :value-present false}))
+          ["input" "default"])))
+
+
+(defn- envelope-captures
+  [{:keys [graph target list-paths member-events]} parent family fallback position]
+  (let [callbacks (filter #(= ["candidate"] (get-in graph [:fn-map % :lambda-params])) family)
+        owner (if fallback parent (when (seq callbacks) (one callbacks)))]
+    (when owner
+      (let [k (if fallback :default :candidate)
+            input (get-in target [:fns owner :input-type-fn-id])
+            field (or fallback (paths/slot target owner "candidate"))
+            sites (or (seq (:readers (routes/supplied-reader-ownership graph owner k)))
+                      (routes/captured-readers graph owner k))
+            ports (for [{:keys [slot-id uses]} sites :when (seq uses)]
+                    (scoped/replay-address @list-paths [uses [slot-id]]))
+            member {:id (ids/fn-slot-id input field) :fn-id input :slot-id field :position position}]
+        (prove! (and (seq ports)
+                     (if fallback
+                       (and (not (member-events (:id member))) (every? #(= field (:slot-id %)) sites))
+                       (and (empty? (get-in graph [:children-by-fn owner]))
+                            (= [field] (map :slot-id (remove #(seq (:uses %)) sites)))))))
+        (cond-> {:owner owner :input input :routes (mapv #(paths/project owner field %) (distinct ports))}
+          fallback (assoc :members [member]))))))
+
+
+(defn- envelope-stamp
+  "The package may have installed list descriptors after their consumers.
+   Wait for both the last reader edit and the first version of every type."
+  [{:keys [source root target] :as ctx} owner family]
+  (let [dependencies (set (keys (:fns (read-view/collect-frozen owner target))))
+        versions (filter #(and (= root (:branch-id %)) (dependencies (:fn-id %))) (:fn-version source))
+        order (juxt :created-at :id)
+        births (map #(first (sort-by order %)) (vals (group-by :fn-id versions)))]
+    (last (sort-by order (concat births (revisions/closure-events ctx family))))))
+
+
 (defn- envelope-frames
   [{:keys [graph stock target root projected member-events list-paths origins] :as ctx}
    {:keys [closure analyze add-frame]} {owner :fn-id [field] :target-path :as writer}]
@@ -222,23 +279,33 @@
                 :position (inc (reduce max -1 (map :position (get-in target [:members input]))))}
         family (closure owner)
         _ (prove! (seq family))
-        stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx family)))
+        stamp (envelope-stamp ctx owner family)
         sites (paths/original-reads graph writer)
         ports (mapv (fn [{:keys [uses slot-id]}] (scoped/replay-address @list-paths [uses [slot-id]])) sites)
         reads (mapv #(paths/project parent field %) (distinct ports))
-        labels (envelope-labels stock owner writer)
-        rows (concat reads labels)
+        stock-field (paths/slot stock parent "inputs")
+        lexical? (not= field stock-field)
+        labels (if lexical?
+                 (lexical-labels stock owner writer stock-field)
+                 (do (prove! (= [field] (get-in stock [:by-id (:id writer) :target-path])))
+                     (envelope-labels stock owner writer)))
+        entries (surface/public-free-entries parent graph)
+        names (mapv :ext-name entries)
+        extra (when lexical? (envelope-captures ctx parent family (:slot-id (second entries)) (inc (:position member))))
+        rows (concat reads labels (:routes extra))
         shape (juxt :scope-path :target-path :projection-path :projection-scope-path)
-        expected (projected-reads stock parent field)]
+        expected (projected-reads stock parent stock-field)]
     (prove! (and (= #{owner} (get-in graph [:children-by-fn parent]))
                  (= [:input :default] (mapv :ext-name (surface/public-free-entries owner graph)))
-                 (= [:inputs] (mapv :ext-name (surface/public-free-entries parent graph)))
+                 (contains? #{[:inputs] [:inputs :default]} names)
                  (empty? (get-in graph [:children-by-fn owner]))
                  (= writer (one (get-in target [:bindings owner])))
-                 (= field (paths/slot stock parent "inputs"))
+                 (= field (:slot-id (first entries)))
+                 (= (select-keys (get-in stock [:fields stock-field]) [:type-fn-id :required])
+                    (select-keys (get-in target [:fields field]) [:type-fn-id :required]))
                  (not (member-events (:id member)))
                  (not-any? #(= field (:slot-id %)) (get-in target [:members input]))
-                 (seq sites) (= (frequencies (map shape reads)) (frequencies (map shape expected)))
+                 (seq sites) (= (frequencies (map #(shape (assoc % :projection-path [stock-field])) reads)) (frequencies (map shape expected)))
                  (revisions/single-root-event root [stamp])
                  (every? (fn [id]
                            (when-let [event (revisions/single-root-event root (projected id))]
@@ -249,22 +316,25 @@
                 :adapter-stamps (zipmap (map :id reads) (repeat stamp))}
           child {:owner owner :input (get-in target [:fns owner :input-type-fn-id])
                  :routes labels :events [stamp] :adapter-stamps (zipmap (map :id labels) (repeat stamp))}
-          candidate (reduce add-frame target [base child])
+          frames (cond-> [base child]
+                   extra (conj (assoc extra :events [stamp]
+                                      :adapter-stamps (zipmap (map :id (:routes extra)) (repeat stamp)))))
+          candidate (reduce add-frame target frames)
           a (analyze candidate parent)
           b (analyze candidate owner)
           public #(mapv :name (get-in % [:public-input :root :fields]))
           links (into {} (map (juxt :from :source)) (:projections a))]
       (prove! (and (= :checked (:status a) (:status b))
-                   (= [:inputs] (public a)) (= [:input :default] (public b))
+                   (= names (public a)) (= [:input :default] (public b))
                    (every? #(= [[parent []] [field]] (paths/terminal links @list-paths parent %)) sites)))
-      [base child])))
+      frames)))
 
 
 (defn installed-envelope
   [{:keys [target stock] :as ctx} plan {:keys [install] :as ops}]
   (reduce (fn [result {:keys [id code] :as issue}]
             (let [{[field] :target-path :as row} (get-in target [:by-id id])
-                  shape (juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id)]
+                  shape (juxt :fn-id :scope-path :expression-kind :ref-fn-id)]
               (if (and (= :cross-reference-input code) (= "inputs" (get-in target [:fields field :name]))
                        (= "ref" (:expression-kind row)) (= [] (:scope-path row))
                        (= (shape row) (shape (get-in stock [:by-id id]))))

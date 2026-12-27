@@ -479,7 +479,9 @@
   [fields {:keys [fn-id id scope-path target-path] :as row}]
   (let [query (ids/fn-id "web.crud" :query-param)]
     (when (and (= query fn-id) (seq scope-path)
-               (= id (migration/derived-id :query-projection query scope-path target-path)))
+               (or (= id (migration/derived-id :query-projection query scope-path target-path))
+                   (and (not (:public-root row))
+                        (= id (migration/derived-id :inherited-reader query scope-path target-path)))))
       (let [source (forwarding-source row)
             target (get-in fields [(first target-path) :name])]
         (cond
@@ -517,6 +519,16 @@
          (= id (migration/derived-id :inherited-reader fn-id scope-path target-path)))))
 
 
+(def ^:private execution-list-readers
+  (let [execution (partial ids/fn-id "app.execution")]
+    {(execution :_list-executions-by-fn)
+     [:archived-reference-reader (ids/slot-id (execution :_anon-f21114a96d6a6c16) :parsed)]
+     (execution :_list-exec-apply-by-fn)
+     [:archived-reference-reader (ids/slot-id (execution :_list-exec-by-fn-version-found?) :version-id)]
+     (execution :_list-exec-apply-by-fn-with-version)
+     [:public-reader (ids/slot-id (execution :_list-exec-version-id) :parsed)]}))
+
+
 (defn generated-forwarding?
   [{:keys [id fn-id scope-path target-path] :as row}]
   (when-let [source (forwarding-source row)]
@@ -533,6 +545,9 @@
                (= field (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request))
                (= source [(ids/slot-id fn-id :request)])
                (= id (migration/derived-id :inherited-reader fn-id scope-path target-path)))
+          (when-let [[kind port] (execution-list-readers fn-id)]
+            (and (seq scope-path) (not (:public-root row)) (= [port] source)
+                 (= id (migration/derived-id kind fn-id scope-path target-path))))
           (execution-parser-read? row source)
           (branch-command-read? row source)
           (action-result-reader? row)

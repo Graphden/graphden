@@ -3,6 +3,7 @@
   (:require
     [graphden.executor.compile.lookups :as lookups]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -131,6 +132,25 @@
          (every? available (into projections (:input-binding additions))))))
 
 
+(defn- query-birth?
+  [{:keys [branch function-versions installed-history]} stamp]
+  (let [versions (function-versions query)]
+    (or (born-together? stamp versions)
+        ;; An installed query can predate its keyword fallback. Require
+        ;; the unchanged root declaration, never an inferred earlier edit.
+        (when installed-history
+          (when-let [event (revisions/single-root-event branch versions)]
+            (and ((:reader-isolated? installed-history) query)
+                 (neg? (compare (:created-at event) (:created-at stamp)))))))))
+
+
+(defn- reader-projection
+  [context scope target source]
+  (let [row (projection scope target source)]
+    (cond-> row
+      (:installed-history context) (assoc :id (migration/derived-id :inherited-reader query scope [target])))))
+
+
 (defn prepare
   "Verify immutable source rows, emitted paths and current versions before moving any reader."
   [{:keys [rows functions stored-fields source-rows function-versions] :as context} plan stable-version]
@@ -146,8 +166,8 @@
             request (port lookup get-in-id :map)
             absent (port lookup get-in-id :default)
             scope [via edge]
-            req (projection scope request-port (ids/slot-id query :request))
-            key (projection (into scope [path-id item]) label (ids/slot-id query :param-name))
+            req (reader-projection context scope request-port (ids/slot-id query :request))
+            key (reader-projection context (into scope [path-id item]) label (ids/slot-id query :param-name))
             moved-req (projection (conj scope params-edge) request-port (ids/slot-id query :request))
             moved-key (projection (conj scope key-edge) string-port (ids/slot-id query :param-name))
             original [via edge path-id string request absent]
@@ -157,7 +177,8 @@
             text (ids/primitive-fn-id :text)
             additions (operands (:namespace-id (functions lookup)))]
         (when (and stamp (stored-fields request-port) (stored-fields label) (= 10 (count (select-keys rows selected)))
-                   (every? #(born-together? stamp (function-versions %)) [query fallback lookup input-alias])
+                   (query-birth? context stamp)
+                   (every? #(born-together? stamp (function-versions %)) [fallback lookup input-alias])
                    (= [[choice] [choice] [get-in-id] [cast-id]]
                       (mapv #(:parent-ids (functions %)) [query fallback lookup input-alias]))
                    (every? source-rows original)
@@ -172,7 +193,7 @@
                    (= ["param-name" text string-port false]
                       (mapv (stored-fields label) [:name :type-fn-id :source-slot-id :required]))
                    (= [[request-port] [label]] (mapv #(:projection-path (rows %)) [request string]))
-                   (= req (rows (:id req))) (= key (rows (:id key)))
+                   (every? #(= % (dissoc (rows (:id %)) :author-id :author-label)) [req key])
                    (original-path? context stamp)
                    (matching-versions? plan stamp (select-keys rows selected))
                    (if (::reuse? context)
@@ -182,7 +203,8 @@
                                   additions)
                           (vacant? context {} [moved-req moved-key]))
                      (vacant? context additions [moved-req moved-key])))
-          {:stamp stamp :additions additions :alias input-alias :label label
+          {:stamp (if (:installed-history context) (first (get-in context [:projected (:id key)])) stamp)
+           :additions additions :alias input-alias :label label
            :moves {edge (assoc (rows edge) :ref-fn-id nullable)
                    (:id req) moved-req (:id key) moved-key}})))))
 

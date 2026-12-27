@@ -402,7 +402,8 @@
       plan)))
 
 
-(defn- request-defaults
+(defn request-defaults
+  "Close the mounted copies of request fields that remain public for direct calls."
   [id prefix relays stamp]
   (let [rows (mapv (fn [{:keys [scope-path target-path]}]
                      (let [path (into prefix scope-path)]

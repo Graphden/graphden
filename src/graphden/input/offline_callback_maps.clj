@@ -2965,3 +2965,78 @@
                                          (= reads (execution-observations g writer)))) cuts))
                     (when-let [trial (install-at-activation plan context proposal)]
                       (verify trial proposal))))))))))))
+
+
+(defn- execution-query-reads
+  [graph {:keys [fn-id] :as writer}]
+  (let [entry (original-handler-entry graph fn-id writer)
+        abi (when entry (original-handler-abi graph fn-id writer))]
+    (when (and (= writer (:row abi)) (= [:storage-query :fn-id :request] (:parameters abi)))
+      (let [absent (observed graph fn-id entry abi #{})]
+        (when (and (seq absent) (every? #(= 1 (count %)) (vals absent)))
+          (map-reads graph fn-id entry abi absent))))))
+
+
+(defn- query-selections
+  [context owner field protected address claims]
+  (when-let [part (split-forwarded-selection context owner field protected claims true)]
+    (if (some #(= :request (first (:keys %))) claims)
+      ;; Each lookup reads query-params twice and the raw query string once.
+      ;; The direct request port can be closed only after all three move.
+      (when (and (not (protected address)) (= 3 (count claims) (count (set (map :physical claims))))
+                 (= 1 (count (:query-parts part)))
+                 (every? (fn [{:keys [physical fallback] ks :keys}]
+                           (and (= [:request (first (second physical))] ks)
+                                (= ["value" true nil] (mapv fallback [:expression-kind :value-present :value]))))
+                         claims))
+        (assoc part :request-sites #{address}))
+      part)))
+
+
+(defn- execution-query-layout
+  [context {:keys [ref-fn-id id] :as writer} scope activation labels reads]
+  (let [{:keys [field record additions]} (private-input ref-fn-id id)
+        generated (forwarded-dictionary-projections context id ref-fn-id field reads
+                                                    (partial query-selections context ref-fn-id field))
+        fixed (when generated (fixed-projections context id ref-fn-id reads))
+        sites (:request-sites generated)]
+    (when (and (seq sites) (= (count sites) (count (:query-edges generated))) (some? fixed))
+      (when-let [route (installed-route context writer scope record generated fixed)]
+        (let [proposal (assoc route :source writer :activation activation :additions additions :relocated {})
+              shared (share-public-addresses proposal labels)
+              relays (:direct-relays shared)]
+          (when (and (= (count relays) (count sites))
+                     (= sites (set (map (juxt :scope-path :target-path) relays))))
+            shared))))))
+
+
+(defn install-execution-query
+  "Install local nullable-key lookups at their original list revision.
+   The shared query definition and other mounted callbacks stay unchanged."
+  [{:keys [origins timeline] :as ctx} plan trusted writer nodes labels]
+  (when-let [{:keys [graph functions installed-history callers rows] :as context} (installed-context ctx trusted)]
+    (let [{caller :fn-id owner :ref-fn-id id :id} writer
+          type (get-in graph [:slot-map handler :type-fn-id])
+          [scope & extra] (route-reference-scopes context caller)
+          birth (installed-use context id)]
+      (when (and birth scope (empty? extra) (= #{caller} (callers owner))
+                 (= id (origins [[caller []] [handler]]))
+                 (seq nodes) (every? (:reader-isolated? @timeline) (filter (:fn-map graph) nodes)))
+        (when-let [{:keys [stamp additions] :as proof}
+                   (query-key/prepare context plan (fn [c row] (installed-use c (:id row))))]
+          (let [cuts (subseq (revisions/closure-cuts ctx nodes) >= (:created-at stamp))
+                added (:input-binding additions)
+                index (query-view (update context :rows into (map (juxt :id identity) added)) proof)
+                reads (execution-query-reads graph writer)]
+            (when (and (seq reads) (= (:created-at stamp) (first cuts))
+                       (installed-scope? context scope birth stamp))
+              (when-let [proposal (execution-query-layout index writer scope stamp labels reads)]
+                (let [address (juxt (juxt :fn-id :scope-path) :target-path)]
+                  (when (and (not-any? #(or (rows (:id %)) (origins (address %))) (concat added (:rows proposal)))
+                             (every? (fn [cut]
+                                       (let [g (with-callable-bodies ((:graph installed-history) cut) [(functions type)])]
+                                         (= reads (execution-query-reads g writer)))) cuts))
+                    (let [prepared (-> (add-rows plan additions stamp)
+                                       (update-in [:mapping :binding-origins] into (map (juxt address :id)) added))]
+                      (when-let [trial (install-at-activation prepared index proposal)]
+                        [trial proposal]))))))))))))

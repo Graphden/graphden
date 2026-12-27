@@ -629,3 +629,35 @@
         (doseq [patch [{:id (random-uuid)} {:public-root true} {:projection-path [(random-uuid)]}
                        {:scope-path []} {:fn-id (random-uuid)}]]
           (is (not (callback-map/generated-forwarding? (merge reader-row patch)))))))))
+
+
+(deftest installed-query-projections-require-the-original-source
+  (let [query (ids/fn-id "web.crud" :query-param)
+        request (ids/slot-id query :request)
+        target (random-uuid)
+        path [(random-uuid)]
+        fields {target {:name "request"}}
+        row {:id (migration/derived-id :inherited-reader query path [target])
+             :fn-id query :scope-path path :target-path [target] :value-present false
+             :expression-kind "projection" :projection-scope-path [] :projection-path [request]}]
+    (is (= :request (callback-map/query-reader fields row)))
+    (doseq [patch [{:id (random-uuid)} {:fn-id (random-uuid)} {:scope-path []}
+                   {:projection-path [(random-uuid)]} {:public-root true}]]
+      (is (nil? (callback-map/query-reader fields (merge row patch)))))))
+
+
+(deftest execution-query-needs-three-independent-request-selectors
+  (let [scope [(random-uuid)]
+        address [scope [(random-uuid)]]
+        claims (mapv (fn [_]
+                       (let [id (random-uuid)]
+                         {:physical [scope [id]] :keys [:request id]
+                          :fallback {:expression-kind "value" :value-present true :value nil}})) (range 3))
+        select-claims (fn [xs]
+                        (with-redefs [callbacks/split-forwarded-selection (constantly {:query-parts #{:key}})]
+                          (#'callbacks/query-selections {} nil nil #{} address xs)))]
+    (is (= #{address} (:request-sites (select-claims claims))))
+    (doseq [changed [(pop claims) (assoc claims 1 (first claims))
+                     (assoc-in claims [1 :keys 1] (random-uuid))
+                     (assoc-in claims [0 :fallback :value] false)]]
+      (is (nil? (select-claims changed))))))

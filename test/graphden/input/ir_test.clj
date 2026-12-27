@@ -4155,3 +4155,22 @@
                    (dissoc actual :key) (assoc actual :extra :any)]]
       (is (not (validator/projected-record-read? expected other))))
     (is (not (validator/projected-record-read? (assoc expected :limit [:list :int]) actual)))))
+
+
+(deftest returned-request-envelope-retains-supplied-arguments-only
+  (let [root [:app []]
+        handler [:app [:handler]]
+        nested [:app [:handler :nested]]
+        outer [root [:method]]
+        limit [[:app [:handler :body]] [:limit]]
+        storage [[:app [:handler :body]] [:storage-query]]
+        closure {:parameters [:arg] :raw-envelope-parameters [:request :default]
+                 :external-captures [{:target limit} {:target storage}]}
+        expressions {outer {:op :closure :scope handler}
+                     limit {:op :supplied} storage {:op :supplied}
+                     [nested [:value]] {:op :read :source limit :public-projection? true}}
+        dependent (fn [c e] (:dependent (#'ir/projection-lifetimes {:root-scope root :closures {outer c}} e)))]
+    (is (= #{nested} (dependent closure expressions)))
+    (is (= #{handler nested} (dependent (dissoc closure :raw-envelope-parameters) expressions)))
+    (is (= #{handler nested} (dependent closure (assoc-in expressions [storage :op] :invoke))))
+    (is (= #{handler nested} (dependent closure (assoc-in expressions [limit :default-source] [root [:fallback]]))))))

@@ -3885,19 +3885,22 @@
 
 
 (defn- retained-public-sources
-  "A returned nullary handler can retain an explicitly supplied input.
-   Projections within it still attach inner callbacks to the handler."
+  "A returned handler can keep its checked supplied inputs. Projections
+   inside nested callbacks still depend on the enclosing handler."
   [analysis expressions]
   (into {}
-        (keep (fn [[at {:keys [parameters external-captures]}]]
-                (let [[{:keys [target]} & more] external-captures
-                      scope (get-in expressions [at :scope])
-                      cell (get expressions target)]
-                  (when (and (= [] parameters) scope target (empty? more)
-                             (= :closure (get-in expressions [at :op]))
-                             (= :supplied (:op cell)) (not (contains? cell :default-source))
-                             (ancestor-scope? scope (first target)))
-                    [target scope]))))
+        (mapcat (fn [[at {:keys [parameters raw-envelope-parameters external-captures]}]]
+                  (let [scope (get-in expressions [at :scope])
+                        supplied (fn [{:keys [target]}]
+                                   (let [cell (expressions target)]
+                                     (and target (= :supplied (:op cell)) (not (contains? cell :default-source))
+                                          (ancestor-scope? scope (first target)))))]
+                    (when (and scope (= :closure (get-in expressions [at :op]))
+                               (or (and (= [] parameters) (= 1 (count external-captures)))
+                                   (and (= [:arg] parameters) (= [:request :default] raw-envelope-parameters)
+                                        (= 2 (count external-captures))))
+                               (every? supplied external-captures))
+                      (map #(vector (:target %) scope) external-captures)))))
         (:closures analysis)))
 
 

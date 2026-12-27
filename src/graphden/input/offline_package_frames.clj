@@ -7803,11 +7803,14 @@
 
 (defn- replay-secret-commands
   [{:keys [graph target] :as ctx} plan trusted]
-  (let [current (with-reader-history ctx)]
-    (secret-commands/installed current plan
-                               (assoc (package-operations trusted current)
-                                      :family (partial matched-closure target (constantly true))
-                                      :checked? #(= :captured (checked-inputs %1 graph (:target %1) trusted %2))))))
+  (let [current (with-reader-history ctx)
+        ops (assoc (package-operations trusted current)
+                   :family (partial matched-closure target (constantly true))
+                   :checked? #(= :captured (checked-inputs %1 graph (:target %1) trusted %2)))
+        result (secret-commands/installed current plan ops)
+        after (if (identical? plan result) current ((:resolve-plan ops) result))]
+    (callback-maps/replay-rotation after result
+                                   (assoc ops :family (partial matched-closure (:target after) (constantly true))))))
 
 
 (defn- replay-inspector

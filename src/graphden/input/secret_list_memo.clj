@@ -177,19 +177,24 @@
         branch (ids/fn-id "storage.branches" :current-branch-chain)
         leaf (secret :_list-secrets-leaf-id)
         names (secret :_secret-leaf-names)
-        parsed (secret :_rotate-secret-parsed)]
-    (when (and (= data (first root-scope)) (every? package-identity/known? [data branch leaf names parsed]))
+        parsed (secret :_rotate-secret-parsed)
+        handler (secret :rotate-secret-handler)
+        method (ids/fn-id "app.routes" :api-secret-rotate-value)
+        root (first root-scope)]
+    (when (and (#{data handler method} root) (every? package-identity/known? [root data branch leaf names parsed]))
       (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
             by-target (group-by (comp :target-id val) calls)
             creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
             [[anchor] & more] (by-target parsed)
             fallback (get-in analysis [:public-input :routes [:default] :address])]
-        (when (and anchor (empty? more) (= root-scope (first anchor))
+        (when (and anchor (empty? more) (or (= data (get-in plan [:scopes (first anchor) :target-id]))
+                                            (and (= data root) (= root-scope (first anchor))))
                    (list-domain/value-scope analysis expressions anchor)
-                   (= [:supplied :any] ((juxt :op :type) (expressions fallback))))
+                   (if (= root method) (nil? fallback)
+                       (= [:supplied :any] ((juxt :op :type) (expressions fallback)))))
           (shared-programs plan analysis by-target creators anchor
-                           [[branch 5 branch-queries #{fallback}]
-                            [leaf 2 leaf-queries #{fallback}]
+                           [[branch 5 branch-queries (if fallback #{fallback} #{})]
+                            [leaf 2 leaf-queries (if fallback #{fallback} #{})]
                             [names 4 {} #{}]]))))))
 
 

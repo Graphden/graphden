@@ -3015,3 +3015,111 @@
                                        (update-in [:mapping :binding-origins] into (map (juxt address :id)) added))]
                       (when-let [trial (install-at-activation prepared index proposal)]
                         [trial proposal]))))))))))))
+
+
+(defn- command-label
+  [owner prefix row]
+  (let [via (into prefix (:scope-path row))
+        key (if (:public-name row) :public-root :public-reader)]
+    (cond-> (assoc (dissoc row :author-id :author-label :org-id)
+                   :fn-id owner :scope-path via :id (migration/derived-id key owner via (:target-path row)))
+      (:projection-path row) (update :projection-scope-path #(into prefix %)))))
+
+
+(defn- rotation-choices
+  [context source record field scope labels reads]
+  (let [{writer :id owner :ref-fn-id} source
+        graph (:graph context)
+        selected (filter :keys reads)
+        uri (ids/fn-id "web.ring-adapter" :ring-uri)
+        {branches true direct false}
+        (group-by #(and (= :default (get-in % [:reader :name])) (not= uri (get-in % [:reader :fn-id]))) selected)
+        request-key (:slot-id (first (surface/public-free-entries owner graph)))
+        generated (forwarded-dictionary-projections context writer owner field direct)
+        address (juxt :scope-path :target-path)
+        occupied (set (map address (:rows generated)))
+        ;; The body reader forwards three physical request aliases. Its
+        ;; common input also needs a selection when called by the method.
+        [[via path :as body] & extra]
+        (remove occupied (map address (filter #(= "request" (get-in context [:stored-fields (first (:target-path %)) :name])) labels)))]
+    (when (and generated body (empty? extra)
+               (= (ids/fn-id "app.secrets" :_rotate-secret-body-value) (frame-at context owner via))
+               (= "request" (get-in context [:stored-fields (first path) :name]))
+               (= #{:request :default} (set (map (comp :name :reader) direct)))
+               (some #(= [:request request-key] (:keys %)) direct)
+               (every? #(= :absent (get-in % [:fallback :kind])) selected)
+               (routes/branch-state-keys? graph)
+               (every? #(routes/branch-state-default? graph (:reader %)) branches))
+      (let [choice (ordered-lookup owner field body [:request request-key]
+                                   {:expression-kind "value" :value-present true :value nil})]
+        (installed-route context source scope record (update generated :rows into choice) [])))))
+
+
+(defn- rotation-readers
+  [{:keys [graph functions installed-history]} source cuts]
+  (let [owner (:fn-id source)
+        type-id (get-in graph [:slot-map handler :type-fn-id])
+        observe (fn [g]
+                  (let [entry (original-handler-entry g owner source)
+                        abi (when entry (routes/callable-writer g owner entry))]
+                    (when (and (= source (:row abi)) (= [:request :default] (:parameters abi)))
+                      (let [abi (assoc abi ::routes/cleanup? true)]
+                        [abi (observed g owner entry abi #{})]))))
+        [abi absent :as current] (observe graph)]
+    (when (and (seq absent) (every? #(= current (observe (with-callable-bodies ((:graph installed-history) %) [(functions type-id)]))) cuts))
+      (map-reads graph owner (original-handler-entry graph owner source) abi absent))))
+
+
+(defn replay-rotation
+  "Reuse the installed command's public fields for direct calls and
+   select request keys only inside its mounted callback."
+  [{:keys [target projected root installed original] :as ctx} plan
+   {install-rows :install :keys [trusted family resolve-plan analyze]}]
+  (let [method (ids/fn-id "app.routes" :api-secret-rotate-value)
+        owner (ids/fn-id "app.secrets" :rotate-secret-handler)
+        command (ids/fn-id "app.secrets" :_rotate-secret-data)
+        [edge & more] (get-in target [:bindings owner])
+        ports (filter :public-root (get-in target [:bindings command]))
+        names (set (keep :public-name ports))
+        [issue & others] (filter #(and (= :cross-reference-input (:code %))
+                                       (= method (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))]
+    (or
+      (when (and issue (empty? others) (empty? more) (= command (:ref-fn-id edge))
+                 (= #{"request" "default" "limit" "storage-query"} names)
+                 (every? #(and (original %) (migration/same-edn? (original %) (installed %))) [method owner]))
+        (let [{:keys [source-rows callers graph] :as context} (installed-context ctx trusted)
+              source (get source-rows (:id issue))
+              stamp (when source (installed-use context (:id source)))
+              events (mapv #(revisions/single-root-event root (projected (:id %))) ports)
+              active (first events)
+              [scope & extra] (when source (route-reference-scopes context method))
+              nodes (family method)]
+          (when (and stamp (= owner (:ref-fn-id source)) (= handler (:slot-id source))
+                     (= #{method} (callers owner)) scope (empty? extra) nodes
+                     (every? (:reader-isolated? (:installed-history context)) (filter (:fn-map graph) nodes))
+                     (every? some? events) (:change-revision active)
+                     (apply = (map (juxt :change-id :change-revision :created-at) events))
+                     (installed-scope? context scope stamp active))
+            (let [cuts (subseq (revisions/closure-cuts ctx nodes) >= (:created-at active))
+                  reads (when (= (:created-at active) (first cuts)) (rotation-readers context source cuts))
+                  {:keys [field record additions]} (private-input owner (:id source))
+                  labels (mapv (partial command-label owner [(:id edge)]) ports)
+                  raw (when reads (rotation-choices context source record field scope labels reads))
+                  proposal (when raw (share-public-addresses (assoc raw :source source :relocated {} :borrowed []
+                                                                    :activation active :stamp stamp :additions additions) labels))]
+              (when-let [mounted-plan (when proposal (install-at-activation plan context proposal))]
+                (let [prefix (conj scope (:id source) (:id edge))
+                      rows (mapv (partial command-label method prefix)
+                                 (filter #(contains? #{"limit" "storage-query"} (get-in target [:fields (first (:target-path %)) :name])) ports))
+                      result (install-rows target mounted-plan [{:owner method :routes rows :events [active]
+                                                                 :adapter-stamps (zipmap (map :id rows) (repeat active))}] [])
+                      after (:target (resolve-plan result))
+                      layout (fn [id expected]
+                               (let [a (analyze after id)
+                                     fields (get-in a [:public-input :root :fields])]
+                                 (and (= :checked (:status a)) (= (count fields) (count expected))
+                                      (= expected (set (map :name fields)))
+                                      (= [:storage-query] (mapv :name (filter :required fields))))))]
+                  (when (and after (layout owner #{:request :default :limit :storage-query})
+                             (layout method #{:limit :storage-query})) result)))))))
+      plan)))

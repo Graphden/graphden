@@ -4,7 +4,6 @@
   (:require
     [graphden.input.ambient-method :as method]
     [graphden.input.capture :as capture]
-    [graphden.input.execution-lookup-memo :as execution-lookup]
     [graphden.input.form-validation-memo :as form-validation]
     [graphden.input.guarded-lookup :as guarded]
     [graphden.input.hof-memo :as hof-memo]
@@ -711,7 +710,7 @@
         writes (mirror-writes plan analysis)
         registry-reads (registry-version-read-scopes plan analysis)
         form-registry-reads (form-registry-read-scopes plan analysis)
-        plan (cond-> (execution-lookup/attach plan analysis)
+        plan (cond-> plan
                (seq leaf-reads) (assoc ::leaf-reads leaf-reads)
                (seq guarded) (assoc ::guarded guarded)
                (seq repeated) (assoc ::repeated repeated)
@@ -764,7 +763,6 @@
   [{:keys [ir cells input-keys] :as frame} scope]
   (or (when-let [{:keys [token captures]} (get-in ir [::guarded scope])]
         (into [token] (map #(or (cells %) (ir/reject! :callback-outside-invocation {:scope scope}))) captures))
-      (execution-lookup/input-key frame scope)
       (when-let [address (get-in ir [::test-runs scope])]
         (when-let [request (cells address)]
           [::test-run request]))
@@ -772,10 +770,12 @@
         (if-let [request (cells anchor)]
           (into [::query-read request] (map #(deref (cells %))) arguments)
           (ir/reject! :callback-outside-invocation {:scope scope}))
-        (let [{:keys [token omitted]} (get-in ir [::repeated scope])]
+        (let [{:keys [token omitted captures]} (get-in ir [::repeated scope])]
           (if (and token (not-any? #(or (contains? (:supplied frame) %)
                                         (contains? (:input-sources frame) %)) omitted))
-            [token (::frame-key frame)]
+            (if (and (seq captures) (every? #(get cells %) captures))
+              (into [token] (map cells) captures)
+              [token (::frame-key frame)])
             (input-keys scope))))))
 
 

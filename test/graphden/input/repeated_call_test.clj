@@ -142,3 +142,25 @@
     (is (not= (k left) ((key-for ir) right)))
     (is (not= (changed left) (changed right)))
     (is (not (realized? cell)))))
+
+
+(deftest closed-lookups-share-across-callbacks-only-for-identical-captures
+  (let [{:keys [left right anchor plan analysis]} (scenario)
+        frames (zipmap [left right] [{:scopes [left]} {:scopes [right]}])
+        p (assoc plan :frame-layouts frames)
+        groups (repeated/groups p analysis)
+        cell (delay (throw (ex-info "Memo keys cannot force a capture" {})))
+        key-for (fn [scope cells]
+                  (memo/invocation-input-key {:ir {::memo/repeated groups}
+                                              :cells cells ::memo/frame-key (Object.)
+                                              :input-keys identity} scope))]
+    (is (= #{left right} (set (keys groups))))
+    (is (= (key-for left {anchor cell}) (key-for right {anchor cell})))
+    (is (not= (key-for left {anchor cell}) (key-for right {anchor (delay nil)})))
+    (is (not= (key-for left {}) (key-for right {})))
+    (is (not (realized? cell)))
+    (doseq [extra [{:op :supplied :type :any} {:op :read :source anchor :presence-source anchor}
+                   {:op :read :source anchor :default-source anchor} {:op :closure}]]
+      (let [field [(random-uuid)]
+            q (update p :expressions merge {[left field] extra [right field] extra})]
+        (is (empty? (repeated/groups q analysis)))))))

@@ -1,5 +1,5 @@
 (ns graphden.input.repeated-call
-  "Recognize repeated calls to the same checked database program in one frame."
+  "Recognize repeated calls to the same checked database program with identical inputs."
   (:require
     [graphden.input.callback-map :as callback]
     [graphden.input.list-read-domain :as domain]
@@ -26,12 +26,15 @@
   [{:keys [frame-layouts scopes expressions]}]
   (let [db (database-programs scopes)
         invoked (into #{} (keep #(when (= :invoke (:op %)) (:scope %))) (vals expressions))]
-    (for [[frame layout] frame-layouts
-          [target uses] (group-by #(get-in scopes [% :target-id]) (:scopes layout))
-          :when (and target (next uses))
-          :let [calls (filterv #(and (db %) (invoked %) (not= target (:base-fn-id (scopes %)))) uses)]
-          :when (next calls)]
-      [frame calls])))
+    (->> (for [[frame layout] frame-layouts
+               scope (:scopes layout)
+               :when (and (db scope) (invoked scope))]
+           [scope frame])
+         (group-by #(get-in scopes [(first %) :target-id]))
+         (keep (fn [[target uses]]
+                 (when (and target (next uses))
+                   (let [calls (remove #(= target (:base-fn-id (scopes (first %)))) uses)]
+                     (when (next calls) calls))))))))
 
 
 (defn- program-index
@@ -127,6 +130,19 @@
           (update :value-obligations #(apply dissoc % constants))))))
 
 
+(defn- captured-inputs
+  "Only closed expressions may outlive a callback iteration. Each external
+   read must resolve to the very same cell in the enclosing invocation."
+  [nodes external]
+  (when (and (seq external)
+             (every? (fn [{:keys [op fields] :as node}]
+                       (and (#{:literal :record :invoke :read} op)
+                            (not-any? #(contains? node %) [:presence-source :default-source :lexical-value-owner])
+                            (or (not= op :record) (every? #(contains? nodes (second %)) fields))))
+                     (vals nodes)))
+    external))
+
+
 (defn- checked
   [analysis plan {:keys [children by-scope creators]} inputs root]
   (let [local (children root)
@@ -146,28 +162,33 @@
                                              root external creators (constantly true))]
             {:code [program (into {} (map (fn [[[_ path] fields :as address]]
                                             [[(subvec path (count (second root))) fields] (inputs address)])) supplied)]
+             :captures (captured-inputs nodes external)
              :omitted omitted}))))))
 
 
+(defn- add-group
+  [result matches]
+  (if (next matches)
+    (let [group {:token (Object.)
+                 :captures (vec (:captures (first matches)))
+                 :omitted (into #{} (mapcat :omitted) matches)}]
+      (into result (map #(vector (:scope %) group)) matches))
+    result))
+
+
 (defn groups
-  "Only calls in one frame with equal programs, captures and parameter paths
-   share an identity. A fresh runtime frame supplies the other half of the key."
+  "Parameter reads belong to one callback frame. Programs that depend
+   exclusively on enclosing cells can share across iterations of a callback."
   [plan analysis]
-  (let [candidates (seq (candidate-groups plan))]
-    (when candidates
-      (let [index (program-index plan (into #{} (mapcat second) candidates))
-            ports (frame-ports (:closures plan))]
-        (reduce (fn [result [frame calls]]
-                  (let [program #(checked analysis plan index (get ports frame {}) %)
-                        checked-calls (keep (fn [scope] (when-let [p (program scope)] (assoc p :scope scope))) calls)]
-                    (reduce (fn [result matches]
-                              (if (next matches)
-                                (let [omitted (into #{} (mapcat :omitted) matches)
-                                      group {:token (Object.) :omitted omitted}]
-                                  (into result (map #(vector (:scope %) group)) matches))
-                                result))
-                            result (vals (group-by :code checked-calls)))))
-                {} candidates)))))
+  (when-let [candidates (seq (candidate-groups plan))]
+    (let [index (program-index plan (into #{} (comp cat (map first)) candidates))
+          ports (frame-ports (:closures plan))
+          check (fn [[scope frame]]
+                  (when-let [p (checked analysis plan index (get ports frame {}) scope)]
+                    (assoc p :scope scope :frame (when-not (:captures p) frame))))]
+      (reduce (fn [result calls]
+                (reduce add-group result (vals (group-by (juxt :frame :captures :code) (keep check calls)))))
+              {} candidates))))
 
 
 (defn- selector-input?

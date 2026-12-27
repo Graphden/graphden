@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is testing]]
     [graphden.crud.request :as request]
     [graphden.input.access :as access]
+    [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]
     [graphden.schema.graph.schema :as graph]
@@ -177,3 +178,50 @@
     (is (= :invalid-reference (check (assoc-in view [:members parent-input 0 :org-id] "foreign") row)))
     (doseq [id [parent parent-input nested]]
       (is (= :invalid-reference (check (assoc-in view [:fns id :org-id] "foreign") row))))))
+
+
+(deftest unrelated-rename-respects-canonical-parent-port-replacement
+  (let [[parent child text other id] (repeatedly 5 random-uuid)
+        source (ids/slot-id parent :arg)
+        local (ids/slot-id child :arg)
+        input #(migration/derived-id :input-type %)
+        member (fn [owner field]
+                 {:fn-id (input owner) :slot-id field
+                  :id (migration/derived-id :membership owner (ids/fn-slot-id owner field))})
+        row {:id id :fn-id child :scope-path [] :target-path [other] :public-name "renamed"}
+        view {:fns {parent {:id parent :input-type-fn-id (input parent)}
+                    child {:id child :input-type-fn-id (input child) :parent-ids [parent]}
+                    (input parent) {:id (input parent)} (input child) {:id (input child)} text {:id text}}
+              :fields {source {:id source :type-fn-id text :name "arg" :required true}
+                       local {:id local :type-fn-id text :name "arg" :required true :source-slot-id source}
+                       other {:id other :type-fn-id text :name "other"}}
+              :members {(input parent) [(member parent source)] (input child) [(member child local) (member child other)]}
+              :bindings {id row}}]
+    (is (= view (input-storage/validate-view! view)))
+    (doseq [changed [(assoc-in view [:fields local :source-slot-id] (random-uuid))
+                     (assoc-in view [:fields local :required] false)
+                     (assoc-in view [:members (input child) 0 :id] (random-uuid))
+                     (assoc-in view [:bindings id :public-name] "arg")]]
+      (is (= :ambiguous-public-name (try (input-storage/validate-view! changed)
+                                         (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))
+
+
+(deftest inherited-namespace-omission-requires-exact-forwarding
+  (let [[parent child target input edge slot] (repeatedly 6 random-uuid)
+        old (migration/derived-id :archived-ns-path-default parent [edge] slot)
+        new (migration/derived-id :forwarded-lookup-default child [edge] slot old)
+        view {:fns {parent {:id parent :input-type-fn-id input} child {:id child :parent-ids [parent] :input-type-fn-id input}
+                    target {:id target :input-type-fn-id input} input {:id input}}
+              :fields {slot {:id slot :name "default" :type-fn-id target}}
+              :members {input [{:slot-id slot}]}
+              :bindings {edge {:id edge :fn-id parent :scope-path [] :target-path [] :expression-kind "ref" :ref-fn-id target}
+                         old {:id old :fn-id parent :scope-path [edge] :target-path [slot]
+                              :expression-kind "value" :value-present true :value nil}
+                         new {:id new :fn-id child :scope-path [edge] :target-path [slot]
+                              :expression-kind "projection" :projection-scope-path [] :projection-path [slot]}}}]
+    (is (= view (input-storage/validate-view! view)))
+    (doseq [changed [(assoc-in view [:bindings old :value] "authored")
+                     (assoc-in view [:bindings old :required] true)
+                     (assoc-in view [:bindings new :id] (random-uuid))]]
+      (is (= :occupied (try (input-storage/validate-view! changed)
+                            (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))

@@ -1,9 +1,12 @@
 (ns graphden.versioning.storage.input
   "Offline v2 resolved-view invariants. The live v1 writer remains unchanged."
   (:require
+    [graphden.input.archived-alias-reads :as archived]
     [graphden.input.authority :as authority]
     [graphden.input.callback-map :as callback-map]
+    [graphden.input.callback-storage :as callback-storage]
     [graphden.input.inheritance :as inheritance]
+    [graphden.input.native-input-links :as links]
     [graphden.input.rows :as rows]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
@@ -176,9 +179,12 @@
                              (filter #(= [[] parent] (name-address %)) (mapcat name-rows declarations)))
               by-id (into {} (map (fn [row] [(peek (:target-path row)) (:public-name row)]))
                           (concat target-names overlays))
-              names (map #(or (by-id %) (get-in fields [% :name])) sibling-ids)]
-          (when-not (= (count names) (count (set names)))
-            (reject! :ambiguous-public-name)))))))
+              siblings (group-by #(or (by-id %) (get-in fields [% :name])) sibling-ids)]
+          (doseq [[_ [a b & more]] siblings :when b]
+            (when-not (and (empty? parent) (empty? more) (not (by-id a)) (not (by-id b))
+                           (or (links/stored-replacement? view declarations a b)
+                               (links/stored-replacement? view declarations b a)))
+              (reject! :ambiguous-public-name))))))))
 
 
 (defn validate-view!
@@ -197,10 +203,11 @@
       (when (next names)
         (reject! :competing-public-names)))
     (let [ports (into #{} (comp (filter :public-root) (map (juxt :fn-id :scope-path :target-path))) (mapcat val name-rows))]
-      (doseq [{:keys [fn-id public-root expression-kind scope-path projection-scope-path projection-path]} normalized
+      (doseq [{:keys [fn-id public-root expression-kind scope-path projection-scope-path projection-path] :as reader} normalized
               :when (and public-root (= "projection" expression-kind))]
         (when (or (= scope-path projection-scope-path)
-                  (not (ports [fn-id projection-scope-path projection-path])))
+                  (and (not (ports [fn-id projection-scope-path projection-path]))
+                       (not (callback-storage/direct-root-reader? view reader))))
           (reject! :invalid-public-root))))
     (doseq [fn-id (keys fns)]
       (let [parent-ids (disj ((::ancestors view) fn-id) fn-id)
@@ -215,7 +222,8 @@
                              (and (<= (count a) (count b))
                                   (= a (subvec b 0 (count a))))))]
           (reject! :terminal-seal))
-        (rows/state (map #(assoc % :fn-id fn-id) (callback-map/effective-action-rows view fn-id inherited own)))))
+        (let [effective (callback-map/effective-action-rows view fn-id inherited own)]
+          (rows/state (map #(assoc % :fn-id fn-id) (archived/effective-stored-rows view fn-id effective))))))
     snapshot))
 
 

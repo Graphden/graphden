@@ -226,3 +226,20 @@
                  :native-schema (-> native-schema
                                     (update :fields merge restored)
                                     (assoc-in [:input-links owner] links)))))))
+
+
+(defn stored-replacement?
+  "Storage has no runtime ABI. Recognize only an equal-domain canonical
+   child port replacing an unoccupied, default-free parent port."
+  [{:keys [fields fns] :as ctx} order local source]
+  (let [field (fields local)
+        native (fields source)]
+    (and (= source (:source-slot-id field))
+         (uuid? (:type-fn-id native))
+         (= (mapv field [:name :type-fn-id :required]) (mapv native [:name :type-fn-id :required]))
+         (nil? (:default native)) (nil? (:default-source native))
+         (some (fn [owner]
+                 (let [[base & more] (:parent-ids (fns owner))]
+                   (and base (empty? more) (owned-field? ctx owner field) (owned-field? ctx base native))))
+               order)
+         (not (occupied-port? ctx order source)))))

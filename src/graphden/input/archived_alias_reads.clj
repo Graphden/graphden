@@ -93,7 +93,7 @@
                     forward (some #(when (not= id (:id %)) %) peers)
                     origin (:origin-fn-id forward)
                     prefix (:origin-use-path forward)
-                    stored (bindings (:id forward))]
+                    stored (some-> (bindings (:id forward)) rows/normalize)]
                 (when (and raw forward (= 2 (count peers)) (= [slot] target-path)
                            (= origin-fn-id (:fn-id raw)) (= path (into origin-use-path (:scope-path raw)))
                            (= id (migration/derived-id :archived-ns-path-default origin-fn-id (:scope-path raw) slot))
@@ -127,3 +127,20 @@
                                             (replaced ctx path [second-row first-row]))))) occupied)]
         (if (seq removed) (filterv #(not (removed (:id %))) local) local))
       local)))
+
+
+(defn effective-stored-rows
+  "Apply the same generated namespace omission rule before rebasing
+   inherited rows. An authored nil still occupies its address."
+  [ctx owner bindings]
+  (if (and (some #(and (= owner (:fn-id %)) (= "projection" (:expression-kind %))) bindings)
+           (some #(and (not= owner (:fn-id %)) (:value-present %) (nil? (:value %))) bindings))
+    (mapcat (fn [[[scope _] peers]]
+              (if (and (= 2 (count peers)) (some #(= owner (:fn-id %)) peers)
+                       (some #(not= owner (:fn-id %)) peers))
+                (let [local (mapv #(assoc % :origin-fn-id (:fn-id %) :origin-use-path []) peers)
+                      omitted (namespace-omission ctx [owner scope] local)]
+                  (remove #(= omitted (:id %)) peers))
+                peers))
+            (group-by (juxt :scope-path :target-path) bindings))
+    bindings))

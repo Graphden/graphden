@@ -210,6 +210,11 @@ the eager-data admission budget instead of silently replacing equality with a
 fresh identity and repeating effects. Supporting additional external value
 domains requires an explicit key representation.
 
+A detached callback with a checked request dictionary uses the identity of
+the dictionary cell. It computes individual input keys on demand, so a
+request only pays for the paths it uses. Other detached inputs still pass
+the eager key checks before execution.
+
 For a pinned installation, the route compiler uses the checked IR and
 the implementation signatures present at boot. Archived bindings remain
 available for restore. Both full and incremental eager compilation exclude

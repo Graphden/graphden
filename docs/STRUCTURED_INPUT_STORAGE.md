@@ -38,6 +38,18 @@ origin deduplicates; another binding ID at the same path conflicts, even when it
 value is equal. Metadata alone does not occupy a field. Terminal inherited
 metadata prevents descendant overrides.
 
+For an inherited namespace walk the planner can generate a nil placeholder
+for an omitted lookup default. A child can forward its own default at the
+same address. Storage and execution both verify the generated IDs, scope
+and field paths before dropping the placeholder from the effective view.
+An authored nil still conflicts with a second writer.
+
+Public names are checked across inherited fields. An unrelated rename can
+coexist with a local port replacing its same-name parent port when both
+memberships have canonical identities, the source link matches, the type
+and required flag agree and the parent port has no default or writer.
+Renaming a third field to that name still fails.
+
 Offline singular and bulk writes validate the resulting branch view under one
 conservative advisory lock for all structured bindings. Merge validation occurs
 inside the merge transaction and rolls back conflicting merges. Replacement and
@@ -323,6 +335,17 @@ free arguments. Each captured input must feed its original field through
 the same callback and retain its required or optional status. The planner
 checks the order of ordinary inputs and the order of captures separately.
 This rule excludes functions with positional parameters.
+
+A nested callback can read a field declared directly on its handler.
+Storage checks that the handler declares the same field ID and that its
+packed selector names the generated reader exactly once. It reconstructs
+the selector operands before accepting the projection. A matching display
+name alone cannot establish that connection.
+
+The MCP dispatcher keeps its direct inputs when mounted as a POST handler.
+The mount supplies the branch row, including an explicit nil when absent.
+A direct caller supplies that input explicitly. The optional lookup default
+remains available to direct callers.
 
 The planner takes timestamps and authors from local events. It checks the
 resulting contracts through all references, parents and resolvers, then

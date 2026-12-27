@@ -290,3 +290,22 @@
             (when (every? some? updated)
               (callback-map/pack row updated)))))
       row)))
+
+
+(defn direct-root-reader?
+  "A shared selector can also read a field declared on the handler itself.
+   Require its exact declaration, receipt and reconstructed operand paths."
+  [{:keys [fns members] :as view}
+   {:keys [fn-id target-path projection-path projection-scope-path id] :as reader}]
+  (let [handler (fns fn-id)
+        input (:input-type-fn-id handler)]
+    (when (and (callback-map/packed? handler) (= [] projection-scope-path)
+               (= target-path projection-path) (= 1 (count target-path))
+               (some #(= (first target-path) (:slot-id %)) (members input)))
+      (when-let [selection (public-selector fn-id reader)]
+        (let [key (:id selection)
+              [item & duplicates] (filter #(and (vector? %) (= (str id) (get % 4))) (get-in handler [:constraint 2]))
+              claims (filterv #(contains? (nth % 3) key) (callback-map/entries handler))]
+          (and item (empty? duplicates) (= (str key) (first item))
+               (= 1 (count claims))
+               (= selection (peek (decode-selector view fn-id {key claims} item)))))))))

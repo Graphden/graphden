@@ -83,6 +83,24 @@
                    (assoc-in [:fns owner] (callback-map/pack row [encoded]))
                    (assoc :bindings {anchor reader}))]
     (is (= (str anchor) (get encoded 4)))
+    (let [input (random-uuid)
+          key (migration/derived-id :public-reader owner scope-path target-path)
+          projection (-> reader (dissoc :public-name)
+                         (assoc :id key :expression-kind "projection"
+                                :projection-scope-path [] :projection-path target-path))
+          shared (-> stored
+                     (assoc-in [:fns owner :input-type-fn-id] input)
+                     (assoc-in [:members input] [{:slot-id (first target-path)}])
+                     (assoc-in [:fns owner :constraint 2 0 4] (str key))
+                     (assoc :bindings {key projection}))]
+      (is (callback-storage/direct-root-reader? shared projection))
+      (doseq [changed [(update shared :members dissoc input)
+                       (assoc-in shared [:fns owner :constraint 2 0 4] (str anchor))
+                       (assoc-in shared [:fns owner :constraint 2 0 0] (str (random-uuid)))]]
+        (is (not (callback-storage/direct-root-reader? changed projection))))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (callback-storage/direct-root-reader? (assoc-in shared [:bindings key :target-path] [(random-uuid)]) projection)))
+      (is (not (callback-storage/direct-root-reader? shared (assoc projection :projection-path [(random-uuid)])))))
     (let [ctx (view/collect-frozen owner (assoc stored :bindings {owner [reader]}))]
       (is (= callback-map/selector-id (get-in ctx [:bindings id :ref-fn-id])))
       (is (contains? (:fns ctx) callback-map/selector-id)))

@@ -705,3 +705,29 @@
     (is (= {site uri} (anchors plan analysis)))
     (is (nil? (anchors (assoc-in plan [:expressions uri :op] :invoke) analysis)))
     (is (nil? (anchors (assoc-in plan [:expressions site :fields] (pop fields)) analysis)))))
+
+
+(deftest ^:serial rotation-shares-reads-only-inside-the-same-command
+  (let [secret (partial ids/fn-id "app.secrets")
+        data (secret :_rotate-secret-data)
+        query (ids/fn-id "storage.branches" :current-branch-chain)
+        root [data []]
+        anchor [root [(random-uuid)]]
+        fallback [root [(random-uuid)]]
+        calls (vec (repeatedly 5 #(vector root [(random-uuid)])))
+        scope (fn [[_ path]] [data path])
+        expressions (into {anchor {:op :invoke :target-id (secret :_rotate-secret-parsed) :scope (scope anchor)}
+                           fallback {:op :supplied :type :any}}
+                          (map #(vector % {:op :invoke :target-id query :scope (scope %)})) calls)
+        run (fn [exprs changed]
+              (with-redefs [owned/owned-fn-id? (constantly true)
+                            domain/value-scope (fn [_ exprs addr] (:scope (exprs addr)))
+                            scoped/program (fn [_ _ entry external & _]
+                                             (when (= #{fallback} external) (if (= entry changed) :different :same)))]
+                (secrets/reads {:root-scope root :expressions exprs}
+                               {:public-input {:routes {[:default] {:address fallback}}}})))]
+    (is (= (zipmap (map scope calls) (repeat anchor)) (run expressions nil)))
+    (is (empty? (run expressions (scope (last calls)))))
+    (is (empty? (run (dissoc expressions (first calls)) nil)))
+    (is (empty? (run (dissoc expressions anchor) nil)))
+    (is (empty? (run (assoc-in expressions [fallback :op] :invoke) nil)))))

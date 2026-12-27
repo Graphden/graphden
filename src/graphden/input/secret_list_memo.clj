@@ -122,7 +122,38 @@
                 (zipmap entries (repeat anchor))))))))))
 
 
+(defn- rotation-reads
+  "The presence check and the write path use the same branch and
+   leaf within one command. Only the optional default can be external."
+  [{:keys [root-scope expressions scopes] :as plan} analysis]
+  (let [data (secret :_rotate-secret-data)
+        branch (ids/fn-id "storage.branches" :current-branch-chain)
+        leaf (secret :_list-secrets-leaf-id)
+        names (secret :_secret-leaf-names)
+        parsed (secret :_rotate-secret-parsed)]
+    (when (and (= data (first root-scope)) (every? package-identity/known? [data branch leaf names parsed]))
+      (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+            by-target (group-by (comp :target-id val) calls)
+            creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+            [[anchor] & more] (by-target parsed)
+            fallback (get-in analysis [:public-input :routes [:default] :address])]
+        (when (and anchor (empty? more) (= root-scope (first anchor))
+                   (list-domain/value-scope analysis expressions anchor)
+                   (= [:supplied :any] ((juxt :op :type) (expressions fallback))))
+          (let [checked (fn [[target n expected external]]
+                          (let [entries (mapv #(list-domain/value-scope analysis expressions (key %)) (by-target target))
+                                program #(scoped/program analysis plan % external creators
+                                                         (partial leaf-read-program? analysis scopes expected))]
+                            (when (and (= n (count entries)) (every? some? entries))
+                              (when-let [first-program (program (first entries))]
+                                (when (every? #(= first-program (program %)) (rest entries)) entries)))))]
+            (zipmap (mapcat checked [[branch 5 branch-queries #{fallback}]
+                                     [leaf 2 leaf-queries #{fallback}]
+                                     [names 4 {} #{}]])
+                    (repeat anchor))))))))
+
+
 (defn reads
   "Identify equivalent read programs scoped to a single secret handler."
   [plan analysis]
-  (or (list-reads plan analysis) (creation-reads plan analysis)))
+  (or (list-reads plan analysis) (creation-reads plan analysis) (rotation-reads plan analysis)))

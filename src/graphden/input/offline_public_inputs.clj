@@ -1631,3 +1631,11 @@
               current)
             current)))
       plan (:exceptions plan))))
+
+
+(defn command-fields
+  "Return the public fields together with the validated projection
+   chains used to compare them to the original physical readers."
+  [owner analysis]
+  (let [ports (fields analysis)]
+    {:fields ports :links (supplied-field-links owner analysis ports)}))

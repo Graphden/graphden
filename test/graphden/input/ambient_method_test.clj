@@ -3,6 +3,7 @@
     [clojure.string :as str]
     [clojure.test :refer [deftest is]]
     [graphden.input.ambient-method :as method]
+    [graphden.input.offline-ambient-methods :as offline]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -79,3 +80,32 @@
       (is (not (matches? local (method/public-labels [local])))))
     (let [projection (-> row (dissoc :public-name) (assoc :expression-kind "projection" :projection-path (:target-path row) :projection-scope-path [(random-uuid)]))]
       (is (not (matches? projection (method/public-labels [projection])))))))
+
+
+(deftest stored-middleware-includes-its-own-labels-in-the-seal
+  (let [[owner target edge] (repeatedly 3 random-uuid)
+        label {:id edge :fn-id target :scope-path [(random-uuid)] :target-path [(random-uuid)]
+               :value-present false :public-root true :public-name "request"}
+        view {:fns {owner {:id owner} target {:id target}} :bindings {edge label}}
+        seal (method/stored-factory-hash view owner)
+        matches? #(method/matches-factory? % owner seal {})]
+    (is (matches? view))
+    (is (not= seal (method/factory-hash view owner)))
+    (is (not (matches? (assoc view :bindings {}))))
+    (is (not (matches? (assoc-in view [:bindings edge :public-name] "other"))))
+    (is (not (matches? (assoc-in view [:fns target :parent-ids] [(random-uuid)]))))))
+
+
+(deftest nullary-handler-activation-keeps-the-prior-signature
+  (let [[owner branch] (repeatedly 2 random-uuid)
+        birth {:fn-id owner :id (random-uuid) :branch-id branch :created-at (java.util.Date. 1)}
+        stamp {:id (random-uuid) :branch-id branch :created-at (java.util.Date. 2)}
+        plan {:changes {:fn [{:id owner}] :fn-version [birth]} :additions {:fn-version []}}
+        activate #(#'offline/activate plan % owner :lambda-params [])
+        result (activate stamp)]
+    (is (= [] (get-in result [:changes :fn 0 :lambda-params])))
+    (is (= (assoc birth :lambda-params nil) (get-in result [:changes :fn-version 0])))
+    (is (= [] (get-in result [:additions :fn-version 0 :lambda-params])))
+    (is (= (:created-at stamp) (get-in result [:additions :fn-version 0 :created-at])))
+    (is (nil? (activate (assoc stamp :branch-id (random-uuid)))))
+    (is (nil? (activate birth)))))

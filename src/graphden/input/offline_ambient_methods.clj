@@ -6,7 +6,10 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.ambient-method :as method]
     [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-method-readers :as methods]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
@@ -210,3 +213,96 @@
               (-> plan
                   (update-in [:changes :fn] (partial install :id value))
                   (update-in [:changes :fn-version] (partial install :fn-id value))))))))))
+
+
+(defn- restored-callable
+  [graph target]
+  (let [id (get-in graph [:slot-map method/method-port :type-fn-id])
+        shape (get-in target [:fns id :constraint])
+        raw (get-in graph [:fn-map id :constraint])]
+    (when (and (uuid? id) (vector? shape) (= :fn (first shape))
+               (= id (types/resolve-type-ref shape {}))
+               (or (= raw shape) (= raw (walk/postwalk #(if (symbol? %) (str %) %) shape))))
+      (assoc-in graph [:fn-map id :constraint] shape))))
+
+
+(defn- stored-readers?
+  [{:keys [timeline list-paths target]} {:keys [allocation scope reads]} stamp]
+  (let [{:keys [graph cuts reader-isolated?]} @timeline
+        paths @list-paths
+        at (fn [cut]
+             (when-let [g (restored-callable (graph cut) target)]
+               (when-let [archived (archived-method g)]
+                 (when (and (= allocation (:allocation archived))
+                            (= scope (methods/method-scope g paths method-root allocation handler))
+                            (= reads (set (map #(first (scoped/replay-address paths [% []])) (:reads archived)))))
+                   archived))))
+        start (:created-at stamp)
+        first-read (when (contains? cuts start) (at start))]
+    (and first-read (every? reader-isolated? [method-root handler])
+         (every? #(= first-read (at %)) (subseq cuts > start)))))
+
+
+(defn- activate
+  [plan stamp owner key value]
+  (let [birth (only (filter #(= owner (:fn-id %)) (get-in plan [:changes :fn-version])))
+        version (merge birth (select-keys stamp [:created-at :branch-id :change-id :change-revision :author-id :author-label])
+                       {key value :id (migration/derived-id :captured-method-version owner (:id stamp))})]
+    (when (and birth (nil? (key birth)) (nil? (:deleted-at birth))
+               (= (:branch-id stamp) (:branch-id birth)) (neg? (compare (:created-at birth) (:created-at stamp))))
+      (-> plan
+          (update-in [:changes :fn] #(mapv (fn [r] (if (= owner (:id r)) (assoc r key value) r)) %))
+          (update-in [:changes :fn-version] #(mapv (fn [r] (if (= owner (:fn-id r)) (assoc r key nil) r)) %))
+          (update-in [:additions :fn-version] conj version)))))
+
+
+(defn- last-step
+  [{:keys [projected root]} ids]
+  (let [events (mapv #(revisions/single-root-event root (projected %)) (distinct ids))]
+    (when (and (seq events) (every? #(= "ref" (:expression-kind %)) events))
+      (last (sort-by (juxt :created-at :id) events)))))
+
+
+(defn installed-method
+  "Bind the stored method to the outer Ring request only when its complete
+   decoder paths are live. Earlier callback signatures keep their own ABI."
+  [{:keys [target stock installed original origins] :as ctx} plan
+   {:keys [install analyze closure contract]}]
+  (let [{:keys [allocation scope reads] :as proof} (method/receipt (get-in stock [:fns method-root]))
+        issue {:entity :binding :code :cross-reference-input :id allocation}
+        row (get-in target [:by-id allocation])]
+    (or
+      (when (and proof (some #{issue} (:exceptions plan))
+                 (= [method-root [] [method/method-port] "ref" handler]
+                    (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+                 (= allocation (origins [[method-root []] [method/method-port]]))
+                 (not (origins [[method-root scope] [method/method-port]]))
+                 (nil? (get-in target [:fns method-root :constraint]))
+                 (nil? (get-in target [:fns handler :lambda-params]))
+                 (every? #(and (installed %) (migration/same-edn? (installed %) (original %)) (closure %))
+                         [method-root handler]))
+        (let [birth (last-step ctx [allocation])
+              stamp (last-step ctx (mapcat identity reads))
+              placement (last-step ctx (conj scope allocation))
+              detached (update-in target [:bindings method-root] #(filterv (fn [r] (not= allocation (:id r))) %))
+              trial (assoc-in detached [:fns handler :lambda-params] [])
+              prepared (analyze trial handler)
+              factory (analyze trial method-root)
+              ports (get-in factory [:public-input :routes])
+              port (only (filter #(= [:input-field true [[method-root scope] [method/method-port]]]
+                                     (mapv % [:kind :whole-bindable? :address])) (vals ports)))]
+          (when (and birth stamp placement port
+                     (neg? (compare (:created-at birth) (:created-at placement)))
+                     (not (pos? (compare (:created-at placement) (:created-at stamp))))
+                     (= :checked (:status prepared) (:status factory))
+                     (migration/same-edn? (contract stock handler) (contract trial handler))
+                     (seq (method/request-paths prepared proof)) (stored-readers? ctx proof stamp))
+            (let [seal (method/stored-factory-hash (view/collect-frozen method-root detached) method-root)
+                  constraint (method/constraint allocation scope handler decoder field reads seal)
+                  moved (assoc row :scope-path scope)
+                  frame {:owner method-root :edits {allocation {:scope-path scope}}
+                         :transition (ordinary/projection-version placement (dissoc moved :author-id :author-label :org-id))}]
+              (some-> (install target plan [frame] [issue])
+                      (activate stamp method-root :constraint constraint)
+                      (activate stamp handler :lambda-params []))))))
+      plan)))

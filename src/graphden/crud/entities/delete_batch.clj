@@ -76,29 +76,13 @@
     rows))
 
 
-(defn- external-referrers
-  "Same live-owner rule as web.crud's singular DELETE. Versioned queries
-   resolve current branch refs (including refs changed since creation)."
-  [storage ids]
-  (let [targets (vec ids)
-        bindings (concat (sp/query-entities storage :binding {:ref-fn-id targets})
-                         (sp/query-entities storage :binding {:resolver-fn-id targets}))
-        items (sp/query-entities storage :binding-list-item {:ref-fn-id targets})
-        item-bindings (sp/read-entities storage :binding (vec (set (map :binding-id items))))
-        owner-ids (into #{} (keep :fn-id) (concat bindings (vals item-bindings)))
-        external-ids (vec (remove ids owner-ids))]
-    (when (seq external-ids)
-      (seq (sp/read-entities storage :fn external-ids)))))
-
-
 (defn- validate-references!
   [storage ids]
   ;; Parent ownership is an indexed ref-many query; the existing protocol is
   ;; singular. Keep its branch/liveness semantics rather than unwrap storage.
-  (when (or (some (fn [id]
-                    (some #(not (contains? ids %))
-                          (sp/query-ref-many-owners storage :fn :parent-ids id))) ids)
-            (external-referrers storage ids))
+  (when (some (fn [id]
+                (some #(not (contains? ids %))
+                      (sp/query-ref-many-owners storage :fn :parent-ids id))) ids)
     (refuse! :graph-write/functions-in-use))
   (input-refs/assert-unused! storage ids))
 
@@ -106,7 +90,7 @@
 (defn- include-implementations
   [storage rows]
   (if-let [installed source/*installed-inputs*]
-    (let [owners (keep #(when (:input-type-fn-id %) (:id %)) (vals rows))
+    (let [owners (keep #(when (browser-input/may-own-implementations? installed %) (:id %)) (vals rows))
           authorize! (when (seq owners) (tenancy/browser-source-policy storage))
           generated (into {}
                           (mapcat #(browser-input/generated-owners installed

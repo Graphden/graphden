@@ -247,6 +247,15 @@
     graph))
 
 
+(defn may-own-implementations?
+  "Shared input types do not imply ownership. Only editor declarations and
+   native constructors can introduce private implementation rows."
+  [installed row]
+  (and (:input-type-fn-id row)
+       (not (contains? (:fns installed) (:id row)))
+       (or (declared? installed row) (constructors/native? installed row))))
+
+
 (defn generated-owners
   "Return only unnamed implementations proven by this authorized capture.
    Shared inherited input types are never part of a personal deletion."

@@ -98,6 +98,7 @@
         policy (constantly nil)
         installed {:branch (random-uuid)}]
     (with-redefs [tenancy/browser-source-policy (constantly policy)
+                  browser-input/may-own-implementations? (constantly true)
                   source/capture-nodes (fn [_ ids authorize!]
                                          (is (identical? policy authorize!))
                                          (swap! calls conj (vec ids))

@@ -54,9 +54,19 @@
 (defn- bind-ref!
   [owner attrs]
   (let [storage (:storage ga/*bootstrap*)
-        slot-id (:slot-id (first (sp/query-entities storage :fn-slot {:fn-id (ga/fn-id :const)})))]
-    (sp/create-entity storage :binding
-                      (merge {:fn-id (:id owner) :slot-id slot-id} attrs))))
+        input (:input-type-fn-id (sp/read-entity storage :fn (ga/fn-id :const)))
+        slot-id (:slot-id (first (sp/query-entities storage :fn-slot {:fn-id input})))
+        id (random-uuid)]
+    (binding [access/*package-input-types* {(:id owner) input}]
+      (sp/update-entity storage :fn (:id owner) {:input-type-fn-id input}))
+    (access/with-binding-write
+      (:id owner) id
+      #(sp/create-entity storage :input-binding
+                         (merge {:id id :fn-id (:id owner) :scope-path [] :target-path [slot-id]}
+                                (if (:resolver-fn-id attrs)
+                                  {:expression-kind "value" :value-present true :value "example"}
+                                  {:expression-kind "ref" :value-present false})
+                                attrs)))))
 
 
 (defrecord DeniedWriteStorage
@@ -165,14 +175,10 @@
 
 (deftest external-live-references-refuse-each-supported-edge-test
   (let [storage (:storage ga/*bootstrap*)]
-    (doseq [edge [:parent :ref-fn-id :resolver-fn-id :list-item]]
+    (doseq [edge [:parent :ref-fn-id :resolver-fn-id]]
       (let [target (fresh-fn) companion (fresh-fn)
             owner (fresh-fn (if (= edge :parent) {:parent-ids [(:id target)]} {}))]
-        (case edge
-          :parent nil
-          :list-item (let [binding (bind-ref! owner {})]
-                       (sp/create-entity storage :binding-list-item
-                                         {:binding-id (:id binding) :position 0 :ref-fn-id (:id target)}))
+        (when-not (= edge :parent)
           (bind-ref! owner {edge (:id target)}))
         (is (= :graph-write/functions-in-use (refusal #(delete! [companion target]))) (name edge))
         (is (= #{(:id companion) (:id target)}
@@ -215,7 +221,9 @@
         branch (versioned/create-branch! storage (str "cleanup-" (random-uuid)))
         child (versioned/switch-branch storage (:id branch))
         child-ctx (context/create-context {:storage child})]
-    (sp/update-entity child :binding (:id ref-binding) {:ref-fn-id (:id target)})
+    (access/with-binding-write
+      (:id owner) (:id ref-binding)
+      #(sp/update-entity child :input-binding (:id ref-binding) {:ref-fn-id (:id target)}))
     (is (= :graph-write/functions-in-use
            (refusal #(batch/delete-receipts! child-ctx [(receipt target)]))))
     (is (= #{(:id target) (:id owner)}
@@ -253,7 +261,8 @@
       (let [target (fresh-fn)
             owner (fresh-fn)
             binding-id (random-uuid)
-            field-id (:slot-id (first (sp/query-entities storage :fn-slot {:fn-id (ga/fn-id :const)})))]
+            type-id (:input-type-fn-id (sp/read-entity storage :fn (ga/fn-id :const)))
+            field-id (:slot-id (first (sp/query-entities storage :fn-slot {:fn-id type-id})))]
         (let [input (if (= field :input-type-fn-id)
                       (:id target)
                       (:id (sp/create-entity storage :fn {:name (str "descriptor-" binding-id)})))]

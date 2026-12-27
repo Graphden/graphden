@@ -130,26 +130,45 @@
         path (:scope-path label)
         field (get-in target [:fields (only target-path)])
         name-key (some-> field :name keyword)
-        entry (only (surface/public-free-entries fn-id graph))
+        closed? (= "ref" (:expression-kind row))
+        provider (if closed? parent fn-id)
+        entry (when label
+                (let [entries (surface/public-free-entries provider graph)]
+                  (only (if closed? (filter #(= name-key (:ext-name %)) entries) entries))))
         source (revisions/historical-event root (get-in histories [:binding id]))
         stamp (revisions/historical-event root (projected id))
         prior (when label (revisions/historical-event root (projected (:id label))))]
     (when (and parent label (= 1 (count path)) (= [] (:scope-path row))
                (= (:name field) (:public-name label)) (simple-keyword? name-key)
                (= name-key (:ext-name entry)) (= [(:slot-id entry)] target-path)
-               (not-any? some? (map row [:description :expression-kind :value :ref-fn-id :type-override-fn-id
+               (not-any? some? (map row [:description :value :type-override-fn-id
                                          :resolver-fn-id :terminal :required :public-name]))
                (false? (:value-present row)) source stamp prior
+               (if closed?
+                 (and (uuid? (:ref-fn-id row)) (= (:ref-fn-id row) (:ref-fn-id source))
+                      (= [fn-id target-path] [(:fn-id source) [(:slot-id source)]])
+                      (= [parent path target-path true (:public-name label)]
+                         (mapv prior [:fn-id :scope-path :target-path :public-root :public-name]))
+                      (nil? (:expression-kind label)) (nil? (:projection-path label))
+                      (empty? (surface/public-free-entries fn-id graph))
+                      (empty? (surface/public-free-entries (:ref-fn-id row) graph)))
+                 (not-any? some? (map row [:expression-kind :ref-fn-id])))
                (migration/same-edn? (migration/path-binding {} source true) stamp)
                (= (class (:created-at prior)) (class (:created-at stamp)))
                (not (pos? (compare (:created-at prior) (:created-at stamp))))
                (= id (origins [[fn-id []] target-path])) (not (origins [[fn-id path] target-path]))
                (every? (:reader-isolated? @timeline) [parent fn-id]))
-      (let [site (only (:readers (routes/supplied-reader-ownership graph fn-id name-key)))
+      (let [site (only (:readers (routes/supplied-reader-ownership graph provider name-key)))
             edge (get-in target [:by-id (first path)])]
         (when (and (= "ref" (:expression-kind edge)) (= (:ref-fn-id edge) (:fn-id site))
+                   (or (not closed?)
+                       (let [birth (revisions/historical-event root (projected (first path)))]
+                         (and birth (= (:ref-fn-id edge) (:ref-fn-id birth))
+                              (= (class (:created-at birth)) (class (:created-at prior)))
+                              (not (pos? (compare (:created-at birth) (:created-at prior)))))))
                    (= [path [] nil (first target-path)] (mapv site [:uses :callbacks :item-id :slot-id])))
-          {:owner fn-id :edits {id (select-keys label [:scope-path :public-name :public-root])}})))))
+          {:owner fn-id :edits {id (if closed? {:scope-path path}
+                                       (select-keys label [:scope-path :public-name :public-root]))}})))))
 
 
 (defn- inherited-annotation?
@@ -198,23 +217,28 @@
 
 
 (defn installed-labels
-  "Keep an empty child annotation on the inherited reader it originally
-   exposed. Its identity and original version stay with that reader."
+  "Move a child annotation or closed reference to the original inherited
+   reader. Keep its identity and original version."
   [{:keys [target] :as ctx} plan {:keys [add-frame analyze install]}]
   (let [propose (fn [{:keys [id code] :as issue}]
                   (let [row (get-in target [:by-id id])]
-                    (when (and (= :cross-reference-input code) row (nil? (:expression-kind row))
-                               (= [row] (get-in target [:bindings (:fn-id row)])))
+                    (when (and (= :cross-reference-input code) row
+                               (or (= "ref" (:expression-kind row))
+                                   (and (nil? (:expression-kind row))
+                                        (= [row] (get-in target [:bindings (:fn-id row)])))))
                       (if-let [{:keys [owner] :as frame} (inherited-label ctx row)]
                         (let [a (analyze (add-frame target frame) owner)
                               edit (get-in frame [:edits id])
-                              path [(keyword (:public-name edit))]
-                              port (get-in a [:public-input :routes path])]
-                          (when (and (= 1 (count (get-in a [:public-input :root :fields])))
-                                     (:whole-bindable? port)
-                                     (= [[owner (:scope-path edit)] (:target-path row)] (:address port)))
+                              fields (get-in a [:public-input :root :fields])
+                              port (get-in a [:public-input :routes [(keyword (:public-name edit))]])]
+                          (when (and (= :checked (:status a))
+                                     (if (:public-root edit)
+                                       (and (= 1 (count fields)) (:whole-bindable? port)
+                                            (= [[owner (:scope-path edit)] (:target-path row)] (:address port)))
+                                       (empty? fields)))
                             [issue frame]))
-                        (when (inherited-annotation? ctx row analyze) [issue nil])))))
+                        (when (and (nil? (:expression-kind row)) (inherited-annotation? ctx row analyze))
+                          [issue nil])))))
         pairs (keep propose (:exceptions plan))
         moved (filter second pairs)
         covered (set (map first (remove second pairs)))

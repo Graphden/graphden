@@ -480,6 +480,14 @@
 (def ^:private suppression-field (ids/slot-id (editor :_lint-suppression-keys) :suppressed))
 
 
+(defn- lint-findings?
+  [analysis scopes scope]
+  (domain/native? analysis scopes scope (editor :branch-lint-raw-findings)
+                  {:suppression-keys [:list [:list :any]]}
+                  [:list {:rule :keyword :message :text :weight :numeric :fn-ids [:list :uuid]
+                          :fns [:list [:list [:union :keyword :null :text]]]}] #{:db}))
+
+
 (defn- lint-reads
   "The visibility guard and the section render the same warnings. Only
    share identical checked calls reading one enclosing suppression list."
@@ -492,10 +500,7 @@
         allowed? (fn [local]
                    (let [reads (filter #(seq (get-in scopes [% :root-entry :effects])) local)]
                      (and (= 1 (count reads))
-                          (domain/native? analysis scopes (first reads) (editor :branch-lint-raw-findings)
-                                          {:suppression-keys [:list [:list :any]]}
-                                          [:list {:rule :keyword :message :text :weight :numeric :fn-ids [:list :uuid]
-                                                  :fns [:list [:list [:union :keyword :null :text]]]}] #{:db}))))]
+                          (lint-findings? analysis scopes (first reads)))))]
     (when (and (= :invoke (:op (expressions anchor))) (= 2 (count uses)) (= 1 (count warning-ids))
                (every? package-identity/known? (conj warning-ids fn-id lint-section lint-warnings))
                (every? #(= :invoke (:op (expressions (first (creators %))))) uses)
@@ -506,6 +511,33 @@
                                   (contains? #{(editor :branch-lint-raw-findings) (crud :query-entities) (crud :get-entity)}
                                              base-fn-id)))) (vals scopes)))
       (let [[left right] (mapv #(scoped/program analysis plan % #{anchor} creators allowed?) uses)]
+        (when (and left (= left right))
+          (zipmap uses (repeat anchor)))))))
+
+
+(defn- lint-response-reads
+  "The ETag and response body use the same JSON snapshot. Share only
+   closed, identical programs within the current response frame."
+  [{:keys [root-scope expressions scopes] :as plan} {:keys [fn-id] :as analysis}]
+  (let [json (editor :_api-lint-json)
+        calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+        creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+        uses (filterv #(= json (get-in scopes [% :target-id])) (keys scopes))
+        [anchor & more] (filter #(= root-scope (first %)) (mapcat creators uses))
+        allowed? (fn [local]
+                   (let [reads (filter #(seq (get-in scopes [% :root-entry :effects])) local)]
+                     (and (= 1 (count (filter #(lint-findings? analysis scopes %) reads)))
+                          (every? #(or (lint-findings? analysis scopes %)
+                                       (domain/native? analysis scopes % (crud :query-entities)
+                                                       {:entity-type :text :where [:map :keyword :any]}
+                                                       [:list [:map :keyword :any]] #{:db})) reads))))]
+    (when (and anchor (empty? more) (= 2 (count uses))
+               (every? package-identity/known? [fn-id json])
+               (every? #(and (= 1 (count (creators %))) (= :invoke (:op (expressions (first (creators %)))))) uses)
+               (every? (fn [scope]
+                         (or (empty? (get-in scopes [scope :root-entry :effects]))
+                             (some #(scoped/inside? % scope) uses))) (keys scopes)))
+      (let [[left right] (mapv #(scoped/program analysis plan % #{} creators allowed?) uses)]
         (when (and left (= left right))
           (zipmap uses (repeat anchor)))))))
 
@@ -638,6 +670,7 @@
   (cond
     (or (service-roots fn-id) (= service-handler fn-id) (= service-route fn-id)) (service-reads plan analysis)
     (some #{lint-section} (get-in analysis [:scopes [] :declaration-order])) (lint-reads plan analysis)
+    (= (editor :_api-lint-ok) fn-id) (lint-response-reads plan analysis)
     (= inspector fn-id) (inspector-reads plan analysis)
     (= validation fn-id) (validation-reads plan analysis)
     (update-roots fn-id) (when-let [scope (update-scope plan analysis)] (process-reads plan analysis scope))

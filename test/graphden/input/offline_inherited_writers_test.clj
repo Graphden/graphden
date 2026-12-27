@@ -85,3 +85,32 @@
     (doseq [fields [[] [{:ext-name :value :optional? false}]
                     [{:ext-name :source :optional? true}] (into optional optional)]]
       (is (not (valid? [site] fields))))))
+
+
+(deftest closed-reference-follows-the-parents-public-reader
+  (let [[child parent target root id field edge label callee] (repeatedly 9 random-uuid)
+        row {:id id :fn-id child :target-path [field] :scope-path [] :value-present false
+             :expression-kind "ref" :ref-fn-id callee}
+        stamp (fn [ms] {:id (random-uuid) :branch-id root :created-at (java.util.Date. ms)})
+        event (merge (stamp 2000) {:fn-id child :slot-id field :binding-id id :value-present false :ref-fn-id callee})
+        entry {:slot-id field :ext-name :headers}
+        reader {:slot-id field :uses [edge] :callbacks [] :fn-id target}
+        origin {:id label :fn-id parent :public-name "headers" :public-root true
+                :scope-path [edge] :target-path [field]}
+        ctx {:root root :timeline (delay {:reader-isolated? #{child parent}})
+             :origins {[[child []] [field]] id} :histories {:binding {id [event]}}
+             :projected {id [(migration/path-binding {} event true)]
+                         label [(merge origin (stamp 1000))]
+                         edge [(assoc (stamp 500) :ref-fn-id target)]}
+             :target {:fns {child {:parent-ids [parent]}} :bindings {parent [origin]}
+                      :fields {field {:name "headers"}} :by-id {edge {:expression-kind "ref" :ref-fn-id target}}}}
+        check (fn [c r extra]
+                (with-redefs [surface/public-free-entries (fn [i _] (get extra i (when (= parent i) [entry])))
+                              routes/supplied-reader-ownership (fn [_ i k] (when (= [parent :headers] [i k]) {:readers [reader]}))]
+                  (#'writers/inherited-label c r)))]
+    (is (= {:owner child :edits {id {:scope-path [edge]}}} (check ctx row {})))
+    (is (nil? (check ctx row {child [entry]})))
+    (is (nil? (check ctx row {callee [entry]})))
+    (is (nil? (check ctx (assoc row :ref-fn-id target) {})))
+    (is (nil? (check (assoc-in ctx [:projected edge 0 :created-at] (java.util.Date. 1300)) row {})))
+    (is (nil? (check (assoc-in ctx [:projected label 0 :scope-path] []) row {})))))

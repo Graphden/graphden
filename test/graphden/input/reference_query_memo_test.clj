@@ -407,3 +407,30 @@
       (is (empty? (memo/gallery-lookups plan analysis {}))))
     (with-redefs [domain/native? (constantly false)]
       (is (empty? (memo/gallery-lookups plan analysis shared))))))
+
+
+(deftest lint-json-is-shared-only-for-equivalent-closed-reads
+  (let [editor (partial ids/fn-id "app.editor")
+        owner (editor :_api-lint-ok)
+        json (editor :_api-lint-json)
+        findings (editor :branch-lint-raw-findings)
+        root [owner []]
+        left [owner [:body]]
+        right [owner [:headers :etag]]
+        anchor [root [:body]]
+        etag [[owner [:headers]] [:etag]]
+        read-json {:target-id json :root-entry {:effects #{:db}}}
+        plan {:root-scope root :scopes {left read-json right read-json}
+              :expressions {anchor {:op :invoke :scope left} etag {:op :invoke :scope right}}}
+        check (fn [p different?]
+                (with-redefs [package-identity/known? (constantly true)
+                              domain/native? (fn [_ _ _ id & _] (= id findings))
+                              scoped/program (fn [_ _ scope inputs _ approved?]
+                                               (when (and (empty? inputs) (approved? [scope]))
+                                                 (if (and different? (= right scope)) :other :program)))]
+                  (memo/reads p {:fn-id owner})))]
+    (is (= {left anchor right anchor} (check plan false)))
+    (is (nil? (check plan true)))
+    (is (nil? (check (assoc-in plan [:expressions etag :op] :closure) false)))
+    (is (nil? (check (assoc-in plan [:scopes root :root-entry :effects] #{:db}) false)))
+    (is (nil? (check (assoc-in plan [:scopes left :target-id] (random-uuid)) false)))))

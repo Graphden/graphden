@@ -1,6 +1,7 @@
 (ns graphden.input.offline-stylesheet
   "Restore the nullable CSS argument across the nested GET handler."
   (:require
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-forwarded-inputs :as forwarded]
@@ -9,6 +10,7 @@
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.read-view :as view]
+    [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
     [graphden.versioning.storage.input :as inputs]))
 
@@ -33,13 +35,13 @@
 
 
 (defn- project-body
-  [plan index field]
+  [plan index field original-type]
   (let [body (:source-slot-id field)
         id (ids/binding-id handler body)
         input (get-in index [:fns handler :input-type-fn-id])
         port (:id (one (filter #(= css (:slot-id %)) (get-in index [:members input]))))
         project (fn [r]
-                  (prove! (= [handler [] [body] nil false (ids/primitive-fn-id :any)]
+                  (prove! (= [handler [] [body] nil false original-type]
                              (mapv r [:fn-id :scope-path :target-path :expression-kind :value-present :type-override-fn-id])))
                   (assoc r :expression-kind "projection" :projection-scope-path [] :projection-path [css]
                          :type-override-fn-id nil))
@@ -74,7 +76,7 @@
                  claim (empty? (:inputs claim)) (empty? (:heirs claim))))
     (let [moved (relocate index claim)
           read-row (one (:reads moved))
-          candidate (ordinary/install-group source (project-body plan index field) [moved] (constantly true))
+          candidate (ordinary/install-group source (project-body plan index field (ids/primitive-fn-id :any)) [moved] (constantly true))
           _ (prove! candidate)
           at (revisions/structured-target-at source candidate)]
       (doseq [cut (subseq cuts >= birth)]
@@ -104,3 +106,65 @@
               plan
               (throw error)))))
       plan)))
+
+
+(defn- installed-route
+  [{:keys [graph stock target root timeline projected origins histories] :as ctx} plan
+   {:keys [analyze install resolve-plan]} issue]
+  (let [field (get-in target [:fields css])
+        writer (one (filter #(= [css] (:target-path %)) (vals (:by-id target))))
+        owner (:fn-id writer)
+        edge (one (filter #(= handler (:ref-fn-id %)) (get-in target [:bindings route])))
+        scope [(:id edge)]
+        address [[route scope] [css]]
+        label {:fn-id route :id (migration/derived-id :stylesheet-port route scope)
+               :target-path [css] :scope-path scope :value-present false :public-name "css" :public-root true}
+        relay (paths/project owner css [scope [css]])
+        call (one (filter #(= (:target-path edge) (:projection-path %)) (get-in target [:bindings route])))
+        start (revisions/single-root-event root (projected (:id edge)))
+        birth (revisions/single-root-event root (projected (:id call)))
+        literal (revisions/single-root-event root (projected (:id writer)))
+        before (revisions/single-root-event root (get-in histories [:binding (:id writer)]))
+        input (get-in target [:fns owner :input-type-fn-id])
+        member {:id (ids/fn-slot-id input css) :fn-id input :slot-id css :input-default {:value nil} :position 2}
+        pending {:code :cross-reference-input :id (:id writer) :entity :binding}
+        reader (one (routes/captured-readers graph route :css))]
+    (prove! (and (some #{pending} (:exceptions plan)) (every? (:reader-isolated? @timeline) [handler route owner])
+                 (= [route] (get-in target [:fns owner :parent-ids]))
+                 (= [] (get-in target [:fns handler :lambda-params]) (:scope-path writer) (:scope-path edge))
+                 (= [scope css] [(:uses reader) (:slot-id reader)])
+                 (= "ref" (:expression-kind edge)) (= "value" (:expression-kind writer)) (string? (:value writer))
+                 (= (:id writer) (origins [[owner []] [css]]))
+                 (not (origins address)) (not (origins [[owner scope] [css]]))
+                 (not-any? projected [(:id label) (:id relay)])
+                 (not (get-in ctx [:member-events (:id member)]))
+                 (= #{0 1} (set (map :position (get-in target [:members input]))))
+                 (= (ids/fn-id "core.refinements" :nullable-text) (get-in stock [:fields css :type-fn-id]))
+                 (= [[route (one (:target-path call)) handler (:id edge)]] (:callbacks reader))
+                 start birth (not (pos? (compare (:created-at start) (:created-at birth))))
+                 literal before (neg? (compare (:created-at birth) (:created-at literal)))
+                 (migration/same-edn? literal (migration/path-binding {} before true))))
+    (let [updated (project-body plan target field (:type-fn-id field))
+          frames [{:owner route :routes [label] :adapter-stamps {(:id label) birth}}
+                  {:owner owner :input input :members [member] :events [literal] :routes [relay]
+                   :adapter-stamps {(:id relay) literal}}]
+          candidate (install target updated frames [issue pending])
+          after (:target (resolve-plan candidate))]
+      (doseq [id [handler route owner]]
+        (let [a (analyze after id)
+              fields (get-in a [:public-input :root :fields])]
+          (prove! (and (= :checked (:status a))
+                       (= (mapv :ext-name (surface/public-free-entries id graph)) (mapv :name fields))
+                       (not-any? :required fields)
+                       (or (not= id route) (= address (get-in a [:public-input :routes [:css] :address])))))))
+      candidate)))
+
+
+(defn installed
+  "Expose the captured stylesheet at route construction, including nil."
+  [ctx plan ops]
+  (if-let [issue (some #(when (= [:rename-projection-required handler] ((juxt :code :id) %)) %) (:exceptions plan))]
+    (try (installed-route ctx plan ops issue)
+         (catch clojure.lang.ExceptionInfo e
+           (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e))))
+    plan))

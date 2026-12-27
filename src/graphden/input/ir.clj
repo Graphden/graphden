@@ -4091,7 +4091,7 @@
         [at & extra] external
         callback (expressions address)
         port (expressions at)]
-    (and (= [:request] parameters) (= :closure (:op callback))
+    (and (#{[] [:request]} parameters) (= :closure (:op callback))
          reader (empty? others) (ancestor-scope? owner (first reader))
          (= [:read address] (mapv (expressions reader) [:op :source]))
          at (empty? extra) (= (:scope callback) (first at))

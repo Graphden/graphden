@@ -2462,6 +2462,8 @@
                       supplied {:op :supplied :type [:union :null :text]})
           check #(#'ir/forwarded-route-handler? analysis %1 scopes (first source) source [:request] #{supplied} %2)]
       (is (check plan [address]))
+      (is (#'ir/forwarded-route-handler? analysis plan scopes (first source) source [] #{supplied} [address]))
+      (is (not (#'ir/forwarded-route-handler? analysis plan scopes (first source) source [:other] #{supplied} [address])))
       (is (not (check plan [address address])))
       (is (not (check (assoc-in plan [supplied :type] :any) [address])))
       (is (not (check (assoc-in plan [supplied :default-source] local-default) [address])))

@@ -381,18 +381,6 @@
   {:doc "Regression tests for native inventory registration, lexical resolution and bounded helper paths."
    :task (shell "bb" "scripts/native_inventory_test.clj")}
 
-  structured-input-inventory-test
-  {:doc "Source-only structured input inventory regression tests; no JVM or package evaluation."
-   :task (shell "bb" "scripts/structured_input_inventory_test.clj")}
-
-  structured-input-cst-test
-  {:doc "Source-preserving structured input patch tests; no JVM or filesystem writes."
-   :task (shell "bb" "scripts/structured_input_cst_test.clj")}
-
-  structured-input-dry-run-test
-  {:doc "Dependency-scoped semantic migration report tests; read-only, no JVM."
-   :task (shell "bb" "--classpath" "src:scripts" "scripts/structured_input_dry_run_test.clj")}
-
   structured-input-module-test
   {:doc "Pure offline v2 reader/export checks; no JVM, loader or registry writes."
    :task (shell "bb" "--classpath" "src:test" "-e"

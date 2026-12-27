@@ -1,12 +1,9 @@
 (ns graphden.input.fresh-stock
-  "Offline provisioning for an empty database from a separately pinned
-   package image. Existing databases use the history-preserving migration."
+  "Provision an empty database from a separately pinned structured package image."
   (:require
     [graphden.executor.browser-contracts :as contracts]
     [graphden.input.access :as access]
     [graphden.input.migration :as migration]
-    [graphden.input.offline :as offline]
-    [graphden.input.stock-catalog :as stock]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.config :as config]
     [graphden.storage.protocol.core :as sp]
@@ -19,11 +16,6 @@
   {:fn [:fn-version :fn-id]
    :fn-slot [:fn-slot-version :fn-slot-id]
    :input-binding [:input-binding-version :input-binding-id]})
-
-
-(def ^:private archive
-  {:binding [:binding-version :binding-id]
-   :binding-list-item [:binding-list-item-version :item-id]})
 
 
 (def ^:private tables
@@ -60,24 +52,16 @@
           (reject! :not-fresh-stock))))))
 
 
-(defn- image
-  [{:keys [source plan]} receipt]
-  (let [snapshot (select-keys (migration/target-snapshot source plan) tables)
-        receipt (assoc-in receipt [:catalog :archive] {})]
-    (pristine! snapshot tables versions)
-    {:snapshot snapshot :fingerprint (migration/fingerprint snapshot)
-     :receipt receipt :digest (stock/installation-digest receipt)}))
+(defn- read-image
+  [storage]
+  (into {} (map #(vector % (sp/query-entities storage % {}))) tables))
 
 
-(defn prepare
-  "Generate a new deployment image only for an approved package-only
-   single-branch source. Preserve the source backup outside the release."
-  [source admission]
-  (when-not (true? (:include-generated-owners? admission)) (reject! :stock-ownership-required))
-  (pristine! source (into tables [:binding :binding-version :binding-list-item :binding-list-item-version])
-             (merge versions archive))
-  (let [{:keys [artifact receipt]} (stock/prepare-installation source admission)]
-    (image artifact receipt)))
+(defn- empty-graph?
+  [storage]
+  (let [entities (sp/current-entities storage)]
+    (not-any? #(and (contains? entities %) (seq (sp/query-entities storage % {})))
+              migration/snapshot-entities)))
 
 
 (defn- namespace-levels
@@ -126,11 +110,10 @@
     (reject! :raw-database-required))
   (binding [access/*offline?* true]
     (writer/with-write [storage :fn]
-                       (when (some seq (vals (offline/snapshot storage))) (reject! :nonempty-database))
+                       (when-not (empty-graph? storage) (reject! :nonempty-database))
                        (populate! storage snapshot)
-                       (let [actual (offline/snapshot storage)]
-                         (when-not (and (every? empty? (vals (apply dissoc actual tables)))
-                                        (= fingerprint (migration/fingerprint (select-keys actual tables))))
+                       (let [actual (read-image storage)]
+                         (when-not (= fingerprint (migration/fingerprint actual))
                            (reject! :image-mismatch)))
                        (inputs/validate-view! (inputs/read-view storage (get-in snapshot [:branch 0 :id])))
                        {:status :installed :fingerprint fingerprint})))

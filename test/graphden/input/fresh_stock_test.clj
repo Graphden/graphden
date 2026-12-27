@@ -3,7 +3,6 @@
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.input.fresh-stock :as fresh]
     [graphden.input.migration :as migration]
-    [graphden.input.offline :as offline]
     [graphden.input.stock-catalog :as stock]
     [graphden.packages.records :as records]
     [graphden.storage.postgres.test-setup :as setup]
@@ -28,12 +27,9 @@
     (try
       (sp/upsert-entities db :fn (mapv #(dissoc % :kind) (records/boot-primitive-records)))
       (vs/wrap-with-versioning db "main")
-      (let [source (offline/snapshot db)
-            admission {:source-fingerprint (migration/fingerprint source)
-                       :branch-id (get-in source [:branch 0 :id]) :owner-ids (set (map :id (:fn source)))
-                       :include-generated-owners? true :package-names ["core"]}]
-        (is (thrown? clojure.lang.ExceptionInfo (fresh/prepare source (dissoc admission :include-generated-owners?))))
-        (fresh/prepare source admission))
+      (let [snapshot (#'fresh/read-image db)]
+        {:snapshot snapshot :fingerprint (migration/fingerprint snapshot)
+         :receipt {:catalog (stock/image-catalog snapshot)}})
       (finally (sp/close db)))))
 
 
@@ -59,10 +55,10 @@
                        (assoc-in snapshot [:fn 0 :org-id] "private")
                        (assoc snapshot :fn-version [{:id (random-uuid) :deleted-at true}])]]
         (is (= :not-fresh-stock (attempt changed (migration/fingerprint changed)))))
-      (is (every? empty? (vals (offline/snapshot db))))
+      (is (every? empty? (vals (#'fresh/read-image db))))
       (is (= :installed (attempt snapshot fingerprint)))
       (is (= :nonempty-database (attempt snapshot fingerprint)))
-      (let [actual (offline/snapshot db)]
+      (let [actual (#'fresh/read-image db)]
         (is (empty? (:binding actual)))
         (is (= fingerprint (migration/fingerprint (select-keys actual (keys snapshot))))))
       (finally (sp/close db)))))

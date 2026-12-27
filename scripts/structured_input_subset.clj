@@ -14,12 +14,12 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-graph-codec :as codec]
     [graphden.packages.structured-layout :as layout]
-    [graphden.util.ns-path :as ns-path]
-    [structured-input-stock-replay :as replay])
+    [graphden.util.ns-path :as ns-path])
   (:import
     (java.nio.file
       CopyOption
-      Files)))
+      Files
+      Path)))
 
 
 (defn- reject!
@@ -169,6 +169,45 @@
   (provision/verified-release (into [directory sha256 image-fingerprint installation-digest] source)))
 
 
+(defn- publish!
+  [output {:keys [files payload sha256 installation-digest]}]
+  (let [destination (fs/absolutize output)
+        temp (fs/create-temp-dir {:dir (fs/parent destination) :prefix ".structured-packages-"})]
+    (try
+      (when (fs/exists? destination) (reject! :output-exists))
+      (doseq [[path contents] files]
+        (let [relative (fs/path path)]
+          (when-not (and (fs/relative? relative) (= relative (Path/.normalize relative))
+                         (not-any? #{"." ".."} (map str relative))
+                         (= "fns.edn" (str (fs/file-name relative))))
+            (reject! :invalid-module-path))
+          (let [file (io/file (str temp) path)]
+            (io/make-parents file)
+            (io/copy contents file))))
+      (io/copy payload (io/file (str temp) "layout.edn.gz"))
+      (Files/move temp destination (make-array CopyOption 0))
+      {:sha256 sha256 :installation-digest installation-digest :module-count (count files)}
+      (finally
+        (when (fs/exists? temp) (fs/delete-tree temp))))))
+
+
+(defn publish-fresh!
+  "Publish a verified fresh image and its matching linked modules atomically."
+  [output closure {:keys [snapshot receipt fingerprint]}]
+  (let [destination (fs/absolutize output)
+        temp (fs/create-temp-dir {:dir (fs/parent destination) :prefix ".structured-release-"})]
+    (try
+      (when (fs/exists? destination) (reject! :output-exists))
+      (let [report (publish! (fs/path temp "modules") closure)]
+        (doseq [[file value] [["image.edn" snapshot] ["receipt.edn" receipt]]]
+          (with-open [writer (io/writer (io/file (str temp) file) :encoding "UTF-8")]
+            (artifact/write-one! writer value)))
+        (Files/move temp destination (make-array CopyOption 0))
+        (assoc report :image-fingerprint fingerprint))
+      (finally
+        (when (fs/exists? temp) (fs/delete-tree temp))))))
+
+
 (defn- publish-subset!
   [verified packages output]
   ;; Reachability from public declarations can omit unreferenced stock
@@ -177,7 +216,7 @@
         {:keys [closure release]} (if (= packages (get-in original [:release :receipt :package-names]))
                                     original
                                     (extract verified packages))]
-    (replay/publish-fresh! output closure release)))
+    (publish-fresh! output closure release)))
 
 
 (defn stage!

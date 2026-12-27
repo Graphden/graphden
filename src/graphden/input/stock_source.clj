@@ -47,7 +47,7 @@
   "Bind the trusted package installer catalog of resolved rows to this storage.
    The caller supplies the approved installed rows independently of boot reads."
   [storage {:keys [branch] :as catalog}]
-  (when-not (and (uuid? branch) (seq (:fn catalog))
+  (when-not (and (uuid? branch) (seq (:fn catalog)) (or (nil? (:archive catalog)) (= {} (:archive catalog)))
                  (every? #(catalog-rows? (get catalog %)) [:fn :slot :fn-slot :input-binding]))
     (reject!))
   (let [source (->StockSource storage branch (by-id :fn (:fn catalog)) (by-id :slot (:slot catalog))
@@ -55,8 +55,7 @@
     (cond-> (with-meta source {::factories (atom {})})
       (seq (::browser-inputs (meta catalog))) (assoc :browser-inputs (::browser-inputs (meta catalog)))
       (::stock-catalog/graph-fingerprint (meta catalog))
-      (assoc :graph-fingerprint (::stock-catalog/graph-fingerprint (meta catalog))
-             :archive (:archive catalog)))))
+      (assoc :graph-fingerprint (::stock-catalog/graph-fingerprint (meta catalog))))))
 
 
 (defn bind-installation
@@ -164,9 +163,7 @@
       storage installed authorize!
       (fn [rows members fields bindings]
         (when-not (and (every? #(tenancy/platform-tier? (:org-id %)) (vals rows))
-                       (migration/same-edn? (select-keys (:fns catalog) (keys rows)) (by-id :fn (vals rows)))
-                       (= (get-in catalog [:archive (first (sort (keys rows)))])
-                          (stock-catalog/archived-bindings storage (keys rows))))
+                       (migration/same-edn? (select-keys (:fns catalog) (keys rows)) (by-id :fn (vals rows))))
           (reject!))
         (verify! :fn-slot (keys rows) members)
         (verify! :input-binding (keys rows) bindings)

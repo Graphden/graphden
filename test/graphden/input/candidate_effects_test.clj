@@ -2,7 +2,6 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.callback-input :as callback]
-    [graphden.input.offline-candidate-effects :as effects]
     [graphden.packages.records.ids :as ids]
     [graphden.types.validator :as validator]))
 
@@ -28,17 +27,3 @@
     (doseq [path [[:fn-id] [:signature-source :base-fn-id] [:bindings pred :reference :source]
                   [:bindings pred :expected-type]]]
       (is (nil? (domain (assoc-in analysis (into [:scopes []] path) (random-uuid))))))))
-
-
-(deftest pin-a-type-operand-only-when-the-version-has-the-same-expression
-  (let [row {:id (random-uuid) :fn-id (random-uuid) :scope-path [] :target-path [(random-uuid)]
-             :expression-kind "value" :value-present true :value :fn-ref}
-        copy (assoc row :id (random-uuid) :input-binding-id (:id row))
-        plan {:additions {:input-binding [row] :input-binding-version [copy]}}
-        after (:additions (#'effects/pin plan row))]
-    (is (= (ids/fn-id "core.refinements" :type-expression)
-           (get-in after [:input-binding 0 :type-override-fn-id])
-           (get-in after [:input-binding-version 0 :type-override-fn-id])))
-    (doseq [[k v] [[:type-override-fn-id (random-uuid)] [:value :other] [:value-present false] [:target-path []]]]
-      (is (thrown? clojure.lang.ExceptionInfo
-            (#'effects/pin (assoc-in plan [:additions :input-binding-version 0 k] v) row))))))

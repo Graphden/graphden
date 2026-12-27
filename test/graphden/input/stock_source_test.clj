@@ -133,3 +133,10 @@
       (reset! actual (update catalog :fn-slot conj (assoc member :id (random-uuid) :slot-id other :position 1)))
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Installed stock source is unavailable" (collect)))
       (is (not (contains? @reads other))))))
+
+
+(deftest a-structured-installation-rejects-archived-bindings
+  (let [branch (random-uuid)
+        rows {:branch branch :fn [{:id (random-uuid)}] :slot [] :fn-slot [] :input-binding []}]
+    (is (stock/bind-catalog {} (assoc rows :archive {})))
+    (is (thrown? clojure.lang.ExceptionInfo (stock/bind-catalog {} (assoc rows :archive {(random-uuid) "digest"}))))))

@@ -60,9 +60,9 @@
     (check-compose! release instance (:services (json/parse-string (:out config) true)))))
 
 
-(defn- migrate!
+(defn- run-release!
   [options & args]
-  (apply p/shell options "clojure" "-J-Xmx5g" "-M:dev:input-source-migration" args))
+  (apply p/shell options "clojure" "-J-Xmx5g" "-M:dev:structured-release" args))
 
 
 (defn verify-seed!
@@ -70,8 +70,8 @@
   (when-not fingerprint
     (throw (ex-info "A fresh local database requires GRAPHDEN_STOCK_IMAGE_FINGERPRINT."
                     {:code :missing-image-fingerprint})))
-  (migrate! {} "verify-release" directory sha fingerprint digest
-            "core" "storage" "web" "app-base" "app" "registry" "mcp" "mathx"))
+  (run-release! {} "verify-release" directory sha fingerprint digest
+                "core" "storage" "web" "app-base" "app" "registry" "mcp" "mathx"))
 
 
 (defn- database-port
@@ -108,6 +108,6 @@
         (when reset-schema?
           (p/shell "docker" "exec" container "psql" "-X" "-v" "ON_ERROR_STOP=1" "-U" "graphden" "-d" "graphden"
                    "-c" "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"))
-        (migrate! {:extra-env {"GRAPHDEN_JDBC_URL" (str "jdbc:postgresql://127.0.0.1:" port "/graphden")
-                               "GRAPHDEN_DB_USER" "graphden" "GRAPHDEN_DB_PASSWORD" "graphden"}}
-                  "provision-empty" (str (fs/path (:directory release) "image.edn")) (:fingerprint release))))))
+        (run-release! {:extra-env {"GRAPHDEN_JDBC_URL" (str "jdbc:postgresql://127.0.0.1:" port "/graphden")
+                                   "GRAPHDEN_DB_USER" "graphden" "GRAPHDEN_DB_PASSWORD" "graphden"}}
+                      "provision-empty" (str (fs/path (:directory release) "image.edn")) (:fingerprint release))))))

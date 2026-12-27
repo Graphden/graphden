@@ -22,6 +22,18 @@
             (select-keys (get scopes scope) [:root-entry :base-fn-id :argument-paths])))))
 
 
+(defn native-input?
+  "Match an address to the declared argument of the checked native implementation."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [{:keys [root-entry argument-paths]} (get scopes scope)
+        {:keys [fn-id args return effects]} root-entry]
+    (and (seq path) (uuid? fn-id) (map? args)
+         (= expected (get-in expressions [address :type])
+            (get-in analysis [:scopes (second scope) :bindings address :expected-type]))
+         (some (fn [[arg p]] (and (= p path) (= expected (args arg)))) argument-paths)
+         (native? analysis scopes scope fn-id args return effects))))
+
+
 (defn value-scope
   "Follow an invocation only when its implementation address and checked value edge agree."
   [analysis expressions [scope :as address]]

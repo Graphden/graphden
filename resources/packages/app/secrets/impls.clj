@@ -124,4 +124,4 @@
    :_rollback-secret-failure        {:impl _rollback-secret-failure :taint-propagate? true}
    :_rotate-secret-not-owned?     {:impl _rotate-secret-not-owned? :taint-propagate? true}
    :_rotate-secret-write          _rotate-secret-write
-   :_secret-rotation-rows         _secret-rotation-rows})
+   :_secret-rotation-rows         {:impl _secret-rotation-rows :materialized-result? true}})

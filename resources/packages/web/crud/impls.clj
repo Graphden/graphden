@@ -296,10 +296,10 @@
 ;; The package loader pairs each base-fn declared in this module's
 ;; `fns.edn` with its impl by looking up this map (keyword name -> impl).
 (def impls
-  {:get-entity {:impl get-entity :materialized-result? true}
+  {:get-entity {:impl get-entity :share-read? true :materialized-result? true}
    :delete-entity delete-entity
    :revive-entity revive-entity
-   :query-entities {:impl query-entities-fn :taint-propagate? true}
+   :query-entities {:impl query-entities-fn :share-read? true :taint-propagate? true}
    :create-entity {:impl create-entity-fn :taint-propagate? true}
    :update-entity {:impl update-entity-fn :taint-propagate? true}
    :free-arg-slot-map free-arg-slot-map

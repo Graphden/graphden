@@ -1500,22 +1500,19 @@
                   nil))))))))
 
 
-(def ^:private explorer-lists
-  {(ids/fn-id "app.views" :_explorer-uses-all) :uses-all
-   (ids/fn-id "app.views" :_explorer-also-all) :also-all})
-
-
-(defn- explorer-list-read
-  "The two saved-view axes are materialized by vec. Check every identity
-   at their original list boundary, without invoking the referenced functions."
-  [analysis expressions scopes [scope path :as address] expected]
-  (when (= [:list :uuid] expected)
-    (let [id (get-in scopes [scope :target-id])
-          axis (explorer-lists id)
-          native (ids/fn-id "core.collections" :vec)]
-      (when (and axis (= [:read expected] ((juxt :op :type) (expressions address)))
-                 (list-domain/native? analysis scopes scope native '{:coll [:list a]} '[:list a] #{})
-                 (or (= path [(ids/slot-id native :coll)]) (= path [(ids/slot-id id axis)])))
+(defn- vector-input-read
+  "The native vector conversion already consumes the full collection."
+  [analysis expressions scopes [scope :as address] expected]
+  (when (and (types/list-type? expected)
+             (list-domain/shallow-element-type? (types/list-elem expected))
+             (= [:read expected] ((juxt :op :type) (expressions address)))
+             (list-domain/native? analysis scopes scope (ids/fn-id "core.collections" :vec)
+                                  '{:coll [:list a]} '[:list a] #{}))
+    (let [coll [scope (get-in scopes [scope :argument-paths :coll])]
+          bindings (get-in analysis [:scopes (second scope) :bindings])]
+      (when (and (= expected (:expected-type (bindings address)))
+                 (or (= address coll)
+                     (= address (get-in bindings [coll :reference :source]) (:source (expressions coll)))))
         expected))))
 
 
@@ -1539,10 +1536,7 @@
                               (= :list (get-in analysis [:scopes (second producer) :signature :primary-parent])))
                          (and (= [:list row] (nullable-list-domain expected))
                               (= expected actual)
-                              (= (ids/fn-id "app.execution" :_usage-csv-text)
-                                 (get-in scopes [(first source) :target-id]))
-                              (= (ids/fn-id "app.execution" :_usage-csv-rows)
-                                 (get-in analysis [:scopes (second producer) :fn-id]))
+                              (= actual (get-in analysis [:scopes (second (first source)) :bindings source :reference :actual-type]))
                               (= [:list :any] (nullable-list-domain (:type (expressions source)))))
                          (and (= [:list row] actual)
                               (= actual (get-in analysis [:scopes (second (first source)) :bindings source :reference :actual-type]))
@@ -1552,19 +1546,12 @@
             (assoc (mapped-records/->ComputedElements (types/list-elem (nullable-list-domain expected))) :nullable? true)))))))
 
 
-(def ^:private rotation-events
-  [:list {:actor-id :text :actor-label :text :status :text :vault-version [:union :int :null]
-          :failure-type [:union :null :text] :occurred-at :timestamptz}])
-
-
-(defn- projected-rotation-events
-  "The audit reader projects its six public columns into a vector. Keep the
-   full row validator at the read where the sequence alias lost its element type."
+(defn- projected-materialized-rows
+  "Recover the declared rows of a materialized producer across an erased sequence projection."
   [analysis expressions scopes [scope :as address] expected]
-  (when (and (= rotation-events expected) (= (first scope) (ids/fn-id "app.routes" :api-secret-rotation-history)))
+  (when (and (types/list-type? expected) (types/record-type? (types/list-elem expected)))
     (let [{:keys [source type]} (expressions address)
-          bound (get-in analysis [:scopes (second scope) :bindings address])
-          reader (ids/fn-id "app.secrets" :_secret-rotation-rows)]
+          bound (get-in analysis [:scopes (second scope) :bindings address])]
       (when (and (= expected type (:expected-type bound))
                  (= [:list :any] (get-in bound [:reference :actual-type]))
                  source (ancestor-scope? (first source) scope)
@@ -1572,12 +1559,12 @@
                  (list-domain/native? analysis scopes scope (ids/fn-id "core.collections" :reverse)
                                       '{:coll [:list a]} '[:list a] #{}))
         (when-let [producer (list-domain/value-scope analysis expressions source)]
-          (when (and (= reader (get-in analysis [:scopes (second producer) :fn-id]))
-                     (= expected (get-in analysis [:scopes (second producer) :signature :return]))
-                     (list-domain/native? analysis scopes producer reader
-                                          {:target-kind :text :target-id [:union :null :uuid]} expected #{:db})
-                     (validatable-type? expected))
-            expected))))))
+          (let [{:keys [fn-id args effects materialized-result?]} (get-in scopes [producer :root-entry])]
+            (when (and (true? materialized-result?)
+                       (= expected (get-in analysis [:scopes (second producer) :signature :return]))
+                       (list-domain/native? analysis scopes producer fn-id args expected effects)
+                       (validatable-type? expected))
+              expected)))))))
 
 
 (defn- projected-registry-read
@@ -1922,7 +1909,7 @@
                       (when (empty? additional-types)
                         (or (type-expression/read-check analysis expressions scopes address expected-type)
                             (layout-reads/read-type analysis expressions scopes address expected-type)
-                            (explorer-list-read analysis expressions scopes address expected-type)
+                            (vector-input-read analysis expressions scopes address expected-type)
                             (when (and (= :invoke op) (validatable-type? expected-type))
                               (preview/read-type analysis expressions scopes address expected-type))
                             (when (types/record-type? expected-type)
@@ -2049,7 +2036,7 @@
                             (list-domain/realized-vector-input-type analysis expressions scopes address expected-type)
                             (list-domain/nullable-realized-list-type analysis expressions scopes address expected-type)
                             (collection-results/grouped-values-read-type analysis expressions scopes address expected-type)
-                            (collection-results/merged-branch-list-type analysis expressions scopes address expected-type)
+                            (collection-results/materialized-field-list analysis expressions scopes address expected-type)
                             (when-let [case-clauses (zipmap/case-clauses-read-type analysis expressions scopes address expected-type)]
                               (when (validatable-type? case-clauses) case-clauses))
                             (when-let [type (list-domain/vector-result-type analysis expressions scopes address expected-type)]
@@ -2076,7 +2063,7 @@
                         (or (collection-results/lookup-map-result analysis expressions scopes address expected-type)
                             (empty-dictionary-list-read analysis expressions scopes address expected-type)))
                       (when (empty? additional-types)
-                        (collection-results/approval-id-read-type analysis expressions scopes address expected-type))
+                        (collection-results/coalesced-list-input analysis expressions scopes address expected-type))
                       (lookup-abi/lookup-item-list-type analysis expressions scopes closures address expected-type)
                       (supplied-read-type (get expressions address) expected-type)
                       (when (or (empty? additional-types) (nullable-record-member expected-type))
@@ -2101,7 +2088,7 @@
                       (when (empty? additional-types)
                         (projected-registry-read analysis expressions scopes address expected-type))
                       (when (and (= :read op) (empty? additional-types))
-                        (projected-rotation-events analysis expressions scopes address expected-type))
+                        (projected-materialized-rows analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (lookup-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)

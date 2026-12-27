@@ -5,11 +5,8 @@
     [graphden.executor.compile-runtime :as executor]
     [graphden.input.ambient-method :as method]
     [graphden.input.hof-memo :as hof-memo]
-    [graphden.input.list-read-domain :as domain]
     [graphden.input.memo :as memo]
     [graphden.input.package-identity :as package-identity]
-    [graphden.input.scoped-program-memo :as scoped]
-    [graphden.input.secret-list-memo :as secrets]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.test-infra.native-packages :as native-packages]))
@@ -299,46 +296,6 @@
       (is (= :ordinary (key-for (assoc frame :ir (memo/with-query-read-keys dynamic-days analysis))))))))
 
 
-(deftest ^:serial creation-shares-only-equivalent-branch-reads
-  (let [secret (partial ids/fn-id "app.secrets")
-        data (secret :_create-secret-data)
-        query (ids/fn-id "storage.branches" :current-branch-chain)
-        [a b c d] (repeatedly 4 random-uuid)
-        root [data []]
-        anchor [root [a]]
-        first-call [data [a c]]
-        second-call [data [b d]]
-        expr (fn [id scope] {:target-id id :scope scope :op :invoke})
-        plan {:root-scope root
-              :expressions {anchor (expr (secret :_create-secret-parsed) [data [a]])
-                            [[data [a]] [c]] (expr query first-call)
-                            [[data [b]] [d]] (expr query second-call)}
-              :scopes {root {:target-id data}
-                       [data [a]] {:target-id (secret :_secret-leaf-rows-resolved)}
-                       [data [b]] {:target-id (secret :_create-secret-name-taken-resolved)}}}
-        run (fn [p programs]
-              (with-redefs [domain/value-scope (fn [_ exprs addr] (:scope (exprs addr)))
-                            scoped/program (fn [_ _ scope & _] (programs scope))]
-                (secrets/reads p {})))
-        programs {first-call :same second-call :same}]
-    (with-redefs [owned/owned-fn-id? (constantly true)]
-      (is (= {first-call anchor second-call anchor} (run plan programs)))
-      (is (nil? (run plan (assoc programs first-call :other))))
-      (is (nil? (run plan {})))
-      (is (nil? (run (update plan :expressions dissoc anchor) programs)))
-      (is (nil? (run (assoc-in plan [:scopes [data [b]] :target-id] (random-uuid)) programs))))
-    (with-redefs [owned/owned-fn-id? (constantly false)]
-      (is (nil? (run plan programs)))
-      (let [declared [data query (secret :_create-secret-parsed) (secret :_secret-leaf-rows-resolved)
-                      (secret :_create-secret-name-taken-resolved)]
-            verify (fn [ids]
-                     (package-identity/verify-with-packages {:declarations (map #(hash-map :fn-id %) ids)}
-                                                            #(run plan programs)))]
-        (is (= {first-call anchor second-call anchor} (verify declared)))
-        (is (nil? (verify (rest declared))))
-        (is (nil? (verify (remove #{query} declared))))))))
-
-
 (deftest version-reads-require-the-original-storage-callable
   (let [root (ids/fn-id "app.branches" :list-fn-versions)
         versions (ids/fn-id "app.branches" :_lfv-versions)
@@ -532,81 +489,3 @@
     (is (= {site uri} (anchors plan analysis)))
     (is (nil? (anchors (assoc-in plan [:expressions uri :op] :invoke) analysis)))
     (is (nil? (anchors (assoc-in plan [:expressions site :fields] (pop fields)) analysis)))))
-
-
-(deftest ^:serial rotation-shares-reads-only-inside-the-same-command
-  (let [secret (partial ids/fn-id "app.secrets")
-        data (secret :_rotate-secret-data)
-        query (ids/fn-id "storage.branches" :current-branch-chain)
-        root [data []]
-        anchor [root [(random-uuid)]]
-        fallback [root [(random-uuid)]]
-        calls (vec (repeatedly 5 #(vector root [(random-uuid)])))
-        scope (fn [[_ path]] [data path])
-        expressions (into {anchor {:op :invoke :target-id (secret :_rotate-secret-parsed) :scope (scope anchor)}
-                           fallback {:op :supplied :type :any}}
-                          (map #(vector % {:op :invoke :target-id query :scope (scope %)})) calls)
-        run (fn [exprs changed]
-              (with-redefs [owned/owned-fn-id? (constantly true)
-                            domain/value-scope (fn [_ exprs addr] (:scope (exprs addr)))
-                            scoped/program (fn [_ _ entry external & _]
-                                             (when (= #{fallback} external) (if (= entry changed) :different :same)))]
-                (secrets/reads {:root-scope root :expressions exprs}
-                               {:public-input {:routes {[:default] {:address fallback}}}})))]
-    (is (= (zipmap (map scope calls) (repeat anchor)) (run expressions nil)))
-    (is (empty? (run expressions (scope (last calls)))))
-    (is (empty? (run (dissoc expressions (first calls)) nil)))
-    (is (empty? (run (dissoc expressions anchor) nil)))
-    (is (empty? (run (assoc-in expressions [fallback :op] :invoke) nil)))))
-
-
-(deftest ^:serial cleanup-shares-only-equivalent-slot-reads-with-the-same-query
-  (let [secret (partial ids/fn-id "app.secrets")
-        data (secret :_delete-secret-apply-do-storage-cleanup)
-        root [data []]
-        anchor [root [(random-uuid)]]
-        query [root [(random-uuid)]]
-        calls (vec (repeatedly 2 #(vector [data [(random-uuid)]] [(random-uuid)])))
-        scope (fn [[_ path]] [data path])
-        expressions (into {anchor {:op :invoke :scope (scope anchor)}
-                           query {:op :supplied :type [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]}}
-                          (map #(vector % {:op :invoke :target-id (secret :_list-secrets-leaf-slots) :scope (scope %)})) calls)
-        run (fn [exprs changed]
-              (with-redefs [owned/owned-fn-id? (constantly true)
-                            domain/value-scope (fn [_ exprs addr] (:scope (exprs addr)))
-                            scoped/program (fn [_ _ entry external & _]
-                                             (when (= #{query} external) (if (= entry changed) :different :same)))]
-                (secrets/reads {:root-scope root :expressions exprs}
-                               {:public-input {:routes {[:storage-query] {:address query}}}})))]
-    (is (= (zipmap (map scope calls) (repeat anchor)) (run expressions nil)))
-    (is (empty? (run expressions (scope (last calls)))))
-    (is (empty? (run (dissoc expressions (first calls)) nil)))
-    (is (empty? (run (dissoc expressions anchor) nil)))
-    (is (empty? (run (assoc-in expressions [query :type] :any) nil)))))
-
-
-(deftest ^:serial deletion-keeps-distinct-branch-programs-separate
-  (let [secret (partial ids/fn-id "app.secrets")
-        data (secret :_delete-secret-data)
-        query (ids/fn-id "storage.branches" :current-branch-chain)
-        root [data []]
-        anchor [root [(random-uuid)]]
-        arg [root [(random-uuid)]]
-        calls (vec (repeatedly 100 #(vector root [(random-uuid)])))
-        scope (fn [[_ path]] [data path])
-        expressions (into {anchor {:op :invoke :target-id (secret :_delete-secret-parsed) :scope (scope anchor)}
-                           arg {:op :supplied :type [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]}}
-                          (map #(vector % {:op :invoke :target-id query :scope (scope %)})) calls)
-        run (fn [exprs changed]
-              (with-redefs [owned/owned-fn-id? (constantly true)
-                            domain/value-scope (fn [_ exprs addr] (:scope (exprs addr)))
-                            scoped/program (fn [_ _ entry external & _]
-                                             (when (empty? external) (if (= entry changed) :different :same)))]
-                (secrets/reads {:root-scope root :expressions exprs
-                                :container-obligations {} :value-obligations {} :frame-layouts {}}
-                               {:public-input {:routes {[:storage-query] {:address arg}}}})))]
-    (is (= (zipmap (map scope calls) (repeat anchor)) (run expressions nil)))
-    (is (empty? (run expressions (scope (last calls)))))
-    (is (empty? (run (dissoc expressions (first calls)) nil)))
-    (is (empty? (run (dissoc expressions anchor) nil)))
-    (is (empty? (run (assoc-in expressions [arg :type] :any) nil)))))

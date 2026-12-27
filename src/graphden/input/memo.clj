@@ -4,7 +4,6 @@
   (:require
     [graphden.input.ambient-method :as method]
     [graphden.input.capture :as capture]
-    [graphden.input.form-validation-memo :as form-validation]
     [graphden.input.guarded-lookup :as guarded]
     [graphden.input.hof-memo :as hof-memo]
     [graphden.input.host-callable :as host]
@@ -17,7 +16,6 @@
     [graphden.input.retry-memo :as retry]
     [graphden.input.runtime :as input]
     [graphden.input.scoped-program-memo :as scoped]
-    [graphden.input.secret-list-memo :as secret-list]
     [graphden.input.test-run-memo :as test-run]
     [graphden.input.variables :as variables]
     [graphden.packages.owned :as owned]
@@ -703,7 +701,7 @@
         query-reads (or (branch-read-keys plan analysis) (usage-read-keys plan analysis) (override-reads plan analysis)
                         (reference-query/gallery-lookups plan analysis reference-reads) (detail-reads plan analysis))
         guarded (repeated/guarded-groups plan analysis (::guarded/required analysis))
-        leaf-reads (merge (hof-memo/panel-reads plan analysis) (form-validation/reads plan analysis) reference-reads (secret-list/reads plan analysis) (retry/reads plan analysis) (provenance-reads plan))
+        leaf-reads (merge (hof-memo/panel-reads plan analysis) reference-reads (retry/reads plan analysis) (provenance-reads plan))
         repeated (repeated/groups plan analysis)
         journals (journal-inputs plan (:fn-id analysis))
         test-runs (test-run/reads plan analysis)

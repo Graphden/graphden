@@ -15,7 +15,6 @@
 (def ^:private tag "graphden.input/callback-envelope/2")
 (def ^:private packed-tag "graphden.input/callback-envelope/3")
 (def ^:private domain [:map :any :any])
-(def ^:private handler-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)])
 (def selector-id (ids/fn-id "core.collections" :_callback-envelope-value))
 
 
@@ -24,12 +23,6 @@
   (when (string? text)
     (let [id (parse-uuid text)]
       (when (= text (str id)) id))))
-
-
-(defn route-writer-id
-  "The package binding identity for an incoming route handler."
-  [caller]
-  (ids/binding-id caller (first handler-path)))
 
 
 (defn declaration
@@ -127,7 +120,7 @@
        (= #{:arg} (set (keys (types/fn-args expected))))))
 
 
-(defn- callback-edge?
+(defn callback-edge?
   [row binding owner target]
   (and row (seq (:target-path row))
        (= [binding owner "ref" target]
@@ -207,13 +200,17 @@
   (and (= "ref" (:expression-kind row)) (= selector-id (:ref-fn-id row))))
 
 
-(defn- inactive-route?
-  [{:keys [bindings fns]} [writer caller carrier] owner]
-  (and (uuid? caller) (uuid? owner)
+(defn inactive-callback?
+  "A pinned subset may omit the caller and its binding together. Only the
+   local carrier can be checked in that subset. Runtime activation always
+   requires the actual edge and its caller in occurrence."
+  [{:keys [bindings fns members]} [writer caller carrier] owner]
+  (and (every? uuid? [writer caller carrier owner])
        (not (contains? bindings writer))
        (not (contains? fns caller))
-       (= writer (route-writer-id caller))
-       (= carrier (migration/derived-id :callback-envelope-input owner writer))))
+       (= carrier (migration/derived-id :callback-envelope-input owner writer))
+       (= [[carrier (migration/derived-id :callback-envelope-field owner writer)]]
+          (mapv (juxt :fn-id :slot-id) (get members carrier)))))
 
 
 (defn- claim-for
@@ -228,7 +225,7 @@
       (let [[_ owner] claim
             edge (some-> (get-in ctx [:bindings binding]) rows/normalize)]
         (when (or (callback-edge? edge binding owner origin-fn-id)
-                  (and structural? (inactive-route? ctx claim origin-fn-id)))
+                  (and structural? (inactive-callback? ctx claim origin-fn-id)))
           claim)))))
 
 

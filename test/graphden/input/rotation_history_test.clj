@@ -17,11 +17,12 @@
 (deftest audit-events-keep-their-row-contract-across-the-sequence-alias
   (let [rows [:list {:actor-id :text :actor-label :text :status :text :vault-version [:union :int :null]
                      :failure-type [:union :null :text] :occurred-at :timestamptz}]
-        reader (signature "app.secrets" :_secret-rotation-rows
-                          {:target-kind :text :target-id [:union :null :uuid]} rows #{:db})
+        reader (assoc-in (signature "sample" :events
+                                    {:target-kind :text :target-id [:union :null :uuid]} rows #{:db})
+                         [:root-entry :materialized-result?] true)
         consumer (signature "core.collections" :reverse '{:coll [:list a]} '[:list a] #{})
         target (:base-fn-id reader)
-        route (ids/fn-id "app.routes" :api-secret-rotation-history)
+        route (random-uuid)
         parent [route [(random-uuid)]]
         writer (random-uuid)
         source [parent [(random-uuid)]]
@@ -39,7 +40,7 @@
         cells {source {:op :invoke :type :sequence :scope producer :target-id target :binding-id writer}
                address {:op :read :type rows :source source}}
         scopes {scope consumer producer reader}
-        proof #(#'ir/projected-rotation-events %1 %2 %3 address rows)
+        proof #(#'ir/projected-materialized-rows %1 %2 %3 address rows)
         checked (proof analysis cells scopes)
         event {:actor-id "actor" :actor-label "Reader" :status "ok" :vault-version 1
                :failure-type nil :occurred-at (java.time.Instant/ofEpochSecond 3)}]

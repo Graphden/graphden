@@ -16,9 +16,20 @@
   (take-while some? (iterate parent scope)))
 
 
+(defn- database-read?
+  [{:keys [root-entry]}]
+  (and (= #{:db} (:effects root-entry)) (true? (:share-read? root-entry))))
+
+
+(defn- shareable?
+  [{:keys [root-entry effects] :as scope}]
+  (and (or (= #{} (:effects root-entry)) (database-read? scope))
+       (every? #{:db} effects)))
+
+
 (defn- database-programs
   [scopes]
-  (into #{} (comp (filter #(= #{:db} (get-in (val %) [:root-entry :effects])))
+  (into #{} (comp (filter (comp database-read? val))
                   (mapcat (comp scope-chain key))) scopes))
 
 
@@ -147,8 +158,7 @@
   [analysis plan {:keys [children by-scope creators]} inputs root]
   (let [local (children root)
         scopes (select-keys (:scopes plan) local)]
-    (when (every? #(and (contains? #{#{} #{:db}} (get-in % [:root-entry :effects]))
-                        (every? #{:db} (:effects %))) (vals scopes))
+    (when (every? shareable? (vals scopes))
       (let [comparison (comparison-plan plan (into {} (mapcat by-scope) local))
             nodes (canonical-inputs analysis plan (:expressions comparison) scopes)
             closed (into #{} (comp (keep (:closures plan {})) (mapcat :call-sites) (map :address)) (keys nodes))
@@ -209,10 +219,9 @@
   (let [local (children root)
         scopes (select-keys (:scopes plan) local)
         nodes (canonical-inputs analysis plan (into {} (mapcat by-scope) local) scopes)
-        external (external-inputs nodes scopes)
-        allowed #{#{} #{:db}}]
+        external (external-inputs nodes scopes)]
     (when (and (seq external) (get scopes root)
-               (every? #(allowed (get-in % [:root-entry :effects])) (vals scopes))
+               (every? shareable? (vals scopes))
                (not-any? #(or (= :supplied (:op %)) (:resolver-call? %)) (vals nodes)))
       (let [relative (update-vals nodes #(if (selector-input? analysis plan external %)
                                            (dissoc % :lexical-value-owner) %))]

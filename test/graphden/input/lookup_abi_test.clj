@@ -505,9 +505,9 @@
       (is (nil? (proof (assoc-in graph path stale)))))))
 
 
-(deftest rotation-check-retains-the-marker-for-the-exact-native-lookup
-  (let [writer (assoc-in (native-source "app.secrets" :_rotate-secret-write
-                                        {:path :text :value [:secret :text] :target-kind :keyword
+(deftest secret-input-retains-its-marker-across-a-dynamic-lookup
+  (let [writer (assoc-in (native-source "sample" :store
+                                        {:path :text :credential [:secret :text] :target-kind :keyword
                                          :target-id [:union :null :uuid]} :int)
                          [:root-entry :effects] #{:db :network})
         reader (native-source "core.collections" :get
@@ -515,7 +515,7 @@
         [owner via target] (repeatedly 3 random-uuid)
         root [owner []]
         child [owner [via]]
-        address [root (get-in writer [:argument-paths :value])]
+        address [root (get-in writer [:argument-paths :credential])]
         key-address [child (get-in reader [:argument-paths :key])]
         fallback [child (get-in reader [:argument-paths :default])]
         marked [:secret :text]
@@ -525,7 +525,7 @@
                         [via] {:fn-id target :signature-source reader}}}
         scopes {root writer child reader}
         expressions {address {:op :invoke :type marked :scope child :target-id target :binding-id via}
-                     key-address {:op :literal :value :value}
+                     key-address {:op :literal :value :password}
                      fallback {:op :literal :value nil}}
         check #(lookup/secret-text-read model %1 %2 address %3)]
     (is (= marked (check expressions scopes marked)))
@@ -534,7 +534,7 @@
     (is (nil? (check expressions (assoc-in scopes [child :root-entry :name] :other) marked)))
     (doseq [changed [(assoc-in expressions [address :target-id] (random-uuid))
                      (assoc-in expressions [address :type] :text)
-                     (assoc-in expressions [key-address :value] :path)
+                     (assoc-in expressions [key-address :op] :read)
                      (assoc-in expressions [fallback :value] "other")
                      (dissoc expressions fallback)]]
       (is (nil? (check changed scopes marked))))))

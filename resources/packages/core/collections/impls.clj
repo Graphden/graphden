@@ -1051,7 +1051,7 @@
            :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :into {:impl into-fn :return-type-rule into-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :assoc-in {:impl assoc-in-fn :return-type-rule assoc-in-return-rule
+   :assoc-in {:impl assoc-in-fn :materialized-result? true :return-type-rule assoc-in-return-rule
               :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :range {:impl range-fn :taint-propagate? true}
    :repeat {:impl repeat-fn :taint-propagate? true}

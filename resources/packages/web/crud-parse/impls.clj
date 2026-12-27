@@ -96,6 +96,6 @@
 ;; The package loader pairs each base-fn declared in this module's
 ;; `fns.edn` with its impl by looking up this map (keyword name -> impl).
 (def impls
-  {:resolve-type-fn-id resolve-type-fn-id
-   :parse-constraint parse-constraint
+  {:resolve-type-fn-id {:impl resolve-type-fn-id :share-read? true}
+   :parse-constraint {:impl parse-constraint :share-read? true}
    :_form-decode-raw {:impl _form-decode-raw :taint-propagate? true}})

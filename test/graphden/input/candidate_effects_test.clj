@@ -1,29 +1,13 @@
 (ns graphden.input.candidate-effects-test
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.input.callback-input :as callback]
-    [graphden.packages.records.ids :as ids]
-    [graphden.types.validator :as validator]))
+    [graphden.input.compile :as compile]))
 
 
-(deftest only-the-matching-picker-projection-admits-a-set
-  (let [id (ids/fn-id "web.crud" :_anon-dedc8cf580e5e1fc)
-        native (ids/fn-id "core.hof" :every?)
-        scope [id []]
-        source [scope [(ids/slot-id id :allowed-effects)]]
-        pred [scope [(ids/slot-id native :pred)]]
-        args '{:pred [:union [:fn {:item a} :any #{} :unknown] [:set :any]]
-               :coll [:union :null [:list a] [:set a]]}
-        abi {:target-id id :base-fn-id native
-             :root-entry {:fn-id native :namespace "core.hof" :name :every? :args args :return :bool :effects #{}}
-             :argument-paths (into {} (map #(vector % [(ids/slot-id native %)])) (keys args))}
-        analysis {:scopes {[] {:fn-id id :signature-source abi
-                               :bindings {pred {:reference {:source source} :expected-type (:pred args)}}}}}
-        domain #(callback/effect-set-domain % {scope abi} source (:pred args))
-        check (validator/build (domain analysis))]
-    (is (= #{:db nil} (check #{:db nil})))
-    (doseq [v [nil [:db] #{"db"} identity]]
-      (is (thrown? clojure.lang.ExceptionInfo (check v))))
-    (doseq [path [[:fn-id] [:signature-source :base-fn-id] [:bindings pred :reference :source]
-                  [:bindings pred :expected-type]]]
-      (is (nil? (domain (assoc-in analysis (into [:scopes []] path) (random-uuid))))))))
+(deftest nullable-membership-input-retains-its-declared-element-domain
+  (let [address [[(random-uuid) []] [(random-uuid)]]
+        check (#'compile/field-validator {} {} address [[:union :null [:set [:union :keyword :null]]]])]
+    (doseq [value [nil #{} #{:db nil}]]
+      (is (= value (check value))))
+    (doseq [value [[:db] #{"db"} identity]]
+      (is (thrown? clojure.lang.ExceptionInfo (check value))))))

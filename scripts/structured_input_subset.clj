@@ -56,9 +56,8 @@
       (assoc constraint 1
              (mapv (fn [[binding caller] encoded]
                      (let [edge (rows binding)]
-                       (if (and (= binding (callback/route-writer-id caller))
-                                (contains? rows caller)
-                                (= [caller "ref" id] ((juxt :fn-id :expression-kind :ref-fn-id) edge)))
+                       (if (and (contains? rows caller)
+                                (callback/callback-edge? edge binding caller id))
                          (subvec encoded 2)
                          encoded)))
                    claims (second constraint)))

@@ -41,7 +41,7 @@
         right [owner [second-edge]]
         anchor [root [field]]
         redirect [root [optional]]
-        entry {:target-id target :base-fn-id native :root-entry {:effects #{:db}}}
+        entry {:target-id target :base-fn-id native :root-entry {:effects #{:db} :share-read? true}}
         plan {:scopes {left entry right entry}
               :frame-layouts {root {:scopes [root left right]}}
               :expressions {[root [first-edge]] {:op :invoke :scope left :target-id target}
@@ -177,3 +177,13 @@
         (is (= graph (guarded/install graph [] {})))
         (is (= pair (get-in (guarded/install (assoc-in graph [:scopes [] :bindings address :dispatch-type] :text) [] {})
                             [::guarded/required address])))))))
+
+
+(deftest database-effects-alone-never-authorize-sharing
+  (let [{:keys [left right anchor plan analysis]} (scenario)]
+    (doseq [signature [{:effects #{:db}} {:effects #{:db} :share-read? false}
+                       {:effects #{:db :raw-sql} :share-read? true}]]
+      (let [p (reduce #(assoc-in %1 [:scopes %2 :root-entry] signature) plan [left right])]
+        (is (empty? (repeated/groups p analysis)))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (repeated/guarded-groups p analysis {anchor [left right]})))))))

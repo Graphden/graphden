@@ -40,20 +40,18 @@
 (defn secret-text-read
   "Validate a dynamic native lookup at the marked writer argument, without
    dropping the secret marker or evaluating the write before its guards."
-  [analysis expressions scopes [scope path :as address] expected]
-  (when (= [:secret :text] expected (get-in expressions [address :type]))
-    (let [writer (ids/fn-id "app.secrets" :_rotate-secret-write)
-          args {:path :text :value expected :target-kind :keyword :target-id [:union :null :uuid]}
-          bound (get-in analysis [:scopes (second scope) :bindings address])]
-      (when (and (= path [(ids/slot-id writer :value)] (get-in scopes [scope :argument-paths :value]))
-                 (= expected (:expected-type bound)) (= :any (get-in bound [:reference :actual-type]))
-                 (domain/native? analysis scopes scope writer args :int #{:db :network}))
+  [analysis expressions scopes [scope :as address] expected]
+  (when (= [:secret :text] expected)
+    (let [bound (get-in analysis [:scopes (second scope) :bindings address])]
+      (when (and (= :any (get-in bound [:reference :actual-type]))
+                 (domain/native-input? analysis expressions scopes address expected))
         (when-let [reader (domain/value-scope analysis expressions address)]
           (let [{:keys [root-entry argument-paths]} (get scopes reader)
                 literal (fn [k] (select-keys (get expressions [reader (argument-paths k)]) [:op :value]))]
             (when (and (= :get (:name root-entry)) (collection-argument root-entry 'a)
                        (domain/native? analysis scopes reader (:fn-id root-entry) (:args root-entry) :any #{})
-                       (= {:op :literal :value :value} (literal :key))
+                       (= :literal (:op (literal :key)))
+                       (keyword? (:value (literal :key)))
                        (= {:op :literal :value nil} (literal :default)))
               expected)))))))
 
@@ -402,10 +400,7 @@
            (and (= nullable-text (get-in analysis [:scopes (second fallback) :signature :return]))
                 (domain/native? analysis scopes fallback (:fn-id entry) (:args entry) nullable-text #{})
                 (or (lookup-arm? second-choice :get)
-                    ;; Closed Ring query paths use get-in for both key representations.
-                    (and (= (ids/fn-id "web.crud" :_query-param-raw) (:fn-id entry))
-                         (= {:query-string nullable-text :param-name :text} (:args entry))
-                         (lookup-arm? second-choice :get-in))))))))
+                    (lookup-arm? second-choice :get-in)))))))
 
 
 (defn json-field?

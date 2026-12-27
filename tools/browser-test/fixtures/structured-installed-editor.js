@@ -274,6 +274,10 @@ async function main() {
     console.log(JSON.stringify({aliases: Object.keys(alias), binding: boundId,
       versions: [before['version-id'], first['version-id'], after['version-id']]}));
     assert.equal((await page.evaluate(id => window.gdStructuredInputFor(id), owner))['run-available'], true);
+    // Saving a binding refreshes the canvas. Its old button can still be
+    // visible while the inspector already displays the new version.
+    await page.waitForFunction(id => window.gdGraphEditsReady()
+      && document.getElementById('gd-inspector')?.dataset.fnId === id, owner);
     const selector = `.node-overlay[data-original-fn-id="${owner}"] .ancestor-line[data-level="0"] .fn-run-trigger`;
     const [popover] = await Promise.all([
       page.waitForResponse(item => new URL(item.url()).pathname === '/partials/execute-popover'),

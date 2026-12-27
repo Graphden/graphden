@@ -819,15 +819,15 @@
 
 
 (def impls
-  {:_branch-by-id _branch-by-id
-   :_branch-by-name _branch-by-name
+  {:_branch-by-id {:impl _branch-by-id :share-read? true}
+   :_branch-by-name {:impl _branch-by-name :share-read? true}
    :diff-branches              diff-branches
    :_diff-view-input           {:impl _diff-view-input :materialized-result? true}
    :_diff-affected-facts       diff-affected-facts
    :_create-branch-row {:impl _create-branch-row :taint-propagate? true}
    :delete-branch!             delete-branch!
    :detect-conflicts           detect-conflicts
-   :merge-branch!              {:impl merge-branch! :taint-propagate? true}
+   :merge-branch!              {:impl merge-branch! :taint-propagate? true :materialized-result? true}
    :merge-post-commit!         merge-post-commit!
    :_merge-skipped-facts       merge-skipped-facts
    :_set-branch-policy         {:impl set-branch-policy! :taint-propagate? true}

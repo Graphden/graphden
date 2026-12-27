@@ -514,6 +514,7 @@
                    ;; `:taint-propagate?` — checker applies marker-taint
                    ;; propagation centrally on this base-fn's results.
                    (:taint-propagate? fn-def)  (assoc :taint-propagate? true)
+                   (true? (:share-read? fn-def)) (assoc :share-read? true)
                    ;; Traversing the native result's checked fields does
                    ;; not force delayed computations.
                    (:materialized-result? fn-def) (assoc :materialized-result? true)

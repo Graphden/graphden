@@ -80,11 +80,11 @@
                            (assoc-in [:analysis :scopes reader-path :signature-source] (scopes by-path)))
           closed-paths (literal closed-paths [by-key :default nil :null])
           fallback-path (second fallback)
-          alt (native "app.test" :maybe-text {:query-string optional :param-name :text} optional)]
+          alt (native "app.test" :maybe-text {:index :int} optional)]
       (is (= :any (check closed-paths)))
-      (is (nil? (check (-> closed-paths
-                           (assoc-in [:scopes fallback] alt)
-                           (assoc-in [:analysis :scopes fallback-path :signature-source] alt)))))
+      (is (= :any (check (-> closed-paths
+                             (assoc-in [:scopes fallback] alt)
+                             (assoc-in [:analysis :scopes fallback-path :signature-source] alt)))))
       (is (nil? (check (assoc-in closed-paths [:expressions (operand (:scopes closed-paths) by-key :default) :value] "default")))))
     (doseq [[path stale] [[[:analysis ::ir/input-bindings edge :type-override-fn-id] (random-uuid)]
                           [[:analysis :scopes [] :declared-contract :fields 0 :type] :text]

@@ -89,6 +89,6 @@
 
 
 (def impls
-  {:current-branch-id current-branch-id
+  {:current-branch-id {:impl current-branch-id :share-read? true}
    :current-branch-name current-branch-name
    :sync-fn-defs-branch! {:impl sync-fn-defs-branch! :taint-propagate? true}})

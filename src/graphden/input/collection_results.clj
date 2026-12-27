@@ -66,7 +66,9 @@
                (domain/native? analysis scopes source fn-id args return effects)
                (= record-type (get-in analysis [:scopes (second source) :signature :return])
                   (get-in analysis [:scopes (second getter) :bindings coll :reference :actual-type]))
-               (= expected (get (types/strip-null record-type) (:value key))))
+               (or (= expected (get (types/strip-null record-type) (:value key)))
+                   (and (= [:map :keyword :any] record-type)
+                        (= expected [:list [:map :keyword :any]]))))
       expected)))
 
 
@@ -182,27 +184,14 @@
                       '{:map [:map k v]} '[:list v] #{})))
 
 
-(defn merged-branch-list-type
-  "Keep the check on the realized merged-first list passed to merge post-commit."
-  [analysis expressions scopes [scope path :as address] expected]
-  (let [finish (ids/fn-id "app.branches" :merge-post-commit!)
-        commit (ids/fn-id "app.branches" :merge-branch!)
-        get-id (ids/fn-id "core.collections" :get)
-        bound (get-in analysis [:scopes (second scope) :bindings address])
-        ids {:source-branch-id :uuid :target-branch-id :uuid}]
-    (when (and (= [:list [:map :keyword :any]] expected (:expected-type bound) (get-in expressions [address :type]))
-               (= path [(ids/slot-id finish :merged-first)])
-               (domain/native? analysis scopes scope finish (assoc ids :merged-first expected) :null #{:db}))
-      (when-let [lookup (domain/value-scope analysis expressions address)]
-        (when (and (domain/native? analysis scopes lookup get-id
-                                   '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
-                                   :any #{})
-                   (= [:literal :merged-first] ((juxt :op :value) (expressions [lookup [(ids/slot-id get-id :key)]])))
-                   (= [:literal []] ((juxt :op :value) (expressions [lookup [(ids/slot-id get-id :default)]]))))
-          (when-let [writer (domain/value-scope analysis expressions [lookup [(ids/slot-id get-id :coll)]])]
-            (when (domain/native? analysis scopes writer commit (assoc ids :resolutions [:union :null [:map :keyword :any]])
-                                  [:map :keyword :any] #{:db})
-              expected)))))))
+(defn materialized-field-list
+  "Validate a list read from a materialized dictionary at its typed consumer."
+  [analysis expressions scopes address expected]
+  (when (and (types/list-type? expected)
+             (= [:map :keyword :any] (types/list-elem expected))
+             (domain/native-input? analysis expressions scopes address expected))
+    (when-let [getter (domain/value-scope analysis expressions address)]
+      (materialized-record-list analysis expressions scopes getter expected))))
 
 
 (defn- lookup-record-dictionary
@@ -279,19 +268,16 @@
                 dictionary)))))))
 
 
-(defn approval-id-read-type
-  "Check the coalesced approver list when the native merge policy consumes it."
-  [analysis expressions scopes [scope path :as address] expected]
-  (let [consumer (ids/fn-id "app.branches" :count-valid-approvals)
-        defaulting (ids/fn-id "core.logic" :coalesce)
+(defn coalesced-list-input
+  "Keep the element check at the native consumer of a lookup with an empty list fallback."
+  [analysis expressions scopes [scope :as address] expected]
+  (let [defaulting (ids/fn-id "core.logic" :coalesce)
         lookup (ids/fn-id "core.collections" :get)
-        bound (get-in analysis [:scopes (second scope) :bindings address])
-        entry (get-in scopes [scope :root-entry])]
-    (when (and (= [:list :text] expected (:approver-ids (:args entry))
-                  (:expected-type bound) (get-in expressions [address :type]))
+        bound (get-in analysis [:scopes (second scope) :bindings address])]
+    (when (and (types/list-type? expected)
+               (domain/shallow-element-type? (types/list-elem expected))
                (= :any (get-in bound [:reference :actual-type]))
-               (= path [(ids/slot-id consumer :approver-ids)])
-               (domain/native? analysis scopes scope consumer (:args entry) :int #{}))
+               (domain/native-input? analysis expressions scopes address expected))
       (when-let [producer (domain/value-scope analysis expressions address)]
         (when (and (domain/native? analysis scopes producer defaulting
                                    '{:value [:union :null a] :default b} '[:union a b] #{})
@@ -302,7 +288,7 @@
                   operand #(select-keys (get expressions [getter [(ids/slot-id lookup %)]]) [:op :value])]
               (when (and (lookup-abi/collection-argument entry 'a)
                          (domain/native? analysis scopes getter lookup (:args entry) :any #{})
-                         (= {:op :literal :value :approver-ids} (operand :key))
+                         (= :literal (:op (operand :key))) (keyword? (:value (operand :key)))
                          (= {:op :literal :value nil} (operand :default)))
                 expected))))))))
 

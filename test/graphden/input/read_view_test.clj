@@ -85,7 +85,7 @@
 (deftest compact-selectors-retain-exact-scoped-operands
   (let [owner (random-uuid)
         caller (random-uuid)
-        writer (callback-map/route-writer-id caller)
+        writer (random-uuid)
         scope [(random-uuid) (random-uuid)]
         path [(random-uuid)]
         fallback-field (first path)
@@ -129,7 +129,9 @@
       (is (= {:contract {} :excluded (conj (set operand-ids) selector-id)}
              (callback-map/occurrence dormant owner [owner []] {} {})))
       (doseq [changed [(assoc-in dormant [:fns caller] {:id caller})
-                       (assoc-in dormant [:fns owner :constraint 1 0 1] (str (random-uuid)))]]
+                       (assoc-in dormant [:fns owner :constraint 1 0 0] (str (random-uuid)))
+                       (assoc-in dormant [:members carrier 0 :slot-id] (random-uuid))
+                       (assoc-in view [:fns owner :constraint 1 0 1] (str (random-uuid)))]]
         (is (thrown? clojure.lang.ExceptionInfo (callback-storage/installed-source changed owner))))
       (is (= [selector-id] (:local-bindings policy)))
       (is (= [{:binding selector-id :preferred (first path) :secondary :query :fallback [1 fallback-field]}] (:selectors policy)))

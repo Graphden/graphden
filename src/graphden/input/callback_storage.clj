@@ -236,8 +236,8 @@
 (defn installed-source
   "Recover the single-caller input policy from a pinned, unexpanded graph.
    All selector operands must exist at this revision and encode exactly.
-   A subset can omit the entire calling route. Its dormant receipt still
-   identifies the exact route writer and grants no active occurrence."
+   A subset can retain an inactive declaration without the calling module.
+   The pinned source still fixes both identities."
   [view owner]
   (let [row (get-in view [:fns owner])]
     (when (callback-map/packed? row)
@@ -246,9 +246,7 @@
             incoming (get-in view [:bindings writer])]
         (when-not (and claim (empty? more)
                        (or (= [writer caller "ref" owner] ((juxt :id :fn-id :expression-kind :ref-fn-id) incoming))
-                           (and (not (contains? (:bindings view) writer))
-                                (not (contains? (:fns view) caller))
-                                (= writer (callback-map/route-writer-id caller))))
+                           (callback-map/inactive-callback? view claim owner))
                        (= carrier (migration/derived-id :callback-envelope-input owner writer)))
           (context/reject! :invalid-callback-envelope {:fn-id owner}))
         (let [selectors (mapv (partial source-selector expanded owner claim) (get-in row [:constraint 2]))

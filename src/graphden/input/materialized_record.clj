@@ -5,7 +5,6 @@
     [graphden.input.host-callable :as host]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.mapped-sequence :as mapped]
-    [graphden.input.mcp-rebranch-request :as mcp-rebranch]
     [graphden.input.metadata :as metadata]
     [graphden.input.runtime :as input]
     [graphden.input.type-expression-abi :as type-expression]
@@ -208,6 +207,24 @@
           (literal-record analysis expressions scopes source origin expected))))))
 
 
+(defn- pinned-result?
+  "A generic native result can be checked as a record when its producer
+   guarantees materialized fields and the consumer owns an exact type pin.
+   Sequence checks need separate evidence about element demand."
+  [analysis expressions scopes address producer expected]
+  (let [node (get-in analysis [:scopes (second (first address))])
+        binding (get-in node [:bindings address])
+        {:keys [fn-id args return effects materialized-result?]} (get-in scopes [producer :root-entry])]
+    (and (true? materialized-result?)
+         (= :any return)
+         (= #{} effects)
+         (domain/native? analysis scopes producer fn-id args return effects)
+         (not (types/type-any? #(or (types/list-type? %) (types/set-type? %)) expected))
+         (= address (:address binding))
+         (= expected (:type (expressions address))
+            (metadata/asserted-read-type node binding (get-in binding [:reference :actual-type]))))))
+
+
 (defn proof
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
   (when (and (= :container-materialization trigger) (empty? additional-types)
@@ -219,7 +236,7 @@
               (forwarded-literal analysis expressions scopes invocation producer expected-type)
               (when (or (seq decoded-choice)
                         (checked-result? analysis expressions scopes invocation producer expected-type)
-                        (and (= invocation address) (mcp-rebranch/materialized? analysis expressions scopes address expected-type))
+                        (and (= invocation address) (pinned-result? analysis expressions scopes address producer expected-type))
                         (and (= invocation address) (every? plain-field? (vals expected-type))
                              (pinned-identity? analysis expressions scopes address producer expected-type)))
                 (try

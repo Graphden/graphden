@@ -4,7 +4,6 @@
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.runtime :as runtime]
     [graphden.input.capture :as capture]
-    [graphden.input.form-validation-memo :as form-validation]
     [graphden.input.frame :as frames]
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.memo :as memo]
@@ -783,50 +782,6 @@
     (is (not (realized? delayed)))))
 
 
-(deftest creation-reuses-only-identical-parser-programs-in-the-same-request
-  (let [owner (ids/fn-id "web.crud" :_create-validation)
-        parser (ids/fn-id "web.crud" :_create-entity-data-or-error)
-        root [owner []]
-        anchor [root [(random-uuid)]]
-        a [owner [(random-uuid)]]
-        b [owner [(random-uuid)]]
-        port [(random-uuid)]
-        parse (fn [scope] {:op :invoke :target-id parser :scope scope})
-        read-request {:op :read :source anchor}
-        plan {:root-scope root :scopes {a {:target-id parser} b {:target-id parser}}
-              :expressions {anchor {:op :record} [root [:test]] (parse a) [root [:then]] (parse b)
-                            [a port] read-request [b port] read-request}}
-        analysis {:fn-id owner :public-input {:routes {[:request] {:address anchor :required true :kind :input-field}}}}
-        reads #(form-validation/reads % analysis)]
-    (with-redefs [package-identity/known? #{owner parser}]
-      (is (= {a anchor b anchor} (reads plan)))
-      (is (nil? (reads (assoc-in plan [:expressions [a port] :source] [root [:other]]))))
-      (is (nil? (reads (assoc-in plan [:expressions [b [:extra]]] {:op :literal :value 1}))))
-      (is (nil? (reads (assoc-in plan [:scopes b :root-entry :effects] #{:db}))))
-      (is (nil? (reads (assoc-in plan [:value-obligations [b port]] [:text])))))))
-
-
-(deftest a-validation-relay-must-preserve-the-required-request-keys
-  (let [root [(random-uuid) []]
-        scope [(first root) [(random-uuid)]]
-        anchor [root [(random-uuid)]]
-        field [root (conj (second anchor) (random-uuid))]
-        target (ids/fn-id "web.crud" :_update-validation)
-        relay [scope (second anchor)]
-        domain {:uri :text}
-        plan {:scopes {scope {:target-id target}}
-              :expressions {anchor {:op :record :type domain :fields [[:uri field]] :required-fields [field]}
-                            relay {:op :read :source anchor :type domain}}
-              :container-obligations {relay {:required [:uri] :key-type :any}}}
-        compare-plan #(#'form-validation/checked-request % anchor target)]
-    (with-redefs [package-identity/known? #{target}]
-      (is (compare-plan plan))
-      (is (nil? (compare-plan (assoc-in plan [:value-obligations relay] [:text]))))
-      (is (nil? (compare-plan (assoc-in plan [:expressions anchor :required-fields] []))))
-      (is (nil? (compare-plan (assoc-in plan [:container-obligations relay :required] [:body]))))
-      (is (nil? (compare-plan (assoc-in plan [:expressions relay :default-source] anchor)))))))
-
-
 (deftest notice-lookup-sharing-requires-equivalent-reads-in-one-frame
   (let [owner (random-uuid)
         root [owner []]
@@ -838,7 +793,7 @@
         row-id (random-uuid)
         a [owner [branch (random-uuid)]]
         b [owner [branch (random-uuid)]]
-        row {:target-id row-id :base-fn-id (random-uuid) :root-entry {:effects #{:db}}}
+        row {:target-id row-id :base-fn-id (random-uuid) :root-entry {:effects #{:db} :share-read? true}}
         read-arg {:op :read :source anchor}
         plan {:scopes {notice {:target-id notice-id :root-entry {:effects #{}}} a row b row}
               :frame-layouts {root {:scopes [root notice a b]}}
@@ -874,7 +829,7 @@
         target (random-uuid)
         field [(random-uuid)]
         callback [root [(random-uuid)]]
-        entry {:target-id target :base-fn-id (random-uuid) :root-entry {:effects #{:db}}}
+        entry {:target-id target :base-fn-id (random-uuid) :root-entry {:effects #{:db} :share-read? true}}
         arg {:op :supplied :type :text}
         site {:name :arg :value-path [:message]}
         plan {:scopes {a entry b entry}

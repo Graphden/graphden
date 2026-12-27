@@ -164,6 +164,14 @@
       (is (thrown? clojure.lang.ExceptionInfo
             (stock/verify-authorized! catalog (update resolved :bindings dissoc (last operand-ids))))))
     (check-public-selector indexed owner row scoped-binding)
+    (let [sibling (update-in indexed [:bindings (last operand-ids)] assoc :projection-scope-path scope :projection-path [(random-uuid)])
+          self (assoc-in sibling [:bindings (last operand-ids) :projection-path] path)]
+      (check-public-selector sibling owner row scoped-binding)
+      (is (nil? (callback-storage/encode-selector sibling owner (first (callback-map/entries row)) scoped-binding)))
+      (is (nil? (callback-storage/encode-public-selector
+                  self owner (first (callback-map/entries row)) scoped-binding
+                  {:id (migration/derived-id :public-root owner scope path)
+                   :fn-id owner :scope-path scope :target-path path :public-root true :public-name "query"}))))
     (check-packed-default packed owner scoped-binding fallback-field (last operand-ids))
     (is (= (collect (assoc-in unpacked [:bindings owner] []))
            (collect (assoc-in packed [:bindings owner] []))))

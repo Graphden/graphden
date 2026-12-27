@@ -81,14 +81,16 @@
 
 
 (defn- fallback-expression
-  [scope encoded]
+  [{scope :scope-path target :target-path} shared? encoded]
   (if (nil? encoded)
     (literal nil)
     (when (and (vector? encoded) (= 2 (count encoded)))
       (let [[prefix field] encoded]
-        (when (and (nat-int? prefix) (< prefix (count scope)))
+        (when (and (nat-int? prefix) (<= prefix (count scope)))
           (when-let [field (canonical-id field)]
-            (projection (subvec scope 0 prefix) [field])))))))
+            ;; A public alias may read a sibling in its own frame, never itself.
+            (when (or (< prefix (count scope)) (and shared? (not= target [field])))
+              (projection (subvec scope 0 prefix) [field]))))))))
 
 
 (defn- public-selector
@@ -120,7 +122,7 @@
                  receipt (empty? extra) first-key (or (nil? secondary) second-key)
                  (every? #(locals (operand-id id %)) ports))
         (if selection
-          (when-let [expression (fallback-expression (:scope-path selection) fallback)]
+          (when-let [expression (fallback-expression selection shared? fallback)]
             (when-let [operands (generated-operands view owner receipt selection [first-key second-key expression])]
               (cond-> operands shared? (conj selection))))
           ;; Before the selector's historical birth, its operands are absent too.
@@ -132,9 +134,8 @@
             []))))))
 
 
-(defn encode-selector
-  "Prove the generated rows can be reconstructed from their stored selector."
-  [{:keys [bindings] :as view} owner receipt selection]
+(defn- encode-lookup
+  [{:keys [bindings] :as view} owner receipt selection reader]
   (let [[_ _ _ locals] receipt
         id (:id selection)]
     (when (and (locals id) (selector-address? selection owner))
@@ -148,13 +149,20 @@
             prefix (count source)
             fallback-key (when (and (= "projection" (:expression-kind fallback))
                                     (uuid? field) (empty? extra)
-                                    (< prefix (count scope))
+                                    (<= prefix (count scope))
                                     (= source (subvec scope 0 prefix)))
                            [prefix (str field)])
-            encoded [(str id) preferred-key secondary-key fallback-key]]
+            encoded (cond-> [(str id) preferred-key secondary-key fallback-key] reader (conj (str (:id reader))))
+            stored (if reader (assoc view :bindings {(:id reader) reader}) view)]
         ;; Compare complete rows so independently authored metadata is retained.
-        (when (= operands (decode-selector view owner {id [receipt]} encoded))
+        (when (= (cond-> operands reader (conj selection)) (decode-selector stored owner {id [receipt]} encoded))
           encoded)))))
+
+
+(defn encode-selector
+  "Prove the generated rows can be reconstructed from their stored selector."
+  [view owner receipt selection]
+  (encode-lookup view owner receipt selection nil))
 
 
 (defn encode-public-selector
@@ -162,8 +170,7 @@
    Both are generated together. Only the public row occupies storage."
   [view owner receipt selection reader]
   (when (= selection (public-selector owner reader))
-    (when-let [encoded (encode-selector view owner receipt selection)]
-      (conj encoded (str (:id reader))))))
+    (encode-lookup view owner receipt selection reader)))
 
 
 (defn expand

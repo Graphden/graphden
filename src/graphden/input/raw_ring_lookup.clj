@@ -248,3 +248,40 @@
                                      (and (uuid? owner) (= field (ids/slot-id owner label)))))
                         [scope source]))))
             selections))))
+
+
+(defn- query-key
+  [analysis expressions scopes [scope :as address]]
+  (let [arg (partial argument scopes scope)
+        path (expressions (arg :path))
+        child (:scope path)]
+    (when (literal? (expressions (arg :default)) nil)
+      (cond
+        (and (= address (arg :coll)) (native? analysis scopes scope get-id)
+             (literal? (expressions (arg :key)) :query-string))
+        :query-string
+        (and (= address (arg :map)) (native? analysis scopes scope (ids/fn-id "core.collections" :get-in))
+             (= :invoke (:op path)) (= [:item-0 :item-1] (get-in scopes [child :generated-list :operands]))
+             (literal? (expressions (argument scopes child :item-0)) :query-params)
+             (literal? (expressions (argument scopes child :tail)) []))
+        :query-params))))
+
+
+(defn query-only?
+  "Every use of the optional public request must end at one of the
+   original three query selectors. Reject additional consumers."
+  [analysis {:keys [expressions scopes]}]
+  (let [{:keys [address required]} (get-in analysis [:public-input :routes [:request]])]
+    (when (and address (false? required) (= :supplied (:op (expressions address)))
+               (= (:root-scope analysis) (first address)))
+      (let [reads (group-by (comp :source val) (filter #(= :read (:op (val %))) expressions))]
+        (loop [todo [address] seen #{} found []]
+          (if-let [[scope path :as at] (peek todo)]
+            (when-not (seen at)
+              (if (some #{path} (vals (get-in scopes [scope :argument-paths])))
+                (when-let [key (and (empty? (reads at)) (query-key analysis expressions scopes at))]
+                  (recur (pop todo) (conj seen at) (conj found key)))
+                (when (seq (reads at))
+                  (recur (into (pop todo) (map key (reads at))) (conj seen at) found))))
+            (and (= {:query-params 2 :query-string 1} (frequencies found))
+                 (not-any? (fn [expr] (or (seen (:default-source expr)) (and (not= :read (:op expr)) (seen (:source expr))))) (vals expressions)))))))))

@@ -272,11 +272,17 @@
     (or (when (and (seq frames) (every? some? frames))
           (let [amended (install target plan frames issues)
                 current (resolve-plan amended)]
-            ;; Direct calls without a namespace still differ at the required
-            ;; text port. Verify inherited copies but leave that root pending.
             (when (and current (every? #(ordered? current (:owner %)) frames)
                        (namespace-alias current (set (map :owner frames)) copied-port))
-              amended)))
+              (let [slot (:slot-id (port target namespace-export :root))
+                    fields (get-in (analyze (:target current) namespace-export) [:public-input :root :fields])]
+                (if (and (true? (get-in ctx [:graph :slot-map slot :required]))
+                         (= [[:root :text true]] (mapv (juxt :name :type :required) fields)))
+                  (update amended :exceptions
+                          #(filterv (fn [issue]
+                                      (not= [:fn :rename-projection-required namespace-export]
+                                            ((juxt :entity :code :id) issue))) %))
+                  amended)))))
         plan)))
 
 
@@ -331,11 +337,9 @@
                 verified (when actual (set (filter #(ordered? actual %) owners)))]
             (require-proof (and verified (every? verified (conj roots result))
                                 (every? #(ordered? actual %) [namespace-export mapper])))
-            ;; The HTTP wrapper still enforces a full Ring record for a
-            ;; query-only call. Leave it pending until partial requests agree.
             (update (filter-inputs actual (bundle-inputs actual moved stamp operations)
                                    stamp (remove verified owners) operations) :exceptions
-                    #(filterv (fn [{:keys [id code]}] (not (and (= code :rename-projection-required) (not= id result) (verified id)))) %)))
+                    #(filterv (fn [{:keys [id code]}] (not (and (= code :rename-projection-required) (verified id)))) %)))
           (catch clojure.lang.ExceptionInfo error
             (when-not (#{::unsupported ::routes/unsupported} (:type (ex-data error))) (throw error)))))
       plan))

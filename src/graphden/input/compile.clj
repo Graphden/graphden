@@ -18,6 +18,8 @@
     [graphden.input.memo :as memo]
     [graphden.input.native-cell :as cell]
     [graphden.input.native-input-links :as native-inputs]
+    [graphden.input.raw-ring-lookup :as raw-ring]
+    [graphden.input.ring-arguments :as ring]
     [graphden.input.stored-implementations :as stored]
     [graphden.input.stored-inheritance-program :as inheritance-program]
     [graphden.input.stored-marketplace :as marketplace]
@@ -103,6 +105,8 @@
                             (into {} (map (fn [[address types]] [address (field-validator analysis (:scopes plan) address types)])) checks)))
         plan (frame/with-ui-boundaries (cell/bake plan) analysis)]
     {:whole-record-inputs (:whole-record-inputs plan)
+     :query-only? (and (= [:union :null ring/request-type] (get-in analysis [:public-input :routes [:request] :type]))
+                       (raw-ring/query-only? analysis plan))
      :invoke (fn [supplied sources ctx]
                (let [ctx (eager/invocation-context ctx)
                      frame (frame/instantiate plan validators supplied sources ctx)]
@@ -130,11 +134,13 @@
    uses the executor's ordinary two-argument closure ABI; callers must retain
    its normal authorization, effects and cancellation boundary."
   [analysis options]
-  (let [{:keys [invoke whole-record-inputs]} (compile-frame analysis options)
+  (let [{:keys [invoke whole-record-inputs query-only?]} (compile-frame analysis options)
         surface (assoc (:public-input analysis) :whole-record-inputs whole-record-inputs)]
     (executor/named-input-closure
       (fn [supplied ctx]
-        (let [[values sources] (arguments/route-sources surface (if (nil? supplied) {} supplied))]
+        (let [args (if (nil? supplied) {} supplied)
+              args (if (and query-only? (map? args) (contains? args :request)) (update args :request ring/complete-query) args)
+              [values sources] (arguments/route-sources surface args)]
           (invoke values sources ctx)))
       (mapv :name (get-in surface [:root :fields])))))
 

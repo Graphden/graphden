@@ -15,6 +15,7 @@
     [graphden.input.mapped-sequence :as mapped]
     [graphden.input.materialized-record :as materialized-record]
     [graphden.input.migration :as migration]
+    [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.ring-arguments :as ring]
     [graphden.input.runtime :as input]
     [graphden.input.surface :as surface]
@@ -4064,3 +4065,46 @@
     (is (= #{handler nested} (dependent closure (assoc-in expressions [source :default-source] [root [:fallback]]))))
     (is (= #{handler nested} (dependent (assoc closure :external-captures [{:target [root [:other]]}]) expressions)))
     (is (= #{handler nested} (dependent closure (assoc-in expressions [outer :scope] [:app [:other]]))))))
+
+
+(deftest direct-query-completion-requires-every-consumer
+  (let [root [:owner []]
+        at [root [:request]]
+        get-id (ids/fn-id "core.collections" :get)
+        nested-id (ids/fn-id "core.collections" :get-in)
+        impl (fn [id names]
+               {:base-fn-id id :root-entry {:fn-id id :effects #{}}
+                :argument-paths (into {} (map #(vector % [%])) names)})
+        scope (fn [n] [:owner [n]])
+        nodes {(scope 0) (impl get-id [:coll :key :default])
+               (scope 1) (impl nested-id [:map :path :default])
+               (scope 2) (impl nested-id [:map :path :default])}
+        analysis {:root-scope root :public-input {:routes {[:request] {:address at :required false}}}
+                  :scopes (into {} (map (fn [[[_ path] native]] [path {:signature-source native}])) nodes)}
+        read-request {:op :read :source at}
+        null {:op :literal :value nil}
+        pair {:generated-list {:operands [:item-0 :item-1]} :argument-paths {:item-0 [:head] :tail [:tail]}}
+        plan {:scopes (assoc nodes (scope 3) pair)
+              :expressions {at {:op :supplied}
+                            [(scope 0) [:coll]] read-request
+                            [(scope 0) [:key]] {:op :literal :value :query-string}
+                            [(scope 0) [:default]] null
+                            [(scope 1) [:map]] read-request
+                            [(scope 1) [:path]] {:op :invoke :scope (scope 3)}
+                            [(scope 1) [:default]] null
+                            [(scope 2) [:map]] read-request
+                            [(scope 2) [:path]] {:op :invoke :scope (scope 3)}
+                            [(scope 2) [:default]] null
+                            [(scope 3) [:head]] {:op :literal :value :query-params}
+                            [(scope 3) [:tail]] {:op :literal :value []}}}
+        query? (partial raw-ring/query-only? analysis)]
+    (is (query? plan))
+    (is (not (query? (assoc-in plan [:expressions [(scope 0) [:key]] :value] :uri))))
+    (is (not (query? (assoc-in plan [:expressions [(scope 3) [:head]] :value] :headers))))
+    (is (not (query? (assoc-in plan [:expressions [(scope 4) [:body]]] read-request))))
+    (is (not (query? (assoc-in plan [:scopes (scope 1) :root-entry :effects] #{:db}))))
+    (is (not (raw-ring/query-only? (assoc-in analysis [:public-input :routes [:request] :required] true) plan)))
+    (let [request {:query-params {"x" "y"} :uri 42 :async-channel (Object.)}
+          completed (ring/complete-query request)]
+      (is (= request (select-keys completed (keys request))))
+      (is (identical? completed (ring/complete-query completed))))))

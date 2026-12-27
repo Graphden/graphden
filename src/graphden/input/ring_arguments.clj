@@ -42,3 +42,12 @@
                   row)) rows)
         rows))
     rows))
+
+
+(defn complete-query
+  "Supply the unused transport fields for a direct, query-only request.
+   Supplied fields always go through the ordinary Ring validators."
+  [request]
+  (if (and (map? request) (not (every? #(contains? request %) (keys request-type))))
+    (merge {:request-method :get :uri "" :headers {} :query-string nil :body nil :async-channel nil} request)
+    request))

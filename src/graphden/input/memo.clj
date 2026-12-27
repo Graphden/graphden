@@ -10,7 +10,6 @@
     [graphden.input.ir :as ir]
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.raw-ring-lookup :as raw-ring]
-    [graphden.input.reference-query-memo :as reference-query]
     [graphden.input.repeated-call :as repeated]
     [graphden.input.retry-memo :as retry]
     [graphden.input.runtime :as input]
@@ -115,10 +114,8 @@
 (defn with-query-read-keys
   "Keep checked queries in the invocation that supplies their input."
   [plan analysis]
-  (let [reference-reads (reference-query/reads plan analysis)
-        query-reads (reference-query/gallery-lookups plan analysis reference-reads)
-        guarded (repeated/guarded-groups plan analysis (::guarded/required analysis))
-        leaf-reads (merge (hof-memo/panel-reads plan analysis) reference-reads (retry/reads plan analysis))
+  (let [guarded (repeated/guarded-groups plan analysis (::guarded/required analysis))
+        leaf-reads (merge (hof-memo/panel-reads plan analysis) (retry/reads plan analysis))
         repeated (repeated/groups plan analysis)
         timed (captured/time-inputs plan analysis)
         nullary (constant-reads plan analysis)]
@@ -127,8 +124,7 @@
       (seq guarded) (assoc ::guarded guarded)
       (seq repeated) (assoc ::repeated repeated)
       (seq timed) (assoc ::time-inputs timed)
-      (seq nullary) (assoc ::constant-reads nullary)
-      (seq query-reads) (assoc :query-read-keys query-reads))))
+      (seq nullary) (assoc ::constant-reads nullary))))
 
 
 (defn invocation-input-key
@@ -136,17 +132,13 @@
   [{:keys [ir cells input-keys] :as frame} scope]
   (or (when-let [{:keys [token captures]} (get-in ir [::guarded scope])]
         (into [token] (map #(or (cells %) (ir/reject! :callback-outside-invocation {:scope scope}))) captures))
-      (if-let [{:keys [anchor arguments]} (get-in ir [:query-read-keys scope])]
-        (if-let [request (cells anchor)]
-          (into [::query-read request] (map #(deref (cells %))) arguments)
-          (ir/reject! :callback-outside-invocation {:scope scope}))
-        (let [{:keys [token omitted captures]} (get-in ir [::repeated scope])]
-          (if (and token (not-any? #(or (contains? (:supplied frame) %)
-                                        (contains? (:input-sources frame) %)) omitted))
-            (if (and (seq captures) (every? #(get cells %) captures))
-              (into [token] (map cells) captures)
-              [token (::frame-key frame)])
-            (input-keys scope))))))
+      (let [{:keys [token omitted captures]} (get-in ir [::repeated scope])]
+        (if (and token (not-any? #(or (contains? (:supplied frame) %)
+                                      (contains? (:input-sources frame) %)) omitted))
+          (if (and (seq captures) (every? #(get cells %) captures))
+            (into [token] (map cells) captures)
+            [token (::frame-key frame)])
+          (input-keys scope)))))
 
 
 (defn- postgres-json?

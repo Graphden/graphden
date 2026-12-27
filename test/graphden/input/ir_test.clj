@@ -37,13 +37,13 @@
         pure [:fn {:cohort cohort} {:ids [:list :uuid] :truncated? :bool} #{} :unknown]
         args {:selector pure :namespaces? :bool :capped? :bool}
         abi {:base-fn-id id
-             :root-entry {:fn-id id :namespace "web.crud" :name :_project-graph-cohort
+             :root-entry {:fn-id id :namespace "web.crud" :name :_project-graph-cohort :eager-callbacks #{:selector}
                           :args args :return {:fns [:list [:map :keyword :any]] :truncated? :bool}
                           :effects #{:db}}
              :argument-paths (into {} (map (fn [name] [name [(ids/slot-id id name)]])) (keys args))}
         analysis {:scopes {[] {:signature-source abi}}}
         proved? (fn [model path callable]
-                  (#'ir/local-cohort-selector? model {scope abi} [scope path] callable))
+                  (#'ir/local-eager-callback? model {scope abi} [scope path] callable))
         selection [(ids/slot-id id :selector)]]
     (is (proved? analysis selection pure))
     (is (not (proved? analysis selection (assoc pure 3 #{:db}))))
@@ -2983,12 +2983,12 @@
     (let [id (ids/fn-id "core.hof" op)
           scope [(random-uuid) []]
           abi {:base-fn-id id
-               :root-entry {:fn-id id :namespace "core.hof" :name op :args args :return result :effects #{}}
+               :root-entry {:fn-id id :namespace "core.hof" :name op :args args :return result :effects #{} :eager-callbacks #{port}}
                :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}
           check (fn [model argument effects]
-                  (#'ir/local-collection-callback? {:scopes {[] {:signature-source model}}}
-                                                   {scope abi} [scope [(ids/slot-id id argument)]]
-                                                   [:fn {:item :keyword} :bool effects :unknown]))]
+                  (#'ir/local-eager-callback? {:scopes {[] {:signature-source model}}}
+                                              {scope abi} [scope [(ids/slot-id id argument)]]
+                                              [:fn {:item :keyword} :bool effects :unknown]))]
       (is (check abi port #{}))
       (is (not (check abi :coll #{})))
       (is (not (check abi port #{:db})))

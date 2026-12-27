@@ -515,6 +515,7 @@
                    ;; propagation centrally on this base-fn's results.
                    (:taint-propagate? fn-def)  (assoc :taint-propagate? true)
                    (true? (:share-read? fn-def)) (assoc :share-read? true)
+                   (seq (:eager-callbacks fn-def)) (assoc :eager-callbacks (:eager-callbacks fn-def))
                    (true? (:once-per-input? fn-def)) (assoc :once-per-input? true)
                    (true? (:request-body-reader? fn-def)) (assoc :request-body-reader? true)
                    (true? (:decodes-type? fn-def)) (assoc :decodes-type? true)

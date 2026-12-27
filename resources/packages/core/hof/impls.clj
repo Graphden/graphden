@@ -113,8 +113,8 @@
   ;; a no-op for plain inputs, so the structurally-preserving fns
   ;; (`:filter`) and the fn-only forms (`:map-xf`, `:comp`) are
   ;; annotated too, matching the strings-package convention.
-  {:map        {:impl map-fn        :taint-propagate? true}
-   :filter     {:impl filter-fn     :return-type-rule list-retaining-return-rule
+  {:map        {:impl map-fn :eager-callbacks #{:func} :taint-propagate? true}
+   :filter     {:impl filter-fn :eager-callbacks #{:pred} :return-type-rule list-retaining-return-rule
                 :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :map-xf     {:impl map-xf-fn     :taint-propagate? true}
    :filter-xf  {:impl filter-xf-fn  :taint-propagate? true}

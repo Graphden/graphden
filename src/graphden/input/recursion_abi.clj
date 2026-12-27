@@ -220,9 +220,9 @@
                  (= expected (get-in graph [:scopes (second scope) :signature :return])))
         expected)
 
-      (and (= :invoke op) (= [:list :uuid] expected type)
-           (= (ids/fn-id "storage.branches" :current-branch-chain)
-              (get-in graph [:scopes (second scope) :fn-id])))
+      (and (= :invoke op) (= expected type) (types/list-type? expected)
+           (domain/shallow-element-type? (types/list-elem expected))
+           (= scope (domain/value-scope graph expressions address)))
       (let [step-address [scope [(ids/slot-id fix-id :step)]]]
         (when (and (get-in closures [step-address :recursive-parameters?])
                    (step? (get-in scopes [scope :root-entry]) step-address graph))

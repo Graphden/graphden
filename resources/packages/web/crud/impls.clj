@@ -294,14 +294,14 @@
    :_free-arg-facts {:impl _free-arg-facts :share-read? true}
    :service-blocking-free-args service-blocking-free-args
    :_graph-tree-facts {:impl graph-tree-facts :materialized-result? true}
-   :_project-graph-cohort project-graph-cohort
+   :_project-graph-cohort {:impl project-graph-cohort :eager-callbacks #{:selector}}
    :_graph-index-facts graph-index-facts
    :graph-subtree graph-subtree
    :graph-full graph-full
    :graph-fn-defs-subtree   graph-fn-defs-subtree
    :fn-unread-bindings      fn-unread-bindings
    :strip-hidden-impl {:impl strip-hidden-impl :taint-propagate? true}
-   :fn-impl-visible? fn-impl-visible?
+   :fn-impl-visible? {:impl fn-impl-visible? :share-read? true}
    :structured-input-contract {:impl structured-input-contract :taint-propagate? true}
    :all-rich-types all-rich-types
    :fn-names-with-tag fn-names-with-tag

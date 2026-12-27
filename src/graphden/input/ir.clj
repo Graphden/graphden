@@ -4281,42 +4281,14 @@
         (mapv :target call-sites)))))
 
 
-(defn- local-cohort-selector?
-  "The native cohort operator eagerly consumes a pure selector and returns data."
+(defn- local-eager-callback?
+  "A registered synchronous consumer may release a pure callback's
+   intermediate cells as soon as the callback returns."
   [analysis scopes [scope path] callable-type]
-  (let [id (ids/fn-id "web.crud" :_project-graph-cohort)
-        input {:cohort {:rows [:list {:id :uuid :name [:union :null :text]
-                                      :namespace-id [:union :null :uuid] :description [:union :null :text]}]
-                        :paths [:map :uuid :text] :limit [:refine :int [:>= 0]]}}
-        result {:ids [:list :uuid] :truncated? :bool}]
-    (and (= [(ids/slot-id id :selector)] path)
-         (= #{} (types/fn-effects callable-type))
-         (list-domain/native? analysis scopes scope id
-                              {:selector [:fn input result #{} :unknown] :namespaces? :bool :capped? :bool}
-                              {:fns [:list [:map :keyword :any]] :truncated? :bool} #{:db}))))
-
-
-(defn- local-collection-callback?
-  "Native eager map and filter finish each pure row callback before the next
-   one starts. Keep its intermediate cells local instead of retaining a
-   request-wide memo entry for every operation on every row."
-  [analysis scopes [scope path] callable-type]
-  (when (= #{} (types/fn-effects callable-type))
-    (let [id (get-in scopes [scope :base-fn-id])]
-      (cond
-        (= id (ids/fn-id "core.hof" :map))
-        (and (= [(ids/slot-id id :func)] path)
-             (list-domain/native? analysis scopes scope id
-                                  '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
-                                  '[:list b] #{}))
-
-        (= id (ids/fn-id "core.hof" :filter))
-        (and (= [(ids/slot-id id :pred)] path)
-             (list-domain/native? analysis scopes scope id
-                                  '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
-                                  '[:list a] #{}))
-
-        :else false))))
+  (let [{:keys [fn-id args return effects eager-callbacks]} (get-in scopes [scope :root-entry])]
+    (and (seq eager-callbacks) (= #{} (types/fn-effects callable-type))
+         (some #(and (types/fn-type? (args %)) (= path [(ids/slot-id fn-id %)])) eager-callbacks)
+         (list-domain/native? analysis scopes scope fn-id args return effects))))
 
 
 (defn- local-map-projection?
@@ -4517,8 +4489,7 @@
                                 ;; The positional ABI can be pure while a captured reader
                                 ;; contributes effects to this particular invocation.
                                 (and (= #{} (get-in scopes [scope :effects]))
-                                     (or (local-cohort-selector? analysis scopes address callable-type)
-                                         (local-collection-callback? analysis scopes address callable-type)
+                                     (or (local-eager-callback? analysis scopes address callable-type)
                                          (and (empty? external) (empty? captures)
                                               (local-map-projection? analysis scopes address callable-type))))
                                 (assoc :invocation-local-memo? true)

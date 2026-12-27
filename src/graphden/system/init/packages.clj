@@ -1,11 +1,5 @@
 (ns graphden.system.init.packages
-  "Integrant init-keys for package loading + graph bootstrap: load the
-   package definitions (`:app/packages`), register base-fn impls +
-   type-aliases + base-fn rows (`:exec/base-fns`), and sync composed
-   fn-defs + run the type-check sweep (`:exec/fn-entities`).
-
-   These are thin wiring shells over `graphden.packages.sync` (which owns
-   the actual sync logic)."
+  "Load a pinned installation and register its verified implementations and types."
   (:require
     [clojure.java.io :as io]
     [clojure.tools.logging :as log]
@@ -21,17 +15,6 @@
     [integrant.core :as ig]))
 
 
-(defn- load-package-set
-  [names config opts]
-  ;; Dev and prod always declare both keys. An unset environment value
-  ;; must fail admission before any classpath package implementation runs.
-  (cond
-    (or (contains? config :structured-directory) (contains? config :structured-sha256))
-    (pkg/load-structured-directory names config opts)
-    (seq opts) (pkg/load-packages names opts)
-    :else (pkg/load-packages names)))
-
-
 (defmethod ig/init-key :app/packages [_ {:keys [package-names extra-package-names] :as config}]
   ;; `:extra-package-names` is the addon fns-channel seam (docs/TENANCY_SEAM.md
   ;; § Packages channel): the tenancy addon appends its own fns-package(s) — e.g.
@@ -40,12 +23,10 @@
   (let [declared (manifest/package-names (manifest/read-manifest))
         ;; A pinned addition extends the entire installed set. Its receipt
         ;; already includes the executor manifest in the stock prefix.
-        names (vec (if (:structured-directory config)
-                     (concat package-names declared extra-package-names)
-                     (concat package-names extra-package-names declared)))
+        names (vec (concat package-names declared extra-package-names))
         opts (into {} (remove (comp nil? val)) (select-keys config [:primitive-input :primitive-inputs]))]
     (log/info "Loading packages:" names)
-    (let [packages (load-package-set names config opts)]
+    (let [packages (pkg/load-structured-directory names config opts)]
       (log/info "Packages loaded:" (count (:packages packages)) "packages,"
                 (count (:base-fn-defs packages)) "base-fns,"
                 (count (:fn-defs packages)) "fn-defs")
@@ -79,39 +60,17 @@
 
 
 (defmethod ig/init-key :exec/base-fns
-  [_ {:keys [storage packages extra-base-fns stock-receipt stock-digest] :as config}]
-  (log/info "Registering base functions...")
-  (let [result (if (or (contains? config :stock-receipt) (contains? config :stock-digest)
-                       (contains? packages :structured-graph))
-                 (installed-base-fns storage packages extra-base-fns stock-receipt stock-digest)
-                 (sync/register-base-fns-from-packages! storage packages extra-base-fns))
-        base-fn-defs (:base-fn-defs packages)]
-    (log/info "Base functions registered:"
-              (count base-fn-defs)
-              (when (seq extra-base-fns)
-                (str "(+ " (count extra-base-fns) " extras)")))
+  [_ {:keys [storage packages extra-base-fns stock-receipt stock-digest]}]
+  (let [result (installed-base-fns storage packages extra-base-fns stock-receipt stock-digest)]
+    (log/info "Base functions registered:" (count (:base-fn-defs packages)))
     (assoc result :status :registered)))
 
 
-;; No halt needed - registry is global state
-
-
-;; =============================================================================
-;; Fn Entities
-;; =============================================================================
-
 (defmethod ig/init-key :exec/fn-entities
-  [_ {:keys [storage packages base-fns skip-allowlist-gate?]}]
-  (if-let [catalog (:stock-catalog base-fns)]
-    ;; The installer already published the versioned graph. Replaying package
-    ;; declarations here would replace the installed bindings on restart.
-    (do
-      (sync/register-linked-types! packages)
-      (:fn catalog))
-    (do
-      (log/info "Creating fn entities...")
-      (let [fns (sync/sync-fn-entities-from-packages!
-                  storage packages base-fns
-                  {:skip-allowlist-gate? skip-allowlist-gate?})]
-        (log/info "Fn entities created:" (count fns))
-        fns))))
+  [_ {:keys [packages base-fns]}]
+  (let [catalog (:stock-catalog base-fns)]
+    (when-not (and (map? catalog) (sequential? (:fn catalog)))
+      (throw (ex-info "Missing installed function catalog"
+                      {:type :input/invalid-stock-catalog :code :stock-installation-mismatch})))
+    (sync/register-linked-types! packages)
+    (:fn catalog)))

@@ -1,22 +1,14 @@
 (ns graphden.system.core-test
   "Tests for Integrant init-key implementations in system.core.
 
-   Parallel-safe (serial-reduction batch 4): the reconciler lifecycle
-   stubs ride the init-key's injectable `:reconcile-fn` / `:stop-all-fn`
-   opts, and the fn-entities sync stubs the thread-local
-   `fn-composition/*sync-fns-override*` + `sync/*reconcile-moved-override*`
-   seams (`binding`) — no `with-redefs` root rebinds left, which is what
-   used to pin this NS `^:serial`.
-
    Covers:
    - :exec/service-reconciler init/halt/suspend lifecycle (replaces
      the retired :http/server key — see docs/SERVICES.md)
    - :exec/fn-entities init-key"
   (:require
     [clojure.test :refer [deftest is testing]]
-    [graphden.executor.composition.interface :as fn-composition]
     [graphden.packages.records.parse]
-    [graphden.packages.sync :as sync]
+    [graphden.packages.sync]
     [graphden.storage.protocol.core :as sp]
     ;; `graphden.system.core` still required for its `defmethod` side
     ;; effects — it loads the `:exec/fn-entities` + `:exec/service-
@@ -125,52 +117,10 @@
 
 
 ;; =============================================================================
-;; :exec/fn-entities Tests (using mock)
-;; =============================================================================
-
-(defn- mock-sync-fns
-  "Mock for sync-fns-to-storage! covering all arities (2/3/4/5)."
-  ([_storage fn-defs] (mock-sync-fns _storage fn-defs {} {} {}))
-  ([_storage fn-defs _ns-id-map] (mock-sync-fns _storage fn-defs _ns-id-map {} {}))
-  ([_storage fn-defs _ns-id-map _extra-name->id]
-   (mock-sync-fns _storage fn-defs _ns-id-map _extra-name->id {}))
-  ([_storage fn-defs _ns-id-map _extra-name->id _extra-defs-by-name]
-   (into {}
-         (map (fn [fn-def]
-                [(:name fn-def) {:id (random-uuid) :name (name (:name fn-def))}])
-              fn-defs))))
-
-
-(deftest fn-entities-init-test
-  (testing "init-key creates fn entities from packages"
-    (binding [fn-composition/*sync-fns-override* mock-sync-fns
-              ;; keyword mock-storage can't answer the moved-
-              ;; identity reconciler's identity-plane reads —
-              ;; no-op it (its own behavior is covered by
-              ;; graphden.system.moved-identity-test).
-              sync/*reconcile-moved-override* (fn [& _] 0)]
-      (let [storage :mock-storage
-            packages {:fn-defs [{:name :test-fn :parent :const}
-                                {:name :another-fn :parent :add}]}
-            opts {:storage storage :packages packages
-                  ;; Mock fn-defs don't include the
-                  ;; `allowed-type-check-failures` allowlist entries
-                  ;; (those live in `web/crud`); skip the gate so the
-                  ;; stale-allowlist arm doesn't trip on test mocks.
-                  :skip-allowlist-gate? true}
-            result (ig/init-key :exec/fn-entities opts)]
-        (is (map? result) "Should return a map of fn entities")
-        (is (contains? result :test-fn) "Should contain test-fn")
-        (is (contains? result :another-fn) "Should contain another-fn"))))
-
-  (testing "init-key handles empty fn-defs"
-    (binding [fn-composition/*sync-fns-override* mock-sync-fns
-              sync/*reconcile-moved-override* (fn [& _] 0)]
-      (let [opts {:storage :mock :packages {:fn-defs []}
-                  :skip-allowlist-gate? true}
-            result (ig/init-key :exec/fn-entities opts)]
-        (is (map? result))
-        (is (empty? result))))))
+(deftest fn-entities-require-the-installed-catalog
+  (doseq [base [nil {} {:stock-catalog {}}]]
+    (is (thrown? clojure.lang.ExceptionInfo
+          (ig/init-key :exec/fn-entities {:base-fns base :packages {:fn-defs []}})))))
 
 
 ;; =============================================================================

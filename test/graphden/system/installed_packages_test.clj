@@ -13,7 +13,7 @@
     [graphden.packages.sync :as sync]
     [graphden.system.config :as config]
     [graphden.system.init.exec]
-    [graphden.system.init.packages :as packages]
+    [graphden.system.init.packages]
     [graphden.versioning.storage.core :as vs]
     [integrant.core :as ig])
   (:import
@@ -106,7 +106,7 @@
         selection {:structured-directory "release" :structured-sha256 pin}
         names ["core"]
         reads (atom [])
-        load-set (fn [config opts] (#'packages/load-package-set names config opts))]
+        load-set (fn [config opts] (loader/load-structured-directory names config opts))]
     (with-redefs [loader/load-packages (fn [& _] (throw (AssertionError. "Unexpected classpath fallback")))
                   layout/read-directory (fn [path] (swap! reads conj path) {:payload :bytes :files :files})
                   loader/load-structured-packages vector]
@@ -193,6 +193,8 @@
 (deftest application-profiles-never-bootstrap-unpinned-packages
   (let [called (atom [])
         record (fn [& _] (swap! called conj :legacy))]
+    (is (thrown? clojure.lang.ExceptionInfo (ig/init-key :app/packages {:package-names ["core"]})))
+    (is (thrown? clojure.lang.ExceptionInfo (ig/init-key :exec/base-fns {})))
     (with-redefs [loader/load-packages record
                   sync/register-base-fns-from-packages! record]
       (doseq [profile [:dev :prod]

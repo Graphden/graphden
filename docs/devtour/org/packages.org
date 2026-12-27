@@ -13,13 +13,13 @@ after: executor
 :PROPERTIES:
 :CUSTOM_ID: packages/load-packages
 :FILE: src/graphden/packages/loader.clj
-:LINE: 899
+:LINE: 877
 :MINS: 2.1
 :END:
 
 Loads configured packages in [[file:glossary.org::#term/topological-order][dependency order]] and combines their module definitions into ~:base-fn-defs~, ~:fn-defs~, and ~:namespaces~. Boot uses these results to populate the stored graph and implementation registry.
 
-- source :: [[file:../../../src/graphden/packages/loader.clj::(defn load-packages][src/graphden/packages/loader.clj:899]]
+- source :: [[file:../../../src/graphden/packages/loader.clj::(defn load-packages][src/graphden/packages/loader.clj:877]]
 - same file :: [[file:packages.org::#packages/load-structured-directory][load-structured-directory]], [[file:packages.org::#packages/load-structured-packages][load-structured-packages]], [[file:packages.org::#packages/resolve-dependencies][resolve-dependencies]], [[file:packages.org::#packages/validate-dep-constraints!][validate-dep-constraints!]], [[file:packages.org::#packages/load-single-package][load-single-package]], [[file:packages.org::#packages/process-module][process-module]], [[file:packages.org::#packages/base-fn?][base-fn?]], [[file:packages.org::#packages/load-module-fns][load-module-fns]], [[file:packages.org::#packages/load-impls-via-eval][load-impls-via-eval]], [[file:packages.org::#packages/fn-def->base-fn-def][fn-def->base-fn-def]], [[file:packages.org::#packages/sync-namespaces!][sync-namespaces!]]
 - referenced from :: [[file:boot.org::#boot/packages][packages]], [[file:constellation.org::#constellation/read-manifest][read-manifest]]
 
@@ -27,13 +27,13 @@ Loads configured packages in [[file:glossary.org::#term/topological-order][depen
 :PROPERTIES:
 :CUSTOM_ID: packages/load-structured-directory
 :FILE: src/graphden/packages/loader.clj
-:LINE: 887
+:LINE: 865
 :MINS: 1.2
 :END:
 
 Starts from a directory and an independently supplied SHA-256 digest. The directory contains the layout and module files. Follow the digest into the linker to see what the release actually authorizes.
 
-- source :: [[file:../../../src/graphden/packages/loader.clj::(defn load-structured-directory][src/graphden/packages/loader.clj:887]]
+- source :: [[file:../../../src/graphden/packages/loader.clj::(defn load-structured-directory][src/graphden/packages/loader.clj:865]]
 - see also :: [[file:packages.org::#packages/load-sources][load-sources]]
 - same file :: [[file:packages.org::#packages/load-packages][load-packages]], [[file:packages.org::#packages/load-structured-packages][load-structured-packages]], [[file:packages.org::#packages/resolve-dependencies][resolve-dependencies]], [[file:packages.org::#packages/validate-dep-constraints!][validate-dep-constraints!]], [[file:packages.org::#packages/load-single-package][load-single-package]], [[file:packages.org::#packages/process-module][process-module]], [[file:packages.org::#packages/base-fn?][base-fn?]], [[file:packages.org::#packages/load-module-fns][load-module-fns]], [[file:packages.org::#packages/load-impls-via-eval][load-impls-via-eval]], [[file:packages.org::#packages/fn-def->base-fn-def][fn-def->base-fn-def]], [[file:packages.org::#packages/sync-namespaces!][sync-namespaces!]]
 
@@ -55,13 +55,13 @@ Verifies the layout bytes before decoding them, checks the exact set of module p
 :PROPERTIES:
 :CUSTOM_ID: packages/load-structured-packages
 :FILE: src/graphden/packages/loader.clj
-:LINE: 877
+:LINE: 855
 :MINS: 1.1
 :END:
 
 Loads a verified graph with the package declarations. Public definitions enter the registry. Private compositions remain reachable through their graph identities. Use this entry point when the caller already has the layout and module bytes.
 
-- source :: [[file:../../../src/graphden/packages/loader.clj::(defn load-structured-packages][src/graphden/packages/loader.clj:877]]
+- source :: [[file:../../../src/graphden/packages/loader.clj::(defn load-structured-packages][src/graphden/packages/loader.clj:855]]
 - see also :: [[file:storage.org::#storage/image-catalog][image-catalog]]
 - same file :: [[file:packages.org::#packages/load-packages][load-packages]], [[file:packages.org::#packages/load-structured-directory][load-structured-directory]], [[file:packages.org::#packages/resolve-dependencies][resolve-dependencies]], [[file:packages.org::#packages/validate-dep-constraints!][validate-dep-constraints!]], [[file:packages.org::#packages/load-single-package][load-single-package]], [[file:packages.org::#packages/process-module][process-module]], [[file:packages.org::#packages/base-fn?][base-fn?]], [[file:packages.org::#packages/load-module-fns][load-module-fns]], [[file:packages.org::#packages/load-impls-via-eval][load-impls-via-eval]], [[file:packages.org::#packages/fn-def->base-fn-def][fn-def->base-fn-def]], [[file:packages.org::#packages/sync-namespaces!][sync-namespaces!]]
 - referenced from :: [[file:packages.org::#packages/load-sources][load-sources]]
@@ -70,78 +70,78 @@ Loads a verified graph with the package declarations. Public definitions enter t
 :PROPERTIES:
 :CUSTOM_ID: packages/resolve-dependencies
 :FILE: src/graphden/packages/loader.clj
-:LINE: 639
+:LINE: 617
 :MINS: 1.7
 :END:
 
 Orders packages by their declared dependencies using [[file:glossary.org::#term/reachable-graph][depth-first search]] ([[file:glossary.org::#term/reachable-graph][DFS]]). Transitive dependencies are included, so a package's required primitives load before functions that use them.
 
-- source :: [[file:../../../src/graphden/packages/loader.clj::(defn resolve-dependencies][src/graphden/packages/loader.clj:639]]
+- source :: [[file:../../../src/graphden/packages/loader.clj::(defn resolve-dependencies][src/graphden/packages/loader.clj:617]]
 - same file :: [[file:packages.org::#packages/load-packages][load-packages]], [[file:packages.org::#packages/load-structured-directory][load-structured-directory]], [[file:packages.org::#packages/load-structured-packages][load-structured-packages]], [[file:packages.org::#packages/validate-dep-constraints!][validate-dep-constraints!]], [[file:packages.org::#packages/load-single-package][load-single-package]], [[file:packages.org::#packages/process-module][process-module]], [[file:packages.org::#packages/base-fn?][base-fn?]], [[file:packages.org::#packages/load-module-fns][load-module-fns]], [[file:packages.org::#packages/load-impls-via-eval][load-impls-via-eval]], [[file:packages.org::#packages/fn-def->base-fn-def][fn-def->base-fn-def]], [[file:packages.org::#packages/sync-namespaces!][sync-namespaces!]]
 
 * 6. validate-dep-constraints!
 :PROPERTIES:
 :CUSTOM_ID: packages/validate-dep-constraints!
 :FILE: src/graphden/packages/loader.clj
-:LINE: 594
+:LINE: 572
 :MINS: 1.8
 :END:
 
 Checks each package's declared [[file:glossary.org::#term/semver][semantic-version constraints]] against the available [[file:glossary.org::#term/edn][classpath]] packages. A mismatch stops boot with ~:packages/version-conflict~, before missing or incompatible definitions can cause later loading errors.
 
-- source :: [[file:../../../src/graphden/packages/loader.clj::(defn- validate-dep-constraints!][src/graphden/packages/loader.clj:594]]
+- source :: [[file:../../../src/graphden/packages/loader.clj::(defn- validate-dep-constraints!][src/graphden/packages/loader.clj:572]]
 - same file :: [[file:packages.org::#packages/load-packages][load-packages]], [[file:packages.org::#packages/load-structured-directory][load-structured-directory]], [[file:packages.org::#packages/load-structured-packages][load-structured-packages]], [[file:packages.org::#packages/resolve-dependencies][resolve-dependencies]], [[file:packages.org::#packages/load-single-package][load-single-package]], [[file:packages.org::#packages/process-module][process-module]], [[file:packages.org::#packages/base-fn?][base-fn?]], [[file:packages.org::#packages/load-module-fns][load-module-fns]], [[file:packages.org::#packages/load-impls-via-eval][load-impls-via-eval]], [[file:packages.org::#packages/fn-def->base-fn-def][fn-def->base-fn-def]], [[file:packages.org::#packages/sync-namespaces!][sync-namespaces!]]
 
 * 7. load-single-package
 :PROPERTIES:
 :CUSTOM_ID: packages/load-single-package
 :FILE: src/graphden/packages/loader.clj
-:LINE: 535
+:LINE: 513
 :MINS: 2.2
 :END:
 
 Reads one package's ~package.edn~ and loads its listed modules. The result combines the [[file:glossary.org::#term/base-function][base-function]] definitions and composed function definitions from those modules.
 
-- source :: [[file:../../../src/graphden/packages/loader.clj::(defn- load-single-package][src/graphden/packages/loader.clj:535]]
+- source :: [[file:../../../src/graphden/packages/loader.clj::(defn- load-single-package][src/graphden/packages/loader.clj:513]]
 - same file :: [[file:packages.org::#packages/load-packages][load-packages]], [[file:packages.org::#packages/load-structured-directory][load-structured-directory]], [[file:packages.org::#packages/load-structured-packages][load-structured-packages]], [[file:packages.org::#packages/resolve-dependencies][resolve-dependencies]], [[file:packages.org::#packages/validate-dep-constraints!][validate-dep-constraints!]], [[file:packages.org::#packages/process-module][process-module]], [[file:packages.org::#packages/base-fn?][base-fn?]], [[file:packages.org::#packages/load-module-fns][load-module-fns]], [[file:packages.org::#packages/load-impls-via-eval][load-impls-via-eval]], [[file:packages.org::#packages/fn-def->base-fn-def][fn-def->base-fn-def]], [[file:packages.org::#packages/sync-namespaces!][sync-namespaces!]]
 
 * 8. process-module
 :PROPERTIES:
 :CUSTOM_ID: packages/process-module
 :FILE: src/graphden/packages/loader.clj
-:LINE: 455
+:LINE: 433
 :MINS: 4.0
 :END:
 
 Loads a module's ~fns.edn~ and ~impls.clj~, then separates [[file:glossary.org::#term/base-function][base functions]] requiring implementations from composed functions and type declarations. This is where the two module files are combined.
 
-- source :: [[file:../../../src/graphden/packages/loader.clj::(defn- process-module][src/graphden/packages/loader.clj:455]]
+- source :: [[file:../../../src/graphden/packages/loader.clj::(defn- process-module][src/graphden/packages/loader.clj:433]]
 - same file :: [[file:packages.org::#packages/load-packages][load-packages]], [[file:packages.org::#packages/load-structured-directory][load-structured-directory]], [[file:packages.org::#packages/load-structured-packages][load-structured-packages]], [[file:packages.org::#packages/resolve-dependencies][resolve-dependencies]], [[file:packages.org::#packages/validate-dep-constraints!][validate-dep-constraints!]], [[file:packages.org::#packages/load-single-package][load-single-package]], [[file:packages.org::#packages/base-fn?][base-fn?]], [[file:packages.org::#packages/load-module-fns][load-module-fns]], [[file:packages.org::#packages/load-impls-via-eval][load-impls-via-eval]], [[file:packages.org::#packages/fn-def->base-fn-def][fn-def->base-fn-def]], [[file:packages.org::#packages/sync-namespaces!][sync-namespaces!]]
 
 * 9. base-fn?
 :PROPERTIES:
 :CUSTOM_ID: packages/base-fn?
 :FILE: src/graphden/packages/loader.clj
-:LINE: 344
+:LINE: 322
 :MINS: 1.1
 :END:
 
 Classifies an entry as a [[file:glossary.org::#term/base-function][base function]] when it has no parent declarations and is not a type row. [[file:glossary.org::#term/base-function][Base functions]] require a host implementation; composed definitions inherit their implementation through parents.
 
-- source :: [[file:../../../src/graphden/packages/loader.clj::(defn- base-fn?][src/graphden/packages/loader.clj:344]]
+- source :: [[file:../../../src/graphden/packages/loader.clj::(defn- base-fn?][src/graphden/packages/loader.clj:322]]
 - same file :: [[file:packages.org::#packages/load-packages][load-packages]], [[file:packages.org::#packages/load-structured-directory][load-structured-directory]], [[file:packages.org::#packages/load-structured-packages][load-structured-packages]], [[file:packages.org::#packages/resolve-dependencies][resolve-dependencies]], [[file:packages.org::#packages/validate-dep-constraints!][validate-dep-constraints!]], [[file:packages.org::#packages/load-single-package][load-single-package]], [[file:packages.org::#packages/process-module][process-module]], [[file:packages.org::#packages/load-module-fns][load-module-fns]], [[file:packages.org::#packages/load-impls-via-eval][load-impls-via-eval]], [[file:packages.org::#packages/fn-def->base-fn-def][fn-def->base-fn-def]], [[file:packages.org::#packages/sync-namespaces!][sync-namespaces!]]
 
 * 10. load-module-fns
 :PROPERTIES:
 :CUSTOM_ID: packages/load-module-fns
 :FILE: src/graphden/packages/loader.clj
-:LINE: 249
+:LINE: 227
 :MINS: 2.4
 :END:
 
 Reads a module's [[file:glossary.org::#term/edn][EDN]] definitions while retaining source file and line information. Later validation and type errors use those locations to identify the authored definition.
 
-- source :: [[file:../../../src/graphden/packages/loader.clj::(defn- load-module-fns][src/graphden/packages/loader.clj:249]]
+- source :: [[file:../../../src/graphden/packages/loader.clj::(defn- load-module-fns][src/graphden/packages/loader.clj:227]]
 - same file :: [[file:packages.org::#packages/load-packages][load-packages]], [[file:packages.org::#packages/load-structured-directory][load-structured-directory]], [[file:packages.org::#packages/load-structured-packages][load-structured-packages]], [[file:packages.org::#packages/resolve-dependencies][resolve-dependencies]], [[file:packages.org::#packages/validate-dep-constraints!][validate-dep-constraints!]], [[file:packages.org::#packages/load-single-package][load-single-package]], [[file:packages.org::#packages/process-module][process-module]], [[file:packages.org::#packages/base-fn?][base-fn?]], [[file:packages.org::#packages/load-impls-via-eval][load-impls-via-eval]], [[file:packages.org::#packages/fn-def->base-fn-def][fn-def->base-fn-def]], [[file:packages.org::#packages/sync-namespaces!][sync-namespaces!]]
 
 * 11. prepare-module
@@ -202,26 +202,26 @@ Represents ~{Y {:as :X}}~ by creating an own rename [[file:glossary.org::#term/s
 :PROPERTIES:
 :CUSTOM_ID: packages/load-impls-via-eval
 :FILE: src/graphden/packages/loader.clj
-:LINE: 302
+:LINE: 280
 :MINS: 0.8
 :END:
 
 Evaluates ~impls.clj~ forms in a namespace and reads its ~impls~ map from function names to Clojure implementations. During coverage tests, an already instrumented namespace can be reused so those calls remain visible to the coverage tool.
 
-- source :: [[file:../../../src/graphden/packages/loader.clj::(defn- load-impls-via-eval][src/graphden/packages/loader.clj:302]]
+- source :: [[file:../../../src/graphden/packages/loader.clj::(defn- load-impls-via-eval][src/graphden/packages/loader.clj:280]]
 - same file :: [[file:packages.org::#packages/load-packages][load-packages]], [[file:packages.org::#packages/load-structured-directory][load-structured-directory]], [[file:packages.org::#packages/load-structured-packages][load-structured-packages]], [[file:packages.org::#packages/resolve-dependencies][resolve-dependencies]], [[file:packages.org::#packages/validate-dep-constraints!][validate-dep-constraints!]], [[file:packages.org::#packages/load-single-package][load-single-package]], [[file:packages.org::#packages/process-module][process-module]], [[file:packages.org::#packages/base-fn?][base-fn?]], [[file:packages.org::#packages/load-module-fns][load-module-fns]], [[file:packages.org::#packages/fn-def->base-fn-def][fn-def->base-fn-def]], [[file:packages.org::#packages/sync-namespaces!][sync-namespaces!]]
 
 * 16. fn-def->base-fn-def
 :PROPERTIES:
 :CUSTOM_ID: packages/fn-def->base-fn-def
 :FILE: src/graphden/packages/loader.clj
-:LINE: 368
+:LINE: 346
 :MINS: 4.8
 :END:
 
 Combines an ~fns.edn~ declaration with its Clojure implementation. Argument types, return type, [[file:glossary.org::#term/effect][effects]], and implementation become one [[file:glossary.org::#term/base-function][base-function]] registry entry.
 
-- source :: [[file:../../../src/graphden/packages/loader.clj::(defn- fn-def->base-fn-def][src/graphden/packages/loader.clj:368]]
+- source :: [[file:../../../src/graphden/packages/loader.clj::(defn- fn-def->base-fn-def][src/graphden/packages/loader.clj:346]]
 - see also :: [[file:executor.org::#executor/resolve-impl][resolve-impl]]
 - same file :: [[file:packages.org::#packages/load-packages][load-packages]], [[file:packages.org::#packages/load-structured-directory][load-structured-directory]], [[file:packages.org::#packages/load-structured-packages][load-structured-packages]], [[file:packages.org::#packages/resolve-dependencies][resolve-dependencies]], [[file:packages.org::#packages/validate-dep-constraints!][validate-dep-constraints!]], [[file:packages.org::#packages/load-single-package][load-single-package]], [[file:packages.org::#packages/process-module][process-module]], [[file:packages.org::#packages/base-fn?][base-fn?]], [[file:packages.org::#packages/load-module-fns][load-module-fns]], [[file:packages.org::#packages/load-impls-via-eval][load-impls-via-eval]], [[file:packages.org::#packages/sync-namespaces!][sync-namespaces!]]
 
@@ -243,13 +243,13 @@ A concrete arithmetic [[file:glossary.org::#term/base-function][base function]]:
 :PROPERTIES:
 :CUSTOM_ID: packages/sync-namespaces!
 :FILE: src/graphden/packages/loader.clj
-:LINE: 932
+:LINE: 910
 :MINS: 5.0
 :END:
 
 Creates the stored namespace hierarchy, such as ~core~ and ~core.arithmetic~, and returns a map from namespace paths to IDs. Function synchronization uses these IDs to place each definition in its namespace. Metadata also records only namespace IDs actually created by this synchronization. Package installation returns those IDs alongside the pin and version identities, so lesson cleanup can remove its own resources without claiming pre-existing namespaces by name.
 
-- source :: [[file:../../../src/graphden/packages/loader.clj::(defn sync-namespaces!][src/graphden/packages/loader.clj:932]]
+- source :: [[file:../../../src/graphden/packages/loader.clj::(defn sync-namespaces!][src/graphden/packages/loader.clj:910]]
 - see also :: [[file:executor.org::#executor/sync-fns-to-storage!][sync-fns-to-storage!]]
 - same file :: [[file:packages.org::#packages/load-packages][load-packages]], [[file:packages.org::#packages/load-structured-directory][load-structured-directory]], [[file:packages.org::#packages/load-structured-packages][load-structured-packages]], [[file:packages.org::#packages/resolve-dependencies][resolve-dependencies]], [[file:packages.org::#packages/validate-dep-constraints!][validate-dep-constraints!]], [[file:packages.org::#packages/load-single-package][load-single-package]], [[file:packages.org::#packages/process-module][process-module]], [[file:packages.org::#packages/base-fn?][base-fn?]], [[file:packages.org::#packages/load-module-fns][load-module-fns]], [[file:packages.org::#packages/load-impls-via-eval][load-impls-via-eval]], [[file:packages.org::#packages/fn-def->base-fn-def][fn-def->base-fn-def]]
 - referenced from :: [[file:editor.org::#editor/gdTourRecordPackageInstall][gdTourRecordPackageInstall]]
@@ -377,13 +377,13 @@ Stores a published bundle as an immutable ~:package-version~ row identified by v
 :PROPERTIES:
 :CUSTOM_ID: packages/upsert-pin!
 :FILE: resources/packages/registry/registry/impls.clj
-:LINE: 319
+:LINE: 314
 :MINS: 2.2
 :END:
 
 Creates or updates an [[file:glossary.org::#term/semver][installation pin]]. Only a new installation increments the global package statistic, using an atomic database upsert; moving an existing [[file:glossary.org::#term/semver][pin]] to another version does not. See [[file:../../../docs/MARKETPLACE.md][marketplace]].
 
-- source :: [[file:../../../resources/packages/registry/registry/impls.clj::(defn- upsert-pin!][resources/packages/registry/registry/impls.clj:319]]
+- source :: [[file:../../../resources/packages/registry/registry/impls.clj::(defn- upsert-pin!][resources/packages/registry/registry/impls.clj:314]]
 - same file :: [[file:packages.org::#packages/graph-fn-defs][graph-fn-defs]], [[file:packages.org::#packages/publish-package-apply][publish-package-apply]]
 
 * 29. moderate-package-version!

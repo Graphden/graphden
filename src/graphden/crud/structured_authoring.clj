@@ -92,24 +92,13 @@
           (throw error))))))
 
 
-(defn- no-legacy-bindings?
-  [storage owner]
-  (try
-    (empty? (sp/query-bounded-entities storage :binding {:fn-id owner} 1))
-    (catch clojure.lang.ExceptionInfo error
-      (case (:type (ex-data error))
-        (:storage-error/candidate-limit :storage-error/bounded-query-unsupported) false
-        (throw error)))))
-
-
 (defn editable-input?
   "Admit a stored structured function to the checked input commands."
   [storage frozen owner]
   (let [{:keys [parent-ids return-type-fn-id input-type-fn-id]} (get-in frozen [:fns owner])]
     (and (:authenticated? (principal/current)) (vs/versioned-storage? storage)
          (not (owned/owned-fn-id? owner)) (or return-type-fn-id (seq parent-ids))
-         (uuid? input-type-fn-id) (contains? (:fns frozen) input-type-fn-id)
-         (no-legacy-bindings? storage owner))))
+         (uuid? input-type-fn-id) (contains? (:fns frozen) input-type-fn-id))))
 
 
 (defn structured-parents?
@@ -134,16 +123,39 @@
     (deny!)))
 
 
+(defn vault-native?
+  "Vault operations require an installed implementation and its trusted declaration.
+   Function rows and user-chosen labels alone cannot confer this capability."
+  [{:keys [base-fns]} id]
+  (let [{:keys [tags name effects return args]} (get (::owned/native-signatures (meta base-fns)) id)]
+    (and (contains? tags :admin-only-vault)
+         (= #{:network} effects)
+         (= [:secret :text] return)
+         (= 1 (count args))
+         (owned/owned-impl? id (get base-fns name)))))
+
+
+(defn secret-field
+  "The single secret input declared by an installed Vault leaf."
+  [ctx parent]
+  (let [{:keys [tags args physical-abi]} (get (::owned/native-signatures (meta (:base-fns ctx))) parent)
+        [field type] (first args)]
+    (when (and (contains? tags :secret-shape) (= [:secret :text] type)
+               (vault-native? ctx parent))
+      (get-in physical-abi [:arguments field :field-id]))))
+
+
 (defn- secret-leaf-contract?
   [ctx frozen parent]
-  (when (= parent (records/fn-id "web.vault" :secret-leaf))
+  (when-let [field (secret-field ctx parent)]
     (let [graph (run/compiled-analysis ctx frozen parent)
-          route (get-in graph [:public-input :routes [:in]])
+          routes (get-in graph [:public-input :routes])
+          [[path route] & more] (seq (dissoc routes []))
           signature (get-in graph [:scopes [] :signature])]
       (and (= :checked (:status graph))
            (empty? (:bindings frozen))
-           (= #{[] [:in]} (set (keys (get-in graph [:public-input :routes]))))
-           (= [[parent []] [(records/slot-id parent :in)]] (:address route))
+           (contains? routes []) (empty? more) (= 1 (count path))
+           (= [[parent []] [field]] (:address route))
            (= [:secret :text] (:type route) (:return signature))
            (= #{:network} (:effects signature))))))
 
@@ -154,7 +166,7 @@
   (assert-public-input! :fn data)
   (let [admin-secret? (true? (:_admin-secret-create data))
         data (dissoc data :_admin-secret-create)]
-    (if (structured-parents? storage parent-ids)
+    (if (or admin-secret? (structured-parents? storage parent-ids))
       (let [[parent & more] parent-ids]
         (when-not (and (:authenticated? (principal/current)) (vs/versioned-storage? storage)
                        (empty? more) (every? #{:id :name :parent-ids :namespace-id :description} (keys data)))

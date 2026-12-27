@@ -211,19 +211,15 @@
 
 (deftest secret-resolver-writes-and-compensates-only-the-new-input
   (let [{:keys [storage ctx]} golden/*bootstrap*
-        leaf (ids/fn-id "web.vault" :secret-leaf)
-        resolver (ids/fn-id "web.vault" :vault-get)
+        leaf (golden/fn-id :secret-leaf)
+        resolver (golden/fn-id :vault-get)
         slot (ids/slot-id leaf :in)
-        corpus (ig/init-key :app/packages {:package-names ["core" "web" "app"]})
-        {:keys [base-fns]} (exec/with-isolated-rich-types #(packages/prepare-base-fns-from-packages! corpus))
-        ctx (assoc ctx :base-fns base-fns :vault {:address "http://unused-vault" :token "test"})
+        ctx (assoc ctx :vault {:address "http://unused-vault" :token "test"})
         owner (random-uuid)
         request {:fn-id owner :slot-id slot :value "synthetic" :path "fixture/inline"}
         journal (atom [])
         puts (atom 0)]
     (binding [access/*offline?* true]
-      (stage-native! storage resolver)
-      (stage-native! storage leaf)
       (sp/create-entity storage :fn {:id owner :name "vault-input-test" :parent-ids [leaf]
                                      :input-type-fn-id (:input-type-fn-id (sp/read-entity storage :fn leaf))}))
     (binding [tenancy/*current-principal* {:authenticated? true :user-id "fixture"}
@@ -238,7 +234,6 @@
       (let [result (secrets/create-inline-binding-facts! request (atom []) ctx)
             row (sp/read-entity storage :input-binding (:id result))]
         (is (= [resolver "fixture/inline" owner] ((juxt :resolver-fn-id :value :fn-id) row)))
-        (is (empty? (sp/query-entities storage :binding {:fn-id owner})))
         (is (thrown? clojure.lang.ExceptionInfo
               (secrets/create-inline-binding-facts! request (atom []) ctx)))
         (is (= 2 @puts)))
@@ -246,14 +241,13 @@
                                                   :value "synthetic"} leaf (atom []) ctx)
             rows (sp/query-entities storage :input-binding {:fn-id (:id result)})]
         (is (= [[resolver "fixture/named"]] (mapv (juxt :resolver-fn-id :value) rows)))
-        (is (empty? (sp/query-entities storage :binding {:fn-id (:id result)})))
         (is (= 3 @puts))
         (let [id (:id (first rows))
-              visible (structured-secret/binding-at storage (:id result) slot)]
+              visible (structured-secret/binding-at ctx (:id result) slot)]
           (is (= id (:id visible)))
-          (is (= visible (structured-secret/binding-by-id storage id)))
+          (is (= visible (structured-secret/binding-by-id ctx id)))
           (is (thrown? clojure.lang.ExceptionInfo (structured-secret/delete-secret! ctx owner id)))
           (is (true? (structured-secret/delete-secret! ctx (:id result) id)))
           (is (nil? (sp/read-entity storage :fn (:id result))))
-          (is (nil? (structured-secret/binding-at storage (:id result) slot)))
-          (is (nil? (structured-secret/binding-by-id storage id))))))))
+          (is (nil? (structured-secret/binding-at ctx (:id result) slot)))
+          (is (nil? (structured-secret/binding-by-id ctx id))))))))

@@ -2,13 +2,8 @@
   "Admin-side secret writes — backed by OpenBao + the `:secret-leaf`
    fn-def shape.
 
-   A secret is represented in graphden as a normal `fn` row with
-   `parent-ids=[:secret-leaf]` plus a single `binding` row whose
-   `:vault-get` resolver binding carries the KV path in
-   `binding.value`. The actual secret VALUE never touches the graphden
-   DB — it goes straight to OpenBao via the `graphden.clients.vault`
-   client, and the executor auto-derefs the path at arg-resolution time
-   (see `compile/bindings.clj` `:secret-value` case).
+   A named secret owns one structured input binding. It stores a Vault
+   path and a trusted resolver. Only OpenBao receives the secret value.
 
    The endpoints themselves (list / create / delete / rotate, inline
    bind + rotate) are graph fn-defs in `app/secrets/fns.edn`. This
@@ -17,16 +12,15 @@
    OpenBao write, each step recorded for compensation), the journal
    replay that undoes them, and the rotate ownership predicate."
   (:require
-    [clojure.string :as str]
     [clojure.tools.logging :as log]
     [graphden.clients.vault :as vault]
     [graphden.crud.entities :as crud-entities]
     [graphden.crud.package-guard :as pkg-guard]
     [graphden.crud.request :as request]
+    [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.structured-input-bind :as bind]
     [graphden.crud.structured-secret :as structured-secret]
     [graphden.crud.type-check :as tc]
-    [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
     [graphden.tenancy.context :as tctx]
@@ -36,29 +30,6 @@
   (:import
     (java.util
       UUID)))
-
-
-(defn- vault-get-fn-id
-  "Row id of the `:vault-get` base-fn — the generic resolver every
-   secret binding references (`:override-kind :secret-path` retired,
-   audit-2 stage 1). Resolved by NAME through the request's storage so
-   editor DBs with index-reused ids stay correct; throws when the
-   vault package isn't installed (a secret binding without its
-   resolver would be an unexecutable row)."
-  [ctx]
-  (let [storage (request/require-storage ctx)
-        ;; BASE-FN filter (`:return-type-fn-id` set is THE base-fn
-        ;; marker): per-ns names legally allow a same-named COMPOSED fn
-        ;; in any namespace, and `first` of an unordered name query
-        ;; could pick it — stamping every new secret binding with a
-        ;; wrong resolver. Base-fn bare names stay globally unique, so
-        ;; the filtered pick is deterministic.
-        row (first (filter :return-type-fn-id
-                           (sp/query-entities storage :fn
-                                              {:name "vault-get"})))]
-    (or (:id row)
-        (throw (ex-info ":vault-get base-fn not found — is the web/vault package installed?"
-                        {:type :secrets/vault-get-missing})))))
 
 
 (defn- log-rollback-failure
@@ -96,44 +67,27 @@
                       {:type :vault/not-configured}))))
 
 
-(defn- find-path-slot-id
-  "The single arg slot is owned by `:secret-leaf` (its `:in` slot).
-   Pick the first fn-slot junction off the owner."
-  [storage owner-fn-id]
-  (when-let [fs (first (sp/query-entities storage :fn-slot {:fn-id owner-fn-id}))]
-    (:slot-id fs)))
-
-
-(def ^:private max-leading-slashes
-  "How many leading `/`s a stored spelling of a path is matched with. The
-   client strips them all (`/db/pw` and `db/pw` are ONE vault secret), so a
-   reference check must see every spelling; tenant writes store the normal
-   form (`vault/stored-path-rejection`), so only an older or operator row
-   carries any, and matching more than it plausibly could only ever keeps a
-   secret — the safe direction."
-  8)
-
-
-(defn- path-spellings
-  "The stored `:value`s that name the same vault secret as `path`: its
-   normal form with 0..`max-leading-slashes` leading `/`s — or `path`
-   itself when it is not a valid vault path (nothing to normalise)."
+(defn- path-key
   [path]
-  (if-let [p (vault/normalised-path path)]
-    (mapv #(str (str/join (repeat % "/")) p) (range (inc max-leading-slashes)))
-    [path]))
+  (or (vault/normalised-path path) path))
+
+
+(defn- referenced-paths
+  "Read all branches once per sweep. Discover distinct resolver IDs first
+   so ordinary input payloads stay in storage."
+  [base-storage]
+  (let [resolver-ids (into [] (keep :resolver-fn-id)
+                           (sp/query-latest-per-group base-storage :input-binding-version {} [:resolver-fn-id]))]
+    (if (seq resolver-ids)
+      (into #{} (comp (map :value) (filter string?) (map path-key))
+            (sp/query-entities base-storage :input-binding-version {:resolver-fn-id resolver-ids}))
+      #{})))
 
 
 (defn path-still-referenced?
-  "Does any binding version row — on any branch, purged rows excluded —
-   still resolve `path` through a resolver, under ANY spelling of it
-   (`path-spellings`)? Two fns may bind the same vault path; the value
-   goes only when the last reference is gone."
+  "Check every branch and revision using the client's exact path normalization."
   [base-storage path]
-  (let [query {:value (path-spellings path)}]
-    (boolean (some (fn [entity]
-                     (some :resolver-fn-id (sp/query-entities base-storage entity query)))
-                   [:binding-version :input-binding-version]))))
+  (contains? (referenced-paths base-storage) (path-key path)))
 
 
 (defn- claim-path!
@@ -157,7 +111,7 @@
    would change every descendant and be reverted by the next sync, and
    its value would be written to the vault before that became visible."
   [storage fn-id]
-  (when-let [reason (pkg-guard/write-rejection storage :binding {:fn-id fn-id})]
+  (when-let [reason (pkg-guard/write-rejection storage :fn {:id fn-id})]
     (throw (ex-info reason {:type :package/owned :http-status 403}))))
 
 
@@ -167,9 +121,7 @@
    reverse and undoes each entry by tag: `[:vault-delete <path>]`
    tries `vault/delete-secret`, `[:storage-delete <et> <id>]` tries
    `sp/delete-entity`. Each step is best-effort + logged — replay
-   failures don't re-throw, matching the legacy behaviour (the
-   important contract is that the graph adds `{:ok false}` and
-   no orphan rows linger on the happy path)."
+   failures are logged separately so the original error survives."
   [journal exception ctx]
   (let [storage (request/require-storage ctx)
         vault-client (try (require-vault! ctx)
@@ -208,18 +160,13 @@
   "Claim the path and create graph rows in one guarded SQL phase. Vault I/O
    follows its commit. Failed SQL clears only this phase's compensation
    entries; committed rows retain them for a later Vault failure."
-  [ctx journal mutation reserve!]
+  [ctx journal reserve!]
   (let [storage (request/require-storage ctx)
         pooled? (some? (tx/datasource storage))
         before @journal]
     (when pooled? (tx/assert-owns-commit! storage))
     (let [result (try
-                   (let [write! (fn [bound]
-                                  (res/call-with-fresh-memos
-                                    #(reserve! (assoc ctx :storage bound))))]
-                     (if (vcore/versioned-storage? storage)
-                       (bind/with-input-write storage write!)
-                       (writer/call-with-write storage mutation write!)))
+                   (bind/with-input-write storage #(reserve! (assoc ctx :storage %)))
                    (catch Exception e
                      (when pooled? (reset! journal before))
                      (throw e))
@@ -232,16 +179,13 @@
 
 
 (defn- reserve-binding!
-  [{:keys [storage] :as ctx} journal {:keys [fn-id id] :as data}]
-  (let [owner (sp/read-entity storage :fn fn-id)
-        data (assoc data :resolver-fn-id (vault-get-fn-id ctx))]
-    (if (:input-type-fn-id owner)
-      (let [[row version] (structured-secret/create! ctx data)]
-        (swap! journal conj [:input-delete row version])
-        [:fn owner])
-      (let [row (crud-entities/create-entity :binding data ctx)]
-        (swap! journal conj [:storage-delete :binding id])
-        [:binding row]))))
+  [{:keys [storage] :as ctx} journal {:keys [fn-id] :as data}]
+  (let [owner (sp/read-entity storage :fn fn-id)]
+    (when-not (:input-type-fn-id owner)
+      (throw (ex-info "Secret input binding is unavailable" {:type :input/write-refused})))
+    (let [[row version] (structured-secret/create! ctx (assoc data :resolver-fn-id (structured-secret/resolver-id ctx)))]
+      (swap! journal conj [:input-delete row version])
+      [:fn owner])))
 
 
 (defn create-secret-facts!
@@ -249,7 +193,7 @@
    creation, then Vault put + optional metadata outside the writer lock,
    and post-create whole-fn type-check. Records rollback entries on the
    shared `journal` atom (`[:vault-delete path]`, `[:storage-delete
-   :fn fn-id]`, `[:storage-delete :binding binding-id]`). Throws on
+   :fn fn-id]`, `[:input-delete row version]`). Throws on
    any failure (caught by `:try`)."
   [parsed leaf-id journal ctx]
   (let [storage (request/require-storage ctx)
@@ -259,11 +203,12 @@
         binding-id (UUID/randomUUID)
         {:keys [path]}
         (reserve-secret-rows!
-          ctx journal {:entity :fn :rows [{:id fn-id}]}
+          ctx journal
           (fn [bound-ctx]
             (let [bound (request/require-storage bound-ctx)
                   path (claim-path! bound (:path parsed))
-                  path-slot-id (find-path-slot-id bound leaf-id)
+                  path-slot-id (or (authoring/secret-field bound-ctx leaf-id)
+                                   (throw (ex-info "Secret input binding is unavailable" {:type :input/write-refused})))
                   fn-row (crud-entities/create-entity
                            :fn
                            (cond-> {:id fn-id :name nm :parent-ids [leaf-id]
@@ -309,7 +254,7 @@
         binding-id (UUID/randomUUID)
         {:keys [path]}
         (reserve-secret-rows!
-          ctx journal {:entity :fn :ids [fn-id]}
+          ctx journal
           (fn [bound-ctx]
             (let [storage (request/require-storage bound-ctx)
                   _ (refuse-package-owner! storage fn-id)
@@ -402,32 +347,29 @@
    what `sweep-orphan-secrets!` deletes under."
   [binding-versions org-of]
   (into #{}
-        (comp (filter :resolver-fn-id)
+        (comp (filter :input-binding-id)
+              (filter :resolver-fn-id)
               (filter (comp string? :value))
-              (map (fn [{:keys [value binding-id input-binding-id]}]
-                     {:path value :org (org-of (or input-binding-id binding-id))})))
+              (map (fn [{:keys [value input-binding-id]}]
+                     {:path value :org (org-of input-binding-id)})))
         binding-versions))
 
 
-(defn- paths-in-plane
-  [storage entity-name id binding-entity version-entity id-field]
-  (let [query (if (= :fn entity-name) {:fn-id id} {id-field id})
-        versions (sp/query-entities storage version-entity query)
-        binding-ids (into #{} (comp (filter :resolver-fn-id) (keep id-field)) versions)]
-    (when (seq binding-ids)
-      (let [owners (sp/query-entities storage binding-entity {:id (vec binding-ids)})]
-        (secret-refs versions (into {} (map (juxt :id :org-id)) owners))))))
-
-
 (defn secret-paths-of
-  "Collect resolver paths before purge, using each binding's own identity
-   table for its org. A function can own bindings in both tables."
-  [base-storage entity-name id]
-  (into (if (#{:fn :binding} entity-name)
-          (or (paths-in-plane base-storage entity-name id :binding :binding-version :binding-id) #{})
-          #{})
-        (when (#{:fn :input-binding} entity-name)
-          (paths-in-plane base-storage entity-name id :input-binding :input-binding-version :input-binding-id))))
+  "Collect all historical resolver paths and their binding owners before purge."
+  [storage entity-name id]
+  (if (#{:fn :input-binding} entity-name)
+    (let [query (if (= :fn entity-name) {:fn-id id} {:input-binding-id id})
+          versions (sp/query-entities storage :input-binding-version query)
+          ids (into #{} (comp (filter :resolver-fn-id) (keep :input-binding-id)) versions)]
+      (if (seq ids)
+        (let [owners (sp/query-entities storage :input-binding {:id (vec ids)})
+              orgs (into {} (map (juxt :id :org-id)) owners)]
+          ;; A missing identity must never turn a tenant operation into
+          ;; a platform-scoped deletion.
+          (secret-refs (filter #(contains? orgs (:input-binding-id %)) versions) orgs))
+        #{}))
+    #{}))
 
 
 (defn- delete-orphan!
@@ -454,12 +396,13 @@
   [base-storage refs]
   (when (seq refs)
     (if-let [client @vault/active-client]
-      (doseq [{:keys [path org] :as ref} refs
-              :when (not (path-still-referenced? base-storage path))]
-        (try (delete-orphan! client ref)
-             (log/info "vault secret reclaimed" {:path path :org org})
-             (catch Exception e
-               (log/warn e "vault delete failed or refused — manual cleanup"
-                         {:path path :org org}))))
+      (let [retained (referenced-paths base-storage)]
+        (doseq [{:keys [path org] :as ref} refs
+                :when (not (contains? retained (path-key path)))]
+          (try (delete-orphan! client ref)
+               (log/info "vault secret reclaimed" {:path path :org org})
+               (catch Exception e
+                 (log/warn e "vault delete failed or refused — manual cleanup"
+                           {:path path :org org})))))
       (log/warn "secret bindings removed but no vault client — paths left in the vault"
                 {:paths (into #{} (map :path) refs)}))))

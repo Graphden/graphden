@@ -15,13 +15,13 @@
 (defbase _secret-input-at
   [owner-id slot-id]
   (cr/record-effect! :db)
-  (structured/binding-at (request/require-storage ctx) owner-id slot-id))
+  (structured/binding-at ctx owner-id slot-id))
 
 
 (defbase _secret-input-by-id
   [binding-id]
   (cr/record-effect! :db)
-  (structured/binding-by-id (request/require-storage ctx) binding-id))
+  (structured/binding-by-id ctx binding-id))
 
 
 (defbase _delete-secret-input

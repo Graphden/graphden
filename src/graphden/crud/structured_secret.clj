@@ -1,6 +1,8 @@
 (ns graphden.crud.structured-secret
   "Store a Vault path on a checked input and compensate a failed Vault put."
   (:require
+    [graphden.crud.request :as request]
+    [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.structured-input-bind :as bind]
     [graphden.crud.structured-run :as run]
     [graphden.input.access :as access]
@@ -8,7 +10,7 @@
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
     [graphden.input.storage :as inputs]
-    [graphden.packages.records.ids :as ids]
+    [graphden.packages.owned :as owned]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
@@ -20,10 +22,24 @@
   (throw (ex-info "Secret input binding is unavailable" {:type :input/write-refused})))
 
 
+(defn resolver-id
+  "Resolve the unique trusted Vault reader from this boot's native declarations."
+  [ctx]
+  (let [signatures (::owned/native-signatures (meta (:base-fns ctx)))
+        [id & others] (keep (fn [[id {:keys [tags]}]]
+                              (when (and (contains? tags :admin-only-vault)
+                                         (not (contains? tags :secret-shape))
+                                         (authoring/vault-native? ctx id))
+                                id))
+                            signatures)]
+    (when-not (and (uuid? id) (empty? others)) (reject!))
+    id))
+
+
 (defn- check-target!
   [{:keys [storage] :as ctx} {:keys [fn-id target-path id resolver-fn-id] :as row}]
   (bind/writable-context storage fn-id)
-  (when-not (= resolver-fn-id (ids/fn-id "web.vault" :vault-get)) (reject!))
+  (when-not (= resolver-fn-id (resolver-id ctx)) (reject!))
   (let [frozen (view/collect-roots storage [fn-id resolver-fn-id] (tenancy/browser-source-policy storage))
         graph (run/compiled-analysis ctx (assoc-in frozen [:bindings id] row) fn-id)
         contract (get-in graph [:scopes [] :configured-contract])
@@ -83,8 +99,8 @@
 
 
 (defn- path-row
-  [row]
-  (when (and (= (ids/fn-id "web.vault" :vault-get) (:resolver-fn-id row))
+  [ctx row]
+  (when (and (:resolver-fn-id row) (= (resolver-id ctx) (:resolver-fn-id row))
              (= "value" (:expression-kind row)) (:value-present row)
              (string? (:value row)) (empty? (:scope-path row))
              (= 1 (count (:target-path row))))
@@ -94,37 +110,40 @@
 
 (defn binding-at
   "Read a branch-visible root Vault binding without exposing ordinary input values."
-  [storage owner slot]
-  (when (and owner slot (:input-type-fn-id (sp/read-entity storage :fn owner)))
-    (let [rows (view/owner-bindings storage owner (tenancy/browser-source-policy storage))
-          [row & others] (filter #(and (= [slot] (:target-path %)) (empty? (:scope-path %))
-                                       (some? (:expression-kind %))) rows)]
-      (when (seq others) (reject!))
-      (path-row row))))
+  [ctx owner slot]
+  (let [storage (request/require-storage ctx)]
+    (when (and owner slot (:input-type-fn-id (sp/read-entity storage :fn owner)))
+      (let [rows (view/owner-bindings storage owner (tenancy/browser-source-policy storage))
+            [row & others] (filter #(and (= [slot] (:target-path %)) (empty? (:scope-path %))
+                                         (some? (:expression-kind %))) rows)]
+        (when (seq others) (reject!))
+        (path-row ctx row)))))
 
 
 (defn binding-by-id
-  [storage id]
-  (when-let [row (and id (sp/read-entity storage :input-binding id))]
-    (when-let [visible (some #(when (= id (:id %)) %)
-                             (view/owner-bindings storage (:fn-id row) (tenancy/browser-source-policy storage)))]
-      (path-row visible))))
+  [ctx id]
+  (let [storage (request/require-storage ctx)]
+    (when-let [row (and id (sp/read-entity storage :input-binding id))]
+      (when-let [visible (some #(when (= id (:id %)) %)
+                               (view/owner-bindings storage (:fn-id row) (tenancy/browser-source-policy storage)))]
+        (path-row ctx visible)))))
 
 
 (defn delete-secret!
   "Tombstone a named secret and its matching path together on the active branch."
   [ctx owner id]
   (let [storage (:storage ctx)
-        leaf (ids/fn-id "web.vault" :secret-leaf)
         result (bind/with-input-write
                  storage
                  (fn [st]
                    (let [frozen (bind/writable-context st owner)
                          root (get-in frozen [:fns owner])
+                         [leaf & more] (:parent-ids root)
+                         field (authoring/secret-field ctx leaf)
                          row (some-> (get-in frozen [:bindings id]) rows/normalize)
                          version (get (inputs/binding-versions st {id owner}) id)]
-                     (when-not (and (= [leaf] (:parent-ids root)) (= owner (:fn-id row))
-                                    (= (ids/slot-id leaf :in) (:slot-id (path-row row))) version)
+                     (when-not (and field (empty? more) (= owner (:fn-id row))
+                                    (= field (:slot-id (path-row ctx row))) version)
                        (reject!))
                      (let [proof (inputs/binding-proof st :remove row version)]
                        (when-not (inputs/binding-call st :write owner id proof

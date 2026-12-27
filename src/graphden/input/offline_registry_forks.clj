@@ -2,6 +2,9 @@
   "Keep the version specified by the caller distinct from the version read from the request."
   (:require
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.offline-method-readers :as methods]
+    [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
@@ -185,3 +188,95 @@
     (catch clojure.lang.ExceptionInfo error
       (when-not (= ::paths/unsupported (:type (ex-data error)))
         (throw error)))))
+
+
+(def ^:private route (registry :api-packages-fork))
+(def ^:private handler (registry :fork-package-handler))
+(def ^:private owned (registry :_fork-owned-names))
+
+
+(defn- callback-frame
+  [target id fields stamp rows]
+  (let [input (get-in target [:fns id :input-type-fn-id])
+        start (inc (reduce max -1 (map :position (get-in target [:members input]))))]
+    {:owner id :input input :events [stamp]
+     :members (mapv (fn [slot pos] {:fn-id input :slot-id slot :id (ids/fn-slot-id input slot) :position pos})
+                    fields (iterate inc start))
+     :routes rows :adapter-stamps (zipmap (map :id rows) (repeat stamp))}))
+
+
+(defn- default-link
+  "Both checks for owned functions use the same fallback in the inner lookup."
+  [target via suffix field]
+  (let [prefix (vec (drop-last (count suffix) via))]
+    (prove! (and (seq suffix) (seq prefix) (= via (into prefix suffix))
+                 (= owned (get-in target [:by-id (peek prefix) :ref-fn-id]))))
+    (paths/project handler field [prefix [field]])))
+
+
+(defn- handler-plan
+  [{:keys [target root projected origins graph list-paths timeline member-events histories] :as ctx}
+   plan {:keys [analyze closure add-frame install resolve-plan]} writer issues]
+  (let [nodes (closure owned)
+        _ (prove! (seq nodes))
+        stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx nodes)))
+        before ((:graph @timeline) (:created-at stamp))
+        entries (surface/public-free-entries handler graph)
+        field (:slot-id (last entries))
+        old (one (filter #(= [field] (:target-path %)) (get-in target [:bindings owned])))
+        birth (revisions/single-root-event root (projected (:id old)))
+        reads (fn [g]
+                (set (map (partial paths/terminal {} @list-paths handler)
+                          (routes/captured-readers g handler :default))))
+        sites (reads graph)
+        layout (ports (analyze target handler))
+        port (fn [k]
+               (one (for [[[via [id]] label] layout :when (= label k)]
+                      (do (prove! (and (= 1 (count via)) (= json (get-in target [:by-id (first via) :ref-fn-id])))) id))))
+        spec (port :spec)
+        request (port :request)
+        placement (methods/omit-argument ctx [before graph] writer spec stamp)]
+    (prove! (and placement birth (revisions/single-root-event root [stamp])
+                 (every? #(= [:default] (mapv :ext-name (surface/public-free-entries route %))) [before graph])
+                 (neg? (compare (:created-at birth) (:created-at stamp)))
+                 (= entries (surface/public-free-entries handler before))
+                 (= [:spec :request :default] (mapv :ext-name entries))
+                 (:captured? (last entries)) (:optional? (last entries))
+                 (= 2 (count layout) (count sites)) (= sites (reads before))
+                 (every? #(= [field] (second %)) sites)
+                 (= ["value" true nil] (mapv old [:expression-kind :value-present :value]))
+                 (not (get-in histories [:binding (:id old)]))))
+    (let [change {:expression-kind "projection" :value-present false :projection-path [field] :projection-scope-path []}
+          helper (assoc (callback-frame target owned [field] stamp [])
+                        :edits {(:id old) change}
+                        :transition (ordinary/projection-version stamp (merge (dissoc old :author-id :author-label) change)))
+          extra (mapv (fn [[[_ via]]] (default-link target via (:scope-path old) field)) (sort sites))
+          rows (into extra (map (fn [[address k]] (paths/project handler ({:spec spec :request request} k) address)))
+                     (sort-by key layout))
+          callback (callback-frame target handler [spec request field] stamp rows)
+          proposal (reduce add-frame target [helper callback placement])
+          label (one (public/labels route {field :default} (analyze proposal route)))
+          mount (-> placement (assoc :labels [label]) (assoc-in [:adapter-stamps (:id label)] stamp))
+          frames [helper callback mount]]
+      (prove! (and (not-any? #(member-events (:id %)) (mapcat :members frames))
+                   (not-any? #(or (projected (:id %)) (origins [[(:fn-id %) (:scope-path %)] (:target-path %)]))
+                             (conj rows label))))
+      (let [candidate (install target plan frames issues)
+            after (:target (resolve-plan candidate))
+            names (fn [id] (mapv :name (get-in (analyze after id) [:public-input :root :fields])))]
+        (prove! (and (= [:spec :request :default] (names handler)) (= [:default] (names route))))
+        candidate))))
+
+
+(defn installed-handler
+  "Retain the direct version selector while the route supplies only a request."
+  [{:keys [target] :as ctx} plan ops]
+  (let [writer (first (filter #(= handler (:ref-fn-id %)) (get-in target [:bindings route])))
+        issues (filterv #(= [:cross-reference-input (:id writer)] ((juxt :code :id) %)) (:exceptions plan))]
+    (or (when (and writer (= 1 (count issues)))
+          (try
+            (handler-plan ctx plan ops writer issues)
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                (throw error)))))
+        plan)))

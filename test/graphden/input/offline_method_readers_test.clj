@@ -9,6 +9,7 @@
     [graphden.input.offline-method-captures :as captures]
     [graphden.input.offline-method-queries :as queries]
     [graphden.input.offline-method-readers :as readers]
+    [graphden.input.offline-registry-forks :as forks]
     [graphden.input.source-env-routes :as routes]))
 
 
@@ -269,3 +270,17 @@
     (is (nil? (check ctx [entry] [:default :request :limit])))
     (is (nil? (check ctx [entry] [:request :default :limit :extra])))
     (is (nil? (check (assoc-in ctx [:installed handler] :edited) [entry] names)))))
+
+
+(deftest fork-fallback-must-reach-the-owned-name-lookup
+  (let [[edge helper getter field] (repeatedly 4 random-uuid)
+        target {:by-id {edge {:ref-fn-id @#'forks/owned}}}
+        project (fn [t via suffix] (#'forks/default-link t via suffix field))
+        via [edge helper getter]
+        suffix [helper getter]
+        reader (project target via suffix)]
+    (is (= [[edge] [field] [] [field]]
+           (mapv reader [:scope-path :target-path :projection-scope-path :projection-path])))
+    (is (thrown? clojure.lang.ExceptionInfo (project target via [])))
+    (is (thrown? clojure.lang.ExceptionInfo (project target via [getter helper])))
+    (is (thrown? clojure.lang.ExceptionInfo (project {} via suffix)))))

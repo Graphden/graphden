@@ -302,6 +302,13 @@
   [{:keys [scopes projections input-routes required-addresses] :as graph} ctx implementations]
   (let [top (fn [[scope path]] [scope [(first path)]])
         sources (into #{} (keep #(some-> (:source %) top)) (concat projections input-routes))
+        readers-by-field (memoize
+                           (fn [id]
+                             (->> (:bindings ((::read-declaration ctx) id))
+                                  (filter #(and (= "projection" (:expression-kind %))
+                                                (empty? (:projection-scope-path %))))
+                                  (map rows/normalize)
+                                  (group-by (comp first :projection-path)))))
         replaced? (fn [[[root path] [field] :as address]]
                     (let [{:keys [fn-id bindings]} (scopes path)
                           arguments (get-in implementations [fn-id :argument-paths])]
@@ -309,10 +316,7 @@
                                  (not (sources address)) (not (sources [[root path] [nil]]))
                                  (not-any? #(= field (first %)) (vals arguments))
                                  (not-any? #(= address (top %)) (keys bindings)))
-                        (let [readers (filter #(and (= "projection" (:expression-kind %))
-                                                    (empty? (:projection-scope-path %))
-                                                    (= field (first (:projection-path %))))
-                                              (:bindings ((::read-declaration ctx) fn-id)))]
+                        (let [readers (get (readers-by-field fn-id) field)]
                           (and (seq readers)
                                (every? (fn [{:keys [id scope-path target-path]}]
                                          (let [use-path (into path scope-path)

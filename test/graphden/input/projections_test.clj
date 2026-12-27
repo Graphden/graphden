@@ -270,6 +270,10 @@
         prune #(-> (#'analysis/remove-replaced-sources % ctx impl) :scopes)
         result (prune graph)]
     (is (= {:type {} :fields []} (get-in result [[edge] :configured-contract])))
+    (let [json-paths (fn [row]
+                       (reduce #(update %1 %2 (partial mapv str)) row [:scope-path :target-path :projection-path]))
+          stored {::analysis/read-declaration (fn [_] {:bindings (mapv json-paths rows)})}]
+      (is (= result (:scopes (#'analysis/remove-replaced-sources graph stored impl)))))
     (is (= node (result []) (result [other])))
     (is (= node ((prune (update graph :scopes dissoc [edge first-use])) [edge])))
     (is (= graph (#'analysis/remove-replaced-sources graph ctx (assoc-in impl [owner :argument-paths :arg] [source]))))

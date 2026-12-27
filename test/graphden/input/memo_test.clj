@@ -7,7 +7,6 @@
     [graphden.input.frame :as frames]
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.memo :as memo]
-    [graphden.input.package-identity :as package-identity]
     [graphden.input.repeated-call :as repeated]
     [graphden.input.runtime :as input]
     [graphden.packages.records.ids :as ids])
@@ -700,67 +699,6 @@
     (is (empty? (groups (assoc-in plan [:scopes b :effects] #{:random}))))))
 
 
-(deftest pin-updates-reuse-only-immutable-package-version-rows
-  (let [registry (partial ids/fn-id "app.registry")
-        root (registry :_update-result)
-        rows (registry :_pvr-rows)
-        query (ids/fn-id "web.crud" :query-entities)
-        scope [root [(random-uuid)]]
-        field [(ids/slot-id query :entity-type)]
-        scopes {[root []] {:base-fn-id (ids/fn-id "core.logic" :cond) :root-entry {:effects #{}}}
-                scope {:target-id rows :base-fn-id query :argument-paths {:entity-type field} :root-entry {:effects #{:db}}}}
-        reads (fn [s value]
-                (with-redefs [package-identity/known? #{root rows}
-                              list-domain/native? (constantly true)]
-                  (#'memo/registry-version-read-scopes
-                   {:scopes s :expressions {[scope field] {:op :literal :value value}}} {:fn-id root})))]
-    (is (= #{scope} (reads scopes "package-version")))
-    (is (empty? (reads scopes "package-install")))
-    (is (empty? (reads (assoc-in scopes [scope :target-id] (registry :_pins-rows)) "package-version")))
-    (is (empty? (reads (assoc-in scopes [scope :base-fn-id] (random-uuid)) "package-version")))))
-
-
-(deftest package-panel-render-is-outside-the-update-read-cache
-  (let [registry (partial ids/fn-id "app.registry")
-        root (registry :api-packages-panel-update)
-        apply-scope [root [(random-uuid)]]
-        render [root [(random-uuid)]]
-        operation (registry :_pkg-update-do)
-        scopes {apply-scope {:target-id operation :root-entry {:effects #{}}}
-                render {:base-fn-id (random-uuid) :root-entry {:effects #{:db}}}}
-        reads (fn [s]
-                (with-redefs [package-identity/known? #{root operation (registry :_pvr-rows)}
-                              list-domain/native? (constantly true)]
-                  (#'memo/update-version-reads {} s root)))]
-    (is (= #{apply-scope} (reads scopes)))
-    (is (empty? (reads (assoc-in scopes [render :target-id] operation))))
-    (is (empty? (reads (assoc scopes [root (conj (second apply-scope) (random-uuid))] (scopes render)))))))
-
-
-(deftest worklist-step-shares-version-reads-only-in-its-read-only-argument
-  (let [registry (partial ids/fn-id "app.registry")
-        root (registry :_inst-expand-recurse)
-        state (registry :_inst-expand-state)
-        arg [root [(random-uuid)]]
-        query (ids/fn-id "web.crud" :query-entities)
-        read-at [root (conj (second arg) (random-uuid))]
-        outside [root [(random-uuid)]]
-        field [(ids/slot-id query :entity-type)]
-        row {:root-entry {:effects #{:db}} :base-fn-id query :argument-paths {:entity-type field}}
-        scopes {arg {:target-id state :root-entry {:effects #{}}} read-at row outside row}
-        reads (fn [s]
-                (with-redefs [package-identity/known? #{root state (registry :_pvr-rows)}
-                              list-domain/native? (constantly true)
-                              list-domain/value-scope (constantly arg)]
-                  (#'memo/registry-version-read-scopes
-                   {:scopes s :expressions (zipmap [[read-at field] [outside field]]
-                                                   (repeat {:op :literal :value "package-version"}))}
-                   {:fn-id root})))]
-    (is (= #{read-at} (reads scopes)))
-    (is (empty? (reads (assoc-in scopes [arg :target-id] (random-uuid)))))
-    (is (empty? (reads (assoc-in scopes [arg :root-entry :effects] #{:db}))))))
-
-
 (deftest closed-map-keys-finish-their-elements-within-the-invocation
   (let [mark (random-uuid)
         visit (random-uuid)
@@ -783,43 +721,6 @@
                      [:scopes key-scope ::frames/key-size])))
     (frames/invoke-scope {:ir (prepare scopes {:op :literal :value []}) :present {} :cells {}} key-scope {})
     (is (= ["pkg" "1"] @calls))))
-
-
-(deftest mirror-shares-writes-only-for-the-same-external-card-clock
-  (let [registry (partial ids/fn-id "app.registry")
-        fetch (registry :_anon-21d22df29cd226fd)
-        card (registry :_anon-4f72e7ea4c897008)
-        store (registry :_mrp-store)
-        write (registry :_mirror-store-outcome)
-        origin (ids/slot-id (registry :mirror-store-package-version!) :origin)
-        parent [fetch [:store]]
-        child [fetch [:store :write]]
-        producer [fetch [:card]]
-        clock [fetch [:card :now]]
-        address [child [(ids/slot-id write :origin)]]
-        plan {:scopes {parent {:target-id store}
-                       child {:target-id write :base-fn-id write :root-entry {:effects #{:db}}}
-                       producer {:target-id card}
-                       clock {:root-entry {:effects #{:time}}}}
-              :expressions {address {:op :read :source [parent [origin]]}
-                            [parent [origin]] {:op :read :source [[fetch []] [origin]]}}}
-        shared (fn [ir]
-                 (with-redefs [package-identity/known? #{fetch card store write}
-                               list-domain/value-scope (constantly producer)
-                               list-domain/native? (constantly true)]
-                   (#'memo/mirror-writes ir {:fn-id fetch})))]
-    (is (= #{parent child} (shared plan)))
-    (let [install (registry :install-package)
-          nested (assoc-in plan [:scopes [fetch []]] {:target-id fetch})]
-      (with-redefs [package-identity/known? #{install fetch card store write}
-                    list-domain/value-scope (constantly producer)
-                    list-domain/native? (constantly true)]
-        (is (= #{parent child} (#'memo/mirror-writes nested {:fn-id install})))
-        (is (empty? (#'memo/mirror-writes nested {:fn-id (random-uuid)})))))
-    (is (empty? (shared (assoc-in plan [:scopes [fetch [:store :time]]] {:root-entry {:effects #{:time}}}))))
-    (is (empty? (shared (assoc-in plan [:expressions address :source] [producer [origin]]))))
-    (is (empty? (shared (assoc-in plan [:scopes producer :target-id] (random-uuid)))))
-    (is (empty? (shared (assoc-in plan [:scopes child :root-entry :effects] #{:time :db}))))))
 
 
 (deftest direct-fix-input-preserves-state-identity-without-realizing-it

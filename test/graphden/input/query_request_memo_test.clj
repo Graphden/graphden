@@ -11,119 +11,23 @@
     [graphden.test-infra.native-packages :as native-packages]))
 
 
-(deftest ^:serial install-version-reads-require-the-owned-recursive-scope
-  (let [root (ids/fn-id "app.registry" :api-packages-install)
-        step (ids/fn-id "app.registry" :_inst-step)
-        query (ids/fn-id "web.crud" :query-entities)
-        [invoke-step invoke-query outside-query field] (repeatedly 4 random-uuid)
-        callback [[root []] [field]]
-        frame [root [invoke-step]]
-        eligible [root [invoke-step invoke-query]]
-        other [root [outside-query]]
-        args {:entity-type :text :where [:map :keyword :any]}
-        paths (into {} (map #(vector % [(ids/slot-id query %)])) (keys args))
-        native {:base-fn-id query :argument-paths paths
-                :root-entry {:fn-id query :namespace "web.crud" :name :query-entities :args args
-                             :return [:list [:map :keyword :any]] :effects #{:db}}}
-        plan {:scopes {eligible native other native}
-              :closures {callback {:scope frame :fix-step? true}}
-              :expressions {callback {:target-id step}
-                            [eligible (:entity-type paths)] {:op :literal :value "package-version"}
-                            [other (:entity-type paths)] {:op :literal :value "package-version"}}}
-        analysis {:fn-id root :scopes {(second eligible) {:signature-source native}
-                                       (second other) {:signature-source native}}}
-        selected (fn [body] (::memo/registry-reads (memo/with-query-read-keys body analysis)))]
-    (doseq [id (map #(ids/fn-id "app.registry" %) [:install-package-handler :_pkg-install-panel-handler])]
-      (let [direct (fn [] (::memo/registry-reads (memo/with-query-read-keys plan (assoc analysis :fn-id id))))]
-        (with-redefs [package-identity/known? #{id step}]
-          (is (= #{eligible} (direct))))
-        (with-redefs [package-identity/known? #{id}]
-          (is (nil? (direct))))))
-    (with-redefs [owned/owned-fn-id? #{root step}]
-      (is (= #{eligible} (selected plan)))
-      (is (nil? (selected (assoc-in plan [:closures callback :fix-step?] false))))
-      (is (nil? (selected (assoc-in plan [:expressions [eligible (:entity-type paths)] :value] "package-install")))))
-    (with-redefs [owned/owned-fn-id? #{root}]
-      (is (nil? (selected plan))))))
-
-
-(deftest ^:serial publish-version-reads-stay-inside-the-compatibility-check
-  (doseq [root [(ids/fn-id "app.registry" :api-packages-panel-publish) (ids/fn-id "app.registry" :_pkg-publish-result)]]
-    (let [compatibility (ids/fn-id "app.registry" :_pub-compat-checked)
-          branch (ids/fn-id "core.logic" :if)
-          query (ids/fn-id "web.crud" :query-entities)
-          [invoke-check invoke-test invoke-then invoke-else] (repeatedly 4 random-uuid)
-          check [root [invoke-check]]
-          native (fn [id module name args returned effects]
-                   {:base-fn-id id
-                    :root-entry {:fn-id id :namespace module :name name :args args :return returned :effects effects}
-                    :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys args))})
-          branch-entry (assoc (native branch "core.logic" :if '{:test :any :then a :else b} '[:union a b] #{})
-                              :target-id compatibility)
-          query-entry (native query "web.crud" :query-entities {:entity-type :text :where [:map :keyword :any]}
-                              [:list [:map :keyword :any]] #{:db})
-          cases {:test invoke-test :then invoke-then :else invoke-else}
-          location (fn [id] [root [invoke-check id]])
-          branches (mapv location (vals cases))
-          entity-path (get-in query-entry [:argument-paths :entity-type])
-          input (fn [key] [check (get-in branch-entry [:argument-paths key])])
-          expr (into (zipmap (for [item branches] [item entity-path]) (repeat {:op :literal :value "package-version"}))
-                     (map (fn [[key id]] [(input key) {:op :invoke :scope (location id) :binding-id id :target-id query}])) cases)
-          scopes (assoc (zipmap branches (repeat query-entry)) check branch-entry)
-          bindings (into {} (map (fn [[key id]]
-                                   [(input key) {:binding-id id :expression {:kind :ref :fn-id query}
-                                                 :reference {:mode :value}}])) cases)
-          analysis {:fn-id root :scopes (assoc (into {} (map (fn [[_ uses]] [uses {:fn-id query :signature-source query-entry}])) branches)
-                                               (second check) {:signature-source branch-entry :bindings bindings})}
-          selected (fn [plan] (::memo/registry-reads (memo/with-query-read-keys plan analysis)))
-          plan {:scopes scopes :expressions expr}]
-      (when (= root (ids/fn-id "app.registry" :api-packages-panel-publish))
-        (with-redefs [owned/owned-fn-id? #{root compatibility}]
-          (is (= #{(location invoke-test) (location invoke-then)} (selected plan)))
-          (is (nil? (selected (assoc-in plan [:scopes check :target-id] (random-uuid)))))
-          (is (= #{(location invoke-then)} (selected (assoc-in plan [:expressions (input :test) :binding-id] (random-uuid))))))
-        (with-redefs [owned/owned-fn-id? #{root}]
-          (is (nil? (selected plan)))))
-      (when (= root (ids/fn-id "app.registry" :_pkg-publish-result))
-        (let [address [[root []] (get-in branch-entry [:argument-paths :else])]
-              edge {:op :invoke :scope check :binding-id invoke-check :target-id compatibility}
-              bound {:binding-id invoke-check :reference {:mode :value} :expression {:kind :ref :fn-id compatibility}}
-              checked (-> analysis
-                          (assoc-in [:scopes []] {:signature-source branch-entry :bindings {address bound}})
-                          (assoc-in [:scopes (second check) :fn-id] compatibility))
-              direct-plan (-> plan
-                              (assoc-in [:scopes [root []]] (assoc branch-entry :target-id root))
-                              (assoc-in [:expressions address] edge))
-              reads (fn [p] (::memo/registry-reads (memo/with-query-read-keys p checked)))]
-          (with-redefs [owned/owned-fn-id? (constantly false) package-identity/known? #{root compatibility}]
-            (is (= #{(location invoke-test) (location invoke-then)} (reads direct-plan)))
-            (is (nil? (reads (assoc-in direct-plan [:expressions address :binding-id] (random-uuid))))))
-          (with-redefs [owned/owned-fn-id? (constantly false) package-identity/known? #{compatibility}]
-            (is (nil? (reads direct-plan)))))))))
-
-
-(deftest ^:serial repeated-version-lookups-keep-the-effect-check-and-frame-boundary
+(deftest ^:serial independent-queries-see-updates-and-check-effects
   (let [query (get-in (native-packages/load-native ["web"]) [:base-fn-defs :query-entities :impl])
-        input-read {:entity-type "package-version" :where {:name "example" :version "1.0.0"}}
-        calls (atom [])
         effects (atom [])
-        one {::executor/registry-version-reads (volatile! {})}
-        two {::executor/registry-version-reads (volatile! {})}]
-    (with-redefs [entities/list-entities (fn [type where _]
-                                           (swap! calls conj [type where])
-                                           [{:version (:version where)}])]
-      (binding [executor/*allowed-effects* #{:db} executor/*effect-trace* effects]
-        (is (= [{:version "1.0.0"}] (query input-read one) (query input-read one)))
-        (is (= [[:db] [["package-version" (:where input-read)]]] [@effects @calls]))
-        (is (= [{:version "1.0.0"}] (query input-read two)))
-        (is (= [:db :db] @effects))
-        (is (= [{:version "1.1.0"}] (query (assoc-in input-read [:where :version] "1.1.0") one)))
-        (is (= [:db :db :db] @effects)))
-      (binding [executor/*allowed-effects* #{} executor/*effect-trace* effects]
-        (is (= :execution/forbidden-effect
-               (try (query input-read one) (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))
-        (is (= [:db :db :db] @effects)))
-      (is (= 3 (count @calls))))))
+        rows (atom [])]
+    (with-redefs [entities/list-entities (fn [_ _ _] @rows)]
+      (doseq [entity ["package-version" "sample"]]
+        (let [args {:entity-type entity :where {:name "example"}}]
+          (reset! rows [])
+          (reset! effects [])
+          (binding [executor/*allowed-effects* #{:db} executor/*effect-trace* effects]
+            (is (= [] (query args {})))
+            (reset! rows [{:name "example"}])
+            (is (= @rows (query args {})))
+            (is (= [:db :db] @effects)))
+          (binding [executor/*allowed-effects* #{}]
+            (is (= :execution/forbidden-effect
+                   (try (query args {}) (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))))))))
 
 
 (deftest ^:serial owned-download-closures-are-keyed-by-program-and-captures
@@ -269,60 +173,3 @@
       (is (nil? (hof-memo/mounted-query plan (assoc-in analysis [:scopes (second method) :bindings query :host-selector?] false)))))
     (is (= ((reader cell) method) ((reader cell) method)))
     (is (not= ((reader cell) method) ((reader (Object.)) method)))))
-
-
-(deftest direct-install-shares-only-version-lookups-within-one-step
-  (let [registry #(ids/fn-id "app.registry" %)
-        root (registry :_inst-write-then-continue)
-        query (ids/fn-id "web.crud" :query-entities)
-        run (ids/fn-id "core.concurrency" :do)
-        scope [root [(random-uuid)]]
-        paths {:entity-type [(ids/slot-id query :entity-type)] :where [(ids/slot-id query :where)]}
-        caller {:base-fn-id run :argument-paths {:steps [(ids/slot-id run :steps)]}
-                :root-entry {:fn-id run :namespace "core.concurrency" :name :do
-                             :args {:steps [:list :any]} :return :any :effects #{}}}
-        lookup {:base-fn-id query :argument-paths paths :target-id (registry :_pvr-rows)
-                :root-entry {:fn-id query :namespace "web.crud" :name :query-entities
-                             :args {:entity-type :text :where [:map :keyword :any]}
-                             :return [:list [:map :keyword :any]] :effects #{:db}}}
-        plan {:scopes {[root []] caller scope lookup}
-              :expressions {[scope (:entity-type paths)] {:op :literal :value "package-version"}}}
-        analysis {:fn-id root :scopes {[] {:signature-source caller} (second scope) {:signature-source lookup}}}
-        select-for (fn [roots body]
-                     (package-identity/verify-with-packages
-                       {:native-ids roots}
-                       #(::memo/registry-reads (memo/with-query-read-keys body analysis))))
-        selected (partial select-for #{root})]
-    (is (= #{scope} (selected plan)))
-    (is (empty? (selected (assoc-in plan [:scopes scope :target-id] (random-uuid)))))
-    (is (empty? (selected (assoc-in plan [:scopes [root [(random-uuid)]]]
-                                    {:base-fn-id (random-uuid) :root-entry {:effects #{:db}}}))))
-    (is (empty? (select-for #{} plan)))))
-
-
-(deftest ^:serial fork-reads-require-a-package-owned-definition-only-writer
-  (let [registry (partial ids/fn-id "app.registry")
-        root (registry :_fork-result)
-        branch (ids/fn-id "core.logic" :cond)
-        writer (registry :fork-package-fns)
-        read-id (ids/fn-id "web.crud" :query-entities)
-        entry (fn [id module name args result effects]
-                {:base-fn-id id :root-entry {:fn-id id :namespace module :name name
-                                             :args args :return result :effects effects}
-                 :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys args))})
-        read-entry (entry read-id "web.crud" :query-entities {:entity-type :text :where [:map :keyword :any]}
-                          [:list [:map :keyword :any]] #{:db})
-        parent (entry branch "core.logic" :cond {:clauses [:list :any]} :any #{})
-        lookup [root [(random-uuid)]]
-        write [root [(random-uuid)]]
-        analysis {:fn-id root :scopes {[] {:signature-source parent} (second lookup) {:signature-source read-entry}}}
-        entity [lookup (get-in read-entry [:argument-paths :entity-type])]
-        plan {:scopes {[root []] parent lookup read-entry write {:base-fn-id writer :root-entry {:effects #{:db}}}}
-              :expressions {entity {:op :literal :value "package-version"}}}
-        reads #(::memo/registry-reads (memo/with-query-read-keys % analysis))]
-    (with-redefs [package-identity/known? #{root}]
-      (is (= #{lookup} (reads plan)))
-      (is (nil? (reads (assoc-in plan [:scopes write :base-fn-id] (registry :publish-package-apply)))))
-      (is (nil? (reads (assoc-in plan [:expressions entity :value] "other")))))
-    (with-redefs [package-identity/known? #{}]
-      (is (nil? (reads plan))))))

@@ -3,19 +3,18 @@
    computation provenance relative to one memoized target, never result values."
   (:require
     [graphden.input.capture :as capture]
+    [graphden.input.captured-effects :as captured]
     [graphden.input.guarded-lookup :as guarded]
     [graphden.input.hof-memo :as hof-memo]
     [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
     [graphden.input.list-read-domain :as list-domain]
-    [graphden.input.package-identity :as package-identity]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.reference-query-memo :as reference-query]
     [graphden.input.repeated-call :as repeated]
     [graphden.input.retry-memo :as retry]
     [graphden.input.runtime :as input]
     [graphden.input.variables :as variables]
-    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes])
@@ -100,162 +99,6 @@
               closures closures))))
 
 
-(defn- install-step-reads?
-  "One direct install step reads immutable package versions. Its writes
-   only materialize definitions and pin the selected version."
-  [analysis scopes root]
-  (let [registry #(ids/fn-id "app.registry" %)
-        allowed {(ids/fn-id "web.crud" :query-entities) #{:db}
-                 (registry :materialize-package-receipt) #{:db}
-                 (registry :_package-materialization-facts) #{:db}
-                 (registry :_package-pin-row) #{:db :time}}]
-    (and (= root (registry :_inst-write-then-continue)) (package-identity/known? root)
-         (list-domain/native? analysis scopes [root []] (ids/fn-id "core.concurrency" :do)
-                              {:steps [:list :any]} :any #{})
-         (every? (fn [{:keys [base-fn-id root-entry]}]
-                   (let [effects (:effects root-entry)]
-                     (or (= #{} effects) (and (seq effects) (= effects (allowed base-fn-id))))))
-                 (vals scopes)))))
-
-
-(defn- fork-reads?
-  "Forking materializes definitions. It cannot change the published rows
-   used to resolve the requested package within this invocation."
-  [analysis scopes root]
-  (let [registry (partial ids/fn-id "app.registry")
-        allowed #{(ids/fn-id "web.crud" :query-entities)
-                  (registry :fork-package-fns) (registry :_registry-dependency-rows)}]
-    (and (= (ids/fn-id "core.logic" :cond) (get-in scopes [[root []] :base-fn-id]))
-         (package-identity/known? root)
-         (or (contains? #{(registry :fork-package) (registry :_fork-result) (registry :_pkg-fork-result)} root)
-             (let [callees (into #{} (keep :target-id) (vals scopes))]
-               (and (callees (ids/fn-id "app.marketplace" :_mka-name))
-                    (callees (ids/fn-id "app.marketplace" :_mka-version))
-                    (some #(= (registry :fork-package-fns) (:base-fn-id %)) (vals scopes)))))
-         (list-domain/native? analysis scopes [root []] (ids/fn-id "core.logic" :cond)
-                              {:clauses [:list :any]} :any #{})
-         (every? (fn [{:keys [base-fn-id root-entry]}]
-                   (let [effects (:effects root-entry)]
-                     (or (= #{} effects) (and (= #{:db} effects) (allowed base-fn-id)))))
-                 (vals scopes)))))
-
-
-(defn- update-version-scope?
-  "Updating a pin can change project refs and installs, but cannot publish
-   a package version. Only share immutable version rows within this call."
-  [analysis scopes scope target]
-  (let [registry (partial ids/fn-id "app.registry")
-        allowed #{(ids/fn-id "web.crud" :query-entities)
-                  (ids/fn-id "storage.branches" :current-branch-id)
-                  (registry :materialize-package-receipt) (registry :rewrite-refs-to-version)
-                  (registry :_package-materialization-facts) (registry :_registry-dependency-rows)}]
-    (and (contains? #{(registry :_update-result) (registry :_pkg-update-do)} target)
-         (package-identity/known? target) (package-identity/known? (registry :_pvr-rows))
-         (list-domain/native? analysis scopes scope (ids/fn-id "core.logic" :cond)
-                              {:clauses [:list :any]} :any #{})
-         (every? (fn [{:keys [base-fn-id root-entry]}]
-                   (let [effects (:effects root-entry)]
-                     (or (= #{} effects) (and (= #{:db} effects) (allowed base-fn-id))
-                         (and (= #{:db :time} effects) (= (registry :_package-pin-row) base-fn-id)))))
-                 (vals scopes)))))
-
-
-(defn- update-version-reads
-  [analysis scopes root]
-  (let [registry (partial ids/fn-id "app.registry")
-        entry [root []]
-        target ({(registry :api-packages-update) (registry :_update-result)
-                 (registry :update-package-handler) (registry :_update-result)
-                 (registry :_pkg-update-panel-handler) (registry :_pkg-update-do)
-                 (registry :api-packages-panel-update) (registry :_pkg-update-do)} root)]
-    (cond
-      (update-version-scope? analysis scopes entry root) #{entry}
-      (and target (package-identity/known? root))
-      ;; Rendering the panel after the write has its own reads.
-      (let [[scope & others] (keep (fn [[at row]] (when (= target (:target-id row)) at)) scopes)]
-        (when (and scope (empty? others)
-                   (update-version-scope? analysis (into {} (filter (comp (partial inside? scope) key)) scopes) scope target))
-          #{scope})))))
-
-
-(defn- registry-version-read-scopes
-  ;; The owned install loop resolves within one frame. A remote mirror
-  ;; steps into a new frame before it can read the newly published version.
-  [{:keys [closures expressions scopes]} analysis]
-  (let [root (:fn-id analysis)
-        registry #(ids/fn-id "app.registry" %)
-        fix (registry :_inst-step)
-        compatibility (registry :_pub-compat-checked)
-        branch (ids/fn-id "core.logic" :if)
-        query (ids/fn-id "web.crud" :query-entities)
-        direct? (and (= root (registry :_inst-write-then-continue)) (install-step-reads? analysis scopes root))
-        expansion (when (and (= root (registry :_inst-expand-recurse))
-                             (package-identity/known? root) (package-identity/known? (registry :_inst-expand-state))
-                             (package-identity/known? (registry :_pvr-rows))
-                             (list-domain/native? analysis scopes [root []] (ids/fn-id "core.system" :invoke)
-                                                  '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{}))
-                    (let [arg (get-in scopes [[root []] :argument-paths :arg])
-                          state (list-domain/value-scope analysis expressions [[root []] arg])]
-                      ;; Share only the read-only worklist argument. The supplied
-                      ;; continuation starts a separate step, possibly after writes.
-                      (when (and state (= (registry :_inst-expand-state) (get-in scopes [state :target-id]))
-                                 (every? (fn [[at {:keys [root-entry base-fn-id]}]]
-                                           (or (not (inside? state at)) (= #{} (:effects root-entry))
-                                               (and (= query base-fn-id) (= #{:db} (:effects root-entry)))))
-                                         scopes))
-                        state)))
-        updates (update-version-reads analysis scopes root)
-        fork? (fork-reads? analysis scopes root)
-        mounted-publish? (contains? #{(registry :api-packages-publish) (registry :api-packages-panel-publish)} root)
-        direct-check (when (and (= branch (get-in scopes [[root []] :base-fn-id]))
-                                (package-identity/known? root)
-                                (package-identity/known? compatibility)
-                                (list-domain/native? analysis scopes [root []] branch '{:test :any :then a :else b}
-                                                     '[:union a b] #{}))
-                       (let [address [[root []] (get-in scopes [[root []] :argument-paths :else])]
-                             child (list-domain/value-scope analysis expressions address)]
-                         (when (= compatibility (get-in scopes [child :target-id])) child)))
-        ;; Direct package specializations also execute the same fix step.
-        install? (and (or (hof-memo/installers root)
-                          (= [(registry :install-package) root]
-                             (take-last 2 (get-in analysis [:scopes [] :declaration-order]))))
-                      (package-identity/known? root) (package-identity/known? fix))
-        handlers
-        (when (or install? direct? expansion updates fork? direct-check (owned/owned-fn-id? root))
-          (cond
-            expansion #{expansion}
-            updates updates
-            (or direct? fork?) #{[root []]}
-
-            install?
-            (into #{} (keep (fn [[address {:keys [scope fix-step?]}]]
-                              (when (and fix-step? (= fix (:target-id (expressions address)))) scope))) closures)
-
-            (or direct-check (and mounted-publish? (owned/owned-fn-id? compatibility)))
-            ;; The compatibility check reads immutable versions before publish.
-            ;; The write branch and the panel rendered after it remain outside the read cache.
-            (set (for [[scope {:keys [target-id argument-paths]}] scopes
-                       :when (and (or mounted-publish? (= scope direct-check)) (= compatibility target-id)
-                                  (list-domain/native? analysis scopes scope branch '{:test :any :then a :else b}
-                                                       '[:union a b] #{}))
-                       key [:test :then]
-                       :let [address [scope (argument-paths key)]]
-                       :when (list-domain/value-scope analysis expressions address)]
-                   (:scope (expressions address))))))]
-    (when (seq handlers)
-      (into #{}
-            (keep (fn [[scope {:keys [argument-paths]}]]
-                    (when (and (some #(inside? % scope) handlers)
-                               (or (not (or direct? updates)) (= (registry :_pvr-rows) (get-in scopes [scope :target-id])))
-                               (= {:op :literal :value "package-version"}
-                                  (select-keys (expressions [scope (:entity-type argument-paths)]) [:op :value]))
-                               (list-domain/native? analysis scopes scope query
-                                                    {:entity-type :text :where [:map :keyword :any]}
-                                                    [:list [:map :keyword :any]] #{:db}))
-                      scope)))
-            scopes))))
-
-
 (defn- constant-reads
   "Share an opted-in nullary read within a single root invocation.
    A callback entered after that invocation receives a fresh key."
@@ -269,55 +112,6 @@
         scopes))
 
 
-(defn- mirror-writes-at
-  "The install card's timestamp belongs to one external writer. Repeated
-   reads of that same cell are not fresh clock calls inside the storage code."
-  [{:keys [scopes expressions]} analysis base]
-  (let [registry (partial ids/fn-id "app.registry")
-        fetch (registry :_anon-21d22df29cd226fd)
-        card (registry :_anon-4f72e7ea4c897008)
-        store (registry :_mrp-store)
-        write (registry :_mirror-store-outcome)]
-    (when (every? package-identity/known? [fetch card store write])
-      (let [origin (ids/slot-id (registry :mirror-store-package-version!) :origin)
-            address [base [origin]]
-            producer (list-domain/value-scope analysis expressions address)
-            clocks (keep (fn [[at node]] (when (contains? (get-in node [:root-entry :effects]) :time) at)) scopes)
-            stores (into #{} (keep (fn [[at node]] (when (= store (:target-id node)) at))) scopes)
-            writes (into #{} (keep (fn [[at node]] (when (= write (:target-id node)) at))) scopes)
-            via (fn [scope slot]
-                  (let [expr (expressions [scope [slot]])]
-                    (when (and (= :read (:op expr)) (not-any? expr [:presence-source :nil-when-absent?]))
-                      (:source expr))))]
-        (when (and producer (= card (get-in scopes [producer :target-id]))
-                   (= 1 (count clocks)) (inside? producer (first clocks))
-                   (list-domain/native? analysis scopes (first clocks) (ids/fn-id "core.system" :current-instant) {} :any #{:time})
-                   (seq stores) (seq writes)
-                   (every? #(and (not (inside? % producer)) (not (inside? producer %)) (= address (via % origin))) stores)
-                   (every? (fn [at]
-                             (let [node (scopes at)
-                                   source (via at (ids/slot-id write :origin))]
-                               (and (= write (:base-fn-id node)) (= #{:db} (get-in node [:root-entry :effects]))
-                                    (stores (first source)) (= [origin] (second source)) (inside? (first source) at))))
-                           writes))
-          (into stores writes))))))
-
-
-(defn- mirror-writes
-  [{:keys [scopes] :as plan} {:keys [fn-id] :as analysis}]
-  (let [registry (partial ids/fn-id "app.registry")
-        fetch (registry :_anon-21d22df29cd226fd)]
-    (cond
-      (= fetch fn-id) (mirror-writes-at plan analysis [fetch []])
-      (and (hof-memo/installers fn-id)
-           (package-identity/known? fn-id))
-      (into #{} (mapcat (fn [[at node]]
-                          (when (= fetch (:target-id node))
-                            (let [local (into {} (filter (comp (partial inside? at) key)) scopes)]
-                              (mirror-writes-at (assoc plan :scopes local) analysis at)))))
-            scopes))))
-
-
 (defn with-query-read-keys
   "Keep checked queries in the invocation that supplies their input."
   [plan analysis]
@@ -326,15 +120,13 @@
         guarded (repeated/guarded-groups plan analysis (::guarded/required analysis))
         leaf-reads (merge (hof-memo/panel-reads plan analysis) reference-reads (retry/reads plan analysis))
         repeated (repeated/groups plan analysis)
-        writes (mirror-writes plan analysis)
-        registry-reads (registry-version-read-scopes plan analysis)
+        timed (captured/time-inputs plan analysis)
         nullary (constant-reads plan analysis)]
     (cond-> plan
       (seq leaf-reads) (assoc ::leaf-reads leaf-reads)
       (seq guarded) (assoc ::guarded guarded)
       (seq repeated) (assoc ::repeated repeated)
-      (seq writes) (assoc ::mirror-writes writes)
-      (seq registry-reads) (assoc ::registry-reads registry-reads)
+      (seq timed) (assoc ::time-inputs timed)
       (seq nullary) (assoc ::constant-reads nullary)
       (seq query-reads) (assoc :query-read-keys query-reads))))
 

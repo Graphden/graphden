@@ -21,7 +21,7 @@
       IdentityHashMap)))
 
 
-(defn- legacy-arguments
+(defn- native-arguments
   [frame scope paths]
   ;; The outer plain map is essential: defbase resolves each OUTER thunk
   ;; once. Passing a record view here would double-force Atom/Delay/thunk
@@ -44,7 +44,7 @@
 
 
 (defn invoke-scope
-  "Invoke a resolved base implementation with the legacy outer-thunk ABI.
+  "Invoke a resolved base implementation with the native argument thunks.
    Root orchestration remains graphden.executor.compile-runtime/execute."
   [frame scope ctx]
   (executor/check-cancel!)
@@ -56,7 +56,7 @@
                                (let [address [scope path]]
                                  [name (delay (when (get-in frame [:present address])
                                                 @(get-in frame [:cells address])))]))) argument-paths)
-               (legacy-arguments frame scope argument-paths))
+               (native-arguments frame scope argument-paths))
         captured (get-in frame [:ir ::raw-ring/captured-keys scope])
         args (if (and captured (contains? (:supplied frame) captured)) (dissoc args :secondary) args)
         title (get-in frame [:ir ::raw-ring/title-fallbacks scope])
@@ -65,9 +65,7 @@
                args)
         result (impl args (cond-> ctx
                             (:request-body-reader? root-entry)
-                            (assoc ::executor/request-bodies (:request-bodies frame))
-                            (contains? (get-in frame [:ir ::memo/registry-reads]) scope)
-                            (assoc ::executor/registry-version-reads (:registry-version-reads frame))))]
+                            (assoc ::executor/request-bodies (:request-bodies frame))))]
     ;; A small array map can retain its lazy key without hashing it.
     ;; Realize only the statically closed tuple before leaving the callback.
     (when-let [size (::key-size descriptor)] (dorun size result))
@@ -245,7 +243,9 @@
                                      (:constant-read-key frame))
                                    (when-let [anchor (get-in frame [:ir ::memo/leaf-reads scope])]
                                      (get-in frame [:cells anchor])))
-                    local-memo? (and (:invocation-local-memo? frame) (nil? shared-key))]
+                    local-memo? (and (:invocation-local-memo? frame) (nil? shared-key))
+                    clocks (get-in frame [:ir ::memo/time-inputs scope])
+                    captured (when (and clocks (every? (:cells frame) clocks)) (mapv (:cells frame) clocks))]
                 (executor/check-cancel!)
                 (if resolver-call?
                   ;; The stored-value callable runs once in its binding cell.
@@ -253,8 +253,10 @@
                   (invoke-scope frame scope ctx)
                   (eager/invoke-compiled
                     {:target-id target-id :name name :invocation-local-memo? local-memo?
-                     :effects (cond-> effects (contains? (get-in frame [:ir ::memo/mirror-writes]) scope) (disj :time))
-                     :specialization (cond-> [base-fn-id argument-paths] delayed-list? (conj :delayed-list))
+                     :effects (cond-> effects captured (disj :time))
+                     :specialization (cond-> [base-fn-id argument-paths]
+                                       delayed-list? (conj :delayed-list)
+                                       captured (conj captured))
                      :input-key (or shared-key (when-not local-memo? (memo/invocation-input-key frame scope)))}
                     #(invoke-scope frame scope %) ctx))))))
 
@@ -337,7 +339,6 @@
                 (seq (::memo/repeated ir)) (assoc ::memo/frame-key (Object.))
                 (::body-readers ir)
                 (assoc :request-bodies (or (:request-bodies parent) (IdentityHashMap.)))
-                (some (or (::memo/registry-reads ir) #{}) scopes) (assoc :registry-version-reads (volatile! {}))
                 (seq (::memo/constant-reads ir))
                 (assoc :constant-read-key (or (:constant-read-key parent) (Object.))))
         ;; A checked read can occur both before and inside a

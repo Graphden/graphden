@@ -21,11 +21,8 @@
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.ring-arguments :as ring]
     [graphden.input.stored-implementations :as stored]
-    [graphden.input.stored-inheritance-program :as inheritance-program]
-    [graphden.input.stored-marketplace :as marketplace]
-    [graphden.input.stored-reference-program :as reference-program]
-    [graphden.input.stored-request-program :as request-program]
     [graphden.input.stored-rule-aliases :as rule-aliases]
+    [graphden.input.subprograms :as programs]
     [graphden.input.text-record :as text-record]
     [graphden.input.type-expression-abi :as type-expression]
     [graphden.types.check :as check]
@@ -70,7 +67,7 @@
 
 
 (defn- compile-frame
-  [analysis {:keys [context implementations detached-closures? prepared-request-carrier]}]
+  [analysis {:keys [context implementations detached-closures?]}]
   (let [plan (ir/lower-checked analysis {:snapshot-id (:snapshot-id context)
                                          :target-names (update-vals (:fns context) :name)
                                          :declarations (:fns context)
@@ -79,7 +76,6 @@
                                          :scoped-references (:source-scoped-references context)
                                          :implementations implementations
                                          :compile-cells? true
-                                         :prepared-request-carrier prepared-request-carrier
                                          :detached-closures? detached-closures?})
         plan (cond-> plan (seq (:resolver-arguments analysis)) arguments/with-resolver-values)
         plan (memo/with-stored-record-keys plan)
@@ -159,47 +155,20 @@
   (dissoc (stored-analysis ctx owner trusted) :context))
 
 
-(defn- compile-stored-frame
-  [ctx owner trusted prepared-request-carrier]
-  (let [{:keys [analysis implementations context]} (stored-analysis ctx owner trusted)]
-    {:analysis analysis
-     :invoke (compile-named analysis {:context context :implementations implementations
-                                      :detached-closures? true
-                                      :prepared-request-carrier prepared-request-carrier})}))
-
-
 (defn compile-stored
   "Prepare one authorized branch-resolved input snapshot for named invocation.
    trusted maps base UUIDs to native implementations and frozen signatures.
    The returned closure still uses the ordinary executor entrypoint."
   [ctx owner trusted]
-  (compile-stored-frame ctx owner trusted nil))
-
-
-(defn prepare-references
-  "Use the same checked reference count at boot and during offline verification."
-  [frozen owner trusted]
-  (reference-program/prepare frozen owner trusted compile-stored-frame))
-
-
-(defn prepare-request
-  "Share the same authenticated request extractor at boot and during offline verification."
-  [frozen owner trusted]
-  (request-program/prepare frozen owner trusted compile-stored-frame))
+  (let [{:keys [analysis implementations context]} (stored-analysis ctx owner trusted)]
+    {:analysis analysis
+     :invoke (compile-named analysis {:context context :implementations implementations
+                                      :detached-closures? true})}))
 
 
 (defn compile-boot-stored
   "Compile a frozen graph with the native ABIs owned by this executor's boot."
   [base-implementations frozen owner]
-  (let [trusted (stored/boot-native-roots base-implementations frozen)
-        prepared (or (marketplace/prepare frozen owner trusted compile-stored)
-                     (inheritance-program/prepare frozen owner trusted compile-stored)
-                     (prepare-request frozen owner trusted)
-                     {:context frozen :trusted trusted})
-        references (prepare-references (:context prepared) owner (:trusted prepared))
-        private-fields (cond-> (:private-fields references #{})
-                         (:private-field prepared) (conj (:private-field prepared)))
-        prepared (or references prepared)
-        compiled (compile-stored (:context prepared) owner (:trusted prepared))
-        leaked? (some #(private-fields (:origin-field-id %)) (vals (get-in compiled [:analysis :public-input :routes])))]
-    (assoc (if leaked? (compile-stored frozen owner trusted) compiled) :trusted trusted)))
+  (let [native (stored/boot-native-roots base-implementations frozen)
+        {:keys [context trusted targets]} (programs/prepare frozen owner native compile-stored)]
+    (assoc (compile-stored context owner trusted) :trusted native :subprogram-targets targets)))

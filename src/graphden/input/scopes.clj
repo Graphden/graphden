@@ -4,6 +4,9 @@
     [graphden.input.context :as context]))
 
 
+(def max-occurrences 24576)
+
+
 (defn- reference-entries
   [node]
   (->> (:bindings node) vals
@@ -42,7 +45,7 @@
   (let [nodes (volatile! {})
         edges (volatile! [])
         gaps (volatile! [])
-        budget (volatile! 16384)]
+        budget (volatile! max-occurrences)]
     (letfn [(visit
               [target path overlays lineage incoming]
               (when (or (neg? (vswap! budget dec)) (> (count path) 64))

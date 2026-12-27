@@ -117,7 +117,7 @@
 (defn- checked-input
   [ctx frozen root]
   (let [{:keys [analysis] :as compiled} (compile/compile-boot-stored (:base-fns ctx) frozen root)
-        targets (into #{} (map :target-fn-id) (:dependencies analysis))]
+        targets (into (or (:subprogram-targets compiled) #{}) (map :target-fn-id) (:dependencies analysis))]
     (authorize-dependencies! ctx targets)
     (assoc compiled :analysis (assoc analysis :compiled-input? true) :targets targets)))
 

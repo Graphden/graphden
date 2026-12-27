@@ -47,8 +47,8 @@
                      graph {root (bindings branch [(random-uuid) (random-uuid)]) branch children}]
                  (try (scopes/analyze root (fn [target _ _ _] {:bindings (graph target)}))
                       (catch clojure.lang.ExceptionInfo error (ex-data error)))))]
-    (is (= 4203 (count (:scopes (walk 2100)))))
-    (is (= :reference-analysis-budget (:code (walk 8192))))))
+    (is (= 18003 (count (:scopes (walk 9000)))))
+    (is (= :reference-analysis-budget (:code (walk 12288))))))
 
 
 (deftest scoped-binding-satisfies-only-its-reference-use-test

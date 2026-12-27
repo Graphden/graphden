@@ -4038,6 +4038,19 @@
       {} expressions)))
 
 
+(defn- supplied-route-record?
+  "A whole record can outlive the factory when its complete set of
+   supplied leaves has already been checked as external inputs."
+  [expressions external invocation [scope path :as address]]
+  (let [{:keys [op fields default-source]} (expressions address)]
+    (and (= :record op) (= scope invocation) (= 1 (count path)) (nil? default-source)
+         (seq fields)
+         (every? (fn [[_ [owner child :as at]]]
+                   (and (= scope owner) (= 2 (count child)) (= path (pop child))
+                        (contains? external at) (= :supplied (:op (expressions at)))))
+                 fields))))
+
+
 (defn- returned-route-handler?
   [analysis expressions scopes [scope path :as address] parameters external]
   (let [handler (ids/fn-id "app.common" :assoc-handler)
@@ -4059,7 +4072,7 @@
                    (let [{:keys [op default-source]} (get expressions at)
                          source (when default-source (frame (first default-source)))
                          reader (frame (first at))]
-                     (and (= :supplied op)
+                     (and (or (= :supplied op) (supplied-route-record? expressions external invocation at))
                           (or (nil? default-source)
                               (and invocation (contains? expressions default-source)
                                    ;; Both cells are allocated in the request or in a checked immediate callback.

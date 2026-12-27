@@ -3967,3 +3967,17 @@
       (is (not (validator/nullable-id-read? expected other))))
     (is (not (validator/nullable-id-read? (assoc expected :payload :uuid)
                                           (assoc actual :payload [:union :null :uuid]))))))
+
+
+(deftest detached-method-record-retains-only-its-supplied-children
+  (let [scope [:owner [:handler]]
+        record [scope [:request]]
+        leaf [scope [:request :uri]]
+        expressions {record {:op :record :fields [[:uri leaf]]} leaf {:op :supplied}}
+        verify (fn [expr external] (#'ir/supplied-route-record? expr external scope record))]
+    (is (verify expressions #{record leaf}))
+    (is (not (verify expressions #{record})))
+    (is (not (verify (assoc-in expressions [leaf :op] :invoke) #{record leaf})))
+    (is (not (verify (assoc-in expressions [record :default-source] leaf) #{record leaf})))
+    (is (not (verify (assoc-in expressions [record :fields] []) #{record leaf})))
+    (is (not (#'ir/supplied-route-record? expressions #{record leaf} [:owner []] record)))))

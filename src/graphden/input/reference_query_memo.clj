@@ -523,7 +523,15 @@
         calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
         creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
         uses (filterv #(= json (get-in scopes [% :target-id])) (keys scopes))
-        [anchor & more] (filter #(= root-scope (first %)) (mapcat creators uses))
+        response? (= fn-id (editor :_api-lint-ok))
+        handler (editor :api-lint-handler)
+        fresh (editor :_api-lint-fresh?)
+        [anchor & more] (if response?
+                          (filter #(= root-scope (first %)) (mapcat creators uses))
+                          (for [[at expr] calls
+                                :when (and (= :invoke (:op expr)) (= fresh (:target-id expr))
+                                           (= handler (get-in scopes [(first at) :target-id])))]
+                            at))
         allowed? (fn [local]
                    (let [reads (filter #(seq (get-in scopes [% :root-entry :effects])) local)]
                      (and (= 1 (count (filter #(lint-findings? analysis scopes %) reads)))
@@ -531,14 +539,16 @@
                                        (domain/native? analysis scopes % (crud :query-entities)
                                                        {:entity-type :text :where [:map :keyword :any]}
                                                        [:list [:map :keyword :any]] #{:db})) reads))))]
-    (when (and anchor (empty? more) (= 2 (count uses))
+    (when (and anchor (empty? more) (= (if response? 2 4) (count uses))
+               (or response? (and (every? package-identity/known? [handler fresh])
+                                  (every? (partial scoped/inside? (first anchor)) uses)))
                (every? package-identity/known? [fn-id json])
                (every? #(and (= 1 (count (creators %))) (= :invoke (:op (expressions (first (creators %)))))) uses)
                (every? (fn [scope]
                          (or (empty? (get-in scopes [scope :root-entry :effects]))
                              (some #(scoped/inside? % scope) uses))) (keys scopes)))
-      (let [[left right] (mapv #(scoped/program analysis plan % #{} creators allowed?) uses)]
-        (when (and left (= left right))
+      (let [programs (mapv #(scoped/program analysis plan % #{} creators allowed?) uses)]
+        (when (and (first programs) (apply = programs))
           (zipmap uses (repeat anchor)))))))
 
 
@@ -670,7 +680,8 @@
   (cond
     (or (service-roots fn-id) (= service-handler fn-id) (= service-route fn-id)) (service-reads plan analysis)
     (some #{lint-section} (get-in analysis [:scopes [] :declaration-order])) (lint-reads plan analysis)
-    (= (editor :_api-lint-ok) fn-id) (lint-response-reads plan analysis)
+    (contains? #{(editor :_api-lint-ok) (editor :api-lint-handler) (ids/fn-id "app.routes" :api-lint)} fn-id)
+    (lint-response-reads plan analysis)
     (= inspector fn-id) (inspector-reads plan analysis)
     (= validation fn-id) (validation-reads plan analysis)
     (update-roots fn-id) (when-let [scope (update-scope plan analysis)] (process-reads plan analysis scope))

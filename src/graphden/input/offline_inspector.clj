@@ -196,3 +196,78 @@
                                  (= [[:trigger false]] (ports endpoint)))
                         updated)))))))))
       plan)))
+
+
+(def ^:private lint-route (ids/fn-id "app.routes" :api-lint))
+(def ^:private lint-handler (ids/fn-id "app.editor" :api-lint-handler))
+
+
+(defn- header-path
+  "The inherited collection alias and the local header lookup read
+   the same request. Only the local reference belongs in the path."
+  [target sites]
+  (let [groups (group-by #(get-in target [:by-id (nth (:uses %) 2 nil) :expression-kind]) sites)
+        local (first (groups "ref"))
+        inherited (first (groups "projection"))
+        path (:uses local)
+        indirect (:uses inherited)
+        edge (get-in target [:by-id (nth path 2 nil)])
+        relay (get-in target [:by-id (nth indirect 2 nil)])
+        child (get-in target [:by-id (peek path)])]
+    (when (and local inherited (= 2 (count sites)) (= 4 (count path) (count indirect))
+               (vector? indirect) (= path (assoc indirect 2 (:id edge)))
+               (= (:slot-id local) (:slot-id inherited)) (= (:fn-id local) (:fn-id inherited) (:ref-fn-id child))
+               (every? #(and (= :request (:name %)) (empty? (:callbacks %)) (nil? (:item-id %))) sites)
+               (= "ref" (:expression-kind edge)) (= "projection" (:expression-kind relay))
+               (= [] (:projection-scope-path relay)) (= (:target-path edge) (:projection-path relay))
+               (= (:target-path relay) (:target-path child)))
+      path)))
+
+
+(defn installed-lint-request
+  "Export the handler's request at the method boundary. Activate both
+   projections once both the header lookup and its inherited alias exist."
+  [{:keys [graph target timeline root projected origins]} plan {:keys [analyze add-frame install]}]
+  (let [handler lint-handler
+        [edge & more] (filter #(= handler (:ref-fn-id %)) (get-in target [:bindings lint-route]))
+        scope (conj (:scope-path edge) (:id edge))
+        input (get-in target [:fns handler :input-type-fn-id])
+        sites (when (and edge input (get-in graph [:fn-map handler]))
+                (:readers (routes/supplied-reader-ownership graph handler :request)))
+        request-field (:slot-id (first sites))
+        path (when sites (header-path target sites))]
+    (or
+      (when (and path input edge (empty? more) (seq (:scope-path edge))
+                 (= [] (get-in target [:fns handler :lambda-params]))
+                 (= "request" (get-in target [:fields request-field :name]))
+                 (not-any? #(= request-field (:slot-id %)) (get-in target [:members input]))
+                 (every? (:reader-isolated? @timeline) [lint-route handler])
+                 (= (frequencies (map #(into [(:id edge)] (:uses %)) sites))
+                    (frequencies (map :uses (routes/captured-readers graph lint-route :request)))))
+        (let [steps (mapv #(revisions/single-root-event root (projected %)) (into scope path))
+              relay (some #(when (not= path (:uses %)) (nth (:uses %) 2)) sites)
+              inherited (revisions/single-root-event root (projected relay))
+              direct (paths/project handler request-field [path [request-field]])
+              export {:id (migration/derived-id :archived-lint-request lint-route scope request-field)
+                      :fn-id lint-route :scope-path scope :target-path [request-field] :value-present false
+                      :public-root true :public-name "request"}
+              member {:id (ids/fn-slot-id input request-field) :fn-id input :slot-id request-field :position 0}]
+          (when (and (every? #(= "ref" (:expression-kind %)) steps)
+                     (= "projection" (:expression-kind inherited))
+                     (= (:projection-path inherited) (get-in target [:by-id relay :projection-path]))
+                     (not-any? #(or (projected (:id %)) (get-in target [:by-id (:id %)])
+                                    (origins [[(:fn-id %) (:scope-path %)] (:target-path %)])) [direct export]))
+            (let [stamp (last (sort-by (juxt :created-at :id) (conj steps inherited)))
+                  frames [{:owner handler :input input :members [member] :events [stamp]
+                           :routes [direct] :adapter-stamps {(:id direct) stamp}}
+                          {:owner lint-route :routes [export] :adapter-stamps {(:id export) stamp}}]
+                  trial (reduce add-frame target frames)
+                  valid? (fn [id]
+                           (let [a (analyze trial id)
+                                 port (get-in a [:public-input :routes [:request]])]
+                             (and (= :checked (:status a)) (:whole-bindable? port)
+                                  (= [[id (if (= handler id) [] scope)] [request-field]] (:address port))
+                                  (= [:request] (mapv :name (get-in a [:public-input :root :fields]))))))]
+              (when (every? valid? [handler lint-route])
+                (install target plan frames []))))))
+      plan)))

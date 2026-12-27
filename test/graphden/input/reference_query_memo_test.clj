@@ -434,3 +434,24 @@
     (is (nil? (check (assoc-in plan [:expressions etag :op] :closure) false)))
     (is (nil? (check (assoc-in plan [:scopes root :root-entry :effects] #{:db}) false)))
     (is (nil? (check (assoc-in plan [:scopes left :target-id] (random-uuid)) false)))))
+
+
+(deftest lint-handler-compares-all-four-json-computations
+  (let [editor (partial ids/fn-id "app.editor")
+        owner (editor :api-lint-handler)
+        json (editor :_api-lint-json)
+        root [owner []]
+        anchor [root [:test]]
+        uses (mapv #(vector owner [%]) (range 4))
+        calls (into {anchor {:op :invoke :target-id (editor :_api-lint-fresh?) :scope [owner [:test]]}}
+                    (map (fn [s] [[root (second s)] {:op :invoke :scope s :target-id json}])) uses)
+        plan {:root-scope root :expressions calls
+              :scopes (assoc (zipmap uses (repeat {:target-id json})) root {:target-id owner})}
+        check (fn [p different]
+                (with-redefs [package-identity/known? (constantly true)
+                              scoped/program (fn [_ _ scope _ _ _] (if (= different scope) :other :json))]
+                  (memo/reads p {:fn-id owner})))]
+    (is (= (zipmap uses (repeat anchor)) (check plan nil)))
+    (is (nil? (check plan (last uses))))
+    (is (nil? (check (update plan :expressions dissoc anchor) nil)))
+    (is (nil? (check (assoc-in plan [:scopes root :target-id] json) nil)))))

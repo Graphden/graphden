@@ -22,6 +22,7 @@
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-http-inputs :as http-inputs]
+    [graphden.input.offline-inspector :as inspector-lint]
     [graphden.input.offline-inspector-arguments :as inspector]
     [graphden.input.offline-install-worklist :as worklist]
     [graphden.input.offline-marketplace-items :as market-items]
@@ -5229,3 +5230,20 @@
     (is (nil? (replay ctx (assoc-in sites [1 :slot-id] (random-uuid)))))
     (is (nil? (replay ctx (conj sites (first sites)))))
     (is (nil? (replay (assoc-in ctx [:target :by-id relay :projection-path] [leaf]) sites)))))
+
+
+(deftest lint-handler-requires-the-same-local-and-inherited-header-source
+  (let [[test check lookup inherited get-header slot coll headers decoder] (repeatedly 9 random-uuid)
+        site {:name :request :fn-id decoder :slot-id slot :callbacks []}
+        direct (assoc site :uses [test check lookup get-header])
+        indirect (assoc site :uses [test check inherited get-header])
+        target {:by-id {lookup {:id lookup :expression-kind "ref" :target-path [headers]}
+                        inherited {:expression-kind "projection" :target-path [coll]
+                                   :projection-scope-path [] :projection-path [headers]}
+                        get-header {:target-path [coll] :ref-fn-id decoder}}}
+        verify #(#'inspector-lint/header-path %1 [indirect %2])]
+    (is (= (:uses direct) (verify target direct)))
+    (is (nil? (verify target (assoc direct :uses [test lookup get-header]))))
+    (is (nil? (verify target (assoc direct :slot-id headers))))
+    (is (nil? (verify (assoc-in target [:by-id inherited :projection-path] [coll]) direct)))
+    (is (nil? (verify (assoc-in target [:by-id inherited :projection-scope-path] [check]) direct)))))

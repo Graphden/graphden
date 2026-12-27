@@ -77,13 +77,14 @@
    plan retains its record, presence checks and every field validator."
   [{:keys [expressions whole-record-inputs] :as plan} analysis]
   (let [routes (get-in analysis [:public-input :routes])
+        request-routes (into {} (filter #(= :request (ffirst %))) routes)
         {:keys [address required whole-bindable?]} (get routes [:request])
         {:keys [op fields type]} (expressions address)
         leaves (set (map second fields))
         external [[(:fn-id analysis) []] [::request]]]
     (when (and required whole-bindable? (= :record op) (= :any (get whole-record-inputs address))
                (seq fields) (= (count leaves) (count fields))
-               (= (conj leaves address) (into #{} (keep #(when (= :input-field (:kind %)) (:address %))) (vals routes)))
+               (= (conj leaves address) (into #{} (keep #(when (= :input-field (:kind %)) (:address %))) (vals request-routes)))
                (every? (fn [[field child]]
                          (and (= child (get-in routes [[:request field] :address]))
                               (= :supplied (:op (expressions child))))) fields)
@@ -100,17 +101,17 @@
              (update :container-obligations without-leaves)
              (update :host-input-domains without-leaves)
              (update :whole-record-inputs #(dissoc (without-leaves %) address)))
-         (assoc-in analysis [:public-input :routes] {})]))))
+         (update-in analysis [:public-input :routes] #(apply dissoc % (keys request-routes)))]))))
 
 
-(defn- selection-inputs
+(defn- selection-at
   "A single-selection caller supplies one computed selection and two nil
-   options. Use the same three root cells across every batch copy."
-  [{:keys [expressions scopes]} analysis]
-  (let [root [(:fn-id analysis) []]
+   options. Use the same three cells across every batch copy."
+  [{:keys [expressions scopes]} analysis [_ path :as root]]
+  (let [owner (get-in analysis [:scopes path :fn-id] (:fn-id analysis))
         local? (fn [[at]]
                  (and (= root (first at))
-                      (= (:fn-id analysis) (get-in analysis [:scopes [] :bindings at :origin-fn-id]))))
+                      (= owner (get-in analysis [:scopes path :bindings at :origin-fn-id]))))
         cells (filter local? expressions)
         selections (filter #(= :invoke (:op (val %))) cells)
         options (filter #(= [:literal nil] ((juxt :op :value) (val %))) cells)
@@ -118,16 +119,32 @@
         local (when scope (filter #(scoped/inside? scope (key %)) scopes))]
     (when (and (= 1 (count selections)) (= 2 (count options)) (seq local)
                (package/known? target-id) (= root (first address))
-               (= 1 (count (second scope)))
+               (and (seq (second scope)) (= path (pop (second scope))) (= (first root) (first scope)))
                (every? (fn [[_ {:keys [base-fn-id root-entry]}]]
                          (and (= #{} (:effects root-entry)) (not (indirect base-fn-id)))) local)
                (every? (fn [[at cell]]
-                         (let [{:keys [binding-id origin-fn-id expression]} (get-in analysis [:scopes [] :bindings at])]
-                           (and (uuid? binding-id) (= (:fn-id analysis) origin-fn-id)
+                         (let [{:keys [binding-id origin-fn-id expression]} (get-in analysis [:scopes path :bindings at])]
+                           (and (uuid? binding-id) (= owner origin-fn-id)
                                 (= (if (= address at) {:kind :ref :fn-id target-id} {:kind :value :value nil}) expression)
                                 (not (:resolver-call? cell)))))
                        (concat selections options)))
       {:anchor address :cells (into #{address} (map key) options)})))
+
+
+(defn- selection-owner
+  [plan analysis copies]
+  (let [base (app-test :_tests-run-apply)
+        roots (for [[path node] (:scopes analysis)
+                    :when (some #(= base (:origin-fn-id %)) (vals (:bindings node)))
+                    :let [root [(:fn-id analysis) path]]
+                    :when (every? #(scoped/inside? root %) copies)]
+                [root (:fn-id node)])]
+    (when (= 1 (count roots))
+      (let [[[root owner]] roots]
+        (when (or (empty? (second root))
+                  (and (package/known? owner)
+                       (not-any? #(scoped/inside? (:scope %) root) (vals (:closures plan)))))
+          root)))))
 
 
 (defn- direct-reads
@@ -138,24 +155,25 @@
                                 (when (= [:invoke results] [op target-id]) scope))) calls)]
     (when (and (next copies)
                (not-any? (fn [copy] (some #(scoped/inside? (:scope %) copy) (vals closures))) copies))
-      (when-let [[external adjusted model] (request-program plan analysis)]
-        (let [fields (for [[[scope :as address] {:keys [op target-id]}] calls
-                           :when (and (= scope [owner []]) (= :invoke op) (package/known? target-id))
-                           field [:fn-ids :timeout-ms :platform?]
-                           :when (test-selection/request-field-read? analysis expressions scopes address field)]
-                       [field address])
-              inputs (into {} fields)
-              {:keys [anchor cells]} (if (seq fields)
-                                       (when (= 3 (count fields) (count inputs))
-                                         {:anchor (:fn-ids inputs) :cells (set (vals inputs))})
-                                       (selection-inputs plan analysis))]
-          (when (and anchor (= 3 (count cells)))
-            (let [creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
-                  anchors (conj cells external)
-                  programs (mapv #(scoped/program model adjusted % anchors creators
-                                                  (partial approved? analysis plan)) copies)]
-              (when (and (every? some? programs) (apply = programs))
-                (zipmap copies (repeat anchor))))))))))
+      (when-let [root (selection-owner plan analysis copies)]
+        (when-let [[external adjusted model] (request-program plan analysis)]
+          (let [fields (for [[[scope :as address] {:keys [op target-id]}] calls
+                             :when (and (= scope root [owner []]) (= :invoke op) (package/known? target-id))
+                             field [:fn-ids :timeout-ms :platform?]
+                             :when (test-selection/request-field-read? analysis expressions scopes address field)]
+                         [field address])
+                inputs (into {} fields)
+                {:keys [anchor cells]} (if (seq fields)
+                                         (when (= 3 (count fields) (count inputs))
+                                           {:anchor (:fn-ids inputs) :cells (set (vals inputs))})
+                                         (selection-at plan analysis root))]
+            (when (and anchor (= 3 (count cells)))
+              (let [creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+                    anchors (conj cells external)
+                    programs (mapv #(scoped/program model adjusted % anchors creators
+                                                    (partial approved? analysis plan)) copies)]
+                (when (and (every? some? programs) (apply = programs))
+                  (zipmap copies (repeat anchor)))))))))))
 
 
 (defn reads
@@ -163,6 +181,7 @@
   [plan analysis]
   (or (handler-reads plan analysis)
       (let [base (app-test :_tests-run-apply)]
-        (when (and (some #(= base (:origin-fn-id %)) (vals (get-in analysis [:scopes [] :bindings])))
-                   (package/known? (:fn-id analysis)) (package/known? base))
+        (when (and (get-in analysis [:public-input :routes [:request] :required])
+                   (package/known? (:fn-id analysis)) (package/known? base)
+                   (some #(= results (:target-id %)) (vals (:expressions plan))))
           (direct-reads plan analysis)))))

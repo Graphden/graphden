@@ -66,7 +66,7 @@
         plan {:scopes {scope {:root-entry {:effects #{}}}}
               :expressions {a {:op :invoke :scope scope :target-id target}
                             b {:op :literal :value nil} c {:op :literal :value nil}}}
-        check #(#'memo/selection-inputs % analysis)]
+        check #(#'memo/selection-at % analysis root)]
     (with-redefs [package/known? #{target}]
       (is (= {:anchor a :cells #{a b c}} (check plan)))
       (is (nil? (check (assoc-in plan [:scopes scope :root-entry :effects] #{:db}))))
@@ -74,3 +74,19 @@
       (is (nil? (check (assoc-in plan [:expressions c :op] :supplied))))
       (is (nil? (check (assoc-in plan [:expressions a :target-id] (random-uuid)))))
       (is (nil? (check (assoc-in plan [:expressions a :resolver-call?] true)))))))
+
+
+(deftest nested-selection-requires-one-enclosing-batch-outside-callbacks
+  (let [[owner applied id child] (repeatedly 4 random-uuid)
+        root [owner [id]]
+        copies [[owner [id child]] [owner [id (random-uuid)]]]
+        writer {:origin-fn-id (ids/fn-id "app.test-api" :_tests-run-apply)}
+        node {:fn-id applied :bindings {[root [:vals]] writer}}
+        analysis {:fn-id owner :scopes {[id] node}}
+        check #(#'memo/selection-owner %1 %2 %3)]
+    (with-redefs [package/known? #{applied}]
+      (is (= root (check {} analysis copies)))
+      (is (nil? (check {} analysis (conj copies [owner [(random-uuid)]]))))
+      (is (nil? (check {} (assoc-in analysis [:scopes []] node) copies)))
+      (is (nil? (check {:closures {:callback {:scope root}}} analysis copies)))
+      (is (nil? (check {} (assoc-in analysis [:scopes [id] :fn-id] (random-uuid)) copies))))))

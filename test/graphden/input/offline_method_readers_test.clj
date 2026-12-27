@@ -6,6 +6,7 @@
     [graphden.input.archived-alias-reads :as alias-reads]
     [graphden.input.migration :as migration]
     [graphden.input.offline-action-frames :as actions]
+    [graphden.input.offline-method-captures :as captures]
     [graphden.input.offline-method-queries :as queries]
     [graphden.input.offline-method-readers :as readers]
     [graphden.input.source-env-routes :as routes]))
@@ -247,3 +248,24 @@
                      (assoc stored :projection-scope-path [step])
                      nil]]
       (is (= local (apply-rows changed))))))
+
+
+(deftest restored-rename-requires-the-complete-ordered-handler-input
+  (let [handler (random-uuid)
+        caller (random-uuid)
+        declarations {caller :route handler :callback}
+        ctx {:original declarations :installed declarations
+             :target {:fns {handler {:lambda-params ["request" "default"]}}}}
+        entry {:ext-name :limit :optional? true :captured? true :via handler}
+        check (fn [context fields names]
+                (with-redefs [surface/public-free-entries
+                              (fn [id _] (if (= id caller) fields (mapv #(hash-map :ext-name %) names)))]
+                  (#'captures/restored-rename context {:owner handler :caller caller})))
+        names [:request :default :limit]]
+    (is (= {:code :rename-projection-required :entity :fn :id handler} (check ctx [entry] names)))
+    (doseq [invalid [[] [entry entry] [(assoc entry :via caller)] [(assoc entry :captured? false)]
+                     [(assoc entry :optional? false)] [(assoc entry :ext-name :other)]]]
+      (is (nil? (check ctx invalid names))))
+    (is (nil? (check ctx [entry] [:default :request :limit])))
+    (is (nil? (check ctx [entry] [:request :default :limit :extra])))
+    (is (nil? (check (assoc-in ctx [:installed handler] :edited) [entry] names)))))

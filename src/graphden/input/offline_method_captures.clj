@@ -120,8 +120,24 @@
                   (when (and (= [[(:ext-name entry) false]] (mapv (juxt :name :required) fields))
                              (= (mapv :ext-name (surface/public-free-entries handler graph))
                                 (mapv :name (get-in (analyze final handler) [:public-input :root :fields]))))
-                    {:owner handler :constraint (updates (:id (last history))) :updates updates
+                    {:owner handler :caller caller :constraint (updates (:id (last history))) :updates updates
                      :frames [member label]}))))))))))
+
+
+(defn- restored-rename
+  "The callback proof already verifies the full ordered public surface.
+   Only discharge a rename for the unchanged installed declaration when
+   the final field is exactly the caller's optional capture."
+  [{:keys [installed original graph target]} {:keys [owner caller]}]
+  (let [params (mapv keyword (get-in target [:fns owner :lambda-params]))
+        [entry & more] (surface/public-free-entries caller graph)
+        label (:ext-name entry)]
+    (when (and (seq params) (= (count params) (count (set params)))
+               (empty? more) (simple-keyword? label) (not (some #{label} params))
+               (:optional? entry) (:captured? entry) (= owner (:via entry))
+               (every? #(and (get installed %) (migration/same-edn? (installed %) (original %))) [caller owner])
+               (= (conj params label) (mapv :ext-name (surface/public-free-entries owner graph))))
+      {:entity :fn :code :rename-projection-required :id owner})))
 
 
 (defn- restore-inputs
@@ -133,7 +149,7 @@
                  (mapv (fn [{:keys [id] :as row}]
                          (if-let [constraint (changes id)] (assoc row :constraint constraint) row)) rows))]
     (if (seq proposals)
-      (-> (install target plan (mapcat :frames proposals) [])
+      (-> (install target plan (mapcat :frames proposals) (keep (partial restored-rename ctx) proposals))
           (update-in [:changes :fn] revise (into {} (map (juxt :owner :constraint)) proposals))
           (update-in [:additions :fn-version] revise (into {} (mapcat :updates) proposals)))
       plan)))

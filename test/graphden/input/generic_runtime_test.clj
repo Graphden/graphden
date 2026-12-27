@@ -25,6 +25,8 @@
                :projections [{:source root :from input-alias} {:source input-alias :from native}]}
         check (fn [g] (generic/projected-domain g {scope (get-in g [:scopes [edge] :signature-source])} root expected))]
     (is (= [:union :null [:map :any :any]] (check graph)))
+    (is (= (check graph) (check (generic/index-readers graph))))
+    (is (nil? (check (generic/index-readers (update graph :projections conj (first (:projections graph)))))))
     (let [site {:target root :parameter :request :value-path []}
           callback (assoc (dissoc graph :public-input) :closures {input-alias {:parameters [:request] :call-sites [site]}})]
       (is (= [:union :null [:map :any :any]] (check callback)))
@@ -93,6 +95,7 @@
           domain #(generic/filtered-lookup-domain %1 %2 root expected)]
       (is (= [:union :null [:list [:union [:list :any] [:map :any :any] [:set :any]]]]
              (domain graph scopes)))
+      (is (= (domain graph scopes) (domain (generic/index-readers graph) scopes)))
       (when (seq via)
         (is (nil? (domain graph (assoc (dissoc scopes producer) [owner [edge]] lookup))))
         (is (nil? (domain (assoc-in graph [:public-input :routes [:items] :kind] :reference) scopes))))

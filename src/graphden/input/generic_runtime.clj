@@ -130,6 +130,20 @@
         (read-type analysis scopes [scope (:coll argument-paths)] expected)))))
 
 
+(defn index-readers
+  "Build a projection index for one compilation, preserving multiplicity and order."
+  [analysis]
+  (assoc analysis ::readers
+         (reduce (fn [m {:keys [source from]}]
+                   (update m source (fnil conj []) from))
+                 {} (:projections analysis))))
+
+
+(defn- readers-of
+  [analysis address]
+  (get (or (::readers analysis) (::readers (index-readers analysis))) address))
+
+
 (defn filtered-lookup-domain
   "A public list shared by filters and sort keys can acquire the private key binder of
    get on an individual result. Only instantiate that exact fresh binder.
@@ -139,7 +153,7 @@
              (= :list (get-in expected [2 0]))
              (seq (value-variables expected))
              ((if (empty? via) supplied-field? public-field?) analysis address expected))
-    (let [aliases (keep #(when (= address (:source %)) (:from %)) (:projections analysis))
+    (let [aliases (readers-of analysis address)
           ;; A named public input can live inside a reference. Both the
           ;; selecting calls and the fresh lookup must belong to that use.
           local? (fn [[_ path]]
@@ -158,7 +172,7 @@
   [analysis scopes [[owner via] path :as address] expected]
   (when (and (vector? via) (seq (value-variables expected))
              (= expected (types/resolve (:substitution analysis) expected)))
-    (let [readers (fn [source] (keep #(when (= source (:source %)) (:from %)) (:projections analysis)))
+    (let [readers (partial readers-of analysis)
           [[scope alias-path :as input-alias] & more] (readers address)
           [[native-scope native-path :as native] & others] (readers input-alias)
           {:keys [root-entry argument-paths]} (get scopes scope)

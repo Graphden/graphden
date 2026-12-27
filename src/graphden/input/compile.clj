@@ -94,10 +94,11 @@
                                                             type)]])))
                                  (:expressions plan))
                            (:value-obligations plan))
+        indexed (generic/index-readers analysis)
         validators (context/call-with-types
                      context
                      #(into (update-vals (:container-obligations plan) check-record-keys)
-                            (into {} (map (fn [[address types]] [address (field-validator analysis (:scopes plan) address types)])) checks)))
+                            (into {} (map (fn [[address types]] [address (field-validator indexed (:scopes plan) address types)])) checks)))
         plan (frame/with-ui-boundaries (cell/bake plan) analysis)]
     {:whole-record-inputs (:whole-record-inputs plan)
      :query-only? (and (= [:union :null ring/request-type] (get-in analysis [:public-input :routes [:request] :type]))

@@ -338,6 +338,7 @@
                        :lifetime (if parent (:lifetime parent)
                                      (when (seq (:closures ir))
                                        {:thread (Thread/currentThread) :open? (volatile! true)}))}
+                (seq (::memo/repeated ir)) (assoc ::memo/frame-key (Object.))
                 (::layout-reads ir)
                 (assoc :layout-bodies (or (:layout-bodies parent) (IdentityHashMap.)))
                 (some (or (::memo/registry-reads ir) #{}) scopes) (assoc :registry-version-reads (volatile! {}))

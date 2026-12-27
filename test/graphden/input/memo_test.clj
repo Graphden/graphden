@@ -7,9 +7,9 @@
     [graphden.input.form-validation-memo :as form-validation]
     [graphden.input.frame :as frames]
     [graphden.input.list-read-domain :as list-domain]
-    [graphden.input.marketplace-memo :as marketplace]
     [graphden.input.memo :as memo]
     [graphden.input.package-identity :as package-identity]
+    [graphden.input.repeated-call :as repeated]
     [graphden.input.runtime :as input]
     [graphden.packages.records.ids :as ids])
   (:import
@@ -834,24 +834,61 @@
         anchor [root [field]]
         branch (random-uuid)
         notice [owner [branch]]
-        notice-id (ids/fn-id "app.marketplace" :_mkl-notice)
-        row-id (ids/fn-id "app.marketplace" :_mkl-row)
+        notice-id (random-uuid)
+        row-id (random-uuid)
         a [owner [branch (random-uuid)]]
         b [owner [branch (random-uuid)]]
-        row {:target-id row-id :root-entry {:effects #{}}}
+        row {:target-id row-id :base-fn-id (random-uuid) :root-entry {:effects #{:db}}}
         read-arg {:op :read :source anchor}
         plan {:scopes {notice {:target-id notice-id :root-entry {:effects #{}}} a row b row}
               :frame-layouts {root {:scopes [root notice a b]}}
-              :expressions {[a [field]] read-arg [b [field]] read-arg}}
+              :expressions {[notice [(last (second a))]] {:op :invoke :scope a :target-id row-id}
+                            [notice [(last (second b))]] {:op :invoke :scope b :target-id row-id}
+                            [a [field]] read-arg [b [field]] read-arg}}
         analysis {:fn-id owner :public-input {:root {:fields [{:name :request :kind :input-field :address anchor}]}}}
-        reads #(marketplace/reads % analysis)]
-    (is (nil? (reads plan)))
-    (with-redefs [package-identity/known? #{owner notice-id row-id}]
-      (is (= {a anchor b anchor} (reads plan)))
-      (is (nil? (reads (assoc-in plan [:scopes notice :root-entry :effects] #{:db}))))
-      (is (nil? (reads (assoc-in plan [:frame-layouts root :scopes] [root notice a]))))
-      (is (nil? (reads (assoc-in plan [:expressions [a [field]] :source] [root [(random-uuid)]]))))
-      (is (nil? (reads (assoc-in plan [:expressions [b [field]] :default] 42)))))))
+        reads #(repeated/groups % analysis)
+        shared (reads plan)
+        key-for #(memo/invocation-input-key {:ir {::memo/repeated shared} ::memo/frame-key %1} %2)
+        invocation (Object.)]
+    (is (= #{a b} (set (keys shared))))
+    (is (= (key-for invocation a) (key-for invocation b)))
+    (is (not= (key-for invocation a) (key-for (Object.) b)))
+    (let [writes (atom 0)
+          ctx (eager/invocation-context {})
+          call (fn [token scope]
+                 (eager/invoke-compiled {:target-id row-id :effects #{:db} :input-key (key-for token scope)}
+                                        (fn [_] (swap! writes inc)) ctx))]
+      (is (= [1 1 2] [(call invocation a) (call invocation b) (call (Object.) b)])))
+    (is (empty? (reads (assoc-in plan [:scopes a :root-entry :effects] #{:time}))))
+    (is (empty? (reads (assoc-in plan [:frame-layouts root :scopes] [root notice a]))))
+    (is (empty? (reads (assoc-in plan [:expressions [a [field]] :source] [root [(random-uuid)]]))))
+    (is (empty? (reads (assoc-in plan [:expressions [b [field]] :default] 42))))))
+
+
+(deftest repeated-calls-compare-the-supplying-parameter-and-path
+  (let [owner (random-uuid)
+        root [owner []]
+        frame-id [owner [(random-uuid)]]
+        a [owner (conj (second frame-id) (random-uuid))]
+        b [owner (conj (second frame-id) (random-uuid))]
+        target (random-uuid)
+        field [(random-uuid)]
+        callback [root [(random-uuid)]]
+        entry {:target-id target :base-fn-id (random-uuid) :root-entry {:effects #{:db}}}
+        arg {:op :supplied :type :text}
+        site {:name :arg :value-path [:message]}
+        plan {:scopes {a entry b entry}
+              :frame-layouts {frame-id {:scopes [a b]}}
+              :closures {callback {:scope frame-id :call-sites [(assoc site :address [a field]) (assoc site :address [b field])]}}
+              :expressions {[frame-id [(peek (second a))]] {:op :invoke :scope a :target-id target}
+                            [frame-id [(peek (second b))]] {:op :invoke :scope b :target-id target}
+                            [a field] arg [b field] arg}}
+        groups #(repeated/groups % {})]
+    (is (= #{a b} (set (keys (groups plan)))))
+    (is (empty? (groups (assoc-in plan [:closures callback :call-sites 1 :value-path] [:other]))))
+    (is (empty? (groups (assoc-in plan [:closures callback :call-sites 1 :name] :other))))
+    (is (empty? (groups (update-in plan [:closures callback :call-sites] pop))))
+    (is (empty? (groups (assoc-in plan [:scopes b :effects] #{:random}))))))
 
 
 (deftest branch-query-keys-require-two-read-only-lookups-in-one-frame

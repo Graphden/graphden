@@ -4,7 +4,6 @@
   (:require
     [graphden.input.ambient-method :as method]
     [graphden.input.branch-diff-memo :as branch-diff]
-    [graphden.input.branch-merge-memo :as branch-merge]
     [graphden.input.capture :as capture]
     [graphden.input.execution-history-memo :as execution-history]
     [graphden.input.execution-lookup-memo :as execution-lookup]
@@ -14,13 +13,12 @@
     [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
     [graphden.input.list-read-domain :as list-domain]
-    [graphden.input.marketplace-memo :as marketplace]
     [graphden.input.mcp-request-memo :as mcp-request]
     [graphden.input.mcp-upsert-guard :as mcp-guard]
     [graphden.input.package-identity :as package-identity]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.reference-query-memo :as reference-query]
-    [graphden.input.registry-import-memo :as registry-import]
+    [graphden.input.repeated-call :as repeated]
     [graphden.input.retry-memo :as retry]
     [graphden.input.runtime :as input]
     [graphden.input.scoped-program-memo :as scoped]
@@ -712,9 +710,7 @@
         history-reads (when (= 1 (count history-anchors))
                         (execution-history/reads plan analysis (ffirst history-anchors)))
         branch-operations (or (branch-diff/reads plan analysis)
-                              (branch-merge/operations-for-request plan analysis)
                               (history-methods/operations-for-request plan analysis)
-                              (registry-import/operations-for-request plan analysis)
                               (mcp-request/operations-for-request plan analysis))
         _ (doseq [[address [test selected]] (::mcp-guard/required analysis)]
             (let [key (get branch-operations test)]
@@ -722,7 +718,8 @@
                 (ir/reject! :guarded-branch-sharing-required {:address address}))))
         _ (when-let [address (mcp-request/decoded-bundle-mismatch plan analysis)]
             (ir/reject! :decoded-bundle-program-required {:address address}))
-        leaf-reads (merge (hof-memo/panel-reads plan analysis) (marketplace/reads plan analysis) (form-validation/reads plan analysis) reference-reads (secret-list/reads plan analysis) (retry/reads plan analysis) (provenance-reads plan))
+        leaf-reads (merge (hof-memo/panel-reads plan analysis) (form-validation/reads plan analysis) reference-reads (secret-list/reads plan analysis) (retry/reads plan analysis) (provenance-reads plan))
+        repeated (repeated/groups plan analysis)
         journals (journal-inputs plan (:fn-id analysis))
         test-runs (test-run/reads plan analysis)
         writes (mirror-writes plan analysis)
@@ -732,6 +729,7 @@
                (seq history-reads) (assoc ::history-reads history-reads)
                (seq branch-operations) (assoc ::branch-operations branch-operations)
                (seq leaf-reads) (assoc ::leaf-reads leaf-reads)
+               (seq repeated) (assoc ::repeated repeated)
                (seq journals) (assoc ::journals journals)
                (seq test-runs) (assoc ::test-runs test-runs)
                (seq writes) (assoc ::mirror-writes writes)
@@ -799,7 +797,9 @@
         (if-let [request (cells anchor)]
           (into [::query-read request] (map #(deref (cells %))) arguments)
           (ir/reject! :callback-outside-invocation {:scope scope}))
-        (input-keys scope))))
+        (if-let [group (get-in ir [::repeated scope])]
+          [group (::frame-key frame)]
+          (input-keys scope)))))
 
 
 (defn- postgres-json?

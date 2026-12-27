@@ -8,6 +8,9 @@
   ;; — the gate saw `delta-recompile` 2 for an expected 1.
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.executor.compile-runtime :as runtime]
+    [graphden.executor.compile.deps :as deps]
+    [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.context :as ctx]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
@@ -298,7 +301,7 @@
           ;; Prime the cache the way a read does.
           (reset! (:graph-cache c)
                   {:fns [composed-fn] :slots [] :fn-slots []
-                   :bindings [] :list-items []})
+                   :input-edges []})
           (ctx/invalidate-graph-cache! scoped #{fn-id})
           (is (some #(= fn-id (:id %)) (:fns @(:graph-cache c)))
               "the fn survives the splice — it was re-read with the privileged handle"))
@@ -352,3 +355,15 @@
                 "the second write took the cache")))
         (finally
           (sp/close storage))))))
+
+
+(deftest raw-compiler-reads-only-structured-dependencies
+  (let [[owner target resolver override descriptor] (repeatedly 5 random-uuid)
+        rows {:fn [{:id owner :input-type-fn-id descriptor}] :slot [] :fn-slot []
+              :input-binding [{:fn-id owner :ref-fn-id target}
+                              {:fn-id owner :resolver-fn-id resolver :type-override-fn-id override :value "private"}]}
+        read! (fn [_ entity _] (is (contains? rows entity)) (get rows entity))
+        graph (with-redefs [sp/query-entities read!] (runtime/fresh-graph-snapshot {} nil))]
+    (is (every? #(= #{:fn-id :targets} (set (keys %))) (:input-edges graph)))
+    (doseq [index [(deps/index-graph graph) (lookups/build-lookups graph)]]
+      (is (= #{target resolver override descriptor} (deps/forward-deps-of owner index))))))

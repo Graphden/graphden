@@ -30,9 +30,7 @@
 ;; === Graph-cache loaders ====================================================
 
 (defn load-graph-entities-uncached
-  "Read every slot/fn-slot/binding-model row from storage in one
-   branch-cached batch when versioned, or as five vanilla queries
-   otherwise. Same shape as the `:graph-cache` atom."
+  "Load declarations without execution data or dependency identities."
   [storage]
   (graph-rows/read-declarations storage))
 
@@ -50,7 +48,8 @@
    unbound) get the dump unchanged — the common single-tenant case stays
    a no-op."
   [graph]
-  (let [org (tctx/current-org)]
+  (let [org (tctx/current-org)
+        graph (dissoc graph :input-edges)]
     (if (tctx/platform-tier? org)
       graph
       (let [vis? (fn [row]
@@ -79,11 +78,11 @@
    whole graph again and hand back a new object, so every downstream
    identity-keyed memo (layout lookups, the lint memo) missed on every
    request. The snapshot is replaced, never mutated, on a write, so
-   identity is the freshness check. Platform tier: the raw snapshot
-   itself (no slice)."
+   identity is the freshness check. Cache the platform projection too
+   when it strips internal dependency identities."
   [cache raw]
   (let [org (tctx/current-org)]
-    (if (or (nil? cache) (tctx/platform-tier? org))
+    (if (or (nil? cache) (and (tctx/platform-tier? org) (not (contains? raw :input-edges))))
       (org-visible-slice raw)
       (let [same-pair? (fn [[c o]] (and (identical? c cache) (= o org)))]
         (or (some (fn [[_ _ r sliced :as e]]

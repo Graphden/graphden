@@ -162,3 +162,14 @@
       (testing "platform tier is an identity pass-through (single-tenant cache stays)"
         (is (identical? (registry/rich-types-snapshot)
                         (ta/org-visible-rich-snapshot ctx)))))))
+
+
+(deftest compiler-edges-stay-private-to-the-executor
+  (let [raw {:fns [] :slots [] :fn-slots [] :input-edges [{:fn-id (random-uuid) :targets #{(random-uuid)}}]}
+        ctx {:graph-cache (atom raw)}]
+    (doseq [org [nil (random-uuid)]]
+      (binding [tctx/*current-org* org]
+        (let [visible (ta/cached-or-load-graph ctx)]
+          (is (= (dissoc raw :input-edges) visible))
+          (is (identical? visible (ta/cached-or-load-graph ctx)))
+          (is (identical? raw @(:graph-cache ctx))))))))

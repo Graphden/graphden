@@ -156,7 +156,7 @@
                             walk the same chain for the same fn-id many
                             times during one classification pass; this atom
                             collapses that to a single BFS per fn-id."
-  [{:keys [fns slots fn-slots bindings list-items]}]
+  [{:keys [fns slots fn-slots bindings list-items input-edges]}]
   (let [fn-map (into {} (map (juxt :id identity)) fns)
         slot-map (into {} (map (juxt :id identity)) slots)
         fn-slots-by-fn (->> fn-slots
@@ -197,6 +197,7 @@
        :fn-by-slot         (first-owners-by-slot fn-slots-by-fn)
        :slot-by-fn-name    (slots-by-function-name slot-map fn-slots-by-fn)
        :slot-by-fn-source-slot slot-by-fn-source-slot
+       :input-edges-by-fn (group-by :fn-id input-edges)
        :bindings-by-fn     bindings-by-fn
        :binding-by-fn-slot binding-by-fn-slot
        :items-by-binding   items-by-binding

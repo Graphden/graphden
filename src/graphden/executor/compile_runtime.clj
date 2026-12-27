@@ -19,6 +19,7 @@
     [graphden.executor.compile.renames :as r]
     [graphden.executor.compile.surface :as surface]
     [graphden.executor.registry.core :as reg]
+    [graphden.input.references :as refs]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.types :as record-types]
     [graphden.storage.protocol.core :as sp]
@@ -109,8 +110,7 @@
        {:fns        (q :fn)
         :slots      (q :slot)
         :fn-slots   (q :fn-slot)
-        :bindings   (q :binding)
-        :list-items (q :binding-list-item)}))))
+        :input-edges (refs/dependency-edges (q :input-binding))}))))
 
 
 (defonce ^:private per-org-aliases
@@ -180,8 +180,7 @@
   "The graph a recompile / type refresh needs — from `:graph-cache` when it
    can be trusted, else one `read-graph` through `storage`.
 
-   The cache holds exactly this shape (`{:fns :slots :fn-slots :bindings
-   :list-items}`), and `invalidate-graph-cache!` splices it immediately
+   The cache holds exactly this shape (`{:fns :slots :fn-slots :input-edges}`), and `invalidate-graph-cache!` splices it immediately
    before calling us. Re-reading all of it out of Postgres to recompile a
    handful of fns is the single most expensive thing on the write path:
    measured at 4137 fns (2026-07), a `:fn` create spent 477 ms of its 918 ms right
@@ -204,7 +203,11 @@
    graph\" — a timing could not tell this read from a slow database."
   [ctx storage]
   (or (when (nil? (:executor-orgs ctx))
-        (some-> (:graph-cache ctx) deref))
+        (when-let [cached (some-> (:graph-cache ctx) deref)]
+          ;; A declaration-only read can prime this cache before first compile.
+          (if (contains? cached :input-edges)
+            cached
+            (assoc cached :input-edges (refs/dependency-edges (sp/query-entities storage :input-binding {}))))))
       (let [graph (do (counters/count! :registry/delta-read-graph)
                       (read-graph storage (:executor-orgs ctx)))]
         ;; The read IS the cache's fill (same handle, same shape): prime
@@ -348,7 +351,7 @@
 
 
 (defn graph-snapshot
-  "The raw graph (`{:fns :slots :fn-slots :bindings :list-items}`) as a
+  "The raw graph (`{:fns :slots :fn-slots :input-edges}`) as a
    reader outside the compiler sees it: the primed `:graph-cache` when it
    can be trusted, else one read through the privileged compile handle —
    the same rule `graph-in-hand` applies for a recompile. For callers that
@@ -420,8 +423,7 @@
    same snapshot the compiler used."
   [ctx graph]
   (when-let [graph-cache (:graph-cache ctx)]
-    (reset! graph-cache (select-keys graph [:fns :slots :fn-slots
-                                            :bindings :list-items]))))
+    (reset! graph-cache (select-keys graph [:fns :slots :fn-slots :input-edges]))))
 
 
 (defn- prime-graph-cache-if-current!

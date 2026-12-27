@@ -6,6 +6,7 @@
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.prepared-ring :as prepared]
     [graphden.executor.registry :as registry]
+    [graphden.input.references :as refs]
     [graphden.storage.protocol.core :as sp]
     [graphden.util.counters :as counters]))
 
@@ -79,8 +80,7 @@
    Correctness rests on two properties of the model:
 
    - `changed-fn-ids` names every fn whose OWN rows moved; a binding write
-     carries its owning fn-id. So re-reading those fns' fn-slots / bindings /
-     list-items is sufficient — nothing else can have changed.
+     carries its owning fn-id. So re-reading those fns' memberships and structured references is sufficient — nothing else can have changed.
    - a `slot` is a shared global identity, but package sync can update its
      `:source-slot-id` forwarding link while preserving its UUID. Refresh the
      changed fns' current own slots by ID; keep other cached slots because
@@ -109,7 +109,7 @@
       (let [ids (set changed-fn-ids)
             of-changed? (fn [row] (contains? ids (:fn-id row)))
             ;; Read fns the SAME way the canonical full load does — through
-            ;; `query-entities` (as the fn-slot / binding / list-item reads below
+            ;; `query-entities` (as the membership and reference reads below
             ;; already do) — NOT `read-entities`.
             ;;
             ;; The two resolve differently on a versioned store, and the gap is a
@@ -138,17 +138,10 @@
             ;; these caches are keyed by maps downstream — result order is
             ;; not load-bearing.
             fresh-fn-slots (vec (sp/query-entities storage :fn-slot {:fn-id (vec ids)}))
-            fresh-bindings (vec (sp/query-entities storage :binding {:fn-id (vec ids)}))
-            fresh-binding-ids (into #{} (map :id) fresh-bindings)
-            fresh-items (if (seq fresh-binding-ids)
-                          (vec (sp/query-entities storage :binding-list-item
-                                                  {:binding-id (vec fresh-binding-ids)}))
-                          [])
-            ;; Items keyed off bindings the changed fns USED to own must go too,
-            ;; even when the binding itself is gone now.
-            stale-binding-ids (into #{}
-                                    (comp (filter of-changed?) (map :id))
-                                    (:bindings cached))
+            edges (if (contains? cached :input-edges)
+                    (into (filterv (complement of-changed?) (:input-edges cached))
+                          (refs/dependency-edges (sp/query-entities storage :input-binding {:fn-id (vec ids)})))
+                    (refs/dependency-edges (sp/query-entities storage :input-binding {})))
             ;; An existing slot's forwarding source can change on a public
             ;; base-to-graph upgrade. Re-read current owned slots, including
             ;; UUIDs already in the cache, and replace those rows by ID.
@@ -165,12 +158,7 @@
                               current-slots)
                  :fn-slots (into (filterv (complement of-changed?) (:fn-slots cached))
                                  fresh-fn-slots)
-                 :bindings (into (filterv (complement of-changed?) (:bindings cached))
-                                 fresh-bindings)
-                 :list-items (into (filterv #(not (contains? stale-binding-ids
-                                                             (:binding-id %)))
-                                            (:list-items cached))
-                                   fresh-items)})
+                 :input-edges edges})
         true))))
 
 
@@ -347,7 +335,7 @@
 
 
 (defn cached-graph
-  "Return the cached `{:fns :slots :fn-slots :bindings :list-items}`
+  "Return the cached `{:fns :slots :fn-slots :input-edges}`
    snapshot, or nil on miss. Read-path consumers (layout, /api/graph/
    entities, /api/types) call this first, then fall back to their
    preferred loader on miss and call `fill-graph-cache!` afterwards."

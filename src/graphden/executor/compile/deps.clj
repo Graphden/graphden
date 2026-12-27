@@ -61,7 +61,7 @@
    / `list-items` collections did an O(N) filter per call; on a
    3000-fn graph that turned `build-reverse-deps` into a
    billion-operation rebuild on every CRUD write."
-  [fn-id {:keys [fn-map bindings-by-fn items-by-binding slot-map fn-slots-by-fn]}]
+  [fn-id {:keys [fn-map bindings-by-fn items-by-binding slot-map fn-slots-by-fn input-edges-by-fn]}]
   (let [f (get fn-map fn-id)
         bs (get bindings-by-fn fn-id [])
         items (mapcat #(get items-by-binding (:id %) []) bs)]
@@ -72,7 +72,8 @@
            ;; recompiles the fns whose slots carry it.
            (keep (fn [fs] (some-> (get slot-map (:slot-id fs)) :type-fn-id))
                  (get fn-slots-by-fn fn-id []))
-           (keep f [:base-fn-id :element-fn-id :return-type-fn-id])
+           (keep f [:base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id])
+           (mapcat :targets (get input-edges-by-fn fn-id))
            ;; A ref into a `:fn-ref` slot is an IDENTITY edge — the
            ;; closure bakes the target's id and never evaluates it, so
            ;; editing the target must not invalidate this fn and a
@@ -101,10 +102,11 @@
 
    Accepts `:fns` / `:slots` as collections (raw `read-graph` shape) or
    as `{id → row}` maps — the indexes end up identical either way."
-  [{:keys [fns slots fn-slots bindings list-items]}]
+  [{:keys [fns slots fn-slots bindings list-items input-edges]}]
   {:fn-map (if (map? fns) fns (into {} (map (juxt :id identity)) fns))
    :slot-map (if (map? slots) slots (into {} (map (juxt :id identity)) slots))
    :fn-slots-by-fn (group-by :fn-id fn-slots)
+   :input-edges-by-fn (group-by :fn-id input-edges)
    :bindings-by-fn (index-bindings-by-fn bindings)
    :items-by-binding (index-items-by-binding list-items)})
 

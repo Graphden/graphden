@@ -4,6 +4,17 @@
     [graphden.storage.protocol.core :as sp]))
 
 
+(defn dependency-edges
+  "Retain only dependency identities. Values and secret paths never enter
+   the shared compiler cache."
+  [rows]
+  (into []
+        (keep (fn [{:keys [fn-id ref-fn-id resolver-fn-id type-override-fn-id]}]
+                (when (or ref-fn-id resolver-fn-id type-override-fn-id)
+                  {:fn-id fn-id :targets (into #{} (remove nil?) [ref-fn-id resolver-fn-id type-override-fn-id])})))
+        rows))
+
+
 (defn retained-path-ids
   "Both UUIDs and the strings returned by JSONB paths denote the same field."
   [entity candidates bindings]

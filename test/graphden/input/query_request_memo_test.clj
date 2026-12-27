@@ -756,3 +756,30 @@
     (is (empty? (run (dissoc expressions (first calls)) nil)))
     (is (empty? (run (dissoc expressions anchor) nil)))
     (is (empty? (run (assoc-in expressions [query :type] :any) nil)))))
+
+
+(deftest ^:serial deletion-keeps-distinct-branch-programs-separate
+  (let [secret (partial ids/fn-id "app.secrets")
+        data (secret :_delete-secret-data)
+        query (ids/fn-id "storage.branches" :current-branch-chain)
+        root [data []]
+        anchor [root [(random-uuid)]]
+        arg [root [(random-uuid)]]
+        calls (vec (repeatedly 100 #(vector root [(random-uuid)])))
+        scope (fn [[_ path]] [data path])
+        expressions (into {anchor {:op :invoke :target-id (secret :_delete-secret-parsed) :scope (scope anchor)}
+                           arg {:op :supplied :type [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]}}
+                          (map #(vector % {:op :invoke :target-id query :scope (scope %)})) calls)
+        run (fn [exprs changed]
+              (with-redefs [owned/owned-fn-id? (constantly true)
+                            domain/value-scope (fn [_ exprs addr] (:scope (exprs addr)))
+                            scoped/program (fn [_ _ entry external & _]
+                                             (when (empty? external) (if (= entry changed) :different :same)))]
+                (secrets/reads {:root-scope root :expressions exprs
+                                :container-obligations {} :value-obligations {} :frame-layouts {}}
+                               {:public-input {:routes {[:storage-query] {:address arg}}}})))]
+    (is (= (zipmap (map scope calls) (repeat anchor)) (run expressions nil)))
+    (is (empty? (run expressions (scope (last calls)))))
+    (is (empty? (run (dissoc expressions (first calls)) nil)))
+    (is (empty? (run (dissoc expressions anchor) nil)))
+    (is (empty? (run (assoc-in expressions [arg :type] :any) nil)))))

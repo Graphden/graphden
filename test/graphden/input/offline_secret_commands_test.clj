@@ -55,3 +55,21 @@
       (is (not (matches? (update-in ctx [:installed owner 3 0] merge patch)))))
     (is (not (matches? (assoc-in ctx [:target :fields slot :name] "other"))))
     (is (not (matches? (assoc-in ctx [:installed owner 4] [{:position 0}]))))))
+
+
+(deftest usage-writer-preserves-one-existing-list-field
+  (let [[input old port other id] (repeatedly 5 random-uuid)
+        target {:fields {port {:name "usages" :required false :type-fn-id (ids/primitive-fn-id :sequence)}}}
+        writer {:id id :ref-fn-id (ids/fn-id "app.secrets" :_delete-secret-usages) :target-path [old]}
+        frame {:input input :members [{:slot-id old :position 2}]
+               :routes [{:target-path [other] :projection-path [old]}
+                        {:target-path [port] :projection-path [old]}]}
+        result (#'commands/usage-list frame target writer)]
+    (is (= [{:id (ids/fn-slot-id input port) :slot-id port :position 2}] (:members result)))
+    (is (= {:target-path [port]} (get-in result [:edits id])))
+    (is (= [[port] [port]] (mapv :projection-path (:routes result))))
+    (doseq [patch [{:required true} {:name "other"} {:type-fn-id (ids/primitive-fn-id :any)}]]
+      (is (thrown? clojure.lang.ExceptionInfo
+            (#'commands/usage-list frame (update-in target [:fields port] merge patch) writer))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (#'commands/usage-list (update frame :routes conj (last (:routes frame))) target writer)))))

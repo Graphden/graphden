@@ -992,31 +992,6 @@
 (def ^:private cleanup-handler (ids/fn-id "app.secrets" :delete-secret-handler))
 
 
-(defn- branch-state-keys?
-  [{:keys [bindings-by-fn slot-map items-by-binding fn-map]}]
-  (every? (fn [id]
-            (let [columns (group-by #(get-in slot-map [(:slot-id %) :name]) (bindings-by-fn id))
-                  items #(get items-by-binding (:id (first (columns %))))]
-              (and (= [(ids/fn-id "core.collections" :zipmap)] (:parent-ids (fn-map id)))
-                   (= {"keys" 1 "vals" 1} (update-vals columns count))
-                   (= [:chain :cur] (mapv :value (items "keys")))
-                   (= 2 (count (items "vals"))))))
-          (map (partial ids/fn-id "storage.branches") [:_branch-chain-initial-state :_branch-chain-next-state])))
-
-
-(defn- branch-state-default?
-  [{:keys [bindings-by-fn slot-map]} {:keys [reader fallback]}]
-  (let [branch (partial ids/fn-id "storage.branches")
-        expected {(branch :_branch-chain-cur-id) :cur (branch :_branch-chain-cur-chain) :chain
-                  (branch :_branch-chain-result) :chain}
-        id (:fn-id reader)
-        [key & others] (filter #(= "key" (get-in slot-map [(:slot-id %) :name])) (bindings-by-fn id))
-        [caller _ step] (peek (:callbacks reader))]
-    (and (= :default (:name reader)) (= :absent (:kind fallback))
-         (= [(branch :current-branch-chain) (branch :_branch-chain-step)] [caller step])
-         (expected id) (empty? others) (:value-present key) (= (expected id) (:value key)))))
-
-
 (defn- usage-selection
   [{:keys [rows] :as context} writer owner envelope {:keys [reader fallback] field-keys :keys}]
   (let [physical (reader-address context writer owner reader)
@@ -1051,8 +1026,8 @@
     (when (and (= #{:request :default :target-fn-id} (set (keys groups)))
                (seq (defaults uri)) (every? some? selections)
                ;; The step always receives both keys, including nil values.
-               (branch-state-keys? graph)
-               (every? #(branch-state-default? graph %) (mapcat val (dissoc defaults uri))))
+               (routes/branch-state-keys? graph)
+               (every? #(and (= :absent (get-in % [:fallback :kind])) (routes/branch-state-default? graph (:reader %))) (mapcat val (dissoc defaults uri))))
       (when-let [ring (forwarded-dictionary-projections context writer owner envelope direct)]
         (let [links (distinct (map :link selections))]
           (-> ring

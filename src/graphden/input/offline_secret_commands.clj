@@ -2,18 +2,22 @@
   "Recover the lazy lookup guards and shared arguments of installed secret commands."
   (:require
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
+    [graphden.input.stored-route-scopes :as scopes]
     [graphden.packages.records.ids :as ids]))
 
 
 (def ^:private secret (partial ids/fn-id "app.secrets"))
 (def ^:private rotate (secret :_rotate-secret-data))
+(def ^:private deletion (secret :_delete-secret-data))
 (def ^:private choice (ids/fn-id "core.logic" :if))
 (def ^:private present (ids/fn-id "core.logic" :some?))
 
@@ -23,10 +27,11 @@
   (let [entries (surface/public-free-entries owner graph)]
     {:entries (mapv #(select-keys % [:slot-id :ext-name :captured? :via :optional?]) entries)
      :arguments (into {} (for [{:keys [ext-name captured?]} entries]
-                           [ext-name (set (if captured?
-                                            (routes/captured-readers graph owner ext-name)
-                                            (:readers (routes/supplied-reader-ownership graph owner ext-name))))]))
-     :reads (into {} (map (fn [row] [(first (:target-path row)) (set (paths/original-reads graph row))])) writers)}))
+                           [ext-name (set (cond (= deletion owner) (routes/deletion-readers graph owner nil ext-name)
+                                                captured?
+                                                (routes/captured-readers graph owner ext-name)
+                                                :else (:readers (routes/supplied-reader-ownership graph owner ext-name))))]))
+     :reads (into {} (map (fn [row] [(first (:target-path row)) (set (if (= deletion owner) (routes/deletion-readers graph owner row nil) (paths/original-reads graph row)))])) writers)}))
 
 
 (defn- activation
@@ -170,7 +175,7 @@
         ;; Keep the nullable result private. The original UUID check is
         ;; still demanded at the predicate, after the presence test.
         field {:id local :name "secret-leaf-id" :required false :type-fn-id (ids/primitive-fn-id :any)}
-        parsed (first (:target-path (writer :_rotate-secret-parsed)))
+        parsed (first (:target-path (writer (if (= owner deletion) :_delete-secret-parsed :_rotate-secret-parsed))))
         change (fn [position name source reader]
                  (let [{:keys [id binding-id ref-fn-id]} (one (filter #(= position (:position %)) items))
                        row (get-in target [:by-id id])]
@@ -213,43 +218,132 @@
         (sort-by key edits)))
 
 
+(defn- deletion-analysis
+  [trusted target owner]
+  (let [frozen (view/collect-frozen owner target)
+        parts (scopes/cleanup-partitions frozen owner)]
+    (prove! (seq parts))
+    (:analysis (compile/analyze-stored (assoc frozen ::scopes/partitions parts) owner trusted))))
+
+
+(defn- boundary-read
+  "A verified nested command already owns its internal projections.
+   Stop at its input only if every original physical read still matches."
+  [graph target uses arguments {:keys [address path]}]
+  (let [[[_ via] [slot]] address
+        id (get-in target [:by-id (peek via) :ref-fn-id])
+        k (peek path)
+        location #(scoped/replay-address uses [(:uses %) [(:slot-id %)]])
+        selected (set (filter #(= via (vec (take (count via) (first (location %))))) (arguments k)))
+        nested (if (= k :default) (routes/captured-readers graph id k) (routes/usage-readers graph id [k]))
+        expected (set (for [site nested :let [[suffix field] (location site)]] [(into via suffix) field]))
+        steps (vec (keep (fn [[edge item]] (when-not (= [edge item] (:path (uses item))) edge))
+                         (partition 2 1 (conj via nil))))
+        site {:fn-id id :slot-id slot :uses steps}]
+    (prove! (and (seq nested) (= (count nested) (count selected) (count expected))
+                 (= expected (set (map location selected))) (= [via [slot]] (location site))))
+    (update arguments k #(conj (set (remove selected %)) site))))
+
+
+(defn- cleanup-default?
+  [graph sites]
+  (let [branch (partial ids/fn-id "storage.branches")
+        step (branch :_branch-chain-step)
+        matcher (secret :_rotate-secret-binding-matches?)]
+    (and (routes/branch-state-keys? graph)
+         (every? #(routes/branch-state-default? graph %) sites)
+         (= (set (map branch [:_branch-chain-cur-chain :_branch-chain-cur-id :_branch-chain-result]))
+            (set (map :fn-id sites)))
+         (every? #(and (= (ids/slot-id (ids/fn-id "core.collections" :get) :default) (:slot-id %))
+                       (#{[step] [matcher step]} (mapv (fn [callback] (nth callback 2)) (:callbacks %)))) sites))))
+
+
+(defn- deletion-model
+  [graph target uses analysis model]
+  (let [expected #{[(secret :_delete-secret-usages) :target-fn-id]
+                   [(secret :_delete-secret-apply-do-storage-cleanup) :default]
+                   [(secret :_delete-secret-apply-do-vault-cleanup) :default]}
+        boundary (fn [{:keys [address path]}]
+                   [(get-in target [:by-id (peek (second (first address))) :ref-fn-id]) (peek path)])
+        fields (filter #(expected (boundary %)) (:fields (public/command-fields deletion analysis)))]
+    (prove! (= (zipmap expected (repeat 1)) (frequencies (map boundary fields))))
+    (let [arguments (reduce (partial boundary-read graph target uses) (:arguments model) fields)
+          defaults (group-by (comp boolean seq :callbacks) (:default arguments))]
+      ;; Both branch state keys exist. The fallback can only be observed
+      ;; through the URI parser or the already verified cleanup boundaries.
+      (prove! (cleanup-default? graph (defaults true)))
+      (assoc model :arguments (assoc arguments :default (set (defaults false)))))))
+
+
+(defn- usage-list
+  "The count accepts a collection, but rendering each usage requires
+   the actual list. Retain the list reader's existing field identity."
+  [{:keys [input members routes] :as frame} target writer]
+  (let [prior (one (:target-path writer))
+        port (one (for [row routes
+                        :when (= [prior] (:projection-path row))
+                        :let [slot (one (:target-path row))]
+                        :when (= (ids/primitive-fn-id :sequence) (get-in target [:fields slot :type-fn-id]))]
+                    slot))]
+    (prove! (and (= (secret :_delete-secret-usages) (:ref-fn-id writer))
+                 (= "usages" (get-in target [:fields port :name]))
+                 (false? (get-in target [:fields port :required]))
+                 (not= prior port)))
+    (-> frame
+        (assoc-in [:edits (:id writer)] {:target-path [port]})
+        (assoc :members (mapv #(if (= prior (:slot-id %))
+                                 (assoc % :id (ids/fn-slot-id input port) :slot-id port) %) members)
+               :routes (mapv #(if (= [prior] (:projection-path %)) (assoc % :projection-path [port]) %) routes)))))
+
+
 (defn- replay
   [{:keys [graph target histories origins projected member-events] :as ctx} plan
-   {:keys [family analyze add-frame install resolve-plan checked?]} issues]
-  (let [writers (mapv #(get-in target [:by-id (:id %)]) issues)
+   {:keys [family analyze add-frame install resolve-plan checked? trusted]} owner issues]
+  (let [delete? (= owner deletion)
+        analyze (if delete? (partial deletion-analysis trusted) analyze)
+        writers (mapv #(get-in target [:by-id (:id %)]) issues)
         by-name (into {} (map #(vector (get-in target [:fields (first (:target-path %)) :name]) %)) writers)
-        input (get-in target [:fns rotate :input-type-fn-id])
-        clause (one (remove (set writers) (get-in target [:bindings rotate])))
+        input (get-in target [:fns owner :input-type-fn-id])
+        clause (one (remove (set writers) (get-in target [:bindings owner])))
         items (get-in graph [:items-by-binding (:id clause)])
-        model (activation ctx family rotate writers)
+        model (activation ctx family owner writers)
         stamp (:stamp model)
         uses (command-paths ctx items stamp)
         members (mapv (fn [position name]
                         (let [slot (first (:target-path (by-name name)))]
                           {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot :position position}))
-                      (range 1 5) ["fn-row" "secret-path" "parsed" "secret-leaf-id"])
-        frame {:owner rotate :input input :members members}]
+                      (range 1 5) (if delete? ["fn-row" "parsed" "secret-leaf-id" "usages"] ["fn-row" "secret-path" "parsed" "secret-leaf-id"]))
+        frame {:owner owner :input input :members members}]
     (prove! (and (= 1 (count (get-in target [:members input])))
                  (every? #(and (:slot-id %) (not (member-events (:id %)))) members)
-                 (= [:request :default :limit :storage-query] (mapv :ext-name (:entries model)))
-                 (= [nil nil nil true] (mapv :captured? (:entries model)))
+                 (= (if delete? [:request :default :limit :target-fn-id :storage-query] [:request :default :limit :storage-query]) (mapv :ext-name (:entries model)))
+                 (= (if delete? [nil nil nil nil true] [nil nil nil true]) (mapv :captured? (:entries model)))
                  (every? #(and (seq (get-in histories [:binding (:id %)]))
                                (= [] (:scope-path %)) (= "ref" (:expression-kind %))
-                               (= (:id %) (origins [[rotate []] (:target-path %)]))) writers)))
-    (let [initial (analyze (add-frame target frame) rotate)
+                               (= (:id %) (origins [[owner []] (:target-path %)]))) writers)))
+    (let [initial (analyze (add-frame target frame) owner)
           _ (prove! (= :checked (:status initial)))
-          rows (writer-routes rotate uses initial (:reads model))
-          linked (analyze (add-frame target (assoc frame :routes rows)) rotate)
+          rows (writer-routes owner uses initial (:reads model))
+          linked-frame (cond-> (assoc frame :routes rows)
+                         delete? (usage-list target (by-name "usages")))
+          linked (analyze (add-frame target linked-frame) owner)
           _ (prove! (= :checked (:status linked)))
-          labels (public-arguments rotate uses linked model)
-          final (guarded-frame target (assoc frame :routes (into rows labels)) writers items stamp)
+          labels (public-arguments owner uses linked (if delete? (deletion-model graph target uses linked model) model))
+          guarded (guarded-frame target (assoc frame :routes (into rows labels)) writers items stamp)
+          final (if delete? (usage-list guarded target (by-name "usages")) guarded)
           versions (transitions ctx (:edits final) stamp)]
-      (prove! (and (not-any? #(or (projected (:id %)) (origins [[rotate (:scope-path %)] (:target-path %)]))
+      (prove! (and (not-any? #(or (projected (:id %)) (origins [[owner (:scope-path %)] (:target-path %)]))
                              (:routes final))
                    (not-any? #(member-events (:id %)) (:members final))))
       (let [result (install target plan (cons final versions) issues)
             after (resolve-plan result)]
-        (when (and after (checked? after rotate)) result)))))
+        (when (and after (if delete?
+                           (let [a (analyze (:target after) owner)
+                                 fields (get-in a [:public-input :root :fields])]
+                             (and (= :checked (:status a)) (= 5 (count fields))
+                                  (= (set (map :ext-name (:entries model))) (set (map :name fields)))
+                                  (= #{:storage-query :target-fn-id} (set (map :name (filter :required fields))))))
+                           (checked? after owner))) result)))))
 
 
 (defn- equivalent-command?
@@ -267,13 +361,13 @@
     (and prior current (migration/same-edn? prior current))))
 
 
-(defn- installed-rotation
-  [{:keys [target] :as ctx} plan ops]
-  (let [issues (filterv #(= [:cross-reference-input rotate]
+(defn- installed-command
+  [{:keys [target] :as ctx} plan ops owner]
+  (let [issues (filterv #(= [:cross-reference-input owner]
                             [(:code %) (get-in target [:by-id (:id %) :fn-id])]) (:exceptions plan))]
-    (or (when (and (= 4 (count issues)) (equivalent-command? ctx rotate))
+    (or (when (and (= 4 (count issues)) (equivalent-command? ctx owner))
           (try
-            (replay ctx plan ops issues)
+            (replay ctx plan ops owner issues)
             (catch clojure.lang.ExceptionInfo e
               (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data e))) (throw e)))))
         plan)))
@@ -304,17 +398,6 @@
       (prove! (and (= (:created-at stamp) (first cuts))
                    (every? #(= model (observed (at %) owner [])) cuts))))
     (assoc model :stamp stamp)))
-
-
-(defn- cleanup-default?
-  [sites]
-  (let [branch (partial ids/fn-id "storage.branches")
-        step (branch :_branch-chain-step)
-        matcher (secret :_rotate-secret-binding-matches?)]
-    (and (= (set (map branch [:_branch-chain-cur-chain :_branch-chain-cur-id :_branch-chain-result]))
-            (set (map :fn-id sites)))
-         (every? #(and (= (ids/slot-id (ids/fn-id "core.collections" :get) :default) (:slot-id %))
-                       (#{[step] [matcher step]} (mapv (fn [callback] (nth callback 2)) (:callbacks %)))) sites))))
 
 
 (defn- cleanup-owner?
@@ -352,7 +435,7 @@
                  (neg? (compare (:created-at event) (:created-at stamp)))
                  (= (if (= storage owner) [:parsed :storage-query :default] [:fn-row :default :parsed :storage-query]) names)
                  (= [:default] (mapv :ext-name (filter :optional? entries)))
-                 (cleanup-default? (:default arguments))
+                 (cleanup-default? (:graph ctx) (:default arguments))
                  (not-any? #(member-events (:id %)) members)))
     (let [{:keys [fields links]} (public/command-fields owner analysis)
           grouped (group-by (comp peek :path) fields)
@@ -385,5 +468,8 @@
 
 (defn installed
   [ctx plan ops]
-  (let [result (installed-rotation ctx plan ops)]
-    (installed-cleanups (if (identical? plan result) ctx (merge ctx ((:resolve-plan ops) result))) result ops)))
+  (let [rotate-plan (installed-command ctx plan ops rotate)
+        current (if (identical? plan rotate-plan) ctx ((:resolve-plan ops) rotate-plan))
+        cleanups (installed-cleanups current rotate-plan ops)
+        after (if (identical? cleanups rotate-plan) current ((:resolve-plan ops) cleanups))]
+    (installed-command after cleanups ops deletion)))

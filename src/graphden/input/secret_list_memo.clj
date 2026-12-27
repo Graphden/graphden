@@ -193,7 +193,42 @@
                             [names 4 {} #{}]]))))))
 
 
+(defn- deletion-reads
+  "The delete command evaluates its guards, references and cleanup in
+   one request. Reuse identical read programs across those phases."
+  [{:keys [root-scope expressions] :as plan} analysis]
+  (let [data (secret :_delete-secret-data)
+        parsed (secret :_delete-secret-parsed)
+        branch (ids/fn-id "storage.branches" :current-branch-chain)
+        leaf (secret :_list-secrets-leaf-id)
+        names (secret :_secret-leaf-names)
+        slot (secret :_list-secrets-leaf-slots)
+        resolved (secret :_rotate-secret-binding-resolved)]
+    (when (and (= data (first root-scope))
+               (every? package-identity/known? [data parsed branch leaf names slot resolved]))
+      (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+            by-target (group-by (comp :target-id val) calls)
+            creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+            [[anchor] & more] (by-target parsed)
+            query (get-in analysis [:public-input :routes [:storage-query] :address])]
+        (when (and anchor (empty? more) (= root-scope (first anchor))
+                   (list-domain/value-scope analysis expressions anchor)
+                   (list-domain/direct-query? analysis plan query query))
+          (let [aliases (into #{} (keep (fn [[at expr]]
+                                          (when (and (= :read (:op expr)) (= query (:source expr))
+                                                     (= (secret :_delete-secret-apply-do-vault-cleanup) (get-in plan [:scopes (first at) :target-id]))
+                                                     (list-domain/direct-query? analysis plan query at))
+                                            at))) expressions)
+                canonical (scoped/canonical-plan plan (conj aliases query) query)
+                canonical (update canonical :expressions update-vals
+                                  #(if (and (= :read (:op %)) (= query (:source %)) (= (:type %) (:type (expressions query))))
+                                     (dissoc % :public-projection?) %))]
+            (shared-programs canonical analysis by-target creators anchor
+                             [[branch 100 branch-queries #{}] [leaf 8 leaf-queries #{}]
+                              [names 4 {} #{}] [resolved 5 binding-queries #{}] [slot 5 slot-queries #{query}]])))))))
+
+
 (defn reads
   "Identify equivalent read programs scoped to a single secret handler."
   [plan analysis]
-  (or (list-reads plan analysis) (creation-reads plan analysis) (rotation-reads plan analysis) (cleanup-reads plan analysis)))
+  (or (list-reads plan analysis) (creation-reads plan analysis) (rotation-reads plan analysis) (cleanup-reads plan analysis) (deletion-reads plan analysis)))

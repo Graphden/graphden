@@ -1026,3 +1026,44 @@
           supplied
           (surface/translate-arguments (surface/surface-entries owner graph) {:request marker})]
       (:readers (bounded-reader-ownership* graph owner nil marker supplied scope-count nil)))))
+
+
+(defn deletion-readers
+  "The delete command includes the reverse lookup and both cleanup phases.
+   Track the original cell through the full graph at the reverse lookup limit."
+  [graph owner writer field]
+  (when (= owner (ids/fn-id "app.secrets" :_delete-secret-data))
+    (let [marker (Object.)
+          selected (when writer (get-in graph [:binding-by-fn-slot [owner (first (:target-path writer))]]))
+          supplied (if writer {}
+                       (surface/translate-arguments (surface/surface-entries owner graph) {field marker}))]
+      (when (if writer
+              (and selected (= (:id writer) (:id selected)) (= (:ref-fn-id writer) (:ref-fn-id selected))
+                   (uuid? (:ref-fn-id writer)) (nil? field))
+              (some #(= field (:ext-name %)) (surface/public-free-entries owner graph)))
+        (:readers (bounded-reader-ownership* graph owner selected marker supplied 16384 nil))))))
+
+
+(defn branch-state-keys?
+  [{:keys [bindings-by-fn slot-map items-by-binding fn-map]}]
+  (every? (fn [id]
+            (let [columns (group-by #(get-in slot-map [(:slot-id %) :name]) (bindings-by-fn id))
+                  items #(get items-by-binding (:id (first (columns %))))]
+              (and (= [(ids/fn-id "core.collections" :zipmap)] (:parent-ids (fn-map id)))
+                   (= {"keys" 1 "vals" 1} (update-vals columns count))
+                   (= [:chain :cur] (mapv :value (items "keys")))
+                   (= 2 (count (items "vals"))))))
+          (map (partial ids/fn-id "storage.branches") [:_branch-chain-initial-state :_branch-chain-next-state])))
+
+
+(defn branch-state-default?
+  [{:keys [bindings-by-fn slot-map]} reader]
+  (let [branch (partial ids/fn-id "storage.branches")
+        expected {(branch :_branch-chain-cur-id) :cur (branch :_branch-chain-cur-chain) :chain
+                  (branch :_branch-chain-result) :chain}
+        id (:fn-id reader)
+        [key & others] (filter #(= "key" (get-in slot-map [(:slot-id %) :name])) (bindings-by-fn id))
+        [caller _ step] (peek (:callbacks reader))]
+    (and (= :default (:name reader))
+         (= [(branch :current-branch-chain) (branch :_branch-chain-step)] [caller step])
+         (expected id) (empty? others) (:value-present key) (= (expected id) (:value key)))))

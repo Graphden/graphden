@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
     [graphden.input.offline-callback-maps :as maps]
+    [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -42,7 +43,7 @@
                :items-by-binding (into {} (mapcat (fn [id]
                                                     [[[id ks] [{:value :chain} {:value :cur}]]
                                                      [[id vs] [{} {}]]]) states))}]
-    (is (#'maps/branch-state-keys? graph))
+    (is (routes/branch-state-keys? graph))
     (doseq [id states]
-      (is (not (#'maps/branch-state-keys? (assoc-in graph [:items-by-binding [id ks] 1 :value] :other))))
-      (is (not (#'maps/branch-state-keys? (update-in graph [:items-by-binding [id vs]] pop)))))))
+      (is (not (routes/branch-state-keys? (assoc-in graph [:items-by-binding [id ks] 1 :value] :other))))
+      (is (not (routes/branch-state-keys? (update-in graph [:items-by-binding [id vs]] pop)))))))

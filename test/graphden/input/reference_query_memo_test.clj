@@ -503,3 +503,21 @@
     (is (nil? (check plan (last uses))))
     (is (nil? (check (update plan :expressions dissoc anchor) nil)))
     (is (nil? (check (assoc-in plan [:expressions [root [1]] :op] :closure) nil)))))
+
+
+(deftest usage-table-needs-two-unambiguous-checked-projections
+  (let [owner (ids/fn-id "app.secrets" :_delete-secret-data)
+        root [owner [(random-uuid)]]
+        child [owner (conj (second root) (random-uuid))]
+        addr (fn [scope] [scope [(random-uuid)]])
+        [call target id] (repeatedly 3 #(addr root))
+        [a b] (repeatedly 2 #(addr child))
+        plan {:expressions {call {:op :invoke :target-id (ids/fn-id "app.secrets" :_find-fn-usages-rows) :scope child}
+                            a {:op :read :source target :type :any}
+                            b {:op :read :source id :type :uuid}}
+              :value-obligations {a [:any] b [:uuid]}}
+        inputs #(#'memo/projected-row-inputs % root target id)]
+    (is (= [child a b] (inputs plan)))
+    (is (nil? (inputs (assoc-in plan [:value-obligations b] [:any]))))
+    (is (nil? (inputs (assoc-in plan [:expressions b :source] target))))
+    (is (nil? (inputs (assoc-in plan [:expressions (addr root)] (get-in plan [:expressions call])))))))

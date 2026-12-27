@@ -27,7 +27,10 @@
 (def ^:private stock-router (ids/fn-id "app.server" :_router))
 (def ^:private stock-query (ids/fn-id "storage.pg" :pg-query))
 (def ^:private router-port (ids/slot-id (ids/fn-id "web.ring-adapter" :router-ring-response) :func))
-(def ^:private optional-router-port (ids/slot-id (ids/fn-id "web.ring-adapter" :router-result-or-nil) :func))
+(def ^:private optional-parent (ids/fn-id "web.ring-adapter" :router-result-or-nil))
+(def ^:private result-parent (ids/fn-id "web.ring-adapter" :router-result))
+(def ^:private optional-router-port (ids/slot-id optional-parent :func))
+(def ^:private result-port (ids/slot-id result-parent :func))
 (def ^:private mounts-port (ids/slot-id (ids/fn-id "web.reitit" :ring-router) :routes))
 (def ^:private request-port (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request))
 (def ^:private storage-port (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query))
@@ -347,17 +350,60 @@
       (runtime/with-fresh-call-cache #(invoke inputs ctx)))))
 
 
+(defn- application-port
+  [handler expected {:keys [fns detached-bindings]}]
+  (if (= optional-router-port expected)
+    (let [parents (get-in fns [handler :parent-ids])
+          ports (filter #(contains? detached-bindings (ids/binding-id handler %))
+                        [optional-router-port result-port])]
+      (cond
+        (and (= [optional-parent] parents) (= [expected] ports)) expected
+        (and (= [result-parent] parents) (= [result-port] ports)) result-port
+        :else (reject! handler)))
+    expected))
+
+
+(defn- application-request-path
+  [analysis handler function-port]
+  (if (= result-port function-port)
+    ;; router-result exposes the whole request through a scoped public reader.
+    (let [{:keys [kind whole-bindable? address]} (get-in analysis [:public-input :routes [:request]])
+          [[owner scope] target] address]
+      (when-not (and (= :input-field kind) whole-bindable? (= handler owner)
+                     (seq scope) (= [request-port] target))
+        (reject! handler))
+      [:request])
+    (whole-field analysis handler [request-port])))
+
+
+(defn- mounted-transport
+  [function-port ring router-path run]
+  (if (= result-port function-port)
+    ;; The original router-result accepts only a Ring response. Keep a
+    ;; miss distinct from every real response, including a handler's 404.
+    (let [miss {:status 404 :headers {} :body nil}
+          invoke (fn [request]
+                   (let [response (ring request)]
+                     (if (nil? response) miss response)))]
+      (fn [inputs]
+        (let [response (run (assoc-in inputs router-path invoke))]
+          (when-not (identical? miss response) response))))
+    (fn [inputs] (run (assoc-in inputs router-path ring)))))
+
+
 (defn- compile-application
   [ctx storage authorize! handler {:keys [router] :as router-options}]
   (let [stock (stock-applications handler)
-        function-port (get stock :router-port router-port)
+        expected (get stock :router-port router-port)
         needs-backend? (or (nil? stock) (some? (:backend stock)))
-        router-id (ids/binding-id handler function-port)
         storage-id (ids/binding-id handler storage-port)
-        remove-ids (cond-> #{router-id} needs-backend? (conj storage-id))
+        remove-ids (cond-> #{(ids/binding-id handler expected)}
+                     (= optional-router-port expected) (conj (ids/binding-id handler result-port))
+                     needs-backend? (conj storage-id))
         {:keys [detached-bindings] :as frozen}
         (view/collect-for-removals storage handler remove-ids authorize!)
-        router-row (some-> (get detached-bindings router-id) rows/normalize)
+        function-port (application-port handler expected frozen)
+        router-row (some-> (get detached-bindings (ids/binding-id handler function-port)) rows/normalize)
         backend-row (some-> (get detached-bindings storage-id) rows/normalize)
         backend (:ref-fn-id backend-row)
         _ (when-not (and (every? #(and % (plain-row? %) (= "ref" (:expression-kind %)))
@@ -380,7 +426,7 @@
                                             :application? (or (some? envelope-backend) (and stock? (not needs-backend?))))
                                      envelope-backend)
         router-path (whole-field analysis handler [function-port])
-        request-path (whole-field analysis handler [request-port])
+        request-path (application-request-path analysis handler function-port)
         request-type (get-in analysis [:public-input :routes request-path :type])
         request-keys #{:request-method :uri :query-string :headers :body :async-channel}
         _ (when-not (and (map? request-type) (= request-keys (set (keys request-type)))) (reject! handler))
@@ -391,13 +437,14 @@
               (partial invoke-server-transport ctx invoke)
               (partial runtime/execute (assoc ctx ::runtime/named-root [handler invoke]) handler))]
     (fn []
-      (let [ring (build-router)]
+      (let [ring (build-router)
+            serve (mounted-transport function-port ring router-path run)]
         (with-meta
           (fn [request]
             (let [envelope (merge {:query-string nil :body nil :async-channel nil} (select-keys request request-keys))
-                  inputs (-> bindings (assoc-in router-path ring) (assoc-in request-path envelope))]
+                  inputs (assoc-in bindings request-path envelope)]
               (binding [*application-request* envelope]
-                (run inputs))))
+                (serve inputs))))
           (meta ring))))))
 
 

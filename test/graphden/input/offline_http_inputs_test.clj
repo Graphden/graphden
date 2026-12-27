@@ -1,6 +1,7 @@
 (ns graphden.input.offline-http-inputs-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-http-inputs :as http]
     [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.packages.records.ids :as ids]))
@@ -63,3 +64,24 @@
     (is (not (check (assoc-in complete [:bindings http/router 0 :public-name] "changed"))))
     (is (not (check (assoc-in complete [:by-id (:id (first extra)) :scope-path] []))))
     (is (not (check (update-in complete [:bindings http/ring-response] conj edge))))))
+
+
+(deftest only-an-unused-inherited-copy-of-the-original-function-can-be-removed
+  (let [[owner ancestor input branch origin] (repeatedly 5 random-uuid)
+        parent (ids/fn-id "web.ring-adapter" :router-result)
+        field (ids/slot-id parent :func)
+        source (ids/slot-id ancestor :func)
+        id (migration/derived-id :membership owner origin)
+        copy {:id id :slot-id source :position 0}
+        event {:id (random-uuid) :branch-id branch :slot-id source :created-at (java.util.Date.)}
+        ctx {:root branch :memberships {id {:id origin :fn-id ancestor}} :member-events {id [event]}
+             :origins {} :target {:fields {field {:source-slot-id source}}
+                                  :fns {parent {:parent-ids [ancestor]}}
+                                  :members {input [copy {:slot-id field :position 0}]}}}
+        check #(#'http/inherited-shadow % owner input field)]
+    (is (= copy (check ctx)))
+    (doseq [changed [(assoc-in ctx [:origins [[owner []] [source]]] (random-uuid))
+                     (assoc-in ctx [:member-events id] [event event])
+                     (assoc-in ctx [:memberships id :fn-id] (random-uuid))
+                     (assoc-in ctx [:target :members input 0 :position] 1)]]
+      (is (thrown? clojure.lang.ExceptionInfo (check changed))))))

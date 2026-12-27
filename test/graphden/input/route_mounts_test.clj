@@ -238,3 +238,44 @@
     (is (nil? (check (assoc-in scopes [[edge] :bindings (field :fallback) :expression :value] false))))
     (is (nil? (check (assoc-in scopes [[edge] :bindings (field :secondary) :expression :value] (random-uuid)))))
     (is (nil? (check (assoc-in scopes [[edge] :bindings (field :envelope) :expression :path] [(random-uuid)]))))))
+
+
+(deftest optional-router-must-have-one-writer-on-the-declared-parent
+  (let [handler (ids/fn-id "app.mcp" :_mcp-ring-response)
+        current (ids/fn-id "web.ring-adapter" :router-result-or-nil)
+        result (ids/fn-id "web.ring-adapter" :router-result)
+        port #(ids/slot-id % :func)
+        select (fn [parent writers]
+                 (#'mounts/application-port handler (port current)
+                                            {:fns {handler {:parent-ids [parent]}}
+                                             :detached-bindings (into {} (map #(vector (ids/binding-id handler (port %)) {}) writers))}))]
+    (doseq [parent [current result]]
+      (is (= (port parent) (select parent [parent])))
+      (is (thrown? clojure.lang.ExceptionInfo (select parent [current result])))
+      (is (thrown? clojure.lang.ExceptionInfo (select parent []))))
+    (is (thrown? clojure.lang.ExceptionInfo (select current [result])))
+    (is (thrown? clojure.lang.ExceptionInfo (select result [current])))))
+
+
+(deftest scoped-request-must-belong-to-the-mounted-handler
+  (let [handler (random-uuid)
+        field (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request)
+        port (ids/slot-id (ids/fn-id "web.ring-adapter" :router-result) :func)
+        row {:kind :input-field :whole-bindable? true :address [[handler [(random-uuid)]] [field]]}
+        read-path #(#'mounts/application-request-path {:public-input {:routes {[:request] %}}} handler port)]
+    (is (= [:request] (read-path row)))
+    (doseq [bad [(assoc row :whole-bindable? false) (assoc-in row [:address 0 0] (random-uuid))
+                 (assoc-in row [:address 1] [(random-uuid)]) (assoc-in row [:address 0 1] [])]]
+      (is (thrown? clojure.lang.ExceptionInfo (read-path bad))))))
+
+
+(deftest original-router-only-falls-through-for-nil
+  (let [port (ids/slot-id (ids/fn-id "web.ring-adapter" :router-result) :func)
+        run (fn [{:keys [func request]}] (func request))
+        call (fn [ring] ((#'mounts/mounted-transport port ring [:func] run) {:request :test}))
+        missing {:status 404 :headers {} :body nil}]
+    (is (nil? (call (constantly nil))))
+    (is (identical? missing (call (constantly missing))))
+    (is (false? (call (constantly false))))
+    (is (= {:body :test} (call (fn [request] {:body request}))))
+    (is (thrown? IllegalStateException (call (fn [_] (throw (IllegalStateException.))))))))

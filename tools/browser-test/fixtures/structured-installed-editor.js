@@ -138,6 +138,13 @@ async function main() {
   const page = await browser.newPage({viewport: {width: 1440, height: 1000}});
   const problems = [];
   const successful = new Set();
+  const failedRequests = [];
+  page.on('requestfailed', request => {
+    const url = new URL(request.url());
+    if (url.origin !== origin) return;
+    const scope = url.searchParams.get('scope');
+    failedRequests.push([url.pathname, scope, request.failure()?.errorText]);
+  });
   const pageErrors = [];
   const consoleErrors = [];
   page.on('console', message => {
@@ -336,7 +343,7 @@ async function main() {
       input: window.gdStructuredInputFor?.(id)?.status, occupied: window.gdStructuredInputFor?.(id)?.occupied?.length,
       overlays: document.querySelectorAll('.node-overlay').length,
     }), owner);
-    console.error(JSON.stringify({successful: [...successful], problems, pageErrors, consoleErrors, selection}));
+    console.error(JSON.stringify({successful: [...successful], problems, failedRequests, pageErrors, consoleErrors, selection}));
     throw error;
   } finally { await browser.close(); }
 }

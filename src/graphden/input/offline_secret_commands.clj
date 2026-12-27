@@ -148,22 +148,71 @@
         entries))))
 
 
-(defn- parsed-id
-  [target]
-  (let [reader (secret :_anon-275745ad569395fa)
-        getter (ids/fn-id "core.collections" :get)
-        lookup (secret :_parsed-fn-row)
+(defn- parsed-lookup
+  [target lookup reader key]
+  (let [getter (ids/fn-id "core.collections" :get)
         entity (ids/fn-id "web.crud" :get-entity)
         read-at #(paths/local-row target reader (ids/slot-id getter %))
         row (read-at :coll)]
     (prove! (and (= [entity] (get-in target [:fns lookup :parent-ids]))
                  (= reader (:ref-fn-id (paths/local-row target lookup (ids/slot-id entity :id))))
                  (= [getter] (get-in target [:fns reader :parent-ids]))
-                 (= [:fn-id nil] (mapv (comp :value read-at) [:key :default]))
+                 (= [key nil] (mapv (comp :value read-at) [:key :default]))
                  (every? (comp :value-present read-at) [:key :default])
                  (= "projection" (:expression-kind row)) (= [] (:projection-scope-path row))
                  (= 1 (count (:projection-path row)))))
     {:ref-fn-id reader :projection-path (:projection-path row)}))
+
+
+(defn- inline-frame
+  [{:keys [graph target histories root projected installed original origins]}]
+  (let [owner (secret :_rotate-inline-data)
+        condition (secret :_rotate-inline-not-found?)
+        lookup (secret :_rotate-inline-binding-row)
+        parsed (paths/slot target owner "parsed")
+        binding (paths/local-row target owner (paths/slot target owner "binding-row"))
+        entity (ids/fn-id "web.crud" :get-entity)
+        fetch (paths/local-row target lookup (ids/slot-id entity :id))
+        reader (parsed-lookup target lookup (:ref-fn-id fetch) :binding-id)
+        edge (:id (paths/local-row target owner (paths/slot target owner "clauses")))
+        item (one (filter #(zero? (:position %)) (get-in graph [:items-by-binding edge])))
+        id (:id item)
+        path [edge id]
+        stamp (revisions/single-root-event root (projected id))
+        old (revisions/single-root-event root (get-in histories [:item id]))
+        rows (get-in target [:bindings owner])
+        relay (one (filter #(= path (:scope-path %)) rows))
+        caller (one (filter #(= [(:id binding) (:id fetch)] (:scope-path %)) rows))
+        {:keys [step rows]} (guard owner path condition parsed reader)]
+    (prove! (and (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [owner condition])
+                 (= lookup (:ref-fn-id binding))
+                 (= (secret :_rotate-inline-parsed) (:ref-fn-id (paths/local-row target owner parsed)))
+                 (= "binding" (:value (paths/local-row target lookup (ids/slot-id entity :entity-type))))
+                 (= [condition edge id] (mapv old [:ref-fn-id :binding-id :item-id]))
+                 (= condition (:ref-fn-id item) (:ref-fn-id stamp))
+                 (= (:id old) (:id stamp)) (= (:created-at old) (:created-at stamp))
+                 (= (:created-at stamp) (:created-at (revisions/single-root-event root (projected (:id relay)))))
+                 (= [(:projection-path reader) [parsed]] (mapv caller [:target-path :projection-path]))
+                 (= (:target-path binding) (:target-path relay) (:projection-path relay))
+                 (every? #(and (= "projection" (:expression-kind %)) (= [] (:projection-scope-path %))) [relay caller])
+                 (every? #(let [e (revisions/single-root-event root (projected (:id %)))]
+                            (and e (not (pos? (compare (:created-at e) (:created-at stamp))))))
+                         (concat [binding caller] (get-in target [:bindings lookup])
+                                 (get-in target [:bindings (:ref-fn-id fetch)])))
+                 (not-any? #(or (projected (:id %)) (origins [[owner (:scope-path %)] (:target-path %)])) rows)
+                 (not (origins [[owner (conj path step)] (:target-path relay)]))))
+    {:owner owner :routes rows :adapter-stamps (zipmap (map :id rows) (repeat stamp))
+     :edits {id {:ref-fn-id choice} (:id relay) {:scope-path (conj path step)}}}))
+
+
+(defn guard-inline-binding
+  "Keep the original not-found arm when URI parsing yields no binding UUID.
+   Place the guard at the first condition's own event, before the mounted call."
+  [ctx plan install]
+  (try
+    (install (:target ctx) plan [(inline-frame ctx)] [])
+    (catch clojure.lang.ExceptionInfo e
+      (when-not (= ::paths/unsupported (:type (ex-data e))) (throw e)))))
 
 
 (defn- guarded-frame
@@ -183,7 +232,7 @@
                                 (= [] (:scope-path row)) (= "ref" (:expression-kind row))
                                 (= (:fn-id row) (get-in target [:by-id binding-id :ref-fn-id]))))
                    [id (guard owner [binding-id id] ref-fn-id source reader)]))
-        changes (into {} [(change 0 :_delete-secret-not-found? parsed (parsed-id target))
+        changes (into {} [(change 0 :_delete-secret-not-found? parsed (parsed-lookup target (secret :_parsed-fn-row) (secret :_anon-275745ad569395fa) :fn-id))
                           (change 2 :_delete-secret-not-a-secret? local nil)])
         edits (assoc (zipmap (keys changes) (repeat {:ref-fn-id choice})) (:id leaf) {:target-path [local]})
         move (fn [{:keys [scope-path target-path projection-path] :as row}]

@@ -11,6 +11,7 @@
     [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-secret-commands :as secrets]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
@@ -170,6 +171,9 @@
       (contains? callbacks/comparison-handlers handler)))
 
 
+(def ^:private inline-handler (ids/fn-id "app.secrets" :rotate-inline-binding-handler))
+
+
 (defn- mount
   [{:keys [graph target list-paths installed original root] :as ctx} plan
    {:keys [trusted install closure resolve-plan analyze] :as ops} owner issues]
@@ -177,10 +181,13 @@
         handler (:ref-fn-id writer)
         labels (filter :public-name (get-in target [:bindings handler]))
         branch? (branch-handler? handler)
+        inline? (and (= handler inline-handler) (= owner (ids/fn-id "app.routes" :api-secret-binding-rotate))
+                     (= ["/secret-bindings/:binding-id"]
+                        (mapv :value (filter :value-present (get-in target [:bindings owner])))))
         params (if (callbacks/comparison-handlers handler) ["branch-row" "request" "default"] ["request" "default"])
         arguments (mapv keyword (conj params "limit"))
         [literal-issue & others] (remove #(= (:id writer) (:id %)) issues)]
-    (when (and writer (some #(= (:id writer) (:id %)) issues) (= branch? (nil? literal-issue)) (empty? others)
+    (when (and writer (some #(= (:id writer) (:id %)) issues) (= (or branch? inline?) (nil? literal-issue)) (empty? others)
                (= params (get-in target [:fns handler :lambda-params]))
                (= (count arguments) (count labels)) (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [owner handler]))
       (when-let [scope (methods/method-scope graph @list-paths owner (:id writer) handler)]
@@ -193,20 +200,21 @@
                               (fn [id [via path]]
                                 (when-let [[[root route] field] (source-address links [[id via] path])]
                                   (when (= id root) [route field])))))]
-            (when (and (revisions/single-root-event root [stamp]) (or branch? literal))
-              (when-let [mounted (callbacks/install-anchored-request
-                                   ctx (if literal (install target plan [literal] [literal-issue]) plan)
-                                   trusted writer scope stamp cuts (mapv #(dissoc % :author-id :author-label) labels) source-of)]
-                (when-let [updated (resolve-plan mounted)]
-                  (let [result (restore-inputs updated mounted ops [handler])]
-                    (when-not (identical? result mounted)
-                      (when-let [after (:target (resolve-plan result))]
-                        (let [a (analyze after owner)
-                              b (analyze after handler)]
-                          (when (and (= :checked (:status a) (:status b))
-                                     (= [:limit] (mapv :name (get-in a [:public-input :root :fields])))
-                                     (= arguments (mapv :name (get-in b [:public-input :root :fields]))))
-                            result))))))))))))))
+            (when (and (revisions/single-root-event root [stamp]) (or branch? inline? literal))
+              (when-let [anchored (callbacks/install-anchored-request
+                                    ctx (if literal (install target plan [literal] [literal-issue]) plan)
+                                    trusted writer scope stamp cuts (mapv #(dissoc % :author-id :author-label) labels) source-of)]
+                (when-let [mounted (if inline? (secrets/guard-inline-binding ctx anchored install) anchored)]
+                  (when-let [updated (resolve-plan mounted)]
+                    (let [result (restore-inputs updated mounted ops [handler])]
+                      (when-not (identical? result mounted)
+                        (when-let [after (:target (resolve-plan result))]
+                          (let [a (analyze after owner)
+                                b (analyze after handler)]
+                            (when (and (= :checked (:status a) (:status b))
+                                       (= [:limit] (mapv :name (get-in a [:public-input :root :fields])))
+                                       (= arguments (mapv :name (get-in b [:public-input :root :fields]))))
+                              result)))))))))))))))
 
 
 (defn- anchored-handler?
@@ -227,7 +235,8 @@
         eligible? (fn [[_ issues]]
                     (and (or (= 2 (count issues))
                              (and (= 1 (count issues))
-                                  (branch-handler? (get-in target [:by-id (:id (first issues)) :ref-fn-id]))))
+                                  (let [handler (get-in target [:by-id (:id (first issues)) :ref-fn-id])]
+                                    (or (= handler inline-handler) (branch-handler? handler)))))
                          (some (partial anchored-handler? target) issues)))]
     (first
       (reduce (fn [[current state :as prior] [owner issues]]

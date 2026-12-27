@@ -73,3 +73,25 @@
             (#'commands/usage-list frame (update-in target [:fields port] merge patch) writer))))
     (is (thrown? clojure.lang.ExceptionInfo
           (#'commands/usage-list (update frame :routes conj (last (:routes frame))) target writer)))))
+
+
+(deftest inline-rotation-guards-only-the-original-binding-id-lookup
+  (let [[reader lookup parsed] (repeatedly 3 random-uuid)
+        entity (ids/fn-id "web.crud" :get-entity)
+        getter (ids/fn-id "core.collections" :get)
+        literal (fn [key value]
+                  {:scope-path [] :target-path [(ids/slot-id getter key)]
+                   :expression-kind "value" :value-present true :value value})
+        idx {:fns {lookup {:parent-ids [entity]} reader {:parent-ids [getter]}}
+             :bindings {lookup [{:scope-path [] :target-path [(ids/slot-id entity :id)] :ref-fn-id reader}]
+                        reader [(literal :key :binding-id) (literal :default nil)
+                                {:scope-path [] :target-path [(ids/slot-id getter :coll)]
+                                 :expression-kind "projection" :projection-scope-path [] :projection-path [parsed]}]}}
+        identify #(#'commands/parsed-lookup % lookup reader :binding-id)]
+    (is (= {:ref-fn-id reader :projection-path [parsed]} (identify idx)))
+    (doseq [changed [(assoc-in idx [:bindings reader 0 :value] :fn-id)
+                     (assoc-in idx [:bindings reader 1 :value] (random-uuid))
+                     (assoc-in idx [:bindings reader 2 :projection-scope-path] [(random-uuid)])
+                     (assoc-in idx [:bindings lookup 0 :ref-fn-id] (random-uuid))
+                     (assoc-in idx [:fns reader :parent-ids] [entity])]]
+      (is (thrown? clojure.lang.ExceptionInfo (identify changed))))))

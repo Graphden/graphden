@@ -695,8 +695,12 @@
         supplied (lookup path target)]
     (and (= field [(:id receiver)]) (= target [(:id supplied)])
          (simple-keyword? (:name supplied)) (= (:name supplied) (:name receiver))
-         (true? (:required supplied)) (not (contains? supplied :default))
-         (false? (:required receiver)) (contains? receiver :default) (nil? (:default receiver))
+         (not (contains? supplied :default)) (false? (:required receiver)) (nil? (:default receiver))
+         (or (and (true? (:required supplied)) (contains? receiver :default))
+             ;; A whole Ring record becomes mandatory through its children.
+             ;; same-public-field? also checks the effective public port.
+             (and (query-record? supplied) (query-record? receiver) (false? (:required supplied))
+                  (not (contains? receiver :default))))
          (= domain (:type receiver)) (= actual (:type supplied) (nullable-record-member domain)))))
 
 

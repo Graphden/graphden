@@ -650,10 +650,17 @@
   [{:keys [expressions scopes]} analysis]
   (when (some #{(ids/fn-id "app.editor" :_pv-page-html)} (get-in analysis [:scopes [] :declaration-order]))
     (let [{:keys [address required required-now?]} (get-in analysis [:public-input :routes [:request]])
-          lookups (filter #(= entity-read (:base-fn-id %)) (vals scopes))]
-      (when (and required required-now? (= :supplied (:op (expressions address)))
+          lookups (filter #(= entity-read (:base-fn-id %)) (vals scopes))
+          {:keys [op fields]} (expressions address)
+          anchor (case op
+                   :supplied address
+                   :record (when (and (= method/request-keys (set (map first fields)))
+                                      (every? #(= :supplied (:op (expressions (second %)))) fields))
+                             (get (into {} fields) :uri))
+                   nil)]
+      (when (and required required-now? anchor
                  (next lookups) (every? #(= (ids/fn-id "app.lookups" :_frbi-row) (:target-id %)) lookups))
-        {address address}))))
+        {address anchor}))))
 
 
 (defn with-query-read-keys

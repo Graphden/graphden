@@ -3921,3 +3921,23 @@
                      (assoc-in analysis (conj receiver :default) {})
                      (assoc-in analysis (conj receiver :type-id) (random-uuid))]]
       (is (not (matches? changed cell))))))
+
+
+(deftest whole-ring-record-can-supply-its-nullable-query-port
+  (let [[left right a b] (repeatedly 4 random-uuid)
+        request (ids/fn-id "web.ring-adapter" :ring-request-shape)
+        actual {:uri :text}
+        domain [:union :null actual]
+        source {:id a :name :request :type-id request :type actual :required false}
+        reader {:id b :name :request :type-id (migration/derived-id :query-request-type request)
+                :type domain :required false}
+        matches? (fn [from to]
+                   (#'ir/required-public-record?
+                    {:scopes {[left] {:declared-contract {:fields [from]}}
+                              [right] {:declared-contract {:fields [to]}}}}
+                    [right] [b] [left] [a] domain actual))]
+    (is (matches? source reader))
+    (is (not (matches? (assoc source :default nil) reader)))
+    (is (not (matches? source (assoc reader :default {}))))
+    (is (not (matches? source (assoc reader :type-id (random-uuid)))))
+    (is (not (matches? (assoc source :type {:uri :keyword}) reader)))))

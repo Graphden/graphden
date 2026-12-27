@@ -688,3 +688,20 @@
     (is (nil? (anchors plan (assoc-in analysis [:public-input :routes [:request] :required-now?] false))))
     (is (nil? (anchors (assoc-in plan [:scopes :banner :target-id] (random-uuid)) analysis)))
     (is (nil? (anchors (assoc-in plan [:expressions site :op] :invoke) analysis)))))
+
+
+(deftest whole-preview-record-uses-a-cell-from-this-invocation
+  (let [page (ids/fn-id "app.editor" :_pv-page-html)
+        site [(random-uuid) [(random-uuid)]]
+        fields (mapv #(vector % [site [(random-uuid)]]) method/request-keys)
+        call {:base-fn-id (ids/fn-id "web.crud" :get-entity) :target-id (ids/fn-id "app.lookups" :_frbi-row)}
+        plan {:expressions (assoc (zipmap (map second fields) (repeat {:op :supplied}))
+                                  site {:op :record :fields fields})
+              :scopes {:title call :banner call}}
+        analysis {:scopes {[] {:declaration-order [page]}}
+                  :public-input {:routes {[:request] {:address site :required true :required-now? true}}}}
+        uri (:uri (into {} fields))
+        anchors #'memo/preview-request]
+    (is (= {site uri} (anchors plan analysis)))
+    (is (nil? (anchors (assoc-in plan [:expressions uri :op] :invoke) analysis)))
+    (is (nil? (anchors (assoc-in plan [:expressions site :fields] (pop fields)) analysis)))))

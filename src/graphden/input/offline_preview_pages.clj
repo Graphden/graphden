@@ -106,6 +106,22 @@
                  writers))))
 
 
+(defn- prefer-whole-request
+  "Keep a complete Ring record as the source for its nullable readers.
+   Place the independent default on the scripts operand after the body."
+  [analysis]
+  (let [ports (get-in analysis [:public-input :routes])
+        select (fn [k pred]
+                 (some (fn [[path port]]
+                         (when (and (= k (peek path)) (= :input-field (:kind port)) (pred path port))
+                           (:address port))) (sort-by key ports)))
+        request-port (select :request (fn [_ port] (map? (:type port))))
+        default-port (select :default (fn [path _] (= :scripts (first path))))]
+    (if (and request-port default-port)
+      (assoc analysis ::inputs/preferred-reader {:request request-port :default default-port})
+      analysis)))
+
+
 (defn- stable-labels
   [{:keys [root graph timeline list-paths] :as ctx} owner analysis family]
   (let [at (:graph @timeline)
@@ -132,7 +148,7 @@
   (when (and (installed owner) (migration/same-edn? (installed owner) (original owner))
              (inherited-options? ctx owner))
     (when-let [family (closure owner)]
-      (when-let [[labels stamp] (stable-labels ctx owner (analyze target owner) family)]
+      (when-let [[labels stamp] (stable-labels ctx owner (prefer-whole-request (analyze target owner)) family)]
         (let [steps (route-steps labels [] true true)
               frame {:owner owner :routes labels :adapter-stamps (zipmap (map :id labels) (repeat stamp))}
               checked (analyze (add-frame target frame) owner)]

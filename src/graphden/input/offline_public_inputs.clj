@@ -264,8 +264,9 @@
                            (nested-get-defaults owner uses links analysis sites exposed)
                            (::alias-peers analysis) (distinct-reads owner original uses links analysis sites exposed)
                            :else [found nil])
+        preferred (get-in analysis [::preferred-reader ext-name])
         [leader & others] (sort-by (fn [{:keys [address type path required] :as route}]
-                                     [(= type :any)
+                                     [(and preferred (not= preferred address)) (= type :any)
                                       (and (types/type-var? type) (boolean (some #(presence-test? analysis links % route) routes)))
                                       (not required) (not (supplies-all? routes route))
                                       (not= [slot-id] (second address))
@@ -286,6 +287,9 @@
            (every? (fn [{[[_ via] _] :address :as route}]
                      (and (seq via) (not= source via)
                           (or (presence-test? analysis links leader route)
+                              (and (= :request ext-name) (= preferred (:address leader))
+                                   (types/record-type? (:type leader)) (= ambient/request-keys (set (keys (:type leader))))
+                                   (= [:union :null (:type leader)] (:type route)))
                               (= (dissoc leader :address :path) (dissoc route :address :path))
                               (and (false? (:required route)) (false? (:required-now? route))
                                    (or (= :any (:type route))

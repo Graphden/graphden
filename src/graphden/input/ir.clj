@@ -3262,30 +3262,19 @@
       default-source (assoc :default-source default-source))))
 
 
-(defn- overrides-inherited-literal?
-  [analysis scope entry {[from :as source] :default-source}]
-  (let [node (get-in analysis [:scopes (second scope)])
-        fallback (get-in node [:bindings source])]
-    (and (= scope from)
-         (= (:fn-id node) (:origin-fn-id entry))
-         (some #{(:origin-fn-id fallback)} (butlast (:declaration-order node)))
-         (= :literal (get-in fallback [:reference :mode]))
-         (= :value (get-in fallback [:expression :kind])))))
-
-
-(defn- selected-sibling-default?
-  "The selector already reads this exact default when both keys are absent."
-  [analysis [owner path :as scope] entry {:keys [default-source type]}]
-  (when (and (:callback-selector? entry) (= type :any (:expected-type entry))
-             (= scope (first default-source)) (not= default-source (:address entry))
-             (= {:kind :ref :fn-id callback-map/selector-id} (:expression entry)))
-    (let [child (conj path (:binding-id entry))
-          at [[owner child] [(ids/slot-id callback-map/selector-id :fallback)]]
-          fallback (get-in analysis [:scopes child :bindings at])
-          ref (:reference fallback)]
-      (and (= :projection (:mode ref)) (= default-source (:source ref))
-           (= {:kind :projection :scope scope :path (second default-source)} (:expression fallback))
-           (not-any? ref [:presence-source :nil-when-absent?])))))
+(defn- bound-value?
+  "An explicit producer supplies a value even when its result is nil.
+   A plain projection has that guarantee only if its source does."
+  [analysis entry]
+  (loop [{:keys [reference]} entry seen #{}]
+    (let [{:keys [mode source]} reference]
+      (case mode
+        (:literal :identity :value :resolved-value :graph-callable :callable-producer) true
+        :projection (if (and source (not (contains? seen source))
+                             (not-any? reference [:sibling-default :presence-source :nil-when-absent?]))
+                      (recur (get-in analysis [:scopes (second (first source)) :bindings source]) (conj seen source))
+                      false)
+        false))))
 
 
 (defn- explicit-default-source?
@@ -3341,10 +3330,9 @@
                (not (and entry (or (and (= :read (:op expression))
                                         (= (:default-source node) (:default-source expression))
                                         (not-any? expression [:nil-when-absent? :presence-source]))
-                                   (overrides-inherited-literal? analysis scope entry node)
+                                   (bound-value? analysis entry)
                                    (explicit-default-source? scope entry node)
-                                   (forwarded-sibling-default? analysis scope entry node)
-                                   (selected-sibling-default? analysis scope entry node)))))
+                                   (forwarded-sibling-default? analysis scope entry node)))))
       (reject! :occupied-field-default {:address address}))
     (into {address (assoc expression :type type)}
           (when (= :record (:op expression))

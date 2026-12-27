@@ -2604,21 +2604,6 @@
     (is (nil? (check model (assoc-in expressions [via :source] reader))))))
 
 
-(deftest only-an-inherited-literal-can-yield-to-the-local-writer
-  (let [[owner parent slot] (repeatedly 3 random-uuid)
-        scope [owner []]
-        source [scope [slot]]
-        field {:default-source source}
-        model {:scopes {[] {:fn-id owner :declaration-order [parent owner]
-                            :bindings {source {:origin-fn-id parent :reference {:mode :literal}
-                                               :expression {:kind :value :value nil}}}}}}
-        check #(#'ir/overrides-inherited-literal? %1 scope {:origin-fn-id %2} field)]
-    (is (check model owner))
-    (is (not (check model parent)))
-    (is (not (check (assoc-in model [:scopes [] :bindings source :origin-fn-id] owner) owner)))
-    (is (not (check (assoc-in model [:scopes [] :bindings source :reference :mode] :value) owner)))))
-
-
 (deftest filter-checks-projected-registry-rows-on-demand
   (let [id (ids/fn-id "core.hof" :filter)
         scope [(random-uuid) []]
@@ -4213,27 +4198,6 @@
     (is (= #{handler nested} (dependent closure (assoc-in expressions [limit :default-source] [root [:fallback]]))))))
 
 
-(deftest callback-selector-must-preserve-the-exact-sibling-default
-  (let [scope [(random-uuid) [(random-uuid)]]
-        id (random-uuid)
-        child (conj (second scope) id)
-        fallback [scope [(random-uuid)]]
-        entry {:callback-selector? true :binding-id id :expected-type :any :address [scope [(random-uuid)]]
-               :expression {:kind :ref :fn-id callback-map/selector-id}}
-        at [[(first scope) child] [(ids/slot-id callback-map/selector-id :fallback)]]
-        node {:default-source fallback :type :any}
-        operand {:expression {:kind :projection :scope scope :path (second fallback)}
-                 :reference {:mode :projection :source fallback}}
-        accepts? (fn [candidate value]
-                   (#'ir/selected-sibling-default? {:scopes {child {:bindings {at value}}}} scope candidate node))]
-    (is (accepts? entry operand))
-    (is (not (accepts? (dissoc entry :callback-selector?) operand)))
-    (is (not (accepts? (assoc entry :address fallback) operand)))
-    (is (not (accepts? entry (assoc-in operand [:reference :nil-when-absent?] true))))
-    (is (not (accepts? entry (assoc-in operand [:reference :source] (:address entry)))))
-    (is (not (accepts? entry (assoc-in operand [:expression :path] [(random-uuid)]))))))
-
-
 (deftest projected-map-overrides-have-separate-fallbacks
   (let [id (random-uuid)
         root [id []]
@@ -4387,3 +4351,21 @@
     (is (fn? keys-for))
     (is (= {} (keys-for handler)))
     (is (identical? (keys-for handler) (keys-for handler)))))
+
+
+(deftest explicit-producers-override-defaults-through-plain-projections
+  (let [[owner binding field other] (repeatedly 4 random-uuid)
+        source [[owner []] [field]]
+        intermediate [[owner [binding]] [other]]
+        project (fn [address] {:reference {:mode :projection :source address}})
+        entry (project intermediate)
+        model {:scopes {[binding] {:bindings {intermediate (project source)}}}}
+        check (fn [writer] (#'ir/bound-value? (assoc-in model [:scopes [] :bindings source] writer) entry))]
+    (is (check {:reference {:mode :literal} :expression {:kind :value :value nil}}))
+    (is (check {:reference {:mode :value}}))
+    (is (not (#'ir/bound-value? model entry)))
+    (is (not (check (project intermediate))))
+    (is (not (check (project source))))
+    (doseq [flag [:presence-source :nil-when-absent? :sibling-default]]
+      (is (not (#'ir/bound-value? (assoc-in model [:scopes [] :bindings source :reference :mode] :value)
+                                  (assoc-in entry [:reference flag] true)))))))

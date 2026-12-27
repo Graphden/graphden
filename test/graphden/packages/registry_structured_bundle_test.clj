@@ -13,7 +13,6 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.registry-shared :as shared]
     [graphden.packages.sync :as sync]
-    [graphden.storage.postgres.test-setup :as pg]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.test-infra.impls :as impls]
@@ -229,16 +228,7 @@
       (is (= #{[(:id before) old-id] [(:id after) new-id]} (set (map (juxt :id :ref-fn-id) (history)))))
       (is (zero? (rewrite ctx new)))
       (is (= after (winner edge)))
-      (is (= 2 (count (history)))))
-    (testing "a legacy list edge cannot disappear from a structured update"
-      (let [legacy (sp/create-entity storage :fn {:name "legacy-list-consumer"})
-            slot (pg/create-slot! storage "items" :any)
-            binding (pg/create-binding! storage (:id legacy) (:id slot))
-            item (pg/create-list-item! storage (:id binding) 0 :ref-fn-id old-id)]
-        (is (= :unsupported-legacy-reference
-               (try (rewrite ctx new)
-                    (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))
-        (is (= old-id (:ref-fn-id (sp/read-entity storage :binding-list-item (:id item)))))))))
+      (is (= 2 (count (history)))))))
 
 
 (deftest registry-version-rewrites-structured-project-references

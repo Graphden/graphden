@@ -268,12 +268,6 @@
     (testing "a partial installation or a different installed identity cannot be exported"
       (is (thrown? clojure.lang.ExceptionInfo (export-installed (update data :fn pop) installed)))
       (is (thrown? clojure.lang.ExceptionInfo (export-installed (assoc-in data [:input-binding 0 :value] "Bea") installed))))
-    (testing "the same owner cannot have a live legacy body"
-      (let [row {:id source-binding :fn-id source :slot-id field :value "Ada"}]
-        (is (= :mixed-export-body
-               (try
-                 (export-installed (assoc data :binding [row]) installed)
-                 (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))))
     (testing "even an independently installed body must be representable"
       (doseq [unsupported [(assoc-in data [:input-binding 0 :terminal] true)
                            (assoc-in data [:fn 1 :base-fn-id] root)

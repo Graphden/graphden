@@ -60,8 +60,7 @@
 
 
 (defn structured-definition?
-  "Recognize structured syntax, including unsupported forms that must never
-   fall through to the legacy parser."
+  "Route every structured form through the module validator."
   [definition]
   (and (map? definition) (boolean (some #(contains? definition %) [:bind :input :configure :input-format :installed-parent]))))
 
@@ -297,11 +296,6 @@
          :namespace-id namespace-id))
 
 
-(defn- legacy-body?
-  [storage ids]
-  (seq (sp/query-bounded-entities storage :binding {:fn-id (vec ids)} 1)))
-
-
 (defn- plain-alias?
   [row]
   (not-any? #(some? (get row %)) [:description :base-fn-id :return-type-fn-id :constraint :lambda-params]))
@@ -316,15 +310,14 @@
          frozen (view/collect-roots storage ids (tenancy/browser-source-policy storage))
          by-owner (group-by :fn-id (vals (:bindings frozen)))
          indexed (assoc frozen :bindings by-owner)]
-     (and (not (legacy-body? storage ids))
-          (every? (fn [{:keys [fn-id bindings names] :as definition}]
-                    (let [namespace-id (:namespace-id (get owners fn-id))]
-                      (and (= path (get namespaces namespace-id))
-                           (or (not (:installed-alias? definition))
-                               (and (plain-alias? (get owners fn-id)) (empty? (get-in frozen [:members fn-id]))))
-                           (body-matches? ctx (view/collect-frozen fn-id indexed) (child-row namespace-id definition)
-                                          (into (if (:installed-alias? definition) bindings (mapv binding-row bindings)) names) (get by-owner fn-id)))))
-                  definitions)))))
+     (every? (fn [{:keys [fn-id bindings names] :as definition}]
+               (let [namespace-id (:namespace-id (get owners fn-id))]
+                 (and (= path (get namespaces namespace-id))
+                      (or (not (:installed-alias? definition))
+                          (and (plain-alias? (get owners fn-id)) (empty? (get-in frozen [:members fn-id]))))
+                      (body-matches? ctx (view/collect-frozen fn-id indexed) (child-row namespace-id definition)
+                                     (into (if (:installed-alias? definition) bindings (mapv binding-row bindings)) names) (get by-owner fn-id)))))
+             definitions))))
 
 
 (declare export-reference-subset installed-source)
@@ -457,15 +450,13 @@
 
 
 (defn install!
-  "Own the commit and return the same ID and namespace receipt as the V1 installer."
+  "Install a module and return its function IDs and namespace."
   [storage source ctx]
   (assert-authenticated!)
   (bind/with-input-write storage
                          (fn [snapshot]
                            (let [ctx (assoc ctx :storage snapshot)
                                  definitions (when-not (registry-module/module? source) (registry-definitions ctx snapshot source))
-                                 _ (when (and definitions (legacy-body? snapshot (map :fn-id definitions)))
-                                     (reject! :legacy-body))
                                  path (:namespace source)
                                  namespaces (loader/sync-namespaces! snapshot #{path})
                                  namespace-id (get namespaces path)]
@@ -540,7 +531,7 @@
                           (parse-module ctx storage (dissoc source :input-names) references))
         ids (mapv :fn-id definitions)
         owners (sp/read-entities storage :fn ids)]
-    (when (or (some owned/owned-fn-id? ids) (legacy-body? storage ids))
+    (when (some owned/owned-fn-id? ids)
       (reject! :owner-conflict))
     (doseq [{:keys [bindings contract]} definitions
             binding bindings
@@ -603,8 +594,7 @@
         definitions (registry-definitions ctx storage source)
         owners (sp/read-entities storage :fn (mapv :fn-id definitions))
         present (filterv #(contains? owners (:fn-id %)) definitions)]
-    (when (or (legacy-body? storage (mapv :fn-id definitions))
-              (and (seq present) (not (complete? ctx storage present owners path))))
+    (when (and (seq present) (not (complete? ctx storage present owners path)))
       (reject! :body-mismatch))
     [path definitions]))
 
@@ -703,7 +693,7 @@
 
 
 (defn- export-child
-  [ctx storage paths frozen owner graph-owners definition]
+  [ctx paths frozen owner graph-owners definition]
   (let [{:keys [parent-ids input-type-fn-id description]} (get-in frozen [:fns owner])
         [parent] parent-ids
         {parent-name :name namespace-id :namespace-id} (get-in frozen [:fns parent])
@@ -713,7 +703,7 @@
     (when-not (and (= 1 (count parent-ids)) (string? parent-name) (string? parent-path)
                    (= parent (ids/fn-id parent-path (keyword parent-name)))
                    (uuid? input-type-fn-id) (= input-type-fn-id (primitive-types parent))
-                   (run/authorable-package-root? ctx frozen parent) (not (legacy-body? storage [owner])))
+                   (run/authorable-package-root? ctx frozen parent))
       (reject! :unsupported-export-owner))
     (let [contract (descriptor/resolve-contract frozen parent)
           graph (run/compiled-analysis ctx frozen owner)
@@ -752,7 +742,7 @@
         indexed (assoc frozen :bindings by-owner)
         result (mapv (fn [{path :namespace :keys [name] :as definition}]
                        (if-let [owner (when (keyword? name) (owners [path (clojure.core/name name)]))]
-                         (export-child ctx storage paths (view/collect-frozen owner indexed) owner graph-owners definition)
+                         (export-child ctx paths (view/collect-frozen owner indexed) owner graph-owners definition)
                          definition))
                      definitions)]
     (if graph-owners (graph-module result) (registry-module result))
@@ -796,10 +786,6 @@
               (lazy-seq
                 (if-let [frozen (collect batch)]
                   (do
-                    ;; The legacy envelope can infer :args from declarations
-                    ;; alone. Reject only actual conflicting legacy bindings.
-                    (when (legacy-body? storage batch)
-                      (reject! :mixed-export-body))
                     (when (and visible (not-every? visible (keys (:fns frozen))))
                       (reject! :incomplete-export-graph))
                     (when check!
@@ -813,8 +799,7 @@
 
 (defn- verify-skipped-bodies!
   "On the target branch, verify the supplied installed compositions and
-   their full dependency closure before adoption, sync or pruning. The
-   ordinary ownership predicate stays pure and applies to legacy defs too."
+   their full dependency closure before adoption, sync or pruning."
   [ctx storage definitions]
   (when (nil? definitions) (reject! :missing-stock-source-definitions))
   (let [catalog (installed-source ctx)
@@ -985,8 +970,7 @@
                                       (when installed [(:id installed) entry]))) definitions)
           ids (mapv :id rows)
           bound-owners (into #{} (map :fn-id) (view/authorized-bindings storage ids 8192))]
-      (when (or (legacy-body? storage ids)
-                (seq (sp/query-bounded-entities storage :fn-slot {:fn-id ids} 1)))
+      (when (seq (sp/query-bounded-entities storage :fn-slot {:fn-id ids} 1))
         (reject! :unsupported-export-owner))
       (into {}
             (map (fn [{:keys [id name namespace-id parent-ids input-type-fn-id] :as row}]
@@ -1076,8 +1060,7 @@
         frozen (view/collect-roots storage [old new] (tenancy/browser-source-policy storage))
         contract #(select-keys (get-in frozen [:fns %]) [:parent-ids :input-type-fn-id])
         rows (group-by :fn-id (vals (:bindings frozen)))]
-    (when-not (and (not (legacy-body? storage [old]))
-                   (= (contract old) (contract new))
+    (when-not (and (= (contract old) (contract new))
                    (= (literal-shape old (rows old)) (literal-shape new (rows new))))
       (reject! :incompatible-successor))))
 
@@ -1102,11 +1085,8 @@
 (defn- project-references
   [storage namespaces root targets]
   (when (empty? targets) (reject! :missing-source))
-  (let [query {:ref-fn-id targets}
-        refs (reference-edges storage root targets)
+  (let [refs (reference-edges storage root targets)
         owners (sp/read-entities storage :fn (mapv :fn-id refs))]
-    (when (some #(seq (sp/query-entities storage % query)) [:binding :binding-list-item])
-      (reject! :unsupported-legacy-reference))
     (filterv (fn [{:keys [fn-id]}]
                (let [path (get namespaces (:namespace-id (get owners fn-id)))]
                  (when (str/blank? path) (reject! :unknown-reference-owner))

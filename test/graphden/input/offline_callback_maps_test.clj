@@ -593,3 +593,39 @@
         (doseq [change [{:id (random-uuid)} {:public-root true} {:projection-path [(random-uuid)]}
                         {:fn-id (random-uuid)} {:scope-path []}]]
           (is (not (callback-map/generated-forwarding? (merge row change)))))))))
+
+
+(deftest branch-command-activates-on-one-complete-options-list
+  (let [owner (ids/fn-id "app.branches" :_branch-create-entries)
+        root (random-uuid)
+        edge (random-uuid)
+        stamp {:branch-id root :change-id (random-uuid) :change-revision 8 :created-at #inst "2026-01-02"}
+        items (mapv (fn [n] {:id (random-uuid) :position n :binding-id edge :ref-fn-id (random-uuid)}) (range 5))
+        events (into {} (map (fn [item]
+                               [(:id item) [(merge stamp item {:id (random-uuid) :item-id (:id item)})]])) items)
+        ctx {:graph {:bindings-by-fn {owner [{:id edge :list-append true}]}
+                     :items-by-binding {edge (reverse items)}}
+             :branch root :item-history events}
+        path [:item-history (:id (second items)) 0]
+        activate #'callbacks/branch-options-activation]
+    (is (= (:id (first items)) (:item-id (activate ctx))))
+    (is (nil? (activate (update-in ctx [:graph :items-by-binding edge] rest))))
+    (doseq [patch [{:branch-id (random-uuid)} {:change-revision 9} {:ref-fn-id (random-uuid)}
+                   {:created-at #inst "2026-01-03"} {:binding-id (random-uuid)}]]
+      (is (nil? (activate (update-in ctx path merge patch)))))))
+
+
+(deftest branch-command-only-forwards-known-http-readers
+  (let [branch (partial ids/fn-id "app.branches")
+        owner (branch :_create-branch-data-http)
+        scope [(random-uuid)]
+        target [(random-uuid)]
+        row {:fn-id owner :id (migration/derived-id :inherited-reader owner scope target)
+             :scope-path scope :target-path target :value-present false
+             :expression-kind "projection" :projection-scope-path []}]
+    (doseq [[reader field] [[:_create-branch-id-invalid? :parsed] [:_anon-fd8ceb3386f85c9e :resolved-parent]]]
+      (let [reader-row (assoc row :projection-path [(ids/slot-id (branch reader) field)])]
+        (is (callback-map/generated-forwarding? reader-row))
+        (doseq [patch [{:id (random-uuid)} {:public-root true} {:projection-path [(random-uuid)]}
+                       {:scope-path []} {:fn-id (random-uuid)}]]
+          (is (not (callback-map/generated-forwarding? (merge reader-row patch)))))))))

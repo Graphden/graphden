@@ -507,6 +507,16 @@
          (= id (migration/derived-id kind fn-id scope-path target-path)))))
 
 
+(defn- branch-command-read?
+  [{:keys [fn-id id scope-path target-path public-root]} source]
+  (let [branch (partial ids/fn-id "app.branches")]
+    (and (= fn-id (branch :_create-branch-data-http))
+         (not public-root) (seq scope-path)
+         (or (= source [(ids/slot-id (branch :_create-branch-id-invalid?) :parsed)])
+             (= source [(ids/slot-id (branch :_anon-fd8ceb3386f85c9e) :resolved-parent)]))
+         (= id (migration/derived-id :inherited-reader fn-id scope-path target-path)))))
+
+
 (defn generated-forwarding?
   [{:keys [id fn-id scope-path target-path] :as row}]
   (when-let [source (forwarding-source row)]
@@ -524,6 +534,7 @@
                (= source [(ids/slot-id fn-id :request)])
                (= id (migration/derived-id :inherited-reader fn-id scope-path target-path)))
           (execution-parser-read? row source)
+          (branch-command-read? row source)
           (action-result-reader? row)
           (form-data-reader? row)))))
 
@@ -931,7 +942,7 @@
   [ctx [_ path] row]
   (when (selector? row)
     (when-let [{:keys [id fn-id scope-path target-path] :as selection} (covered-row ctx path row)]
-      (when (and (seq scope-path)
+      (when (and (vector? scope-path)
                  (= id (migration/derived-id :callback-envelope-lookup fn-id scope-path target-path)))
         (let [binding (peek (:origin-use-path row))
               [claim & extra] (filter (fn [[edge _ _ locals]] (and (= binding edge) (locals id)))
@@ -943,7 +954,13 @@
                         (mapv edge [:id :fn-id :expression-kind :ref-fn-id :target-path])))
             (let [[envelope preferred secondary fallback]
                   (map #(selector-operand ctx locals selection %) [:envelope :preferred :secondary :fallback])]
-              (when (and (forwarding-source envelope)
+              (when (and (or (seq scope-path)
+                             ;; At the handler root require both identities of the same input.
+                             (and (= target-path [(:value secondary)])
+                                  (simple-keyword? (:value preferred))
+                                  (= (name (:value preferred)) (get-in ctx [:fields (first target-path) :name]))
+                                  (selector-literal? fallback nil?)))
+                         (forwarding-source envelope)
                          (= carrier (private-source-record ctx envelope))
                          (selector-literal? preferred #(or (simple-keyword? %) (uuid? %)))
                          (selector-literal? secondary #(or (nil? %) (simple-keyword? %) (uuid? %)))

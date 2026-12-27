@@ -161,6 +161,20 @@
            (:mode (callback-map/classify-reference selected [:fn {:hsql :jsonb} :any #{} :unknown] native))))
     (is (not (callback-map/host-selector? ctx [parent [usage]] reader)))
     (is (not (callback-map/host-selector? (assoc-in ctx [:bindings fallback :value] false) scope reader)))
+    (let [rows (#'maps/ordered-lookup callback envelope [[] [field]] [:storage-query field]
+                                      {:expression-kind "value" :value-present true :value nil})
+          root (-> ctx
+                   (assoc :bindings (into {edge handler} (map (juxt :id identity)) rows))
+                   (assoc-in [:fns callback :constraint]
+                             (callback-map/declaration edge parent carrier (set (map :id rows)) {})))
+          root-row (assoc (first rows) :origin-fn-id callback :origin-use-path [edge])
+          lookup #(callback-map/host-selector? % [parent [edge]] root-row)
+          operand #(migration/derived-id :callback-envelope-operand (:id root-row) %)]
+      (is (true? (lookup root)))
+      (is (not (lookup (assoc-in root [:fields field :name] "other"))))
+      (is (not (lookup (assoc-in root [:bindings (operand :preferred) :value] :other))))
+      (is (not (lookup (assoc-in root [:bindings (operand :secondary) :value] (random-uuid)))))
+      (is (not (lookup (assoc-in root [:bindings (operand :fallback) :value] false)))))
     (let [preferred (migration/derived-id :callback-envelope-operand id :preferred)
           secondary (migration/derived-id :callback-envelope-operand id :secondary)
           physical-first (-> ctx

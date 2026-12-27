@@ -2898,3 +2898,70 @@
                                      (= expected (execution-observations g writer)))) cuts))
                 (when-let [trial (install-at-activation plan context proposal)]
                   [trial scope (:direct-relays proposal)])))))))))
+
+
+(defn- branch-options-activation
+  "The option list opens the seven nested readers of create-branch!.
+   Keep the earlier, shorter handler until the entire list is present."
+  [{:keys [graph item-history branch]}]
+  (let [owner (ids/fn-id "app.branches" :_branch-create-entries)
+        [edge & more] (get-in graph [:bindings-by-fn owner])
+        items (sort-by :position (get-in graph [:items-by-binding (:id edge)]))
+        events (mapv #(revisions/single-root-event branch (item-history (:id %))) items)]
+    (when (and (:list-append edge) (empty? more) (= (range 5) (map :position items))
+               (every? some? events)
+               (every? true? (map (fn [item event]
+                                    (and (= (:id item) (:item-id event))
+                                         (= (:id edge) (:binding-id event))
+                                         (uuid? (:ref-fn-id item))
+                                         (= (:ref-fn-id item) (:ref-fn-id event)))) items events))
+               (apply = (map (juxt :change-id :change-revision :created-at) events)))
+      (first events))))
+
+
+(defn- branch-command-layout
+  [context {:keys [id ref-fn-id] :as writer} scope activation reads]
+  (let [{:keys [field record additions]} (private-input ref-fn-id id)
+        requests (filter #(= :request (get-in % [:reader :name])) reads)
+        generated (forwarded-dictionary-projections
+                    context id ref-fn-id field reads
+                    (fn [protected _ claims]
+                      (split-forwarded-selection context ref-fn-id field protected claims true)))
+        fixed (when generated (fixed-projections context id ref-fn-id reads))]
+    (when (and (seq (:forwarded generated)) (some? fixed) (seq requests)
+               (every? #(and (= :absent (get-in % [:fallback :kind]))
+                             (= [:request (get-in % [:reader :slot-id])] (:keys %))) requests))
+      (when-let [route (installed-route context writer scope record generated fixed)]
+        (assoc route :source writer :activation activation :additions additions :relocated {})))))
+
+
+(defn install-branch-command
+  "Preserve the direct request argument and use the pinned nil default
+   only on the mounted POST path. Recheck all later callback dictionaries."
+  [{:keys [origins timeline] :as ctx} plan trusted family verify]
+  (let [caller (ids/fn-id "app.routes" :branches-create-data)
+        owner (ids/fn-id "app.branches" :create-branch-handler)
+        writer (get-in ctx [:graph :binding-by-fn-slot [caller handler]])
+        id (:id writer)]
+    (when (and (= owner (:ref-fn-id writer)) (= id (origins [[caller []] [handler]]))
+               (some #(= [:cross-reference-input id] ((juxt :code :id) %)) (:exceptions plan)))
+      (when-let [{:keys [graph functions installed-history callers rows] :as context} (installed-context ctx trusted)]
+        (let [type (get-in graph [:slot-map handler :type-fn-id])
+              [scope & extra] (route-reference-scopes context caller)
+              birth (installed-use context id)
+              activation (branch-options-activation context)
+              nodes (family caller)]
+          (when (and scope (empty? extra) birth activation (= #{caller} (callers owner))
+                     (installed-scope? context scope birth activation)
+                     (seq nodes) (every? (:reader-isolated? @timeline) (filter (:fn-map graph) nodes)))
+            (let [cuts (subseq (revisions/closure-cuts ctx nodes) >= (:created-at activation))
+                  reads (execution-observations graph writer)]
+              (when (and (seq reads) (= (:created-at activation) (first cuts)))
+                (when-let [proposal (branch-command-layout context writer scope activation reads)]
+                  (when (and (not-any? (fn [{:keys [id fn-id scope-path target-path]}]
+                                         (or (rows id) (origins [[fn-id scope-path] target-path]))) (:rows proposal))
+                             (every? (fn [cut]
+                                       (let [g (with-callable-bodies ((:graph installed-history) cut) [(functions type)])]
+                                         (= reads (execution-observations g writer)))) cuts))
+                    (when-let [trial (install-at-activation plan context proposal)]
+                      (verify trial proposal))))))))))))

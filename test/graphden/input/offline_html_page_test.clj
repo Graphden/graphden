@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
     [graphden.input.offline-cdn-script :as cdn]
+    [graphden.input.offline-editor-page :as editor]
     [graphden.input.offline-html-page :as page]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
@@ -115,3 +116,14 @@
     (is (thrown? clojure.lang.ExceptionInfo (activate (dissoc events first-item))))
     (is (thrown? clojure.lang.ExceptionInfo (activate (update events edge conj (event 4)))))
     (is (thrown? clojure.lang.ExceptionInfo (activate (assoc-in events [edge 0 :branch-id] (random-uuid)))))))
+
+
+(deftest editor-version-path-keeps-both-sides-of-the-changed-operand
+  (let [old [:scripts :operand :hash :frontend]
+        current [:scripts :operand :version :parts :hash :frontend]
+        prior #(#'editor/previous-path % :operand [old])]
+    (is (= old (prior current)))
+    (is (nil? (prior [:other :operand :version :parts :hash :frontend])))
+    (is (nil? (prior [:scripts :operand :version :parts :hash :packages])))
+    (is (nil? (prior [:scripts :other :version :parts :hash :frontend])))
+    (is (nil? (prior old)))))

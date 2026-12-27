@@ -289,6 +289,13 @@
         present))))
 
 
+(defn- supplied-field
+  "An already supplied record leaf can outlive its callback. Keep validation
+   lazy without retaining a frame or allowing a deferred source to run."
+  [value check]
+  (if check (input/field-cell #(check value)) (input/value-cell value)))
+
+
 (defn- instantiate-frame
   [ir validators scope supplied input-sources parent external ctx]
   (when-not (map? supplied) (ir/reject! :address-map-required {}))
@@ -309,11 +316,16 @@
         present (entry-presence layout supplied (:present inherited {}) (::entries parent))
         frozen (volatile! nil)
         cell (fn [cells {:keys [address]}]
-               (let [read-value (fn []
-                                  (when parent (check-callback-lifetime! (:lifetime parent) scope))
-                                  (let [value (resolve-expression @frozen address ctx)]
-                                    (if-let [check (get validators address)] (check value) value)))]
-                 (assoc! cells address (input/field-cell read-value))))
+               (let [check (get validators address)]
+                 (if (and parent (< 1 (count (second address))) (contains? supplied address)
+                          (not (contains? input-sources address))
+                          (= :supplied (get-in ir [:expressions address :op])))
+                   (assoc! cells address (supplied-field (get supplied address) check))
+                   (let [read-value (fn []
+                                      (when parent (check-callback-lifetime! (:lifetime parent) scope))
+                                      (let [value (resolve-expression @frozen address ctx)]
+                                        (if check (check value) value)))]
+                     (assoc! cells address (input/field-cell read-value))))))
         cells (persistent! (reduce cell (transient (:cells inherited {})) presence-program))
         frame (cond-> {:ir ir :validators validators :supplied (into (:supplied inherited {}) supplied)
                        :input-sources (into (:input-sources inherited {}) input-sources)

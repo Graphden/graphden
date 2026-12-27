@@ -532,6 +532,19 @@
     (is (= [[true nil] [true nil] :callback-outside-invocation] (invoke closure)))))
 
 
+(deftest returned-callback-record-retains-only-supplied-fields
+  (let [item {:name :text :kind :text :private :any}
+        definitions {:root {:input {:callback [:fn {:item item} :any #{}]} :return :any
+                            :bindings {[:callback] {:ref :child}}}
+                     :child {:input {:item item} :return :any}}
+        {:keys [closure]} (compiled definitions
+                                    {:root (fn [args _]
+                                             ((runtime/resolve-arg args :callback)
+                                              {:name "int" :kind "primitive" :private false}))
+                                     :child (fn [args _] (dissoc (runtime/resolve-arg args :item) :private))})]
+    (is (= {:name "int" :kind "primitive"} (invoke closure)))))
+
+
 (deftest unopened-callback-local-cell-cannot-run-after-the-root-returns
   (let [runs (atom 0)
         definitions {:root {:input {:callback [:fn {:item :any} :any #{}]} :return :any

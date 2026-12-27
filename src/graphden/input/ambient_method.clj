@@ -9,12 +9,6 @@
 (def method-port (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
 
 
-(def ^:private application-methods
-  {(ids/fn-id "app.routes" :layout-api)
-   [(ids/fn-id "app.layout" :_layout-api-handler)
-    (ids/fn-id "app.layout" :_layout-read-json-body)]})
-
-
 (def request-keys #{:request-method :uri :query-string :headers :body :async-channel})
 (def ^:private primitive-rows (into {} (map (juxt :id identity)) (ids/boot-primitive-records)))
 
@@ -47,7 +41,7 @@
           decoder (canonical-id decoder) field (canonical-id field)
           scope (path scope) reads (when (vector? paths) (mapv path paths))]
       (when (and (uuid? owner) (= id (ids/binding-id owner method-port))
-                 (= [handler decoder] (get application-methods owner)) field (= field (ids/slot-id decoder :request))
+                 (uuid? handler) (uuid? decoder) field (= field (ids/slot-id decoder :request))
                  (string? factory-hash) (re-matches #"[0-9a-f]{64}" factory-hash) scope (seq reads) (every? some? reads) (= (count reads) (count (set reads))))
         {:owner owner :allocation id :scope scope :handler handler :decoder decoder :field field :reads (set reads) :factory-hash factory-hash}))))
 

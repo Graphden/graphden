@@ -104,45 +104,29 @@
                                                ["/run" {:post {:handler map-handler} :get {:handler map-handler}}])))))))
 
 
-(deftest branch-comparison-handlers-receive-the-original-request
-  (doseq [[route name] [[:api-branch-diff :diff-branches-handler]
-                        [:api-branch-diff-view :diff-view-handler]
-                        [:api-branch-conflicts :preview-conflicts-handler]]]
-    (let [owner (ids/fn-id "app.routes" route)
-          target (ids/fn-id "app.branches" name)
-          other (random-uuid)
-          parameters [:branch-row :request :default]
-          request {:uri "/api/branches/topic/diff" :query-string "against=main"}
+(deftest handler-specific-parameters-are-never-populated-from-the-method-request
+  (doseq [parameters [[:branch-row :request :default] [:request :default :target-fn-id]
+                      [:custom-filter :request :optional-field :default]]]
+    (let [owner (random-uuid)
+          target (random-uuid)
+          request {:uri "/items/42"}
           handler (with-meta identity #:graphden.executor{:fn-id target :lambda-params parameters})]
-      (with-redefs [owned/owned-fn-id? #{owner target other}]
-        (is (nil? (#'mounts/method-handler-abis (checked-handler owner other parameters))))
-        (is (nil? (#'mounts/method-handler-abis (checked-handler other target parameters))))
+      (with-redefs [owned/owned-fn-id? #{owner target}]
         (let [abis (#'mounts/method-handler-abis (checked-handler owner target parameters))
-              [_ method-entries] (#'mounts/attach-method-envelope owner abis nil ["/:ref" {:get {:handler handler}}])]
+              [_ mounted-methods] (#'mounts/attach-method-envelope owner abis nil ["/:id" {"delete" {"handler" handler}}])
+              run (get-in mounted-methods ["delete" "handler"])]
           (is (= [[target parameters]] abis))
+          (is (thrown? clojure.lang.ExceptionInfo (run {})))
           (with-bindings {#'mounts/*application-request* request}
-            (is (= {:request request}
-                   ((get-in method-entries [:get :handler]) {:branch-row :untrusted :default :untrusted})))))))))
+            (is (= {:request request} (run (zipmap parameters (repeat :untrusted)))))))))))
 
 
-(deftest secret-delete-derives-the-target-from-the-application-request
-  (let [owner (ids/fn-id "app.routes" :api-secret-delete)
-        target (ids/fn-id "app.secrets" :delete-secret-handler)
-        other (random-uuid)
-        parameters [:request :default :target-fn-id]
-        request {:uri (str "/api/secrets/" (random-uuid))}
-        handler (with-meta identity #:graphden.executor{:fn-id target :lambda-params parameters})]
-    (with-redefs [owned/owned-fn-id? #{owner target other}]
-      (is (nil? (#'mounts/method-handler-abis (checked-handler owner other parameters))))
-      (is (nil? (#'mounts/method-handler-abis (checked-handler other target parameters))))
-      (let [abis (#'mounts/method-handler-abis (checked-handler owner target parameters))
-            [_ method-entries] (#'mounts/attach-method-envelope owner abis nil ["/:id" {"delete" {"handler" handler}}])
-            run (get-in method-entries ["delete" "handler"])]
-        (is (= [[target parameters]] abis))
-        (is (thrown? clojure.lang.ExceptionInfo (run {})))
-        (with-bindings {#'mounts/*application-request* request}
-          (is (= {:request request}
-                 (run {:request {} :target-fn-id (random-uuid) :default :untrusted}))))))))
+(deftest method-envelope-requires-a-distinct-request-parameter
+  (let [owner (random-uuid)
+        target (random-uuid)]
+    (with-redefs [owned/owned-fn-id? #{owner target}]
+      (doseq [parameters [[:request] [:request :request] [:storage-query :default] [:request "other"]]]
+        (is (nil? (#'mounts/method-handler-abis (checked-handler owner target parameters))))))))
 
 
 (deftest each-authenticated-handler-in-a-merged-route-receives-its-own-envelope

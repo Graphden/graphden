@@ -7,10 +7,10 @@
 
 
 (deftest only-the-certified-application-method-gets-the-outer-request
-  (let [owner (ids/fn-id "app.routes" :layout-api)
+  (let [owner (random-uuid)
         allocation (ids/binding-id owner method/method-port)
-        handler (ids/fn-id "app.layout" :_layout-api-handler)
-        decoder (ids/fn-id "app.layout" :_layout-read-json-body)
+        handler (random-uuid)
+        decoder (random-uuid)
         field (ids/slot-id decoder :request)
         scope [(random-uuid)]
         reads [[(random-uuid)] [(random-uuid)]]
@@ -29,7 +29,9 @@
     (is (= #{[0 :request] [1 :request]} (set (method/request-paths analysis receipt))))
     (is (nil? (method/request-paths (update analysis :scopes dissoc (first reads)) receipt)))
     (is (nil? (method/request-paths (update-in analysis [:public-input :routes] dissoc [0 :request]) receipt)))
-    (is (nil? (issue (assoc value 3 (str (random-uuid))))))
+    (is (nil? (method/request-paths analysis (issue (assoc value 3 (str (random-uuid)))))))
+    (is (nil? (issue (assoc value 3 "broken"))))
+    (is (nil? (issue (assoc value 4 (str (random-uuid))))))
     (is (nil? (issue (assoc value 5 (str (random-uuid))))))
     (is (nil? (issue (assoc value 6 [(first (value 6)) (first (value 6))]))))
     (is (nil? (issue (assoc value 7 "broken"))))))

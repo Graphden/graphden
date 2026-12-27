@@ -35,7 +35,6 @@
 (def ^:private mounts-port (ids/slot-id (ids/fn-id "web.reitit" :ring-router) :routes))
 (def ^:private request-port (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request))
 (def ^:private storage-port (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query))
-(def ^:private method-handler-port (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
 
 
 (def ^:private stock-applications
@@ -54,18 +53,6 @@
      (mcp :_mcp-ring-response)
      {:router (mcp :mcp-router) :router-port optional-router-port :backend stock-query
       :mount-root mcp-root :groups #{mcp-root}}}))
-
-
-;; Execution-list and history callbacks declare :fn-id but read the
-;; logical ID from the request's query string.
-(def ^:private method-envelope-parameters
-  #{#{:request :storage-query} #{:request :storage-query :fn-id} #{:request :default}})
-
-
-(def ^:private branch-comparison-handlers
-  {(ids/fn-id "app.routes" :api-branch-diff) (ids/fn-id "app.branches" :diff-branches-handler)
-   (ids/fn-id "app.routes" :api-branch-diff-view) (ids/fn-id "app.branches" :diff-view-handler)
-   (ids/fn-id "app.routes" :api-branch-conflicts) (ids/fn-id "app.branches" :preview-conflicts-handler)})
 
 
 (def ^:dynamic ^:private *application-request* nil)
@@ -151,23 +138,22 @@
 
 
 (defn- method-handler-abis
+  "Only a checked dictionary callback mounted as an HTTP handler can
+   receive the application envelope. Extra selector keys remain absent,
+   so the callback evaluates its own defaults."
   [{:keys [fn-id closures scopes] :as analysis}]
   (when (owned/owned-fn-id? fn-id)
     (let [handlers (into []
                          (keep (fn [[[[owner scope] field :as address] {:keys [raw-envelope-parameters] :as closure}]]
-                                 (when (and (= owner fn-id) (= [method-handler-port] field)
-                                            (seq raw-envelope-parameters) (apply distinct? raw-envelope-parameters))
+                                 (when (and (= owner fn-id) (= [ambient/method-port] field)
+                                            (vector? raw-envelope-parameters) (< 1 (count raw-envelope-parameters))
+                                            (every? simple-keyword? raw-envelope-parameters) (apply distinct? raw-envelope-parameters))
                                    (let [{:keys [expression reference]} (get-in scopes [scope :bindings address])
                                          target (:fn-id expression)
                                          parameters (set raw-envelope-parameters)
                                          switches (defaults/envelope (::defaults/switches analysis) scopes closure)]
                                      (when (and (= :graph-callable (:mode reference)) (owned/owned-fn-id? target)
-                                                (or switches (method-envelope-parameters parameters)
-                                                    (and (= #{:branch-row :request :default} parameters)
-                                                         (= target (branch-comparison-handlers owner)))
-                                                    (and (= owner (ids/fn-id "app.routes" :api-secret-delete))
-                                                         (= target (ids/fn-id "app.secrets" :delete-secret-handler))
-                                                         (= [:request :default :target-fn-id] raw-envelope-parameters))))
+                                                (contains? parameters :request))
                                        (cond-> [target raw-envelope-parameters] switches (conj switches)))))))
                          closures)]
       (when-not (= (count handlers) (count (set handlers))) (reject! fn-id))
@@ -206,7 +192,7 @@
                     (and (= owner (:fn-id binding)) (<= (count prefix) (count path))
                          (= prefix (subvec path 0 (count prefix))))))]
     (when-not (and (every? owned/owned-fn-id? [owner handler (:decoder proof)])
-                   (= [owner scope [method-handler-port] "ref" handler]
+                   (= [owner scope [ambient/method-port] "ref" handler]
                       (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
                    (not-any? row [:value-present :resolver-fn-id :type-override-fn-id :terminal :public-name])
                    (not-any? nested? (vals (:bindings frozen))))
@@ -219,7 +205,7 @@
         (reject! owner))
       (let [{factory :invoke declaration :analysis} (compile/compile-boot-stored (:base-fns ctx) factory-view owner)
             [port & more] (for [[path info] (get-in declaration [:public-input :routes])
-                                :when (= [:input-field true [[owner scope] [method-handler-port]]]
+                                :when (= [:input-field true [[owner scope] [ambient/method-port]]]
                                          ((juxt :kind :whole-bindable? :address) info))] path)
             prepared (compile/compile-boot-stored (:base-fns ctx) (view/collect storage handler authorize!) handler)
             paths (ambient/request-paths (:analysis prepared) proof)

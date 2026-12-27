@@ -61,8 +61,8 @@
 
 
 (def ^:private early-source
-  (pr-str {:namespace "format.fixture"
-           :fns [{:name :echo :args {:x :int} :return-type :int}]}))
+  (pr-str {:input-format 2 :namespace "format.fixture"
+           :fns [{:name :echo :input {:x :int} :return-type :int}]}))
 
 
 (defn- input-format-error
@@ -99,41 +99,36 @@
               (is (empty? (loaded/read-roster))))))))))
 
 
-(deftest valid-v1-consumes-the-validated-snapshot-and-only-requested-closure
-  (doseq [explicit-version? [false true]]
-    (let [effects (atom 0)
-          late-source (cond-> {:namespace "format.fixture"
-                               :fns [{:name :later :parent :echo
-                                      :args {:x 3 :input {:value {:bind 1 :input 2}}
-                                             :bind {:value false}}}]}
-                        explicit-version? (assoc :input-format 1))
-          late-path "packages/format-fixture-main/late/fns.edn"]
-      (with-sources {"packages/format-fixture-main/package.edn" (package-source ["early" "late"] [])
-                     "packages/format-fixture-main/early/fns.edn" early-source
-                     "packages/format-fixture-main/early/impls.clj" impl-source
-                     late-path (pr-str late-source)
-                     "packages/format-fixture-unrequested/package.edn" "malformed"}
-        (fn [{:keys [root reads]}]
-          (binding [*on-effect* (fn []
-                                  (swap! effects inc)
-                                  ;; The source validated earlier remains the
-                                  ;; source used later, even if a file changes.
-                                  (spit (io/file root late-path)
-                                        "{:input-format 2 :fns []}"))]
-            (let [result (loader/load-packages ["format-fixture-main"])
-                  echo (get-in result [:base-fn-defs :echo])
-                  later (first (:fn-defs result))]
-              (is (= 1 @effects))
-              (is (= 7 ((:impl echo) {:x 7} nil)))
-              (is (= {:x {:type :int :required true}} (:args echo)))
-              (is (= :later (:name later)))
-              (is (= {:x 3 :input {:value {:bind 1 :input 2}} :bind {:value false}}
-                     (:args later)))
-              (is (= late-path (:source-file later)))
-              (is (= 1 (count (loaded/read-roster))))
-              (is (= 1 (count (filter #{late-path} @reads))))
-              (is (= 1 (count (filter #{"packages/format-fixture-main/package.edn"} @reads))))
-              (is (not-any? #(str/includes? % "unrequested") @reads)))))))))
+(deftest valid-v2-consumes-the-validated-snapshot-and-only-requested-closure
+  (let [effects (atom 0)
+        late-source {:input-format 2 :namespace "format.fixture"
+                     :fns [{:name :later :type {:x :int}}]}
+        late-path "packages/format-fixture-main/late/fns.edn"]
+    (with-sources {"packages/format-fixture-main/package.edn" (package-source ["early" "late"] [])
+                   "packages/format-fixture-main/early/fns.edn" early-source
+                   "packages/format-fixture-main/early/impls.clj" impl-source
+                   late-path (pr-str late-source)
+                   "packages/format-fixture-unrequested/package.edn" "malformed"}
+      (fn [{:keys [root reads]}]
+        (binding [*on-effect* (fn []
+                                (swap! effects inc)
+                                ;; The source validated earlier remains the
+                                ;; source used later, even if a file changes.
+                                (spit (io/file root late-path)
+                                      "{:input-format 2 :fns []}"))]
+          (let [result (loader/load-packages ["format-fixture-main"])
+                echo (get-in result [:base-fn-defs :echo])
+                later (first (:fn-defs result))]
+            (is (= 1 @effects))
+            (is (= 7 ((:impl echo) {:x 7} nil)))
+            (is (= {:x {:type :int :required true}} (:args echo)))
+            (is (= :later (:name later)))
+            (is (= {:x :int} (:type later)))
+            (is (= late-path (:source-file later)))
+            (is (= 1 (count (loaded/read-roster))))
+            (is (= 1 (count (filter #{late-path} @reads))))
+            (is (= 1 (count (filter #{"packages/format-fixture-main/package.edn"} @reads))))
+            (is (not-any? #(str/includes? % "unrequested") @reads))))))))
 
 
 (deftest unversioned-and-v1-structured-forms-cannot-bypass-guard
@@ -149,7 +144,7 @@
                        "packages/format-fixture-main/late/fns.edn" (pr-str source)}
           (fn [_]
             (let [failure (input-format-error #(loader/load-packages ["format-fixture-main"]))]
-              (is (= :mixed-input-format (:code failure)))
+              (is (= :unsupported-input-format (:code failure)))
               (is (zero? @effects)))))))))
 
 
@@ -163,6 +158,7 @@
         impl (fn [args _ctx] (:x args))]
     (with-sources {"packages/format-fixture-main/package.edn" (package-source ["early" "checked"] [])
                    "packages/format-fixture-main/early/fns.edn" early-source
+                   "packages/format-fixture-main/early/impls.clj" impl-source
                    "packages/format-fixture-main/checked/fns.edn" source}
       (fn [_]
         (with-redefs-fn {#'loader/load-module-impls (fn [_ module]
@@ -179,7 +175,7 @@
 (deftest unsupported-record-member-default-stops-before-loading-implementations
   (let [member {:type [:union :null :text] :required false :default false}
         record-type {:id :text :label [:union :null :text]}
-        witness (pr-str {:namespace "format.fixture" :fns [{:name :echo :args {:x {:type record-type}} :return-type :text}]})
+        witness (pr-str {:input-format 2 :namespace "format.fixture" :fns [{:name :echo :input {:x {:type record-type}} :return-type :text}]})
         source (pr-str {:input-format 2 :namespace "format.fixture"
                         :fns [{:name :checked-echo :input {:x {:type {:id :text :label member} :required true}}
                                :return-type :text}]})
@@ -218,6 +214,7 @@
         effects (atom 0)]
     (with-sources {"packages/format-fixture-main/package.edn" (package-source ["early" "left" "right"] [])
                    "packages/format-fixture-main/early/fns.edn" early-source
+                   "packages/format-fixture-main/early/impls.clj" impl-source
                    "packages/format-fixture-main/left/fns.edn" a
                    "packages/format-fixture-main/right/fns.edn" b}
       (fn [_]

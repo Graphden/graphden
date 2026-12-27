@@ -320,14 +320,8 @@
 
 
 ;; =============================================================================
-;; load-module-fns — both `fns.edn` shapes (vector legacy vs {:namespace :fns})
-;; =============================================================================
-
-(deftest load-module-fns-supports-vector-format
-  (testing "legacy vector format returns {:ns-path nil :fns [...]} for real module"
-    ;; `core/arithmetic` uses the map shape with :namespace. All real
-    ;; packages do. We assert the structural invariants instead of
-    ;; trying to synthesise a temp package.
+(deftest load-module-fns-reads-native-inputs
+  (testing "a native module supplies namespace and declarations"
     (let [{:keys [ns-path fns]} (#'loader/load-module-fns "core" "arithmetic")]
       (is (string? ns-path))
       (is (vector? fns))

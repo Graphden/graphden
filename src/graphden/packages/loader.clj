@@ -49,7 +49,6 @@
     [clojure.tools.logging :as log]
     [clojure.tools.reader :as treader]
     [clojure.tools.reader.reader-types :as treader-types]
-    [graphden.input.format :as input-format]
     [graphden.input.native-declaration :as native]
     [graphden.packages.arithmetic-input :as arithmetic]
     [graphden.packages.implementation :as impl]
@@ -215,12 +214,44 @@
                      :problems (vec problems)}))))
 
 
+(defn type-row?
+  "True iff `fn-def` is a type-row declaration (record / refinement /
+   list / map / union / variant / fn-type / marker). Type-rows have no
+   impl and live in `:fn-defs` alongside composed defs — the
+   records-parser routes them by their role marker. `:fn-type`
+   declarations don't actually produce a fn-row (they're pure
+   type-aliases) but they still flow through this path so they get
+   registered as aliases by system/core's `register-type-aliases!`.
+
+   `:marker` (`{:name :pii :marker {:hide-result? true}}`) is a
+   marker-type declaration — the records-parser stores it as a
+   `[:marker-def flags]` fn-row and `sync/register-type-aliases!`
+   registers the marker from `:fn-defs`. WITHOUT it here, a marker-def
+   has no role marker AND no `:parent`, so `base-fn?` classified it as
+   a base-fn, `process-module` then dropped it (\"No impl found\"), and
+   the marker was silently never registered."
+  [fn-def]
+  (boolean (or (:type fn-def) (:refine fn-def) (:list fn-def)
+               (:map fn-def) (:tuple fn-def) (:union fn-def)
+               (:variant fn-def) (:fn-type fn-def) (:marker fn-def))))
+
+
+(defn- validate-source-format!
+  [source path]
+  (when-not (= 2 (:input-format source))
+    (throw (ex-info "Package declarations require input format 2"
+                    {:type :package-error/input-format :code :unsupported-input-format :path path})))
+  (when (some #(contains? % :args) (concat (:fns source) (:private-fns source)))
+    (throw (ex-info "Unexpected argument declarations in structured module"
+                    {:type :package-error/input-format :code :unsupported-input-format :path path}))))
+
+
 (defn- load-module-fns
   "Loads fns.edn for a module. Expected shape:
 
      {:namespace \"core.arithmetic\"
       :description \"Arithmetic primitives — add/sub/mul/div/mod\"
-      :fns [{:name :add :args {...}} ...]}
+      :fns [{:name :add :input {...}} ...]}
 
    Returns {:ns-path string :ns-description string-or-nil :fns [fn-defs]}.
 
@@ -232,9 +263,12 @@
   (let [path (str "packages/" package-name "/" module-name "/fns.edn")]
     (if-let [raw (read-resource-edn-with-meta path)]
       (do
-        (when-not (and (native/module? raw)
-                       (io/resource (str "packages/" package-name "/" module-name "/impls.clj")))
-          (input-format/require-legacy! raw path))
+        (validate-source-format! raw path)
+        (when-not (or (native/module? raw)
+                      (and (string? (:namespace raw)) (vector? (:fns raw)) (nil? (:private-fns raw))
+                           (every? type-row? (:fns raw))))
+          (throw (ex-info "Package compositions require a linked release"
+                          {:type :package-error/input-format :code :unsupported-input-format :path path})))
         {:ns-path (:namespace raw)
          :ns-description (:description raw)
          :fns (do (validate-fn-def-keys! (:fns raw) path)
@@ -306,28 +340,6 @@
 ;; =============================================================================
 ;; Function Definition Processing
 ;; =============================================================================
-
-(defn type-row?
-  "True iff `fn-def` is a type-row declaration (record / refinement /
-   list / map / union / variant / fn-type / marker). Type-rows have no
-   impl and live in `:fn-defs` alongside composed defs — the
-   records-parser routes them by their role marker. `:fn-type`
-   declarations don't actually produce a fn-row (they're pure
-   type-aliases) but they still flow through this path so they get
-   registered as aliases by system/core's `register-type-aliases!`.
-
-   `:marker` (`{:name :pii :marker {:hide-result? true}}`) is a
-   marker-type declaration — the records-parser stores it as a
-   `[:marker-def flags]` fn-row and `sync/register-type-aliases!`
-   registers the marker from `:fn-defs`. WITHOUT it here, a marker-def
-   has no role marker AND no `:parent`, so `base-fn?` classified it as
-   a base-fn, `process-module` then dropped it (\"No impl found\"), and
-   the marker was silently never registered."
-  [fn-def]
-  (boolean (or (:type fn-def) (:refine fn-def) (:list fn-def)
-               (:map fn-def) (:tuple fn-def) (:union fn-def)
-               (:variant fn-def) (:fn-type fn-def) (:marker fn-def))))
-
 
 (defn- base-fn?
   "Returns true if this is a base function — no role markers and no
@@ -657,10 +669,7 @@
         helpers (:private-fns source)]
     (when-not (and (map? source) (vector? definitions) (or (nil? helpers) (vector? helpers)))
       (throw (ex-info "Invalid package declarations" {:type :package-error/invalid-module :path path})))
-    (if (= 2 (:input-format source))
-      (when (some #(contains? % :args) (concat definitions helpers))
-        (throw (ex-info "Mixed package input formats" {:type :package-error/input-format :path path})))
-      (input-format/require-legacy! source path))
+    (validate-source-format! source path)
     (validate-fn-def-keys! (concat definitions helpers) path)
     (mapv #(assoc % :namespace (:namespace source)) (concat definitions helpers))))
 
@@ -832,6 +841,15 @@
         sources (if structured
                   (structured-sources ordered metas (:modules structured) admissions)
                   (mapv #(snapshot-package-source % (get metas %) admissions) ordered))
+        _ (when-not structured
+            (doseq [{:keys [package-name modules]} sources
+                    [module source] modules
+                    :when (and (not (contains? admissions [package-name module]))
+                               (some base-fn? (:fns source)))]
+              (when-not (io/resource (str "packages/" package-name "/" module "/impls.clj"))
+                (throw (ex-info "Native implementation resource missing"
+                                {:type :package-error/input-format :code :unsupported-input-format
+                                 :package package-name :module module})))))
         _ (when (seq admissions)
             (let [admitted-modules (set (for [{:keys [package-name modules]} sources
                                               [module source] modules

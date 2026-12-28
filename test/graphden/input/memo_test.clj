@@ -754,3 +754,25 @@
         (is (not (capture/safe-value? value)))
         (is (= [:cell type (get-in call [:cells address])] (get-in key [scope :items])))
         (is (not= key (memo/scope-keys (assoc-in call [:cells address] (Object.)))))))))
+
+
+(deftest direct-and-projected-records-share-only-unchecked-reads
+  (let [root (random-uuid)
+        direct [root []]
+        projected [root [(random-uuid)]]
+        arg [(random-uuid)]
+        record [direct arg]
+        copy [projected arg]
+        leaf [direct (conj arg (random-uuid))]
+        type {:id :int}
+        fixture (frame {leaf {:op :literal :value 1 :type :int}
+                        record {:op :record :type type :fields [[:id leaf]]}
+                        copy {:op :read :source record :type type}}
+                       {direct {:input arg} projected {:input arg}})
+        shared? (fn [model]
+                  (let [inputs (memo/scope-keys model)]
+                    (= (inputs direct) (inputs projected))))]
+    (is (shared? fixture))
+    (is (not (shared? (assoc-in fixture [:ir :expressions copy :type] :any))))
+    (is (not (shared? (assoc-in fixture [:ir :value-obligations copy] [type]))))
+    (is (not (shared? (assoc-in fixture [:ir :expressions copy :nil-when-absent?] true))))))

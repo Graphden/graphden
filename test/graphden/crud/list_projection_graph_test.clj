@@ -42,7 +42,7 @@
 
 (defn- graph-of
   [rows]
-  {:fns rows :slots [] :fn-slots [] :bindings [] :list-items []})
+  {:fns rows :slots [] :fn-slots [] :input-bindings []})
 
 
 (deftest usages-graph-preserves-concealment-cap-and-root-summaries
@@ -72,8 +72,9 @@
                                :constraint [:union :target :text]}]
                              users))
                      :slots [{:id slot-id :name "callback" :org-id "projection-owner"}]
-                     :bindings [{:id (random-uuid) :fn-id target :slot-id slot-id
-                                 :ref-fn-id service-only :org-id "projection-owner"}])
+                     :input-bindings [{:id (random-uuid) :fn-id target
+                                       :scope-path [] :target-path [slot-id] :expression-kind "ref"
+                                       :ref-fn-id service-only :org-id "projection-owner"}])
         reads (atom [])
         ctx {:graph-cache (atom graph)
              :storage (storage-for [{:id namespace-id :name "visible"}
@@ -219,7 +220,7 @@
   ([parsed ctx conceal]
    (let [acquire types-api/types-usages-facts]
      (with-redefs [types-api/types-usages-facts (fn [input _ _] (acquire input ctx conceal))]
-       (gh/exec-name :_types-usages-apply {:parsed parsed})))))
+       (gh/exec-name :_types-usages-apply {:parsed (merge {:root-id nil} parsed)})))))
 
 
 (deftest types-usages-test
@@ -251,7 +252,7 @@
   (let [storage (setup/create-test-storage)
         c (exec-ctx/create-context {:storage storage :base-fns {}})]
     (try
-      (testing "composition plane: children, arg refs, list refs, resolvers"
+      (testing "composition plane: children, references on distinct inputs, resolvers"
         (let [target  (setup/create-base-fn! storage "fu-target")
               _child  (setup/create-composed-fn! storage "fu-child" (:id target))
               host    (setup/create-base-fn! storage "fu-host")
@@ -262,41 +263,29 @@
               _       (setup/attach-slot! storage (:id host) (:id items) 1)
               _       (setup/attach-slot! storage (:id host) (:id resolvd) 2)
               caller  (setup/create-composed-fn! storage "fu-caller" (:id host))
-              _       (sp/create-entity storage :binding
-                                        {:fn-id (:id caller) :slot-id (:id callee)
-                                         :ref-fn-id (:id target)})
-              list-b  (sp/create-entity storage :binding
-                                        {:fn-id (:id caller) :slot-id (:id items)
-                                         :list-append true})
-              _       (sp/create-entity storage :binding-list-item
-                                        {:binding-id (:id list-b) :position 0
-                                         :ref-fn-id (:id target)})
-              _       (sp/create-entity storage :binding-list-item
-                                        {:binding-id (:id list-b) :position 1
-                                         :ref-fn-id (:id target)})
-              _       (sp/create-entity storage :binding
-                                        {:fn-id (:id caller) :slot-id (:id resolvd)
-                                         :resolver-fn-id (:id target)})
+              _       (setup/bind-ref! storage (:id caller) (:id callee) (:id target))
+              _       (setup/bind-ref! storage (:id caller) (:id items) (:id target))
+              _       (setup/create-input! storage (:id caller) [(:id resolvd)]
+                                           {:expression-kind "value" :value "key" :value-present true
+                                            :resolver-fn-id (:id target)})
               res     (usages {:target-id (:id target)} c)
               by-kind (group-by :kind (:usages res))
               concealed (usages
                           {:target-id (:id target)} c
-                          (fn [graph]
-                            (update graph :bindings
-                                    #(filterv (fn [b] (not= (:id caller) (:fn-id b))) %))))]
+                          #(listing/strip-impl-of % #{(:id caller)}))]
           (is (true? (:ok res)))
           (is (= ["fu-child"] (map :fn-name (:parent-of by-kind)))
               "a child extending the target is a parent-of usage")
           (is (= [["fu-caller" "callee"] ["fu-caller" "items"]]
                  (sort (map (juxt :fn-name :slot-name) (:ref-of by-kind))))
-              "one ref-of per (fn, slot) — the two list items collapse to one")
+              "one ref-of per (fn, input field)")
           (is (= [["fu-caller" "resolved"]]
                  (map (juxt :fn-name :slot-name) (:resolver-of by-kind)))
               "a resolver-fn-id reference is a resolver-of usage")
           (is (not-any? #(and (= "fu-caller" (:fn-name %))
                               (#{:ref-of :resolver-of} (:kind %)))
                         (:usages concealed))
-              "a concealed owner's binding and list-item references stay hidden")))
+              "a concealed owner's input references stay hidden")))
       (finally (sp/close storage))))
 
   (let [storage (setup/create-test-storage)
@@ -316,9 +305,8 @@
               slot     (setup/create-slot! storage "n" :int)
               _        (setup/attach-slot! storage (:id host) (:id slot) 0)
               comp-fn     (setup/create-composed-fn! storage "tu-ovr-comp-fn" (:id host))
-              _        (sp/create-entity storage :binding
-                                         {:fn-id (:id comp-fn) :slot-id (:id slot)
-                                          :type-override-fn-id (:id type-row)})
+              _        (setup/create-input! storage (:id comp-fn) [(:id slot)]
+                                            {:type-override-fn-id (:id type-row)})
               res      (usages {:target-id (:id type-row)} c)
               kinds    (set (map :kind (:usages res)))]
           (is (true? (:ok res)))

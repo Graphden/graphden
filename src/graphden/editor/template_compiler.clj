@@ -111,16 +111,11 @@
                :args args)))))
 
 
-(defn- lexical?
-  [field]
-  (and (simple-keyword? field) (re-matches #"\$lexical-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}" (name field))))
-
-
 (defn- inline-reader
   [local field]
   (let [[op path :as form] (local field)
         source (when (vector? path) (first path))]
-    (if (and (= :project op) (lexical? source))
+    (if (and (= :project op) (contains? local source))
       (do
         (when-not (and (= form [:project [source]]) (= :ref (get-in local [source 0])))
           (unsupported!))
@@ -131,7 +126,7 @@
 (defn- route
   "Classify compiler reads separately from the original scoped source.
    A lexical writer can feed multiple reads of one inherited field."
-  [routes path form]
+  [local routes path form]
   (when-not (and (< 1 (count path)) (every? simple-keyword? path)
                  (vector? form) (= 2 (count form)))
     (unsupported!))
@@ -141,7 +136,8 @@
       (and (= :value op) (nil? source)) routes
       (not (and (= :project op) (vector? source))) (unsupported!)
       (or (= source [target]) (= source [(first path) target])) routes
-      (and (= 1 (count source)) (lexical? (first source))
+      (and (= 1 (count source)) (simple-keyword? (first source))
+           (#{:ref :value} (get-in local [(first source) 0]))
            (= target (get routes (first source) target)))
       (assoc routes (first source) target)
       :else (unsupported!))))
@@ -178,7 +174,7 @@
           scoped (remove (comp keyword? key) bind)
           routes (reduce (fn [m [path form]]
                            (when-not (vector? path) (unsupported!))
-                           (route m path form)) {} scoped)
+                           (route local m path form)) {} scoped)
           defaults (set (for [[path policy] configure :when (not= 1 (count path))]
                           (default-source local path policy)))
           readers (mapv (partial inline-reader local) (keys local))

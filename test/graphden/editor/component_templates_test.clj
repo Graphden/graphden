@@ -186,7 +186,7 @@
 
 
 (deftest lexical-readers-use-one-reference-without-exposing-a-synthetic-input
-  (let [source :$lexical-e7a5afb1-bc82-56c0-bc2f-b3e31a400b92
+  (let [source :items-provider
         base {:parent :core.collections/count
               :input {source {:type :sequence} :coll {:type :sequence}}
               :bind {source [:ref :personal/items] :coll [:project [source]]}}

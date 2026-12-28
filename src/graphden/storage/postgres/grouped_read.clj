@@ -180,8 +180,8 @@
 
 
 (def ^:private history-id-fields
-  {:fn-version :fn-id :fn-slot-version :fn-slot-id :binding-version :binding-id
-   :binding-list-item-version :item-id :resource-override-version :override-id})
+  {:fn-version :fn-id :fn-slot-version :fn-slot-id :input-binding-version :input-binding-id
+   :resource-override-version :override-id})
 
 
 (defn- version-history?

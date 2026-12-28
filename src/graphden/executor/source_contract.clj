@@ -2,7 +2,9 @@
   "Exact structural contracts for closed trusted graph compositions. Comparing
    an authorized snapshot grants no source access or execution capability."
   (:require
+    [graphden.input.rows :as rows]
     [graphden.schema.graph.schema :as schema]
+    [graphden.schema.input.schema :as input]
     [graphden.types.check.provenance :as provenance]))
 
 
@@ -10,15 +12,26 @@
   {:fns (conj (disj (set (keys schema/fn-fields)) :description :org-id) :id)
    :slots #{:id :name :type-fn-id :required :source-slot-id}
    :fn-slots (conj (disj (set (keys schema/fn-slot-fields)) :description :org-id) :id)
-   :bindings (conj (disj (set (keys schema/binding-fields)) :description :org-id) :id)
-   :list-items (conj (disj (set (keys schema/binding-list-item-fields)) :org-id) :id)})
+   :input-bindings (conj (disj (set (keys input/binding-fields)) :description :org-id) :id)
+   ;; In-memory browser operations and their operands are signed before
+   ;; execution. Their shape is independent of the database schema.
+   :bindings #{:id :fn-id :slot-id :value :value-present :ref-fn-id :type-override-fn-id
+               :list-append :list-closed :terminal :required :resolver-fn-id}
+   :list-items #{:id :binding-id :position :value :ref-fn-id :literal}})
 
 
 (defn- structural-row
   [kind row]
   ;; Storage supplies nullable columns omitted by the package parser. Keeping
   ;; every structural column also makes a newly introduced column fail closed.
-  (into {} (map (fn [field] [field (get row field)])) (get fields kind)))
+  (let [row (if (= kind :input-bindings)
+              (reduce (fn [result field]
+                        (if (some? (get result field))
+                          (update result field rows/uuid-path)
+                          result))
+                      row [:scope-path :target-path :projection-scope-path :projection-path])
+              row)]
+    (into {} (map (fn [field] [field (get row field)])) (get fields kind))))
 
 
 (defn- owned-rows
@@ -30,6 +43,7 @@
     {:fns (filter #(contains? owner-ids (:id %)) (:fns graph))
      :slots (filter #(contains? slot-ids (:id %)) (:slots graph))
      :fn-slots junctions
+     :input-bindings (filter #(contains? owner-ids (:fn-id %)) (:input-bindings graph))
      :bindings bindings
      :list-items (filter #(contains? binding-ids (:binding-id %)) (:list-items graph))}))
 
@@ -61,6 +75,7 @@
   (let [functions (group-by :id (:fns graph))
         slots (group-by :id (:slots graph))
         junctions (group-by :fn-id (:fn-slots graph))
+        inputs (group-by :fn-id (:input-bindings graph))
         bindings (group-by :fn-id (:bindings graph))
         items (group-by :binding-id (:list-items graph))]
     (into {}
@@ -72,6 +87,7 @@
                       own {:fns fn-rows
                            :slots (mapcat #(get slots %) (set (map :slot-id own-junctions)))
                            :fn-slots own-junctions
+                           :input-bindings (get inputs id)
                            :bindings own-bindings
                            :list-items (mapcat #(get items (:id %)) own-bindings)}]
                   [id (provenance/fingerprint-data
@@ -81,5 +97,5 @@
                                                 (map (partial structural-row kind))
                                                 (sort-by (comp str :id))
                                                 vec)]))
-                              (keys fields)))]))))
+                              (keys (if (seq (:input-bindings own)) fields (dissoc fields :input-bindings)))))]))))
           functions)))

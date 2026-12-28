@@ -1,5 +1,5 @@
 (ns graphden.schema.graph.schema
-  "Graph data schema — fn/slot/fn-slot/binding model.
+  "Graph data schema for functions and their input types.
 
    Five entities form the base graph:
    - ns                — namespace (organization, name uniqueness scope).
@@ -12,11 +12,7 @@
                          Immutable post-create.
    - fn-slot           — junction: fn ⊃ slots, with order.
                          Describes 'the parameters / fields of this fn'.
-   - binding           — per-fn customization of a specific slot:
-                         value/ref-binding, rename, type-override,
-                         terminal seal, list-append/closed flags.
-   - binding-list-item — items for list-typed slot bindings
-                         (ordered, indexable).
+   - input-binding     — expression or metadata at a scoped input path.
 
    ## Role determined by field-presence (no `kind` discriminator)
 
@@ -33,8 +29,7 @@
 
    A child fn does NOT carry per-slot rows for the slots it inherits —
    its free args are computed on demand by walking the `parent-ids`
-   chain and subtracting the slots it binds. Sequences live as
-   list-typed slots with `binding-list-item` rows."
+   chain and resolving expressions at input paths."
   (:require
     [graphden.schema.input.schema :as input]
     [graphden.schema.protocol.protocol :as ds]))
@@ -79,27 +74,6 @@
   (vec (keys value-kind-values)))
 
 
-;; Override-kind enum — policy for a value/ref binding:
-;;   :fixed       — descendants cannot override this binding (default).
-;;   :default     — this is a "default"; a descendant may fully replace it.
-;;   :secret-path — binding.value is a vault PATH; the
-;;                  executor auto-dereferences via clients/vault at
-;;                  arg-resolution time. The actual secret value
-;;                  never appears in graphden storage. Sync-time
-;;                  validation refuses this kind on slots whose
-;;                  effective type doesn't carry a `:secret` marker
-;;                  (so it can't be used to launder a vault path
-;;                  into a non-secret slot).
-(def ^:private override-kind-enum-uuid
-  #uuid "8199ca93-0a28-403a-8625-69c6a801d0c4")
-
-
-(def ^:private override-kind-values
-  {:fixed       #uuid "902c5068-8162-493d-b9d0-3590efb4d30c"
-   :default     #uuid "e0f08934-335a-4724-9ac0-de7256c4a55d"
-   :secret-path #uuid "9b3f2e84-7c4a-4dd1-b15e-3a82c9f8b7d6"})
-
-
 ;; =============================================================================
 ;; Entity UUIDs
 ;; =============================================================================
@@ -118,14 +92,6 @@
 
 (def ^:private fn-slot-entity-uuid
   #uuid "f52634f0-e203-49bf-b0e9-a762d7e924e7")
-
-
-(def ^:private binding-entity-uuid
-  #uuid "a855e0aa-0efa-4acb-804c-715be50de146")
-
-
-(def ^:private binding-list-item-entity-uuid
-  #uuid "05bbcb6c-da00-473a-b62a-217a7be2e38b")
 
 
 (def ^:private secret-rotation-entity-uuid
@@ -251,14 +217,6 @@
   #uuid "0db50482-5ca2-42bb-8598-dcb8b66f4664")
 
 
-(def ^:private binding-org-id-field-uuid
-  #uuid "049586d3-7aa3-4066-96b5-73565d07e87e")
-
-
-(def ^:private binding-list-item-org-id-field-uuid
-  #uuid "6b8713a2-5917-448f-a460-af64ee7340f1")
-
-
 ;; =============================================================================
 ;; Field UUIDs — :slot
 ;; =============================================================================
@@ -285,10 +243,16 @@
 ;; slot's id (via the standard `slot-id(owner-fn-id, slot-name)` UUIDv5
 ;; scheme), and the resolver walks the chain to find the original
 ;; type / inherited binding when needed.
-;;
-;; The corresponding `:rename-to` text on `binding` becomes redundant
-;; once every renamed slot carries this FK — backfill + drop is the
-;; final step of Phase 6.
+
+
+(def ^:private fn-lambda-params-field-uuid
+  ;; Authored HOF call-site parameter list (ordered array of arg-name
+  ;; strings; `[]` = "everything captured"). The compile's wrap-arity
+  ;; dispatch (`compile.renames/declared-lambda-params`) reads it off
+  ;; the fn ROW — sweep-independent, editor-authorable, exported.
+  #uuid "e0982385-4c17-46cc-8ca4-386a8738519f")
+
+
 (def ^:private slot-source-slot-id-field-uuid
   #uuid "0a4e0c11-3f4f-5a8e-9d1c-d8e3a7b2f5c1")
 
@@ -307,98 +271,6 @@
 
 (def ^:private fn-slot-position-field-uuid
   #uuid "e67dc181-42f3-4d02-adfc-894cabe01a0f")
-
-
-;; =============================================================================
-;; Field UUIDs — :binding
-;; =============================================================================
-
-(def ^:private binding-fn-id-field-uuid
-  #uuid "5541a2be-757f-4e53-ac89-27c6ca7e1b84")
-
-
-(def ^:private binding-slot-id-field-uuid
-  #uuid "7ee8a91d-6ec9-4e03-8ed7-700f0fb53aaa")
-
-
-(def ^:private binding-value-field-uuid
-  #uuid "6459f00a-76ef-4fc3-a331-d222dc130982")
-
-
-(def ^:private binding-value-present-field-uuid
-  #uuid "644dd3d8-96f9-4813-b9e9-6809603bf477")
-
-
-(def ^:private binding-ref-fn-id-field-uuid
-  #uuid "d16294e8-cc37-4a74-9a75-d8e865a9660a")
-
-
-(def ^:private binding-type-override-fn-id-field-uuid
-  #uuid "fb360739-96aa-46cf-878a-c53398460a72")
-
-
-(def ^:private binding-description-field-uuid
-  #uuid "0db6164f-137e-47bd-9be8-786a4d4ffe07")
-
-
-(def ^:private binding-list-append-field-uuid
-  #uuid "509e045b-4ac9-4a6b-ac53-20f02b2e1f8d")
-
-
-(def ^:private binding-list-closed-field-uuid
-  #uuid "9cff0b5c-36dc-4527-8ee2-2943466a2520")
-
-
-(def ^:private binding-terminal-field-uuid
-  ;; §4.3 explicit seal: `:terminal true` on a binding locks its (fn,slot)
-  ;; against descendant overrides (enforced by `validation/terminal-rej`).
-  ;; Generalizes the automatic value-seal to not-yet-valued template slots.
-  #uuid "7e3a1c08-5d2f-4b96-9a40-8c1e6f7b0d35")
-
-
-(def ^:private binding-resolver-fn-id-field-uuid
-  ;; Generic value-resolver: when set, the executor treats the binding's
-  ;; stored :value as the INPUT to this graph fn at arg-resolution time
-  ;; ("stored value → runtime value"). `:override-kind :secret-path` is
-  ;; the special case (resolver ≡ :vault-get). SECRETS.md
-  ;; § generalization.
-  #uuid "3b7a9c15-4e2d-4f86-9a01-6c8d2e5b7f13")
-
-
-(def ^:private fn-lambda-params-field-uuid
-  ;; Authored HOF call-site parameter list (ordered array of arg-name
-  ;; strings; `[]` = "everything captured"). The compile's wrap-arity
-  ;; dispatch (`compile.renames/declared-lambda-params`) reads it off
-  ;; the fn ROW — sweep-independent, editor-authorable, exported.
-  #uuid "e0982385-4c17-46cc-8ca4-386a8738519f")
-
-
-(def ^:private binding-required-field-uuid
-  #uuid "54c53941-0b30-4020-b701-530d4d043d63")
-
-
-;; =============================================================================
-;; Field UUIDs — :binding-list-item
-;; =============================================================================
-
-(def ^:private binding-list-item-binding-id-field-uuid
-  #uuid "b1ce8d68-08bf-4872-be1d-60dcb03137d6")
-
-
-(def ^:private binding-list-item-position-field-uuid
-  #uuid "151911f8-be74-4943-b7eb-6f453849c0bc")
-
-
-(def ^:private binding-list-item-value-field-uuid
-  #uuid "84dffedc-2d78-48a9-89d9-9f81c93e91f3")
-
-
-(def ^:private binding-list-item-ref-fn-id-field-uuid
-  #uuid "59ab3d7b-b6e8-4194-977b-cc5c199c6065")
-
-
-(def ^:private binding-list-item-literal-field-uuid
-  #uuid "0931c1b5-3c19-4323-927d-e180182e9e0a")
 
 
 ;; =============================================================================
@@ -497,62 +369,6 @@
             :nullable? true}})
 
 
-(def binding-fields
-  "Base `:binding` field specs. Identity-level: `:org-id`."
-  {:fn-id {:uuid binding-fn-id-field-uuid
-           :type :ref
-           :ref-entity :fn}
-   :slot-id {:uuid binding-slot-id-field-uuid
-             :type :ref
-             :ref-entity :slot}
-   :value {:uuid binding-value-field-uuid
-           :type :jsonb
-           :nullable? true}
-   ;; `:value-present` distinguishes "author wrote `{:value nil}`" from
-   ;; "author wrote nothing for this slot". Both serialise `:value` to
-   ;; SQL NULL via `encode-value`'s `(when (some? value) ...)` skip, so
-   ;; without this flag they're indistinguishable at read time — and the
-   ;; classifier falls through to `:free`, leaking the caller's
-   ;; `fa[<slot-name>]` (e.g. Ring request) into the slot. See
-   ;; `compile/bindings.clj/value-binding?`.
-   :value-present {:uuid binding-value-present-field-uuid
-                   :type :bool
-                   :nullable? true}
-   :ref-fn-id {:uuid binding-ref-fn-id-field-uuid
-               :type :ref
-               :ref-entity :fn
-               :nullable? true}
-   :type-override-fn-id {:uuid binding-type-override-fn-id-field-uuid
-                         :type :ref
-                         :ref-entity :fn
-                         :nullable? true}
-   :description {:uuid binding-description-field-uuid
-                 :type :text
-                 :nullable? true}
-   :list-append {:uuid binding-list-append-field-uuid
-                 :type :bool
-                 :nullable? true}
-   :list-closed {:uuid binding-list-closed-field-uuid
-                 :type :bool
-                 :nullable? true}
-   ;; §4.3 explicit seal — locks (fn,slot) vs descendants.
-   :terminal {:uuid binding-terminal-field-uuid
-              :type :bool
-              :nullable? true}
-   :required {:uuid binding-required-field-uuid
-              :type :bool
-              :nullable? true}
-   ;; Generic resolver — see the uuid def above.
-   :resolver-fn-id {:uuid binding-resolver-fn-id-field-uuid
-                    :type :ref
-                    :ref-entity :fn
-                    :nullable? true}
-   ;; Tenant owner (§3.0 B2). NULL ≡ public.
-   :org-id {:uuid binding-org-id-field-uuid
-            :type :text
-            :nullable? true}})
-
-
 ;; =============================================================================
 ;; Field UUIDs — :resource-override
 ;; =============================================================================
@@ -595,29 +411,6 @@
             :nullable? true}})
 
 
-(def binding-list-item-fields
-  "Base `:binding-list-item` field specs. Identity-level: `:org-id`."
-  {:binding-id {:uuid binding-list-item-binding-id-field-uuid
-                :type :ref
-                :ref-entity :binding}
-   :position {:uuid binding-list-item-position-field-uuid
-              :type :int}
-   :value {:uuid binding-list-item-value-field-uuid
-           :type :jsonb
-           :nullable? true}
-   :ref-fn-id {:uuid binding-list-item-ref-fn-id-field-uuid
-               :type :ref
-               :ref-entity :fn
-               :nullable? true}
-   :literal {:uuid binding-list-item-literal-field-uuid
-             :type :bool
-             :nullable? true}
-   ;; Tenant owner (§3.0 B2). NULL ≡ public.
-   :org-id {:uuid binding-list-item-org-id-field-uuid
-            :type :text
-            :nullable? true}})
-
-
 ;; =============================================================================
 ;; Enum builders
 ;; =============================================================================
@@ -633,29 +426,13 @@
   (mapv (fn [[k uuid]] {:uuid uuid :value k}) value-kind-values))
 
 
-(defn- override-kind-enum-values
-  []
-  (mapv (fn [[k uuid]] {:uuid uuid :value k}) override-kind-values))
-
-
-;; =============================================================================
-;; Schema
-;; =============================================================================
-
 (defn extend-builder
   "Extends a builder with graph schema entities."
   [builder]
   (-> builder
       (input/extend-builder)
-      ;; Enums
-      ;; :value-kind — the PG enum TYPE is currently referenced by no
-      ;; column (the columns that once used it are retired); the
-      ;; declaration stays until a retire-enum mechanism exists — an
-      ;; unused pg enum type is inert (same status as :override-kind
-      ;; below). The `value-kind-values` MAP itself is load-bearing:
-      ;; codec heuristic + /api/value-kinds.
+      ;; Primitive tags used by the codec and /api/value-kinds.
       (ds/add-enum :value-kind value-kind-enum-uuid (value-kind-enum-values))
-      (ds/add-enum :override-kind override-kind-enum-uuid (override-kind-enum-values))
 
       ;; -----------------------------------------------------------------
       ;; ns: namespace entity
@@ -693,7 +470,7 @@
       ;; -----------------------------------------------------------------
       (ds/add-entity :fn fn-entity-uuid fn-fields)
       ;; NOTE — the `UNIQUE (namespace-id, name)` constraint was retired.
-      ;; Like `binding-list-item (binding-id, position)` before it, name
+      ;; Name
       ;; uniqueness is a per-branch RESOLVED-VIEW property, not a base-table
       ;; one: soft-deleted identity rows persist by design and kept the
       ;; `(ns, name)` key occupied forever (delete a fn inside a namespace →
@@ -752,35 +529,6 @@
       ;; -----------------------------------------------------------------
       (ds/add-entity :fn-slot fn-slot-entity-uuid fn-slot-fields)
       (ds/add-constraint :fn-slot {:type :unique :fields [:fn-id :slot-id]})
-
-      ;; -----------------------------------------------------------------
-      ;; binding: per-fn customization of a specific slot.
-      ;; Mutually-exclusive groups:
-      ;;   value/ref-binding (value xor ref-fn-id) + override-kind
-      ;;   rename (rename-to)
-      ;;   type-override (type-override-fn-id)
-      ;;   per-level metadata (description, terminal)
-      ;;   list-specific markers (list-append, list-closed)
-      ;; Application-side constraint enforces "at most one
-      ;; non-nil from {value, ref-fn-id}".
-      ;; -----------------------------------------------------------------
-      (ds/add-entity :binding binding-entity-uuid binding-fields)
-      (ds/add-constraint :binding {:type :unique :fields [:fn-id :slot-id]})
-
-      ;; -----------------------------------------------------------------
-      ;; binding-list-item: ordered items for list-typed slot bindings.
-      ;; -----------------------------------------------------------------
-      (ds/add-entity :binding-list-item binding-list-item-entity-uuid
-                     binding-list-item-fields)
-      ;; NOTE — `(binding-id, position)` UNIQUE was retired in favour of
-      ;; a per-branch resolved-view check in `VersionedStorage`. The base
-      ;; identity row represents cross-branch identity; multiple branches
-      ;; can legitimately hold different items at the same `(binding-id,
-      ;; position)` (the resolver disambiguates by branch). Within a
-      ;; single branch, position uniqueness is enforced in
-      ;; `versioning.storage.core/check-list-item-position-collision!`.
-      ;; Existing DBs get the legacy index dropped by
-      ;; `storage.postgres.migration/drop-retired-indexes!`.
 
       ;; -----------------------------------------------------------------
       ;; resource-override: an in-DB override of a classpath frontend

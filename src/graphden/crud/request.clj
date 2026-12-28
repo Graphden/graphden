@@ -53,8 +53,6 @@
    "ns" :ns
    "slot" :slot
    "fn-slot" :fn-slot
-   "binding" :binding
-   "binding-list-item" :binding-list-item
    "service" :service})
 
 

@@ -90,8 +90,9 @@
           (is (= #{id} (:pruned-ids (sync/reconcile-bundle-scope! storage retained))))
           (is (nil? (sp/read-entity storage :fn id)))
           (is (some? (sp/read-entity storage :fn owner)))))
-      (is (empty? (sp/query-entities storage :binding {:fn-id owner})))
-      (is (empty? (sp/query-entities storage :binding-list-item {}))))))
+      (let [entities (set (vals (:entities (sp/schema-metadata storage))))]
+        (is (contains? entities :input-binding))
+        (is (not-any? entities [:binding :binding-list-item :binding-version :binding-list-item-version]))))))
 
 
 (deftest mixed-graph-install-owns-one-commit-test

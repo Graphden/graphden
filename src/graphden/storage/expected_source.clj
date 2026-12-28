@@ -6,7 +6,7 @@
 
 
 (defn canonical-graph
-  "Canonicalize a complete expected five-kind graph using the writer backend.
+  "Canonicalize a complete expected graph using the writer backend.
    Return nil if any kind or the backend is unsupported. Callers retain their
    original write input and independently authorize every referenced source."
   [storage graph]
@@ -16,5 +16,7 @@
         (if-let [rows (sp/expected-stored-rows storage entity (mapv #(dissoc % :kind) (get graph kind)))]
           (assoc result kind rows)
           (reduced nil)))
-      {}
-      {:fns :fn :slots :slot :fn-slots :fn-slot :bindings :binding :list-items :binding-list-item})))
+      ;; The compiler has already lowered these operations in memory.
+      ;; Only persisted rows need the backend codec.
+      (select-keys graph [:bindings :list-items])
+      {:fns :fn :slots :slot :fn-slots :fn-slot :input-bindings :input-binding})))

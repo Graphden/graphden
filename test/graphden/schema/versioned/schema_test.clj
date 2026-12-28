@@ -4,8 +4,7 @@
    Versioned (mutable):
      fn → fn-version
      fn-slot → fn-slot-version
-     binding → binding-version
-     binding-list-item → binding-list-item-version
+     input-binding → input-binding-version
 
    NOT versioned (immutable post-create):
      slot — `(name, type-fn-id)` pair never changes."
@@ -25,16 +24,14 @@
         (is (some #{:fn} (ds/entities schema)))
         (is (some #{:slot} (ds/entities schema)))
         (is (some #{:fn-slot} (ds/entities schema)))
-        (is (some #{:binding} (ds/entities schema)))
-        (is (some #{:binding-list-item} (ds/entities schema))))
+        (is (some #{:input-binding} (ds/entities schema))))
 
       (testing "includes versioning entities (and explicitly NOT slot-version)"
         (is (some #{:branch} (ds/entities schema)))
         (is (some #{:branch-merge} (ds/entities schema)))
         (is (some #{:fn-version} (ds/entities schema)))
         (is (some #{:fn-slot-version} (ds/entities schema)))
-        (is (some #{:binding-version} (ds/entities schema)))
-        (is (some #{:binding-list-item-version} (ds/entities schema)))
+        (is (some #{:input-binding-version} (ds/entities schema)))
         (is (not-any? #{:slot-version} (ds/entities schema))
             "slot is immutable, so no slot-version entity"))
 
@@ -106,25 +103,18 @@
       (is (true? (:nullable? (:deleted-at fields)))))))
 
 
-(deftest binding-version-entity-test
-  (testing "binding-version mirrors binding fields"
-    (let [schema (vds/build-schema (malli/create-builder))
-          fields (ds/entity-fields schema :binding-version)]
-      (is (= :ref (:type (:binding-id fields))))
-      (is (= :binding (:ref-entity (:binding-id fields))))
-      (is (= :ref (:type (:branch-id fields))))
-      (is (= :uuid (:type (:fn-id fields))))
-      (is (= :uuid (:type (:slot-id fields))))
-      (is (= :jsonb (:type (:value fields))))
-      (is (nil? (:override-kind fields))
-          "mirror column retired with its base (audit-2 2b)")
-      (is (= :timestamptz (:type (:created-at fields)))))))
+(deftest input-binding-version-test
+  (let [schema (vds/build-schema (malli/create-builder))
+        fields (ds/entity-fields schema :input-binding-version)]
+    (is (= :input-binding (:ref-entity (:input-binding-id fields))))
+    (is (= :branch (:ref-entity (:branch-id fields))))
+    (is (= :jsonb (:type (:target-path fields))))))
 
 
 (deftest versioned-entities-constant-test
   (testing "versioned-entities lists every versioned entity name"
     (is (= #{:input-binding-version :branch :branch-merge :branch-approval :branch-comment :fn-version :fn-slot-version
-             :binding-version :binding-list-item-version}
+             :resource-override-version}
            vds/versioned-entities))))
 
 
@@ -132,8 +122,7 @@
   (testing "maps base entities to their version entities"
     (is (= :fn-version (vds/version-entity-for :fn)))
     (is (= :fn-slot-version (vds/version-entity-for :fn-slot)))
-    (is (= :binding-version (vds/version-entity-for :binding)))
-    (is (= :binding-list-item-version (vds/version-entity-for :binding-list-item)))
+    (is (= :input-binding-version (vds/version-entity-for :input-binding)))
     (is (nil? (vds/version-entity-for :slot)) "slot is immutable, not versioned")
     (is (nil? (vds/version-entity-for :branch)))))
 
@@ -142,8 +131,7 @@
   (testing "maps base entities to their id field in their version table"
     (is (= :fn-id (vds/version-id-field-for :fn)))
     (is (= :fn-slot-id (vds/version-id-field-for :fn-slot)))
-    (is (= :binding-id (vds/version-id-field-for :binding)))
-    (is (= :item-id (vds/version-id-field-for :binding-list-item)))))
+    (is (= :input-binding-id (vds/version-id-field-for :input-binding)))))
 
 
 ;; =============================================================================
@@ -160,19 +148,14 @@
     (is (= #{:fn-id :slot-id :position :input-default} (vds/version-data-fields :fn-slot)))
     (is (not-any? (vds/version-data-fields :input-binding)
                   [:merge-edge-id :merge-source-version-id :merge-selected-version-id]))
-    (is (= #{:fn-id :slot-id :value :value-present :ref-fn-id
-             :type-override-fn-id :description :list-append :list-closed
-             :terminal :required :resolver-fn-id}
-           (vds/version-data-fields :binding)))
-    (is (= #{:binding-id :position :value :ref-fn-id :literal}
-           (vds/version-data-fields :binding-list-item)))))
+    (is (every? (vds/version-data-fields :input-binding) [:fn-id :scope-path :target-path :value :ref-fn-id]))))
 
 
 (deftest mirror-derivation-invariants-test
   (let [schema (vds/build-schema (malli/create-builder))]
     (testing "every versioned data field has a mirror column (the old
               silent-drop hole is structurally closed)"
-      (doseq [base [:fn :fn-slot :binding :binding-list-item]]
+      (doseq [base (keys vds/version-entity-for)]
         (let [mirror-fields (ds/entity-fields schema (vds/version-entity-for base))]
           (doseq [f (vds/version-data-fields base)]
             (is (contains? mirror-fields f)
@@ -183,20 +166,17 @@
           (is (not (contains? fields f))
               (str ":fn-version must not mirror identity-level " f)))))
     (testing "base refs demote to bare uuids on the mirror, nullability kept"
-      (let [fields (ds/entity-fields schema :binding-version)]
+      (let [fields (ds/entity-fields schema :input-binding-version)]
         (is (= :uuid (:type (:ref-fn-id fields))))
         (is (nil? (:ref-entity (:ref-fn-id fields))))
         (is (true? (:nullable? (:ref-fn-id fields))))))
     (testing "mirror-only tweaks apply (version-side reverse-ref indexes)"
-      (is (true? (:indexed? (:ref-fn-id (ds/entity-fields schema :binding-version)))))
-      (is (true? (:indexed? (:ref-fn-id (ds/entity-fields schema :binding-list-item-version)))))
       (is (true? (:indexed? (:name (ds/entity-fields schema :fn-version))))
           "fn-version.name keeps the base's index — check-fn-name-collision!
            bounds its candidate query on it"))
     (testing "bounded source owner queries stay indexed after ref demotion"
       (doseq [[entity field] [[:fn-slot-version :fn-id]
-                              [:binding-version :fn-id]
-                              [:binding-list-item-version :binding-id]]]
+                              [:input-binding-version :fn-id]]]
         (is (true? (:indexed? (get (ds/entity-fields schema entity) field)))
             (str entity "/" field " must bound source reads without scanning every version"))))))
 
@@ -251,4 +231,4 @@
         (is (some #{:slot} (ds/entities schema)))
         (is (some #{:branch} (ds/entities schema)))
         (is (some #{:fn-version} (ds/entities schema)))
-        (is (some #{:binding-version} (ds/entities schema)))))))
+        (is (some #{:input-binding-version} (ds/entities schema)))))))

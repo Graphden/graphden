@@ -76,8 +76,8 @@
     (is (= :ns (req/entity-type-from-string "ns")))
     (is (= :slot (req/entity-type-from-string "slot")))
     (is (= :fn-slot (req/entity-type-from-string "fn-slot")))
-    (is (= :binding (req/entity-type-from-string "binding")))
-    (is (= :binding-list-item (req/entity-type-from-string "binding-list-item"))))
+    (is (nil? (req/entity-type-from-string "binding")))
+    (is (nil? (req/entity-type-from-string "binding-list-item"))))
 
   (testing "unknown / nil → nil"
     (is (nil? (req/entity-type-from-string "bogus")))

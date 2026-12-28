@@ -253,11 +253,8 @@
     ;; quota and uniqueness guards while avoiding a round trip per record.
     (if source/*installed-inputs*
       (let [graph (bundle/graph records)
-            stored (or (expected-source/canonical-graph storage graph)
-                       (refuse! :expected-source-unavailable 422))
-            ;; The V2 codec retains exact literal keys. The old binding columns
-            ;; would coerce string keys to keywords before comparison.
-            expected (merge stored (select-keys graph [:bindings :list-items]))
+            expected (or (expected-source/canonical-graph storage graph)
+                         (refuse! :expected-source-unavailable 422))
             ids (preparation/create-records! storage records)
             authorize! (tenancy/browser-source-policy storage)]
         ;; A whole UI contains more owners than a single browser closure.

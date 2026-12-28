@@ -5,17 +5,14 @@
    Versioned (mutable):
    - fn               → fn-version
    - fn-slot          → fn-slot-version
-   - binding          → binding-version
-   - binding-list-item → binding-list-item-version
+   - input-binding    → input-binding-version
+   - resource-override → resource-override-version
 
    Not versioned (immutable post-create):
    - slot — `(name, type-fn-id)` pair never changes; create new slot
             instead of mutating.
    - ns   — namespace structure rarely changes; not versioned (matches
-            existing behavior).
-
-   The old `arg-version` entity is **removed** — `arg` itself is gone
-   from graph schema (replaced by slot/fn-slot/binding/binding-list-item)."
+            existing behavior)."
   (:require
     [graphden.schema.graph.schema :as gds]
     [graphden.schema.input.schema :as input]
@@ -55,14 +52,6 @@
 
 (def ^:private fn-slot-version-entity-uuid
   #uuid "0efeec22-0ef9-4f88-b3eb-11ce0205376e")
-
-
-(def ^:private binding-version-entity-uuid
-  #uuid "8adfb5a2-c194-4def-8fe3-2ddc5a06409d")
-
-
-(def ^:private binding-list-item-version-entity-uuid
-  #uuid "58d29309-4843-4156-bd2a-9669c715a6b4")
 
 
 ;; =============================================================================
@@ -271,7 +260,7 @@
 
 (def ^:private branch-comment-entity-name-field-uuid
   ;; Optional anchor (diff v2): which entity KIND the comment sits on
-  ;; ("fn" / "fn-slot" / "binding" / "binding-list-item"). NULL = a
+  ;; ("fn" / "fn-slot" / "input-binding" / "resource-override"). NULL = a
   ;; general branch-level comment (the pre-anchor thread).
   #uuid "9c1f4b7a-5d2e-4c8b-9f3a-6e7d8a9b0c1d")
 
@@ -377,108 +366,6 @@
   #uuid "43444546-4748-4901-0c1d-2e3f4a5b6c7d")
 
 
-;; =============================================================================
-;; Field UUIDs — :binding-version
-;; =============================================================================
-
-(def ^:private binding-version-binding-id-field-uuid
-  #uuid "44454647-4849-4a0b-1c2d-3e4f5a6b7c8d")
-
-
-(def ^:private binding-version-branch-id-field-uuid
-  #uuid "45464748-494a-4b1c-2d3e-4f5a6b7c8d9e")
-
-
-(def ^:private binding-version-fn-id-field-uuid
-  #uuid "4d5e6f7a-8b9c-4d0e-1f2a-3b4c5d6e7f8a")
-
-
-(def ^:private binding-version-slot-id-field-uuid
-  #uuid "e5607d87-1875-4cc6-a55d-bccee21807b5")
-
-
-(def ^:private binding-version-value-field-uuid
-  #uuid "51afa4af-fb8f-400b-8d26-6781fed40721")
-
-
-(def ^:private binding-version-value-present-field-uuid
-  #uuid "9f8c6e8d-56ee-4b82-a11b-15bc1bb491be")
-
-
-(def ^:private binding-version-ref-fn-id-field-uuid
-  #uuid "276ddd7a-4caa-4280-98b0-8fca584c3367")
-
-
-(def ^:private binding-version-type-override-fn-id-field-uuid
-  #uuid "063f3d28-2ecd-4b8a-a944-c005b72be75b")
-
-
-(def ^:private binding-version-description-field-uuid
-  #uuid "fda4de1c-2d46-4e6a-a233-bd9060af2b69")
-
-
-(def ^:private binding-version-list-append-field-uuid
-  #uuid "fb84cff4-6f91-4396-b607-1b34cff9a40e")
-
-
-(def ^:private binding-version-list-closed-field-uuid
-  #uuid "5bab550c-a484-4bd9-9ce5-b1df7549bc0e")
-
-
-(def ^:private binding-version-terminal-field-uuid
-  ;; Mirror of binding.:terminal (§4.3 seal) — must exist or VersionedStorage
-  ;; strips the flag on write + reads come back without it.
-  #uuid "8f4b2d19-6e3a-4c07-ab51-9d2f7a8c1e46")
-
-
-(def ^:private binding-version-resolver-fn-id-field-uuid
-  ;; Mirror of binding.resolver-fn-id — pinned like every mirror column.
-  #uuid "7d2e5a83-1f96-4b04-8c37-9a5e1d4b6f28")
-
-
-(def ^:private binding-version-required-field-uuid
-  ;; Mirror of binding.:required (per-binding optional→required narrowing).
-  ;; Without it VersionedStorage would leave `:required` on the shared
-  ;; identity row, so a branch-only narrowing would leak across branches.
-  #uuid "f5fac73f-48b8-4671-b07c-e2e2080659e7")
-
-
-(def ^:private binding-version-created-at-field-uuid
-  #uuid "f4b5fd01-2cac-4db5-ba0b-b7c229b0b2a5")
-
-
-(def ^:private binding-version-deleted-at-field-uuid
-  #uuid "24b920a2-f4eb-4e7d-a7b8-12b634cbe372")
-
-
-;; =============================================================================
-;; Field UUIDs — :binding-list-item-version
-;; =============================================================================
-
-(def ^:private binding-list-item-version-item-id-field-uuid
-  #uuid "8e44ded4-b721-4620-b3c2-54f76aaac6b9")
-
-
-(def ^:private binding-list-item-version-branch-id-field-uuid
-  #uuid "d5940cd0-6d02-4fee-a996-d65aea7cd198")
-
-
-(def ^:private binding-list-item-version-binding-id-field-uuid
-  #uuid "ed238e51-f6c6-45d5-8fd6-ae9554bfffe9")
-
-
-(def ^:private binding-list-item-version-position-field-uuid
-  #uuid "02c57f0c-5c93-4303-96a4-9ff7878c8be4")
-
-
-(def ^:private binding-list-item-version-value-field-uuid
-  #uuid "53b45480-882f-4ef1-81f7-6993d8c49d12")
-
-
-(def ^:private binding-list-item-version-ref-fn-id-field-uuid
-  #uuid "f544e4e7-bc24-4859-a99f-0b542e8311fd")
-
-
 (def ^:private resource-override-version-entity-uuid
   #uuid "561fafda-d391-4c1b-bab4-09a14a443946")
 
@@ -507,28 +394,12 @@
   #uuid "01925e50-4a98-47e7-9f13-ce435ee09865")
 
 
-(def ^:private binding-list-item-version-literal-field-uuid
-  #uuid "18875e04-1876-45f8-aae3-1dd8548458ec")
-
-
-(def ^:private binding-list-item-version-created-at-field-uuid
-  #uuid "6be2d727-9f48-4861-a50b-7aa040230880")
-
-
-(def ^:private binding-list-item-version-deleted-at-field-uuid
-  #uuid "e67deb49-ba44-4e3a-870f-f7eddaaffbbe")
-
-
 ;; Nullable for existing history and trusted system writes. New user versions
 ;; are stamped server-side with a stable identity and a safe display label.
 (def ^:private fn-version-author-id-field-uuid #uuid "50000000-0000-4000-8000-000000000001")
 (def ^:private fn-version-author-label-field-uuid #uuid "50000000-0000-4000-8000-000000000002")
 (def ^:private fn-slot-version-author-id-field-uuid #uuid "50000000-0000-4000-8000-000000000003")
 (def ^:private fn-slot-version-author-label-field-uuid #uuid "50000000-0000-4000-8000-000000000004")
-(def ^:private binding-version-author-id-field-uuid #uuid "50000000-0000-4000-8000-000000000005")
-(def ^:private binding-version-author-label-field-uuid #uuid "50000000-0000-4000-8000-000000000006")
-(def ^:private binding-list-item-version-author-id-field-uuid #uuid "50000000-0000-4000-8000-000000000007")
-(def ^:private binding-list-item-version-author-label-field-uuid #uuid "50000000-0000-4000-8000-000000000008")
 (def ^:private resource-override-version-author-id-field-uuid #uuid "50000000-0000-4000-8000-000000000009")
 (def ^:private resource-override-version-author-label-field-uuid #uuid "50000000-0000-4000-8000-00000000000a")
 
@@ -537,8 +408,6 @@
 ;; transaction membership cannot be reconstructed safely from timestamps.
 (def ^:private fn-version-change-id-field-uuid #uuid "50000000-0000-4000-8000-00000000000b")
 (def ^:private fn-slot-version-change-id-field-uuid #uuid "50000000-0000-4000-8000-00000000000c")
-(def ^:private binding-version-change-id-field-uuid #uuid "50000000-0000-4000-8000-00000000000d")
-(def ^:private binding-list-item-version-change-id-field-uuid #uuid "50000000-0000-4000-8000-00000000000e")
 (def ^:private resource-override-version-change-id-field-uuid #uuid "50000000-0000-4000-8000-00000000000f")
 
 
@@ -547,8 +416,6 @@
 ;; this proof and must not be treated as exact historical snapshots.
 (def ^:private fn-version-change-revision-field-uuid #uuid "50000000-0000-4000-8000-000000000010")
 (def ^:private fn-slot-version-change-revision-field-uuid #uuid "50000000-0000-4000-8000-000000000011")
-(def ^:private binding-version-change-revision-field-uuid #uuid "50000000-0000-4000-8000-000000000012")
-(def ^:private binding-list-item-version-change-revision-field-uuid #uuid "50000000-0000-4000-8000-000000000013")
 (def ^:private resource-override-version-change-revision-field-uuid #uuid "50000000-0000-4000-8000-000000000014")
 
 
@@ -656,43 +523,13 @@
              ;; Bounded source reads find candidates by owner on ANY version.
              ;; Demoted refs need explicit indexes on the version table.
              :tweaks {:fn-id {:indexed? true}}}
-   :binding {:identity-fields #{:org-id}
-             :uuids {:fn-id binding-version-fn-id-field-uuid
-                     :slot-id binding-version-slot-id-field-uuid
-                     :value binding-version-value-field-uuid
-                     :value-present binding-version-value-present-field-uuid
-                     :ref-fn-id binding-version-ref-fn-id-field-uuid
-                     :type-override-fn-id binding-version-type-override-fn-id-field-uuid
-                     :description binding-version-description-field-uuid
-                     :list-append binding-version-list-append-field-uuid
-                     :list-closed binding-version-list-closed-field-uuid
-                     :terminal binding-version-terminal-field-uuid
-                     :required binding-version-required-field-uuid
-                     :resolver-fn-id binding-version-resolver-fn-id-field-uuid}
-             ;; :indexed? — drives the version-side of the reverse-ref
-             ;; lookup in `:ref-owner-bindings` (find-fn-usages / delete
-             ;; ref-check). Not a `:ref` (no FK — the target fn may be
-             ;; deleted while a version row lingers), so it needs the
-             ;; explicit index flag.
-             :tweaks {:ref-fn-id {:indexed? true}
-                      :fn-id {:indexed? true}}}
    :resource-override {:identity-fields #{:org-id}
                        :uuids {:path resource-override-version-path-field-uuid
                                :content resource-override-version-content-field-uuid}
                        ;; :indexed? — check-resource-override-path-collision!
                        ;; finds its candidate set on the version table by
                        ;; :path (mirror of the base index).
-                       :tweaks {:path {:indexed? true}}}
-   :binding-list-item {:identity-fields #{:org-id}
-                       :uuids {:binding-id binding-list-item-version-binding-id-field-uuid
-                               :position binding-list-item-version-position-field-uuid
-                               :value binding-list-item-version-value-field-uuid
-                               :ref-fn-id binding-list-item-version-ref-fn-id-field-uuid
-                               :literal binding-list-item-version-literal-field-uuid}
-                       ;; Same version-side reverse-ref lookup as
-                       ;; binding-version's :ref-fn-id above.
-                       :tweaks {:ref-fn-id {:indexed? true}
-                                :binding-id {:indexed? true}}}})
+                       :tweaks {:path {:indexed? true}}}})
 
 
 (def ^:private mirror-fields
@@ -731,37 +568,6 @@
       :author-label {:uuid fn-slot-version-author-label-field-uuid :type :text :nullable? true}
       :deleted-at {:uuid fn-slot-version-deleted-at-field-uuid
                    :type :timestamptz :nullable? true}})
-   :binding-version
-   (derive-version-fields
-     :binding gds/binding-fields (mirror-config :binding)
-     {:binding-id {:uuid binding-version-binding-id-field-uuid
-                   :type :ref :ref-entity :binding}
-      :branch-id {:uuid binding-version-branch-id-field-uuid
-                  :type :ref :ref-entity :branch}
-      :created-at {:uuid binding-version-created-at-field-uuid
-                   :type :timestamptz}
-      :change-id {:uuid binding-version-change-id-field-uuid :type :uuid :nullable? true}
-      :change-revision {:uuid binding-version-change-revision-field-uuid :type :int :nullable? true}
-      :author-id {:uuid binding-version-author-id-field-uuid :type :text :nullable? true}
-      :author-label {:uuid binding-version-author-label-field-uuid :type :text :nullable? true}
-      :deleted-at {:uuid binding-version-deleted-at-field-uuid
-                   :type :timestamptz :nullable? true}})
-   :binding-list-item-version
-   (derive-version-fields
-     :binding-list-item gds/binding-list-item-fields
-     (mirror-config :binding-list-item)
-     {:item-id {:uuid binding-list-item-version-item-id-field-uuid
-                :type :ref :ref-entity :binding-list-item}
-      :branch-id {:uuid binding-list-item-version-branch-id-field-uuid
-                  :type :ref :ref-entity :branch}
-      :created-at {:uuid binding-list-item-version-created-at-field-uuid
-                   :type :timestamptz}
-      :change-id {:uuid binding-list-item-version-change-id-field-uuid :type :uuid :nullable? true}
-      :change-revision {:uuid binding-list-item-version-change-revision-field-uuid :type :int :nullable? true}
-      :author-id {:uuid binding-list-item-version-author-id-field-uuid :type :text :nullable? true}
-      :author-label {:uuid binding-list-item-version-author-label-field-uuid :type :text :nullable? true}
-      :deleted-at {:uuid binding-list-item-version-deleted-at-field-uuid
-                   :type :timestamptz :nullable? true}})
    :resource-override-version
    (derive-version-fields
      :resource-override gds/resource-override-fields
@@ -793,15 +599,13 @@
 
 (def versioned-entities
   #{:input-binding-version :branch :branch-merge :branch-approval :branch-comment :fn-version :fn-slot-version
-    :binding-version :binding-list-item-version})
+    :resource-override-version})
 
 
 (def version-entity-for
   {:input-binding    :input-binding-version
    :fn               :fn-version
    :fn-slot          :fn-slot-version
-   :binding          :binding-version
-   :binding-list-item :binding-list-item-version
    :resource-override :resource-override-version})
 
 
@@ -809,8 +613,6 @@
   {:input-binding    :input-binding-id
    :fn               :fn-id
    :fn-slot          :fn-slot-id
-   :binding          :binding-id
-   :binding-list-item :item-id
    :resource-override :override-id})
 
 
@@ -977,22 +779,6 @@
                      (mirror-fields :fn-slot-version))
       (ds/add-constraint :fn-slot-version
                          {:type :unique :fields [:fn-slot-id :branch-id :created-at]})
-
-      ;; -----------------------------------------------------------------
-      ;; binding-version
-      ;; -----------------------------------------------------------------
-      (ds/add-entity :binding-version binding-version-entity-uuid
-                     (mirror-fields :binding-version))
-      (ds/add-constraint :binding-version
-                         {:type :unique :fields [:binding-id :branch-id :created-at]})
-
-      ;; -----------------------------------------------------------------
-      ;; binding-list-item-version
-      ;; -----------------------------------------------------------------
-      (ds/add-entity :binding-list-item-version binding-list-item-version-entity-uuid
-                     (mirror-fields :binding-list-item-version))
-      (ds/add-constraint :binding-list-item-version
-                         {:type :unique :fields [:item-id :branch-id :created-at]})
 
       ;; -----------------------------------------------------------------
       ;; resource-override-version (UI Step 1)

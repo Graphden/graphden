@@ -22,10 +22,10 @@
 
 
 (def snapshot-entities
-  [:ns :fn :slot :fn-slot :binding :binding-list-item
+  [:ns :fn :slot :fn-slot
    :trait :binding-trait
    :branch :branch-merge :branch-approval :branch-comment
-   :fn-version :fn-slot-version :binding-version :binding-list-item-version
+   :fn-version :fn-slot-version
    :input-binding :input-binding-version])
 
 

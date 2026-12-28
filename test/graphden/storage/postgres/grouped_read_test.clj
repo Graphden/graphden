@@ -2,6 +2,7 @@
   (:require
     [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
+    [graphden.executor.test-setup :as graph]
     [graphden.schema.malli.core :as mds]
     [graphden.schema.protocol.protocol :as ds]
     [graphden.storage.grouped-read :as grouped]
@@ -117,19 +118,19 @@
 (deftest mixed-bounded-and-history-reads-retain-complete-history-and-order
   (let [storage (setup/create-test-storage)
         fields (into {} (map (fn [[field type]] [field {:uuid (random-uuid) :type type :nullable? true}]))
-                     {:binding-id :uuid :branch-id :uuid :name :text :created-at :timestamptz})]
+                     {:fn-id :uuid :branch-id :uuid :name :text :created-at :timestamptz})]
     (try
-      (sp/initialize storage (th/make-schema :entity-name :binding-version :fields fields))
+      (sp/initialize storage (th/make-schema :entity-name :fn-version :fields fields))
       (let [owner (random-uuid) branch (random-uuid)
-            old (sp/create-entity storage :binding-version
-                                  {:binding-id owner :branch-id branch :name "old"
+            old (sp/create-entity storage :fn-version
+                                  {:fn-id owner :branch-id branch :name "old"
                                    :created-at (Instant/parse "2026-01-01T00:00:00Z")})
-            newer (sp/create-entity storage :binding-version
-                                    {:binding-id owner :branch-id branch :name "new"
+            newer (sp/create-entity storage :fn-version
+                                    {:fn-id owner :branch-id branch :name "new"
                                      :created-at (Instant/parse "2026-01-02T00:00:00Z")})
-            latest {:op :latest :entity :binding-version :where {:binding-id [owner] :branch-id [branch]}
-                    :group-cols [:binding-id :branch-id]}
-            history {:op :query :entity :binding-version :where {:binding-id [owner] :branch-id [branch]}}
+            latest {:op :latest :entity :fn-version :where {:fn-id [owner] :branch-id [branch]}
+                    :group-cols [:fn-id :branch-id]}
+            history {:op :query :entity :fn-version :where {:fn-id [owner] :branch-id [branch]}}
             operations [latest history latest]]
         (snapshot storage
                   (fn [scoped _]
@@ -158,9 +159,9 @@
             b (setup/create-base-fn! storage "second-parent")
             child (setup/create-composed-fn! storage "child" [(:id b) (:id a)])
             slot (setup/create-slot! storage "nullable" :any :required false)
-            binding (setup/create-binding! storage (:id child) (:id slot) :value {:nested [nil false]} :value-present true)
+            binding (graph/create-input! storage (:id child) [(:id slot)] {:expression-kind "value" :value {:nested [nil false]} :value-present true})
             ops [{:op :read-ids :entity :fn :ids [(:id child)]}
-                 {:op :read-ids :entity :binding :ids [(:id binding)]}
+                 {:op :read-ids :entity :input-binding :ids [(:id binding)]}
                  {:op :query :entity :slot :where {:id (:id slot)}}]]
         (snapshot storage
                   (fn [scoped _]
@@ -346,9 +347,9 @@
       (setup/seed-primitives! storage)
       (let [owner (setup/create-base-fn! storage "bounded-owner")
             slot (setup/create-slot! storage "bounded-value" :any)
-            binding (setup/create-binding! storage (:id owner) (:id slot) :value "payload")
-            ops [{:op :candidates :entity :binding :where {:fn-id (:id owner)} :max-candidates 0}
-                 {:op :read-ids :entity :binding :ids [(:id binding)]}]]
+            binding (graph/create-input! storage (:id owner) [(:id slot)] {:expression-kind "value" :value "payload" :value-present true})
+            ops [{:op :candidates :entity :input-binding :where {:fn-id (:id owner)} :max-candidates 0}
+                 {:op :read-ids :entity :input-binding :ids [(:id binding)]}]]
         (snapshot storage
                   (fn [scoped _]
                     (doseq [invoke [#(grouped/read-operations scoped ops) #(sp/read-operations scoped ops)]]

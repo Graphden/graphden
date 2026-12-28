@@ -73,35 +73,33 @@
 
 
 (defn- literal-column?
-  [capture? entity field]
+  [entity field]
   (and (= :value field)
-       (or (#{:input-binding :input-binding-version} entity)
-           (and capture? (#{:binding :binding-version :binding-list-item :binding-list-item-version} entity)))))
+       (contains? #{:input-binding :input-binding-version} entity)))
 
 
 (defn- build-entity-fields-index
   "Builds an index of entity-name -> field-specs from raw metadata.
    This is O(n) once at cache time instead of O(n) on every CRUD call.
    Returns {entity-name {field-name {:type t :nullable? n :enum-name e}}}."
-  ([cached-metadata] (build-entity-fields-index cached-metadata false))
-  ([cached-metadata capture?]
-   (when cached-metadata
-     (->> (:fields cached-metadata)
-          vals
-          (group-by :entity)
-          (reduce-kv
-            (fn [acc entity-name fields]
-              (assoc acc entity-name
-                     (into {}
-                           (map (fn [{:keys [field nullable? enum-name] field-type :type}]
-                                  [field (cond-> {:type field-type :nullable? nullable?}
-                                           (and (#{:fn :fn-version} entity-name) (= :constraint field))
-                                           (assoc :type-constraint? true)
-                                           (literal-column? capture? entity-name field)
-                                           (assoc :input-literal? true)
-                                           enum-name (assoc :enum-name enum-name))])
-                                fields))))
-            {})))))
+  [cached-metadata]
+  (when cached-metadata
+    (->> (:fields cached-metadata)
+         vals
+         (group-by :entity)
+         (reduce-kv
+           (fn [acc entity-name fields]
+             (assoc acc entity-name
+                    (into {}
+                          (map (fn [{:keys [field nullable? enum-name] field-type :type}]
+                                 [field (cond-> {:type field-type :nullable? nullable?}
+                                          (and (#{:fn :fn-version} entity-name) (= :constraint field))
+                                          (assoc :type-constraint? true)
+                                          (literal-column? entity-name field)
+                                          (assoc :input-literal? true)
+                                          enum-name (assoc :enum-name enum-name))])
+                               fields))))
+           {}))))
 
 
 (defn- get-cached-metadata
@@ -126,7 +124,7 @@
               (let [raw-metadata (metadata/parse-metadata-lenient (metadata/read-metadata-rows pool))
                     result (when raw-metadata
                              (assoc raw-metadata
-                                    :fields-by-entity (build-entity-fields-index raw-metadata (::package-capture? (meta metadata-cache)))))]
+                                    :fields-by-entity (build-entity-fields-index raw-metadata)))]
                 (reset! metadata-cache result)
                 result)
               (catch SQLException e
@@ -460,8 +458,6 @@
    - :idle-timeout - idle connection timeout in ms (default 600000)
    - :max-lifetime - maximum connection lifetime in ms (default 1800000)
    - :source-revision? - opt-in transactional graph revision installation
-   - :package-capture? - preserve literal keys and UUIDs in the old binding
-     tables of an empty, disposable package migration database only
 
    Thread safety:
    - Metadata-cache populate / invalidate serialize on one monitor
@@ -470,6 +466,6 @@
   [opts]
   (graph-epoch/attach-state
     (cond-> (->PostgresStorage (pool/create-pool opts)
-                               (atom nil :meta {::package-capture? (true? (:package-capture? opts))})
+                               (atom nil)
                                (Object.) (atom {}))
       (true? (:source-revision? opts)) (assoc :source-revision-state (atom nil)))))

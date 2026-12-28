@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is testing]]
     [graphden.executor.source-contract :as contract]
     [graphden.schema.graph.schema :as schema]
+    [graphden.schema.input.schema :as input]
     [graphden.schema.malli.core :as malli]
     [graphden.schema.protocol.protocol :as ds]
     [graphden.storage.expected-source :as expected-source]
@@ -13,24 +14,24 @@
 
 (deftest writer-witness-uses-the-backend-codec-without-reading-current-source
   (let [id (random-uuid) binding-id (random-uuid)
-        fields schema/binding-list-item-fields
-        backend (postgres/->PostgresStorage nil (atom {:fields-by-entity {:binding-list-item fields}})
+        fields input/binding-fields
+        backend (postgres/->PostgresStorage nil (atom {:fields-by-entity {:input-binding fields}})
                                             (Object.) (atom {}))
-        authored {:id (random-uuid) :binding-id binding-id :position 0
+        authored {:id (random-uuid) :fn-id id :target-path [binding-id] :scope-path []
                   :value {:selector "&" :declarations {"display" "contents"}}}
-        decoded (first (storage/expected-stored-rows backend :binding-list-item [authored]))
+        decoded (first (storage/expected-stored-rows backend :input-binding [authored]))
         graph {:fns [{:id id :parent-ids [(random-uuid)]}]
-               :bindings [{:id binding-id :fn-id id}] :list-items [authored]}
-        stored (assoc graph :list-items [decoded])
+               :input-bindings [authored]}
+        stored (assoc graph :input-bindings [decoded])
         definition {:name :checked :parent :const :args {:value (:value authored)}}
         original (provenance/stamp {:return [:secret :jsonb]} definition)
         fingerprint #(get (contract/fingerprints %) id)
         certified (provenance/stamp-storage-input original definition (fingerprint stored))]
-    (is (= #{:display} (set (keys (get-in decoded [:value :declarations])))))
-    (is (not= (fingerprint graph) (fingerprint stored)))
+    (is (= #{"display"} (set (keys (get-in decoded [:value :declarations])))))
+    (is (= (fingerprint graph) (fingerprint stored)))
     (is (provenance/matches-storage-input? certified (fingerprint stored)))
     (is (not (provenance/matches-storage-input?
-               certified (fingerprint (assoc-in stored [:list-items 0 :value :declarations :display] "grid")))))
+               certified (fingerprint (assoc-in stored [:input-bindings 0 :value :declarations "display"] "grid")))))
     (is (= (:return original) (:return certified)))
     (is (provenance/matches? certified definition))
     (is (nil? (storage/expected-stored-rows backend :unknown [])))))
@@ -39,16 +40,16 @@
 (deftest expected-cohort-is-complete-and-backend-canonical-before-writing
   (let [metadata (schema/build-schema (malli/create-builder))
         fields (into {} (map (fn [entity] [entity (ds/entity-fields metadata entity)]))
-                     [:fn :slot :fn-slot :binding :binding-list-item])
+                     [:fn :slot :fn-slot :input-binding])
         backend (postgres/->PostgresStorage nil (atom {:fields-by-entity fields}) (Object.) (atom {}))
-        row {:kind :binding-list-item :id (random-uuid) :binding-id (random-uuid) :position 0
+        row {:kind :input-binding :id (random-uuid) :fn-id (random-uuid) :scope-path [] :target-path [(random-uuid)]
              :value {"display" "contents"}}
-        authored {:list-items [row]}
+        authored {:input-bindings [row]}
         expected (expected-source/canonical-graph backend authored)]
-    (is (= #{:fns :slots :fn-slots :bindings :list-items} (set (keys expected))))
-    (is (= {:display "contents"} (get-in expected [:list-items 0 :value])))
-    (is (not (contains? (first (:list-items expected)) :kind)))
-    (is (= {"display" "contents"} (get-in authored [:list-items 0 :value])))
+    (is (= #{:fns :slots :fn-slots :input-bindings} (set (keys expected))))
+    (is (= {"display" "contents"} (get-in expected [:input-bindings 0 :value])))
+    (is (not (contains? (first (:input-bindings expected)) :kind)))
+    (is (= {"display" "contents"} (get-in authored [:input-bindings 0 :value])))
     (is (nil? (expected-source/canonical-graph {} authored)))
     (is (nil? (expected-source/canonical-graph
                 (reify storage/StorageExpectedSource

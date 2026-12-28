@@ -1,10 +1,5 @@
 (ns graphden.schema.graph.schema-test
-  "Tests for graph schema with the slot/fn-slot/binding model.
-
-   Six entities: ns, fn, slot, fn-slot, binding, binding-list-item.
-   `:fn` is the unified entity for both functions and types — types
-   are fn-rows specialised via `base-fn-id`/`element-fn-id`/`constraint`/
-   `fn-slot` membership."
+  "Graph schema and structured input storage."
   (:require
     [clojure.test :refer [deftest is testing]]
     [graphden.schema.fields.types :as ft]
@@ -19,20 +14,18 @@
 
 (deftest graph-schema-entities-test
   (testing "schema contains the core graph entities plus asset overrides and secret rotation audit"
-    (is (= #{:input-binding :ns :fn :slot :fn-slot :binding :binding-list-item
+    (is (= #{:input-binding :ns :fn :slot :fn-slot
              :resource-override :secret-rotation}
            (set (ds/entities schema))))))
 
 
 (deftest graph-schema-enums-test
-  (testing "schema contains value-kind and override-kind enums"
+  (testing "schema contains value-kind tags"
     (let [enums (ds/enums schema)]
       (is (contains? enums :value-kind))
-      (is (contains? enums :override-kind))
       (is (= (into #{:null :any :fn} ft/supported-types)
              (set (keys (:values (get enums :value-kind))))))
-      (is (= #{:fixed :default :secret-path}
-             (set (keys (:values (get enums :override-kind)))))))))
+      (is (not (contains? enums :override-kind))))))
 
 
 (deftest fn-entity-fields-test
@@ -69,34 +62,9 @@
       (is (= :int (get-in fields [:position :type]))))))
 
 
-(deftest binding-entity-fields-test
-  (testing "binding carries per-level metadata (override-kind RETIRED)"
-    (let [fields (ds/entity-fields schema :binding)]
-      (is (= :ref (get-in fields [:fn-id :type])))
-      (is (= :ref (get-in fields [:slot-id :type])))
-      (is (= :jsonb (get-in fields [:value :type])))
-      (is (true? (get-in fields [:value :nullable?])))
-      (is (= :ref (get-in fields [:ref-fn-id :type])))
-      (is (true? (get-in fields [:ref-fn-id :nullable?])))
-      (is (nil? (get fields :override-kind))
-          "column retired (audit-2 2b) — the enum type stays declared")
-      ;; `:rename-to` was retired in Phase 6e — replaced by
-      ;; slot.source-slot-id FK. Field no longer present in spec.
-      (is (nil? (get fields :rename-to)))
-      (is (= :ref (get-in fields [:type-override-fn-id :type])))
-      ;; `:terminal` (§4.3) is the EXPLICIT author seal — it generalizes the
-      ;; automatic value-override-rej seal to not-yet-valued template slots
-      ;; (enforced by `validation/terminal-rej`).
-      (is (= :bool (get-in fields [:terminal :type])))
-      (is (= :bool (get-in fields [:list-append :type])))
-      (is (= :bool (get-in fields [:list-closed :type]))))))
-
-
-(deftest binding-list-item-fields-test
-  (testing "binding-list-item has (binding-id, position, value/ref, literal flag)"
-    (let [fields (ds/entity-fields schema :binding-list-item)]
-      (is (= :ref (get-in fields [:binding-id :type])))
-      (is (= :int (get-in fields [:position :type])))
-      (is (= :jsonb (get-in fields [:value :type])))
-      (is (= :ref (get-in fields [:ref-fn-id :type])))
-      (is (= :bool (get-in fields [:literal :type]))))))
+(deftest input-binding-fields-test
+  (let [fields (ds/entity-fields schema :input-binding)]
+    (is (= :fn (get-in fields [:fn-id :ref-entity])))
+    (doseq [field [:scope-path :target-path :value]]
+      (is (= :jsonb (get-in fields [field :type]))))
+    (is (= :text (get-in fields [:expression-kind :type])))))

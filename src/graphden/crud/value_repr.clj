@@ -46,8 +46,11 @@
   (let [id (cond
              (uuid? fn-id)   fn-id
              (string? fn-id) (request/parse-uuid-or-clear fn-id)
-             :else           nil)]
-    (some-> id registry/rich-type-of-id :return)))
+             :else           nil)
+        ;; A bare polymorphic variable has no concrete representation until
+        ;; the call supplies its inputs. Keep parameterized containers intact.
+        t (some-> id registry/rich-type-of-id :return)]
+    (when-not (symbol? t) t)))
 
 
 (defn- record-list?

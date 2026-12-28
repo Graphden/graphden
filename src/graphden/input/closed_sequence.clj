@@ -65,9 +65,10 @@
                (= :closure (:op expr)) (types/fn-type? contract)
                (= #{:request :next-handler} (set (keys (types/fn-args contract))))
                (= :any (:next-handler (types/fn-args contract)))
-               (domain/native? analysis scopes child (ids/fn-id "web.reitit" :middleware)
+               (uuid? (:fn-id root-entry))
+               (domain/native? analysis scopes child (:fn-id root-entry)
                                {:name [:union :keyword :text] :body contract} [:map :keyword :any] #{})
-               (= :middleware (:name root-entry)))
+               (= :ring-middleware (:constructor-kind root-entry)))
       (when-let [actual (closed-callable analysis closures body expr)]
         (when (types/subtype? actual contract)
           [:map :keyword :any])))))
@@ -135,7 +136,7 @@
                             (domain/collection-op? analysis scopes child :remaining-items)
                             (down (arg :coll))
 
-                            (= :middleware (get-in node [:root-entry :name]))
+                            (= :ring-middleware (get-in node [:root-entry :constructor-kind]))
                             (closed-middleware analysis scopes expressions closures child)
 
                             (domain/map-write? analysis scopes child)

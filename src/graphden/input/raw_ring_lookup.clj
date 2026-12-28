@@ -4,6 +4,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.lookup-abi :as lookup-abi]
+    [graphden.input.ring-arguments :as ring]
     [graphden.input.scoped-program-memo :as scoped]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
@@ -17,10 +18,14 @@
     scope))
 
 
-(def ^:private request-id (ids/fn-id "web.ring-adapter" :ring-request))
-(def ^:private request-field [(ids/slot-id request-id :request)])
-(def ^:private request-shape (ids/fn-id "web.ring-adapter" :ring-request-shape))
-(def ^:private request-keys #{:request-method :uri :query-string :headers :body :async-channel})
+(def ^:private request-keys (set (keys ring/request-type)))
+
+
+(defn- request-field?
+  [node path]
+  (when (and (= 1 (count path)) (uuid? (first path)))
+    (let [{:keys [name type]} (descriptor/find-node (:configured-contract node) path)]
+      (and (= :request name) (= ring/request-type type)))))
 
 
 (defn opaque-obligation?
@@ -116,7 +121,7 @@
   [analysis expressions scopes read-sites carriers reader-scope field-key]
   (let [coll (argument scopes reader-scope :coll)
         {:keys [scope target-id op]} (expressions coll)
-        request (when (and (= :invoke op) (= target-id request-id))
+        request (when (and (= :invoke op) (uuid? target-id) (= target-id (get-in analysis [:scopes (second scope) :fn-id])))
                   (domain/identity-path analysis scopes scope))
         direct? (and (= :query-string field-key) (= :read (:op (expressions coll))))
         value (if request [scope request] coll)]
@@ -131,13 +136,14 @@
               (when source
                 (recur source trail (dec remaining)))
               (let [node (get-in analysis [:scopes (second (first current))])
-                    field (descriptor/find-node (:configured-contract node) (second current))]
-                ;; A wrapper can expose its child's typed request directly.
-                ;; The selector still has to read the native Ring key.
-                (when (and (or (= request-field (second current))
-                               (= [(ids/slot-id (:fn-id node) :request)] (second current)))
-                           (= request-shape (:type-id field))
-                           (some #(selector? analysis expressions scopes % expression (first request-field)) carriers))
+                    path (second current)
+                    ;; A wrapper may expose the request under its own field.
+                    ;; Only a physical key from this read chain can supply it.
+                    physical-keys (into #{} (keep (fn [[at p]]
+                                                    (when (request-field? (get-in analysis [:scopes (second at)]) p)
+                                                      (first p)))) trail)]
+                (when (and (request-field? node path)
+                           (some (fn [key] (some #(selector? analysis expressions scopes % expression key) carriers)) physical-keys))
                   [current trail])))))))))
 
 
@@ -156,7 +162,7 @@
   [analysis scopes reads [scope path :as address]]
   (let [[reader & others] (reads address)]
     (and reader (empty? others)
-         (= path request-field)
+         (request-field? (get-in analysis [:scopes (second scope)]) path)
          (not-any? #{path} (vals (get-in scopes [scope :argument-paths])))
          (unused-query-projection? analysis scopes reads reader))))
 
@@ -189,7 +195,7 @@
                (lookup-abi/native-lookup? analysis scopes scope :path)
                (= :projection (get-in binding [:reference :mode]) (get-in binding [:expression :kind]))
                (= source (get-in binding [:reference :source]))
-               (= request-shape (:type-id (descriptor/find-node (:configured-contract node) [request])))
+               (request-field? node [request])
                (= type (:expected-type binding) (get-in binding [:reference :actual-type]))
                (contains? (::dictionary-selections analysis) source)
                (some #(selector? analysis expressions scopes % (expressions source) request) carriers))
@@ -209,7 +215,7 @@
               expr (expressions address)
               binding (get-in node [:bindings address])]
           (when (and (= path field) (not (seen address)) (not (defaults address))
-                     (= request-shape (:type-id (descriptor/find-node (:configured-contract node) field)))
+                     (request-field? node field)
                      (not-any? #{field} (vals (get-in scopes [at :argument-paths])))
                      (or (= address source)
                          (and (= :projection (get-in binding [:reference :mode]))

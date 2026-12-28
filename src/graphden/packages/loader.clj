@@ -353,7 +353,7 @@
     ;; identical uses in the same invocation. The :db effect covers writes too.
     (true? share-read?) (assoc :share-read? true)
     (seq eager-callbacks) (assoc :eager-callbacks eager-callbacks)
-    (#{:lists :reference} constructor-kind) (assoc :constructor-kind constructor-kind)
+    (#{:lists :reference :ring-handler :ring-middleware} constructor-kind) (assoc :constructor-kind constructor-kind)
     (#{:key :path} lookup-mode) (assoc :lookup-mode lookup-mode)
     (simple-keyword? map-key-arg) (assoc :map-key-arg map-key-arg)
     (#{:pairs :sequence} lazy-list-mode) (assoc :lazy-list-mode lazy-list-mode)

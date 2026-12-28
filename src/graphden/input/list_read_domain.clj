@@ -123,6 +123,7 @@
     :add-item [{:coll [:union :null [:list :any] [:map a :any]] :item :any} :any]
     :every-item [{:pred [:union [:fn {:item a} :any #{} :unknown] [:set :any]]
                   :coll [:union :null [:list a] [:set a]]} :bool]
+    :remove-key [{:map [:map a :any] :key a} [:map a :any]]
     :select-envelope [{:envelope :any :preferred :any :secondary :any :fallback :any} :any]
     :map-keys [{:map [:map k v]} [:list k]]
     :map-values [{:map [:map k v]} [:list v]]
@@ -131,6 +132,8 @@
 
 (def ^:private control-contracts
   '{:choose [{:test :any :then a :else b} [:union a b]]
+    :require-present [{:value [:union :null a]} a]
+    :require-truthy [{:value [:union :null a]} a]
     :assert-equal [{:actual a :expected a} a]
     :decode-json [{:string :text :keywordize :bool} :jsonb]
     :decode-edn [{:string [:union :null :text]} :any]

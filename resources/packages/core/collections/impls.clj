@@ -1050,7 +1050,7 @@
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :assoc {:impl assoc-any-fn :map-key-arg :key :return-type-rule assoc-return-rule
            :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :dissoc {:impl dissoc-fn :return-type-rule dissoc-return-rule
+   :dissoc {:collection-op :remove-key :impl dissoc-fn :return-type-rule dissoc-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :count {:collection-op :size :impl count-fn :taint-propagate? true}
    :empty? {:collection-op :is-empty :impl empty?-fn :taint-propagate? true}

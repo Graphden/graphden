@@ -1,8 +1,7 @@
 (ns graphden.input.ring-arguments
   "Optional Ring envelope fields at direct invocation boundaries."
   (:require
-    [graphden.input.list-read-domain :as domain]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.input.list-read-domain :as domain]))
 
 
 (def request-type
@@ -17,9 +16,6 @@
     request))
 
 
-(def ^:private handler (ids/fn-id "web.reitit" :ring-handler))
-
-
 (defn literal-call
   "Type and run the same completed literal when invoke directly consumes
    a Ring handler. Do not edit the stored row or other record arguments."
@@ -30,7 +26,9 @@
           producer (get implementations (:ref-fn-id source))
           result (get-in producer [:root-entry :return])]
       (if (and (empty? others) (= "ref" (:expression-kind source))
-               (domain/native-source? producer handler {:router :any :default-handler :any} result #{})
+               (= :ring-handler (get-in producer [:root-entry :constructor-kind]))
+               (uuid? (:base-fn-id producer))
+               (domain/native-source? producer (:base-fn-id producer) {:router :any :default-handler :any} result #{})
                (vector? result) (= :fn (first result)) (= {:request request-type} (second result)))
         (mapv (fn [row]
                 (if (and (= arg (:target-path row)) (= "value" (:expression-kind row))

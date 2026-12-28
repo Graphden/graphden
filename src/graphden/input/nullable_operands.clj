@@ -7,24 +7,16 @@
     [graphden.types.core :as types]))
 
 
-(def ^:private assert-some-id (ids/fn-id "core.logic" :assert-some))
-(def ^:private assert-id (ids/fn-id "core.logic" :assert))
-(def ^:private assert-path {:value [(ids/slot-id assert-id :value)]})
-(def ^:private assertion-path {:value [(ids/slot-id assert-some-id :value)]})
-(def ^:private dissoc-id (ids/fn-id "core.collections" :dissoc))
-(def ^:private dissoc-map [(ids/slot-id dissoc-id :map)])
-
-
 (defn bound-map-removal
   "Native dissoc preserves nil from an already bound nullable map producer."
   [graph path implementation]
-  (if (= dissoc-id (:base-fn-id implementation))
-    (let [address [[(:fn-id graph) path] dissoc-map]
+  (if (domain/collection-op? implementation :remove-key)
+    (let [dissoc-map (get-in implementation [:argument-paths :map])
+          address [[(:fn-id graph) path] dissoc-map]
           {:keys [expected-type reference]} (get-in graph [:scopes path :bindings address])
           actual (:actual-type reference)
           map-type (types/strip-null actual)]
-      (if (and (domain/native-source? implementation dissoc-id '{:map [:map a :any] :key a} '[:map a :any] #{})
-               (= :value (:mode reference))
+      (if (and (= :value (:mode reference))
                (types/map-type? expected-type) (types/map-type? map-type)
                (= #{:null map-type} (set (types/union-members actual))))
         (let [nullable [:union :null expected-type]]
@@ -63,28 +55,22 @@
 (defn evaluates-reference?
   "With these exact native ABIs, a generic nullable operand always
    evaluates its reference as a value. Its type still uses the stock checker."
-  [{:keys [base-fn-id root-entry argument-paths] :as implementation} path expected]
+  [{:keys [argument-paths] :as implementation} path expected]
   (if (domain/nil-fallback? implementation)
     (or (and (= path (:value argument-paths)) (boolean (nullable-variable expected)))
         (and (= path (:default argument-paths))
              (or (types/type-var? expected) (boolean (nullable-variable expected)))))
     (and (nullable-variable expected)
-         (= base-fn-id (:fn-id root-entry))
-         (= "core.logic" (:namespace root-entry))
-         (= 'a (:return root-entry))
-         (= '{:value [:union :null a]} (:args root-entry))
          (= path (:value argument-paths))
-         (case (:name root-entry)
-           :assert-some (and (= assert-some-id base-fn-id) (= assertion-path argument-paths))
-           :assert (and (= assert-id base-fn-id) (= assert-path argument-paths) (= #{} (:effects root-entry)))
-           false))))
+         (or (domain/control-op? implementation :require-present)
+             (domain/control-op? implementation :require-truthy)))))
 
 
 (defn assertion-read-type
   "Keep a dynamic value at the exact native assertion input. The remaining
    type variable has no concrete constraint, and the native checks nil."
   [implementation path expected {:keys [expected-type reference]}]
-  (when (and (= assert-some-id (:base-fn-id implementation)) (= expected expected-type)
+  (when (and (domain/control-op? implementation :require-present) (= expected expected-type)
              (evaluates-reference? implementation path expected)
              (= [:value :any] ((juxt :mode :actual-type) reference)))
     :any))

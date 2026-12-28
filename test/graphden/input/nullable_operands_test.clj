@@ -40,11 +40,11 @@
 
 
 (deftest assert-some-evaluates-its-exact-nullable-value-port
-  (let [native (ids/fn-id "core.logic" :assert-some)
+  (let [native (ids/fn-id "custom.logic" :present)
         path [(ids/slot-id native :value)]
         domain '[:union :null a]
         implementation {:base-fn-id native :argument-paths {:value path}
-                        :root-entry {:fn-id native :namespace "core.logic" :name :assert-some
+                        :root-entry {:fn-id native :namespace "custom.logic" :name :present :effects #{} :control-op :require-present
                                      :return 'a :args {:value domain}}}
         binding {:expected-type domain :reference {:mode :value :actual-type :any}}]
     (is (operands/evaluates-reference? implementation path domain))
@@ -53,7 +53,9 @@
     (is (nil? (operands/assertion-read-type implementation path [:union :null :text] binding)))
     (is (not (operands/evaluates-reference? implementation [(random-uuid)] domain)))
     (is (not (operands/evaluates-reference? implementation path '[:union :null [:list a]])))
-    (doseq [altered [(assoc implementation :base-fn-id (random-uuid))
+    (doseq [altered [(update implementation :root-entry dissoc :control-op)
+                     (assoc-in implementation [:root-entry :effects] #{:db})
+                     (assoc implementation :base-fn-id (random-uuid))
                      (assoc-in implementation [:root-entry :namespace] "other")
                      (assoc-in implementation [:root-entry :return] :any)
                      (assoc-in implementation [:root-entry :args :value] :fn)
@@ -110,11 +112,11 @@
 
 
 (deftest assert-evaluates-its-exact-nullable-value-port
-  (let [native (ids/fn-id "core.logic" :assert)
+  (let [native (ids/fn-id "custom.logic" :truthy)
         path [(ids/slot-id native :value)]
         domain '[:union :null a]
         implementation {:base-fn-id native :argument-paths {:value path}
-                        :root-entry {:fn-id native :namespace "core.logic" :name :assert
+                        :root-entry {:fn-id native :namespace "custom.logic" :name :truthy :control-op :require-truthy
                                      :return 'a :args {:value domain} :effects #{}}}]
     (is (operands/evaluates-reference? implementation path domain))
     (is (not (operands/evaluates-reference? implementation [(random-uuid)] domain)))

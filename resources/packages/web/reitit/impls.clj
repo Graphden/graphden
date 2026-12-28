@@ -96,7 +96,7 @@
 (def impls
   {:ring-router                 {:impl ring-router-fn :taint-propagate? true}
    :ring-create-default-handler {:impl ring-create-default-handler-fn :taint-propagate? true}
-   :ring-handler                {:impl ring-handler-fn :taint-propagate? true}
-   :middleware                  {:impl middleware :taint-propagate? true}
+   :ring-handler                {:impl ring-handler-fn :constructor-kind :ring-handler :taint-propagate? true}
+   :middleware                  {:impl middleware :constructor-kind :ring-middleware :taint-propagate? true}
    :proceed                     {:impl proceed :taint-propagate? true}
    :cached-api-routes-js        cached-api-routes-js})

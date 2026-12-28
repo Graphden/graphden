@@ -4095,8 +4095,9 @@
                            {:base-fn-id id :root-entry {:fn-id id :namespace module :name op :args args :return result :effects #{}}
                             :argument-paths (into {} (map (fn [key] [key [(ids/slot-id id key)]])) (keys args))}))
         invoke (assoc-in (implementation "core.system" :invoke '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b) [:root-entry :control-op] :invoke-one)
-        handler (implementation "web.reitit" :ring-handler {:router :any :default-handler :any}
-                                [:fn {:request ring/request-type} :any :any :unknown])
+        handler (assoc-in (implementation "example.http" :wrap {:router :any :default-handler :any}
+                                          [:fn {:request ring/request-type} :any :any :unknown])
+                          [:root-entry :constructor-kind] :ring-handler)
         producer (random-uuid)
         request {:uri "/nope" :request-method :get :headers {} :body "supplied"}
         rows [{:target-path (get-in invoke [:argument-paths :func]) :expression-kind "ref" :ref-fn-id producer}
@@ -4104,6 +4105,7 @@
         supply (fn [native rs] (ring/literal-call {producer native} invoke rs))]
     (is (= (assoc request :query-string nil :async-channel nil) (:value (second (supply handler rows)))))
     (is (= request (:value (second rows))))
+    (is (= rows (supply (update handler :root-entry dissoc :constructor-kind) rows)))
     (is (= rows (supply (assoc handler :base-fn-id (random-uuid)) rows)))
     (is (= rows (supply (assoc-in handler [:root-entry :return 1] {:request :any}) rows)))
     (doseq [changed [(update-in rows [1 :value] dissoc :headers) (assoc-in rows [1 :resolver-fn-id] (random-uuid))
@@ -4493,3 +4495,15 @@
     (is (not (proof shape (random-uuid))))
     (is (not (proof (assoc shape :metadata [:map :any :int]) edge)))
     (is (not (proof (assoc shape :payload [:list :text]) edge)))))
+
+
+(deftest forwarded-request-keeps-the-physical-field-of-its-producer
+  (let [field (random-uuid)
+        request {:id field :name :request :type ring/request-type}
+        node {:declaration-order [(random-uuid)] :configured-contract {:fields [request]}}
+        matches? (fn [n p] (#'raw-ring/request-field? n p))]
+    (is (matches? node [field]))
+    (is (not (matches? node [(random-uuid)])))
+    (is (not (matches? node [field field])))
+    (is (not (matches? (assoc-in node [:configured-contract :fields 0 :name] :other) [field])))
+    (is (not (matches? (assoc-in node [:configured-contract :fields 0 :type :uri] :any) [field])))))

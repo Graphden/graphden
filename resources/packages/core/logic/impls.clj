@@ -495,7 +495,7 @@
    :some? {:control-op :test-presence :impl some?-fn :taint-propagate? true}
    :nil? {:control-op :test-absence :impl nil?-fn :taint-propagate? true}
    :zero? {:impl zero?-fn :taint-propagate? true}
-   :assert-some {:impl assert-some-fn
+   :assert-some {:control-op :require-present :impl assert-some-fn
                  :return-type-rule assert-some-return-rule
                  :local-type-rules #{:return-type-rule} :taint-propagate? true}
    ;; `:assert` shares `:assert-some`'s rule: both pass `:value` through
@@ -503,7 +503,7 @@
    ;; from the input's type is sound for both. (`false` also throws but
    ;; a `:bool` input keeps its `:bool` type — narrowing is sound, just
    ;; not complete on the false side.)
-   :assert {:impl assert-fn
+   :assert {:control-op :require-truthy :impl assert-fn
             :return-type-rule assert-some-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :assert-eq {:control-op :assert-equal :impl assert-eq-fn :taint-propagate? true}

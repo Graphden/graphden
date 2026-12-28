@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.crud.fn-execution.lookup :as lookup]
+    [graphden.crud.structured-run :as run]
     [graphden.crud.value-form :as forms]
     [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as runtime]
@@ -47,3 +48,17 @@
       (reset! effects #{:db})
       (is (thrown? clojure.lang.ExceptionInfo (render)))
       (is (= [#{}] @calls)))))
+
+
+(deftest open-callable-authorizes-the-closure-without-a-json-validator
+  (let [[root target program] (repeatedly 3 random-uuid)
+        field {:kind :input-field :address [[root []] [(random-uuid)]]
+               :type [:fn {:arg :text} :text #{} :unknown]}
+        analysis {:status :checked :dependencies [{:target-fn-id target}]
+                  :public-input {:root {:fields [{:fields [field]}]}}}
+        visited (atom #{})
+        ctx {:execute-guard (fn [_ id] (swap! visited conj id))}]
+    (with-redefs [compile/prepare-boot-stored (fn [_ _ _] {:analysis analysis :subprogram-targets #{program}})
+                  compile/compile-prepared (fn [_] (throw (AssertionError. "Callable needs a reference first")))]
+      (is (= {:analysis analysis :runnable nil} (run/editor-input ctx {} root)))
+      (is (= #{root target program} @visited)))))

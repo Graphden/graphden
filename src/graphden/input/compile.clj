@@ -164,20 +164,31 @@
   (dissoc (stored-analysis ctx owner trusted) :context))
 
 
+(defn compile-prepared
+  "Build the invocation closure after inspecting the frozen input surface."
+  [{:keys [analysis implementations context] :as prepared}]
+  (assoc (dissoc prepared :context :implementations)
+         :invoke (compile-named analysis {:context context :implementations implementations
+                                          :detached-closures? true})))
+
+
 (defn compile-stored
   "Prepare one authorized branch-resolved input snapshot for named invocation.
    trusted maps base UUIDs to native implementations and frozen signatures.
    The returned closure still uses the ordinary executor entrypoint."
   [ctx owner trusted]
-  (let [{:keys [analysis implementations context]} (stored-analysis ctx owner trusted)]
-    {:analysis analysis
-     :invoke (compile-named analysis {:context context :implementations implementations
-                                      :detached-closures? true})}))
+  (compile-prepared (stored-analysis ctx owner trusted)))
+
+
+(defn prepare-boot-stored
+  "Resolve boot implementations and check inputs before allocating runtime validators."
+  [base-implementations frozen owner]
+  (let [native (stored/boot-native-roots base-implementations frozen)
+        {:keys [context trusted targets]} (programs/prepare frozen owner native compile-stored)]
+    (assoc (stored-analysis context owner trusted) :trusted native :subprogram-targets targets)))
 
 
 (defn compile-boot-stored
   "Compile a frozen graph with the native ABIs owned by this executor's boot."
   [base-implementations frozen owner]
-  (let [native (stored/boot-native-roots base-implementations frozen)
-        {:keys [context trusted targets]} (programs/prepare frozen owner native compile-stored)]
-    (assoc (compile-stored context owner trusted) :trusted native :subprogram-targets targets)))
+  (compile-prepared (prepare-boot-stored base-implementations frozen owner)))

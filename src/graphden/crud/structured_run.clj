@@ -116,12 +116,17 @@
     (values/contract (:return signature))))
 
 
+(defn- authorize-input
+  [ctx {:keys [analysis subprogram-targets] :as prepared}]
+  (let [targets (into (or subprogram-targets #{}) (map :target-fn-id) (:dependencies analysis))]
+    (authorize-dependencies! ctx targets)
+    (assoc prepared :targets targets)))
+
+
 (defn- checked-input
   [ctx frozen root]
-  (let [{:keys [analysis] :as compiled} (compile/compile-boot-stored (:base-fns ctx) frozen root)
-        targets (into (or (:subprogram-targets compiled) #{}) (map :target-fn-id) (:dependencies analysis))]
-    (authorize-dependencies! ctx targets)
-    (assoc compiled :analysis (assoc analysis :compiled-input? true) :targets targets)))
+  (assoc-in (authorize-input ctx (compile/compile-boot-stored (:base-fns ctx) frozen root))
+            [:analysis :compiled-input?] true))
 
 
 (defn execute-presentation
@@ -345,17 +350,31 @@
       (catch clojure.lang.ExceptionInfo error (rejection error) nil))))
 
 
+(defn- public-leaves
+  [analysis]
+  (remove :fields (tree-seq :fields :fields (get-in analysis [:public-input :root]))))
+
+
+(defn- reference-leaf?
+  [{:keys [kind type address]}]
+  (and (= :input-field kind) address (types/fn-type? type) (= #{} (types/fn-effects type))))
+
+
 (defn editor-input
-  "Use one compiled snapshot for the input surface and HTTP Run availability."
+  "Inspect open callable fields before building validators for JSON execution."
   [ctx frozen root]
   (try
     (authorize-dependencies! ctx [root])
-    (let [{:keys [analysis] :as compiled} (checked-input ctx frozen root)
-          runnable (try
-                     (let [prepared (prepare-run ctx frozen root compiled)]
-                       {:free-slots (:free-slots prepared) :graph-hash (source-hash frozen)})
-                     (catch clojure.lang.ExceptionInfo error (rejection error) nil))]
-      {:analysis analysis :runnable runnable})
+    (let [{:keys [analysis] :as prepared}
+          (authorize-input ctx (compile/prepare-boot-stored (:base-fns ctx) frozen root))]
+      (if (some reference-leaf? (public-leaves analysis))
+        {:analysis analysis :runnable nil}
+        (let [compiled (assoc-in (compile/compile-prepared prepared) [:analysis :compiled-input?] true)
+              runnable (try
+                         (let [run (prepare-run ctx frozen root compiled)]
+                           {:free-slots (:free-slots run) :graph-hash (source-hash frozen)})
+                         (catch clojure.lang.ExceptionInfo error (rejection error) nil))]
+          {:analysis (:analysis compiled) :runnable runnable})))
     (catch clojure.lang.ExceptionInfo error (rejection error) nil)))
 
 
@@ -394,16 +413,6 @@
                 (values/contract (:return signature)))
               true)))))
     (catch clojure.lang.ExceptionInfo error (rejection error) nil)))
-
-
-(defn- public-leaves
-  [analysis]
-  (remove :fields (tree-seq :fields :fields (get-in analysis [:public-input :root]))))
-
-
-(defn- reference-leaf?
-  [{:keys [kind type address]}]
-  (and (= :input-field kind) address (types/fn-type? type) (= #{} (types/fn-effects type))))
 
 
 (defn reference-input-offer

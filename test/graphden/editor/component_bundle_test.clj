@@ -5,6 +5,7 @@
     [graphden.editor.component-config :as config]
     [graphden.editor.component-templates :as templates]
     [graphden.executor.compile-runtime :as runtime]
+    [graphden.executor.composition.core :as composition]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.tenancy.context :as tenancy]
@@ -178,3 +179,16 @@
         (is (= body-id (:ref-fn-id (first (filter #(and (= (:id values) (:binding-id %))
                                                         (zero? (:position %))) items)))))
         (is (not (contains? (bundle/external-identities records) body-id)))))))
+
+
+(deftest generated-names-do-not-authorize-extra-writes
+  (let [prepare composition/prepare-compositions]
+    (with-redefs [composition/prepare-compositions
+                  (fn [definitions names shapes]
+                    (let [path (:namespace (first definitions))
+                          label :_anon-0123456789abcdef]
+                      (update (prepare definitions names shapes) :records conj
+                              {:kind :fn :id (ids/fn-id path label)
+                               :name (name label) :namespace-id path})))]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"unsupported anonymous dependencies"
+            (bundle/parse "personal.unexpected" :fn-picker nil nil {}))))))

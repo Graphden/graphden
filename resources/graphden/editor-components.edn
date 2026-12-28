@@ -1,0 +1,82 @@
+[{:component :account-menu :suffix "menu"
+  :entries [[:initial :app.ui-account-menu/account-menu-initial]
+            [:update :app.ui-account-menu/account-menu-update :menu-update-id]
+            [:view :app.ui-account-menu/account-menu-view :menu-id]]
+  :bindings {:theme-accent [:ref :app.ui-theme-template/theme-accent-color]
+             :theme-canvas-background [:ref :app.ui-theme-template/theme-canvas-color]
+             :account-menu-hover [:value "#f8fafc"]}}
+
+ {:component :account-methods :suffix "account-methods"
+  :entries [[:view :app.ui-account/account-methods-view]]}
+
+ {:component :account-security :suffix "account-security"
+  :entries [[:view :app.ui-account/account-security-view]]}
+
+ {:component :publish-form :suffix "publish-form"
+  :entries [[:view :app.ui-publish/publish-form-view]]}
+
+ {:component :org-switcher :suffix "org-switcher"
+  :entries [[:view :app.ui-org-switcher/org-switcher-view :org-switcher-id]]}
+
+ {:component :authoring :suffix "authoring"
+  :entries [[:view :app.ui-authoring/authoring-view :authoring-id]]}
+
+ {:component :fn-picker :suffix "picker"
+  :entries [[:view :app.ui-fn-picker/picker-view :picker-id]]}
+
+ {:component :recents :suffix "recents"
+  :entries [[:initial :app.ui-recents/recents-initial :recents-initial-id]
+            [:update :app.ui-recents/recents-update :recents-update-id]
+            [:view :app.ui-recents/recents-view :recents-id]]}
+
+ {:component :inspector :suffix "inspector"
+  :entries [[:initial :app.ui-inspector/inspector-initial :inspector-initial-id]
+            [:update :app.ui-inspector/inspector-update :inspector-update-id]
+            [:view :app.ui-inspector/inspector-view :inspector-id]]}
+
+ {:component :explorer :suffix "explorer"
+  :entries [[:initial :app.ui-explorer/explorer-toolbar-initial :explorer-initial-id]
+            [:update :app.ui-explorer/explorer-toolbar-update :explorer-update-id]
+            [:view :app.ui-explorer/explorer-toolbar-view :explorer-id]]}
+
+ {:component :tutorial-catalog :suffix "tutorial-catalog"
+  :entries [[:view :app.ui-tutorial-catalog/catalog-view :tutorial-catalog-id]
+            [:query :app.ui-tutorial-catalog/session-view]]
+  :optional #{:query}}
+
+ {:component :execution-status :suffix "execution-status"
+  :entries [[:view :app.ui-execution/status-view :execution-status-id]]}
+
+ {:component :execution-path :suffix "execution-path"
+  :entries [[:view :app.ui-execution/path-view :execution-path-id]]}
+
+ {:component :feedback :suffix "feedback"
+  :entries [[:view :app.ui-feedback/feedback-view :feedback-id]]}
+
+ {:component :keymap :suffix "keymap"
+  :entries [[:view :app.ui-keymap/keymap-view :keymap-id]]}
+
+ {:component :appearance :suffix "appearance"
+  :entries [[:view :app.ui-appearance/appearance-view :appearance-id]]}
+
+ {:component :canvas :suffix "canvas"
+  :entries [[:view :app.ui-canvas/canvas-view :canvas-id]]}
+
+ {:component :canvas-values :suffix "canvas-values"
+  :entries [[:view :app.ui-canvas-values/canvas-values-view :canvas-values-id]]}
+
+ {:component :canvas-inheritance :suffix "canvas-inheritance"
+  :entries [[:initial :app.ui-canvas-inheritance/inheritance-initial]
+            [:view :app.ui-canvas-inheritance/inheritance-view :canvas-inheritance-id]]}
+
+ {:component :canvas-metadata :suffix "canvas-metadata"
+  :entries [[:view :app.ui-canvas-metadata/metadata-view :canvas-metadata-id]]}
+
+ {:component :canvas-type-structure :suffix "canvas-type-structure"
+  :entries [[:initial :app.ui-canvas-type-structure/type-structure-initial :canvas-type-structure-initial-id]
+            [:view :app.ui-canvas-type-structure/type-structure-view :canvas-type-structure-id]]}
+
+ {:component :canvas-bindings :suffix "canvas-bindings"
+  :entries [[:initial :app.ui-canvas-bindings/bindings-initial]
+            [:view :app.ui-canvas-bindings/bindings-view :canvas-bindings-id]]
+  :optional #{:initial}}]

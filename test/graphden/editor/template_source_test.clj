@@ -17,5 +17,7 @@
       (is (identical? module (read-module {path module})))
       (doseq [invalid [nil {} {path (dissoc module :input-format)}
                        {path (assoc module :namespace "app.other")}
+                       {path (assoc-in module [:fns 0 :args] {})}
+                       {path (assoc-in module [:private-fns 0 :args] {})}
                        {path (assoc module :fns nil)}]]
         (is (thrown? clojure.lang.ExceptionInfo (read-module invalid)))))))

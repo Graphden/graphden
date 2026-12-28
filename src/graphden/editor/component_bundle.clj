@@ -2,7 +2,6 @@
   "Pure parsing of the fixed personal UI template bundle. Existing tenant
    definitions and their literals are never a parser input."
   (:require
-    [clojure.set :as set]
     [graphden.editor.component-templates :as templates]
     [graphden.editor.template-compiler :as compiler]
     [graphden.executor.composition.core :as composition]
@@ -40,24 +39,18 @@
                                {:type :browser-plan/unsupported :reason :retained-interface-conflict}))))
          names (merge fixed-names retained-names)
          shapes (indexed-interfaces interfaces identity)
-         records (tenancy/with-org tenancy/public-org
-                                   (composition/fn-defs->records (mapv compiler/component definitions) names shapes))
-         expected (into #{} (map #(ids/fn-id (:namespace %) (:name %))) definitions)
+         {:keys [prepared records]} (tenancy/with-org tenancy/public-org
+                                                      (composition/prepare-compositions (mapv compiler/component definitions) names shapes))
+         paths (set (map :namespace definitions))
+         declarations (:fn-defs prepared)
+         expected (into {} (map (juxt :fn-id :namespace)) declarations)
          functions (filter #(= :fn (:kind %)) records)
-         actual (into #{} (map :id) functions)
-         owned-paths (set (map :namespace definitions))
-         local-anonymous? (fn [{:keys [id name namespace-id]}]
-                            (and (contains? owned-paths namespace-id)
-                                 (string? name)
-                                 (re-matches #"_anon-[0-9a-f]{16}" name)
-                                 (= id (ids/fn-id namespace-id (keyword name)))))
-         additional (remove #(contains? expected (:id %)) functions)]
-     ;; Inline operations belong to the fresh personal namespace and have a
-     ;; stable parser identity. Refuse global/shared anonymous shape rows or
-     ;; any unexpected identity before an exact create/delete receipt exists.
-     (when-not (and (set/subset? expected actual)
-                    (= (count functions) (count actual))
-                    (every? local-anonymous? additional))
+         actual (into {} (map (juxt :id :namespace-id)) functions)]
+     ;; The same expansion drives both the receipt and the write. A name
+     ;; pattern cannot establish ownership of an additional function.
+     (when-not (and (= (count declarations) (count expected) (count functions))
+                    (= expected actual)
+                    (every? paths (vals expected)))
        (throw (ex-info "Installed UI templates have unsupported anonymous dependencies"
                        {:type :browser-plan/unsupported :reason :template-identity-mismatch})))
      {:definitions definitions :records records})))

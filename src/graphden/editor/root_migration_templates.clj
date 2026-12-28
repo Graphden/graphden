@@ -69,12 +69,9 @@
 
 (defn- role-field
   [definition field expected]
-  (if (contains? definition :bind)
-    (let [form (get-in definition [:bind field])]
-      (when (and (vector? form) (= 2 (count form)) (= expected (first form)))
-        (second form)))
-    (let [arg (get-in definition [:args field])]
-      (if (map? arg) (get arg expected) (when (= expected :ref) arg)))))
+  (let [form (get-in definition [:bind field])]
+    (when (and (vector? form) (= 2 (count form)) (= expected (first form)))
+      (second form))))
 
 
 (defn role-assoc-parents

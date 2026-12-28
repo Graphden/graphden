@@ -68,13 +68,11 @@
 
 
 (defn valid-roles?
-  "Retain historical view-only component manifests after a shipped optional
-   role was added. Native adapters supply the missing role from the builtin."
-  [component roles]
-  (let [actual (set roles)]
-    (or (= actual (get-in component-contracts [component :roles]))
-        (and (contains? #{:canvas-bindings :tutorial-catalog} component)
-             (= actual #{:view})))))
+  "Require all mandatory roles and reject any undeclared role."
+  [component supplied]
+  (let [{:keys [roles optional]} (get component-contracts component)
+        actual (set supplied)]
+    (boolean (and roles (every? roles actual) (every? (into actual optional) roles)))))
 
 
 (defn- projected-manifest

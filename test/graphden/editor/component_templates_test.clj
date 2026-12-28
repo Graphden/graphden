@@ -10,7 +10,9 @@
     [graphden.editor.component-config :as config]
     [graphden.editor.component-templates :as templates]
     [graphden.editor.template-compiler :as compiler]
-    [graphden.packages.rebase :as rebase]))
+    [graphden.packages.rebase :as rebase]
+    [graphden.packages.records.ids :as ids]
+    [graphden.ui.component-contracts :as shipped]))
 
 
 (deftest shipped-component-interfaces-and-builtins-match-trusted-discriminators
@@ -29,6 +31,13 @@
     (is (= paths interface-paths))
     (is (every? interface-refs (map :reference (vals contracts))))
     (is (= (set (map plan-key (keys contracts))) (set (keys plans))))
+    (is (= (count shipped/templates) (count contracts) (count (set (map :suffix shipped/templates)))))
+    (let [catalog (templates/descriptor "personal")]
+      (doseq [{:keys [component suffix entries]} shipped/templates
+              [role target field] entries]
+        (is (= (str (ids/fn-id (namespace target) target)) (get-in plans [(plan-key component) :entries role])))
+        (when field
+          (is (= (str (ids/fn-id (str "personal." suffix) target)) (get catalog field))))))
     (doseq [[component {:keys [id roles]}] contracts]
       (let [entries (get-in plans [(plan-key component) :entries])]
         (is (= (str id) (:view entries)))
@@ -41,12 +50,7 @@
         by-name (into {} (map (juxt (juxt :namespace :name) identity)) definitions)
         theme (str root ".theme")
         menu (str root ".menu")
-        color (fn [leaf]
-                (let [definition (get by-name [menu leaf])]
-                  (if (contains? definition :bind)
-                    (get-in definition [:bind :value])
-                    (let [v (get-in definition [:args :value])]
-                      [(if (keyword? v) :ref :value) v]))))
+        color (fn [leaf] (get-in by-name [[menu leaf] :bind :value]))
         manifest-items (get-in by-name [[root :ui] :args :items])]
     (is (= :core.refinements/color
            (get-in by-name [[theme :color-const] :return-type])))

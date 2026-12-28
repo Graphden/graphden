@@ -7,7 +7,8 @@
     [graphden.editor.template-compiler :as compiler]
     [graphden.editor.template-source :as source]
     [graphden.packages.rebase :as rebase]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.ui.component-contracts :as shipped]))
 
 
 (def ^:private abi-names
@@ -112,169 +113,68 @@
                         :vals [{:value role} (reference (str (name role) "-id"))]})]) roles))))
 
 
-(defn- color-value
-  [definition value]
-  (if (contains? definition :bind)
-    (-> definition
-        (dissoc :public-names)
-        (assoc :bind {:value [(if (keyword? value) :ref :value) value]}))
-    (assoc definition :args {:value value})))
-
-
-(defn- personal-menu-definitions
-  [theme menu]
-  (let [color-parent (keyword theme "color-const")]
+(defn- copy-template
+  [root theme {:keys [component suffix entries bindings]}]
+  (let [path (namespace (get-in config/component-contracts [component :reference]))
+        destination (str root "." suffix)
+        relocate (fn [target]
+                   (cond
+                     (= target :core.refinements/color-const) (keyword theme "color-const")
+                     (= "app.ui-theme-template" (namespace target)) (keyword theme (name target))
+                     :else target))]
+    (when-not (every? #(= path (namespace (second %))) entries)
+      (throw (ex-info "Inconsistent UI template namespace" {:component component})))
     (mapv (fn [definition]
-            (let [definition (rebase/rewrite-references
-                               definition #(if (= :core.refinements/color-const %)
-                                             color-parent %))]
-              (case (:name definition)
-                :theme-accent (color-value definition (keyword theme "theme-accent-color"))
-                :theme-canvas-background (color-value definition (keyword theme "theme-canvas-color"))
-                :account-menu-hover (color-value definition "#f8fafc")
-                definition)))
-          (copy-module "app/ui-account-menu" menu))))
-
-
-(def ^:private template-components
-  "Template names and role implementations. Shipped discriminators come from
-   the component contract, so adding a component cannot silently fork its ID."
-  [[:explorer "explorer" [[:initial "explorer-toolbar-initial"] [:update "explorer-toolbar-update"]
-                          [:view "explorer-toolbar-view"]]]
-   [:inspector "inspector" [[:initial "inspector-initial"] [:update "inspector-update"] [:view "inspector-view"]]]
-   [:account-menu "menu" [[:initial "account-menu-initial"] [:update "account-menu-update"] [:view "account-menu-view"]]]
-   [:account-methods "account-methods" [[:view "account-methods-view"]]]
-   [:account-security "account-security" [[:view "account-security-view"]]]
-   [:publish-form "publish-form" [[:view "publish-form-view"]]]
-   [:org-switcher "org-switcher" [[:view "org-switcher-view"]]]
-   [:authoring "authoring" [[:view "authoring-view"]]]
-   [:fn-picker "picker" [[:view "picker-view"]]]
-   [:recents "recents" [[:initial "recents-initial"] [:update "recents-update"] [:view "recents-view"]]]
-   [:tutorial-catalog "tutorial-catalog" [[:view "catalog-view"] [:query "session-view"]]]
-   [:execution-status "execution-status" [[:view "status-view"]]]
-   [:execution-path "execution-path" [[:view "path-view"]]]
-   [:feedback "feedback" [[:view "feedback-view"]]]
-   [:keymap "keymap" [[:view "keymap-view"]]]
-   [:appearance "appearance" [[:view "appearance-view"]]]
-   [:canvas "canvas" [[:view "canvas-view"]]]
-   [:canvas-values "canvas-values" [[:view "canvas-values-view"]]]
-   [:canvas-inheritance "canvas-inheritance" [[:initial "inheritance-initial"] [:view "inheritance-view"]]]
-   [:canvas-metadata "canvas-metadata" [[:view "metadata-view"]]]
-   [:canvas-type-structure "canvas-type-structure" [[:initial "type-structure-initial"] [:view "type-structure-view"]]]
-   [:canvas-bindings "canvas-bindings" [[:initial "bindings-initial"] [:view "bindings-view"]]]])
+            (let [value (get bindings (:name definition))]
+              (rebase/rewrite-references
+                (cond-> definition
+                  value (dissoc :public-names)
+                  value (assoc :bind {:value value}))
+                relocate)))
+          (copy-module (str/replace path "." "/") destination))))
 
 
 (defn- component-descriptors
   [root]
-  (mapcat (fn [[group prefix roles]]
-            (let [shipped (get-in config/component-contracts [group :reference])]
-              (when-not shipped
-                (throw (ex-info "Missing shipped UI component contract" {:group group})))
-              (component-definitions root prefix shipped
-                                     (mapv (fn [[role name]]
-                                             [role (keyword (str root "." prefix) name)]) roles))))
-          template-components))
+  (mapcat (fn [{:keys [component suffix entries]}]
+            (component-definitions root suffix (get-in config/component-contracts [component :reference])
+                                   (mapv (fn [[role target]]
+                                           [role (keyword (str root "." suffix) (name target))]) entries)))
+          shipped/templates))
 
 
 (defn definitions
-  "Fixed ordinary named graphs, grouped under a fresh writable personal root.
-   Color wrappers inherit the canonical registered color type, preserving the
-   existing typed form. Shared menu colors reference the copied theme leaves."
+  "Copy the shipped component closures and their shared theme into a personal namespace."
   [root]
   (let [theme (str root ".theme")
-        menu (str root ".menu")
-        picker (str root ".picker")
-        color-const (->> (installed-definitions "core/refinements")
-                         (filter #(= :color-const (:name %))) first)
+        color-const (some #(when (= :color-const (:name %)) %) (installed-definitions "core/refinements"))
         color-parent (keyword theme "color-const")
-        theme-definitions (copy-module "app/ui-theme-template" theme)
         theme-definitions (mapv #(rebase/rewrite-references
                                    % (fn [reference]
                                        (if (= :core.refinements/color-const reference)
-                                         color-parent reference))) theme-definitions)
-        menu-definitions (personal-menu-definitions theme menu)
-        account-methods (str root ".account-methods")
-        account-security (str root ".account-security")
-        publish-form (str root ".publish-form")
-        org-switcher (str root ".org-switcher")
-        authoring (str root ".authoring")
-        recents (str root ".recents")
-        inspector (str root ".inspector")
-        explorer (str root ".explorer")
-        tutorial-catalog (str root ".tutorial-catalog")
-        execution-status (str root ".execution-status")
-        execution-path (str root ".execution-path")
-        feedback (str root ".feedback")
-        keymap (str root ".keymap")
-        appearance (str root ".appearance")
-        canvas (str root ".canvas")
-        canvas-values (str root ".canvas-values")
-        canvas-inheritance (str root ".canvas-inheritance")
-        canvas-metadata (str root ".canvas-metadata")
-        canvas-type-structure (str root ".canvas-type-structure")
-        canvas-bindings (str root ".canvas-bindings")
-        descriptors (component-descriptors root)
+                                         color-parent reference)))
+                                (copy-module "app/ui-theme-template" theme))
         configuration {:name :ui :namespace root :parent :core.collections/list
                        :return-type :app.ui-components/ui-component-manifest
                        :description "Your ordinary component manifest. Each descriptor selects entry identities; browser effects remain host-owned."
-                       :args {:items [(keyword root "_menu-descriptor")
-                                      (keyword root "_account-methods-descriptor")
-                                      (keyword root "_account-security-descriptor")
-                                      (keyword root "_publish-form-descriptor")
-                                      (keyword root "_org-switcher-descriptor")
-                                      (keyword root "_authoring-descriptor")
-                                      (keyword root "_picker-descriptor")
-                                      (keyword root "_recents-descriptor")
-                                      (keyword root "_inspector-descriptor")
-                                      (keyword root "_explorer-descriptor")
-                                      (keyword root "_tutorial-catalog-descriptor")
-                                      (keyword root "_execution-status-descriptor")
-                                      (keyword root "_execution-path-descriptor")
-                                      (keyword root "_feedback-descriptor")
-                                      (keyword root "_keymap-descriptor")
-                                      (keyword root "_appearance-descriptor")
-                                      (keyword root "_canvas-descriptor")
-                                      (keyword root "_canvas-values-descriptor")
-                                      (keyword root "_canvas-inheritance-descriptor")
-                                      (keyword root "_canvas-metadata-descriptor")
-                                      (keyword root "_canvas-type-structure-descriptor")
-                                      (keyword root "_canvas-bindings-descriptor")]}}]
+                       :args {:items (mapv #(keyword root (str "_" (:suffix %) "-descriptor")) shipped/templates)}}]
     (when-not color-const
       (throw (ex-info "Installed UI templates are unavailable" {:type :browser-plan/unsupported})))
-    ;; A full personal configuration copies every legacy component role plus
-    ;; its theme. New shipped root/query constructors are separate entry roots,
-    ;; not dependencies of these personal components or their ownership receipt.
     (definition-closure
       (into [(assoc color-const :namespace theme) configuration]
-            (concat descriptors theme-definitions menu-definitions (copy-module "app/ui-fn-picker" picker)
-                    (copy-module "app/ui-account" account-methods)
-                    (copy-module "app/ui-account" account-security)
-                    (copy-module "app/ui-publish" publish-form)
-                    (copy-module "app/ui-org-switcher" org-switcher)
-                    (copy-module "app/ui-authoring" authoring)
-                    (copy-module "app/ui-recents" recents) (copy-module "app/ui-inspector" inspector)
-                    (copy-module "app/ui-explorer" explorer) (copy-module "app/ui-tutorial-catalog" tutorial-catalog)
-                    (copy-module "app/ui-execution" execution-status)
-                    (copy-module "app/ui-execution" execution-path)
-                    (copy-module "app/ui-feedback" feedback)
-                    (copy-module "app/ui-keymap" keymap)
-                    (copy-module "app/ui-appearance" appearance)
-                    (copy-module "app/ui-canvas" canvas) (copy-module "app/ui-canvas-values" canvas-values)
-                    (copy-module "app/ui-canvas-inheritance" canvas-inheritance)
-                    (copy-module "app/ui-canvas-metadata" canvas-metadata)
-                    (copy-module "app/ui-canvas-type-structure" canvas-type-structure)
-                    (copy-module "app/ui-canvas-bindings" canvas-bindings)))
+            (concat (component-descriptors root) theme-definitions
+                    (mapcat (partial copy-template root theme) shipped/templates)))
       [(keyword root "ui") (keyword theme "theme")])))
 
 
 (def namespace-suffixes
   "Owned child namespaces reserved for the installed personal template bundle."
-  ["theme" "menu" "account-methods" "account-security" "publish-form" "org-switcher" "authoring" "picker" "recents" "inspector" "explorer" "tutorial-catalog" "execution-status" "execution-path" "feedback" "keymap" "appearance" "canvas" "canvas-values" "canvas-inheritance" "canvas-metadata" "canvas-type-structure" "canvas-bindings"])
+  (into ["theme"] (map :suffix) shipped/templates))
 
 
 (def groups
   "Fixed creation choices and their personal namespace/descriptor prefixes."
-  (into {} (map (fn [[group prefix _]] [group prefix])) template-components))
+  (into {} (map (juxt :component :suffix)) shipped/templates))
 
 
 (defn selected-definitions
@@ -309,32 +209,9 @@
 (defn descriptor
   "Exact identities for catalog navigation and pre-apply cleanup registration."
   [root]
-  {:explorer-id (str (ids/fn-id (str root ".explorer") :explorer-toolbar-view))
-   :explorer-initial-id (str (ids/fn-id (str root ".explorer") :explorer-toolbar-initial))
-   :explorer-update-id (str (ids/fn-id (str root ".explorer") :explorer-toolbar-update))
-   :configuration-id (str (ids/fn-id root :ui))
-   :theme-id (str (ids/fn-id (str root ".theme") :theme))
-   :menu-id (str (ids/fn-id (str root ".menu") :account-menu-view))
-   :menu-update-id (str (ids/fn-id (str root ".menu") :account-menu-update))
-   :picker-id (str (ids/fn-id (str root ".picker") :picker-view))
-   :inspector-id (str (ids/fn-id (str root ".inspector") :inspector-view))
-   :inspector-initial-id (str (ids/fn-id (str root ".inspector") :inspector-initial))
-   :inspector-update-id (str (ids/fn-id (str root ".inspector") :inspector-update))
-   :recents-id (str (ids/fn-id (str root ".recents") :recents-view))
-   :recents-initial-id (str (ids/fn-id (str root ".recents") :recents-initial))
-   :recents-update-id (str (ids/fn-id (str root ".recents") :recents-update))
-   :canvas-id (str (ids/fn-id (str root ".canvas") :canvas-view))
-   :canvas-values-id (str (ids/fn-id (str root ".canvas-values") :canvas-values-view))
-   :canvas-inheritance-id (str (ids/fn-id (str root ".canvas-inheritance") :inheritance-view))
-   :canvas-metadata-id (str (ids/fn-id (str root ".canvas-metadata") :metadata-view))
-   :canvas-type-structure-id (str (ids/fn-id (str root ".canvas-type-structure") :type-structure-view))
-   :canvas-type-structure-initial-id (str (ids/fn-id (str root ".canvas-type-structure") :type-structure-initial))
-   :canvas-bindings-id (str (ids/fn-id (str root ".canvas-bindings") :bindings-view))
-   :tutorial-catalog-id (str (ids/fn-id (str root ".tutorial-catalog") :catalog-view))
-   :execution-status-id (str (ids/fn-id (str root ".execution-status") :status-view))
-   :execution-path-id (str (ids/fn-id (str root ".execution-path") :path-view))
-   :feedback-id (str (ids/fn-id (str root ".feedback") :feedback-view))
-   :keymap-id (str (ids/fn-id (str root ".keymap") :keymap-view))
-   :org-switcher-id (str (ids/fn-id (str root ".org-switcher") :org-switcher-view))
-   :authoring-id (str (ids/fn-id (str root ".authoring") :authoring-view))
-   :appearance-id (str (ids/fn-id (str root ".appearance") :appearance-view))})
+  (into {:configuration-id (str (ids/fn-id root :ui))
+         :theme-id (str (ids/fn-id (str root ".theme") :theme))}
+        (for [{:keys [suffix entries]} shipped/templates
+              [_ target field] entries
+              :when field]
+          [field (str (ids/fn-id (str root "." suffix) (keyword (name target))))])))

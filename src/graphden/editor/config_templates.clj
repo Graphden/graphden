@@ -11,12 +11,10 @@
 
 (defn- identity-target
   [definition]
-  (if (contains? definition :bind)
-    (let [form (get-in definition [:bind :value])]
-      (when (and (vector? form) (= :ref (first form)) (= 2 (count form))
-                 (= :fn-ref (get-in definition [:configure [:value] :type])))
-        (second form)))
-    (get-in definition [:args :value :ref])))
+  (let [form (get-in definition [:bind :value])]
+    (when (and (vector? form) (= :ref (first form)) (= 2 (count form))
+               (= :fn-ref (get-in definition [:configure [:value] :type])))
+      (second form))))
 
 
 (defn interfaces

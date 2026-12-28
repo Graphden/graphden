@@ -68,13 +68,25 @@
                      rows)})))
 
 
+(defn- ui-module
+  [module]
+  (let [{:keys [fns private-fns] ns-name* :namespace} (edn/read-string (slurp (str "resources/packages/app/" module "/fns.edn")))]
+    {:namespace ns-name*
+     :fns (mapv #(compiler/component (assoc % :namespace ns-name*)) (concat fns private-fns))}))
+
+
+(defn- preview-definitions
+  [module]
+  (rebase/rebase-bundle (:fns (ui-module module)) (constantly "preview")))
+
+
 (defn- module-entry-definitions
   "The differential fixture exercises its listed entries, not every independent
    bootstrap entry in a package. Follow real reference positions and relocate
    the complete local closure, including qualified type aliases, together."
   [module entries]
   (let [{:keys [fns] module-ns :namespace}
-        (edn/read-string (slurp (str "resources/packages/app/" module "/fns.edn")))
+        (ui-module module)
         by-name (into {} (map (juxt :name identity)) fns)
         local-name (fn [reference]
                      (when (and (keyword? reference)
@@ -1179,7 +1191,7 @@
 
 
 (deftest inspector-usages-transitions-match-jvm-and-browser
-  (let [definitions (:fns (edn/read-string (slurp "resources/packages/app/ui-inspector/fns.edn")))
+  (let [definitions (preview-definitions "ui-inspector")
         {:keys [graph impls ids]} (map-fixture definitions)
         inputs {:surface "usages" :usages {:rows [] :count 0 :truncated false}}
         state {:query "" :handled false}
@@ -1204,7 +1216,7 @@
 
 
 (deftest inspector-usages-presentation-matches-jvm-and-browser
-  (let [definitions (:fns (edn/read-string (slurp "resources/packages/app/ui-inspector/fns.edn")))
+  (let [definitions (preview-definitions "ui-inspector")
         {:keys [graph impls ids]} (map-fixture definitions)
         row (fn [id name] {:kind "ref-of" :fn-id id :fn-name name :fn-namespace "app" :slot-name "arg" :anonymous false})
         rows [(row "a" "alpha") (row "a" "alpha") (row "z" "_a") (row "b" "Beta")]
@@ -1228,7 +1240,7 @@
 
 
 (deftest inspector-transitions-match-jvm-and-browser
-  (let [definitions (:fns (edn/read-string (slurp "resources/packages/app/ui-inspector/fns.edn")))
+  (let [definitions (preview-definitions "ui-inspector")
         {:keys [graph impls ids]} (map-fixture definitions)
         inputs {:selected true :name "add" :namespace "core" :description ""
                 :parents [] :has-return false :narrow false}
@@ -1281,7 +1293,7 @@
 
 
 (deftest inspector-string-enum-lookups-survive-postgres-codec
-  (let [definitions (:fns (edn/read-string (slurp "resources/packages/app/ui-inspector/fns.edn")))
+  (let [definitions (preview-definitions "ui-inspector")
         by-name (into {} (map (juxt :name identity)) definitions)
         roundtrip (fn [value]
                     (:value (codec/decode-row {:value (codec/encode-value value {:type :jsonb})}
@@ -1293,7 +1305,7 @@
 
 
 (deftest inspector-compare-presentation-preserves-old-view-and-export-parity
-  (let [definitions (:fns (edn/read-string (slurp "resources/packages/app/ui-inspector/fns.edn")))
+  (let [definitions (preview-definitions "ui-inspector")
         {:keys [graph impls ids]} (map-fixture definitions)
         inputs {:selected true :name "demo" :namespace "app" :description ""
                 :parents [] :has-return false :narrow false
@@ -1331,7 +1343,7 @@
 
 
 (deftest explorer-toolbar-transitions-and-action-projections-match-jvm
-  (let [definitions (:fns (edn/read-string (slurp "resources/packages/app/ui-explorer/fns.edn")))
+  (let [definitions (preview-definitions "ui-explorer")
         definitions (conj definitions {:name :toolbar-actions :parent :get
                                        :args {:coll :explorer-toolbar-view :key {:value :actions}}})
         {:keys [graph impls ids]} (map-fixture definitions)
@@ -1369,7 +1381,7 @@
 
 
 (deftest explorer-toolbar-shared-button-renderer-keeps-flat-tree-and-browser-parity
-  (let [definitions (:fns (edn/read-string (slurp "resources/packages/app/ui-explorer/fns.edn")))
+  (let [definitions (preview-definitions "ui-explorer")
         definitions (conj definitions {:name :toolbar-tree :parent :get
                                        :args {:coll :explorer-toolbar-view :key {:value :tree}}})
         {:keys [graph impls ids]} (map-fixture definitions)
@@ -1419,7 +1431,7 @@
 
 
 (deftest explorer-compare-surfaces-preserve-old-caller-and-export-the-same-projection
-  (let [definitions (:fns (edn/read-string (slurp "resources/packages/app/ui-explorer/fns.edn")))
+  (let [definitions (preview-definitions "ui-explorer")
         {:keys [graph impls ids]} (map-fixture definitions)
         input {:selected {} :counts {} :failed 0 :authenticated true
                :apps-available false :fx false}
@@ -1477,7 +1489,7 @@
 
 
 (deftest explorer-function-row-presentation-matches-jvm-and-browser
-  (let [definitions (:fns (edn/read-string (slurp "resources/packages/app/ui-explorer/fns.edn")))
+  (let [definitions (preview-definitions "ui-explorer")
         definitions (conj definitions {:name :row-tree :parent :get
                                        :args {:coll :explorer-toolbar-view :key {:value :tree}}})
         {:keys [graph impls ids]} (map-fixture definitions)
@@ -1506,7 +1518,7 @@
 
 
 (deftest explorer-namespace-presentation-matches-jvm-and-browser
-  (let [definitions (:fns (edn/read-string (slurp "resources/packages/app/ui-explorer/fns.edn")))
+  (let [definitions (preview-definitions "ui-explorer")
         definitions (conj definitions {:name :namespace-tree :parent :get
                                        :args {:coll :explorer-toolbar-view :key {:value :tree}}})
         {:keys [graph impls ids]} (map-fixture definitions)
@@ -1540,7 +1552,7 @@
 
 
 (deftest explorer-filter-choice-presentation-matches-jvm-and-browser
-  (let [definitions (:fns (edn/read-string (slurp "resources/packages/app/ui-explorer/fns.edn")))
+  (let [definitions (preview-definitions "ui-explorer")
         definitions (conj definitions {:name :filter-tree :parent :get
                                        :args {:coll :explorer-toolbar-view :key {:value :tree}}})
         {:keys [graph impls ids]} (map-fixture definitions)
@@ -1568,7 +1580,7 @@
 (deftest explorer-string-enum-lookups-use-zipmap
   ;; A literal map's string keys become keywords when fn-defs are stored in PG.
   ;; These dictionaries are looked up with browser-provided string enum values.
-  (let [definitions (:fns (edn/read-string (slurp "resources/packages/app/ui-explorer/fns.edn")))
+  (let [definitions (preview-definitions "ui-explorer")
         by-name (into {} (map (juxt :name identity)) definitions)
         literal-string-map? (fn [source]
                               (let [value (get-in source [:args :value :value])]
@@ -1594,7 +1606,7 @@
                                     "edit-graph-view" "open-graph-view" "save-device-view" "save-graph-view"
                                     "toggle-diff-lens"]]]]
       (is (= :zipmap (:parent (get by-name name))) (str name " must retain string keys through PG"))
-      (is (= expected-keys (get-in by-name [name :args :keys]))))))
+      (is (= (mapv #(hash-map :value %) expected-keys) (get-in by-name [name :args :keys]))))))
 
 
 (deftest stored-const-of-callback-has-no-browser-proof-and-export-rejects-it

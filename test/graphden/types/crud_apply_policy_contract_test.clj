@@ -1,57 +1,22 @@
 (ns ^:ci/package-impl-consumer graphden.types.crud-apply-policy-contract-test
-  "Check the shipped projection closures without a whole-package sweep."
+  "Check the contracts linked from the same package set as the application."
   (:require
-    [clojure.test :refer [deftest is use-fixtures]]
-    [graphden.executor.composition.deps :as deps]
-    [graphden.executor.interface :as exec]
-    [graphden.executor.registry.core :as registry]
+    [clojure.java.io :as io]
+    [clojure.test :refer [deftest is]]
     [graphden.packages.loader :as loader]
-    [graphden.packages.records.parse :as records-parse]
-    [graphden.packages.sync :as sync]
-    [graphden.test-infra.public-inputs :as public]
-    [graphden.types.check :as check]
-    [graphden.types.check.narrowing :as narrowing]
-    [graphden.types.core :as types]))
-
-
-(def ^:private loaded (loader/load-packages ["core" "web" "app-base" "app" "registry"]))
-
-
-(use-fixtures :once
-  (fn [test-fn]
-    (binding [types/*type-aliases-override* (atom {})]
-      (sync/register-type-aliases! (:fn-defs loaded))
-      (exec/with-isolated-rich-types
-        (fn []
-          (doseq [[fn-name fn-def] (:base-fn-defs loaded)]
-            (registry/record-rich-types! fn-name fn-def))
-          (test-fn))))))
+    [graphden.test-infra.installed-stock :as installed]
+    [graphden.test-infra.public-inputs :as public]))
 
 
 (deftest crud-apply-projection-closures-retain-only-their-public-inputs
-  (let [selected (filterv
-                   (fn [{:keys [name parent]}]
-                     (and parent (#{:_apply-error-code :_apply-write-rejection :_apply-rejection-kind :_apply-rejection-status
-                                    :_apply-http-status :_apply-error-message :_apply-rejection-envelope :_apply-formatted-outcome :_apply-response
-                                    :_apply-create-parsed :_apply-update-parsed
-                                    :try-apply-create :try-apply-update
-                                    :try-apply-seq-append :try-apply-seq-update :try-apply-seq-move} name)))
-                   (:fn-defs loaded))
-        extra-defs (into {} (map (fn [[n fd]] [n (assoc fd :name n)])) (:base-fn-defs loaded))
-        {:keys [fn-defs name->id]} (records-parse/prepare-module
-                                     selected (sync/compute-all-fn-name-ids loaded) extra-defs)
-        sorted (mapv check/checker-view
-                     (deps/topological-sort fn-defs (constantly false) name->id))]
-    ;; Match sync's two passes: seed inferred signatures, then enforce every
-    ;; contract with caller refinements and referenced literal returns.
-    (binding [check/*ref-return-memo* (atom {})]
-      (doseq [definition sorted]
-        (try (check/check-fn-def! definition)
-             (catch clojure.lang.ExceptionInfo _))))
-    (let [caller-narrowings (narrowing/build-caller-narrowings sorted)
-          overrides (narrowing/build-ref-return-overrides sorted)]
-      (binding [check/*ref-return-memo* (atom {})]
-        (doseq [definition sorted]
-          (narrowing/check-fn-def-with-narrowings! definition caller-narrowings overrides)))))
-  (doseq [[n expected-args] public/crud-apply-policy]
-    (is (= expected-args (set (keys (:args (registry/rich-type-of n))))) (str n))))
+  (let [names ["core" "storage" "web" "app-base" "app"]
+        {:keys [directory sha256]} (installed/require-release names)
+        packages (loader/load-structured-directory names {:structured-directory (str (io/file directory "modules"))
+                                                          :structured-sha256 sha256} {})
+        signatures (group-by :name (vals (:structured-signatures packages)))]
+    (doseq [[n expected] public/crud-apply-policy]
+      (let [[signature & more] (signatures n)
+            native (get-in packages [:base-fn-defs n])
+            arguments (if signature (:input-types signature) (:args native))]
+        (is (empty? more) (str n))
+        (is (= expected (set (keys arguments))) (str n))))))

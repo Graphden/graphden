@@ -21,9 +21,8 @@
 (def crud-apply-policy
   {:try-apply-create #{:entity-type :entity-data :type-str :form-data}
    :try-apply-update #{:entity-type :entity-data :type-str :form-data :id-uuid}
-   :try-apply-seq-append #{:parsed :seq-binding}
-   :try-apply-seq-update #{:parsed :item}
-   :try-apply-seq-move #{:parsed :item}})
+   :_structured-input-command #{:phase :request}
+   :_structured-input-mcp-command #{:command :request}})
 
 
 (def explorer-view

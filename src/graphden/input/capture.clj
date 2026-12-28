@@ -49,7 +49,7 @@
           :else false)))))
 
 
-(defn bounded-value?
+(defn value-shape
   "Admit plain data and fully realized Clojure sequences under a shape budget.
    Traverse known collection classes only. The caller can admit additional
    leaves without inspecting their contents."
@@ -66,13 +66,23 @@
                      (contains? sequence-classes (class value))
                      (realized-sequence? value admit-node! #(visit % (inc depth)))
                      (contains? eager-collection-classes (class value))
-                     (and (<= (count value) @remaining)
-                          (if (map? value)
-                            (every? (fn [[key child]]
-                                      (and (visit key (inc depth)) (visit child (inc depth)))) value)
-                            (every? #(visit % (inc depth)) value)))
+                     (if (> (count value) @remaining)
+                       (do (vreset! remaining -1) false)
+                       (if (map? value)
+                         (every? (fn [[key child]]
+                                   (and (visit key (inc depth)) (visit child (inc depth)))) value)
+                         (every? #(visit % (inc depth)) value)))
                      :else (leaf? value))))]
-      (boolean (visit value 0)))))
+      (cond
+        (visit value 0) :bounded
+        (and (neg? @remaining) (contains? eager-collection-classes (class value))) :oversized
+        :else :opaque))))
+
+
+(defn bounded-value?
+  "Only complete traversals admit a value for capture."
+  [value leaf?]
+  (= :bounded (value-shape value leaf?)))
 
 
 (defn safe-value?

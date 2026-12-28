@@ -131,7 +131,7 @@
                       [right [:value]] {:op :literal :type :text :value "right"}}
                      {left {:value [:value]} right {:value [:value]}})
         callback (assoc model :input-keys (memo/scope-key-reader model))]
-    (with-redefs [capture/bounded-value? (fn [value _] (swap! computed conj value) true)]
+    (with-redefs [capture/value-shape (fn [value _] (swap! computed conj value) :bounded)]
       (is (= {:value [:value :text "left"]} (memo/invocation-input-key callback left)))
       (is (= {:value [:value :text "left"]} (memo/invocation-input-key callback left)))
       (is (= ["left"] @computed))
@@ -740,3 +740,17 @@
         plan {:fix-step? true :call-sites [{:address a :name :input} {:address b :name :other}]}]
     (is (= #{a} (set (keys (#'frames/opaque-callback-cells plan supplied)))))
     (is (nil? (#'frames/opaque-callback-cells (dissoc plan :fix-step?) supplied)))))
+
+
+(deftest large-data-uses-only-frame-local-keys
+  (let [scope [(random-uuid) []]
+        address [scope [:items]]
+        items (vec (repeat 4000 {:title "entry"}))]
+    (doseq [[type value] [[[:list [:map :keyword :any]] items]
+                          [[:union :null [:map :keyword :any]] {:items items}]]]
+      (let [call (assoc (frame {address {:op :supplied :type type}} {scope {:items [:items]}})
+                        :supplied {address value})
+            key (memo/scope-keys call)]
+        (is (not (capture/safe-value? value)))
+        (is (= [:cell type (get-in call [:cells address])] (get-in key [scope :items])))
+        (is (not= key (memo/scope-keys (assoc-in call [:cells address] (Object.)))))))))

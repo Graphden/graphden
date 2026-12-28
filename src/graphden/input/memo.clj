@@ -313,50 +313,55 @@
                                     [:cell type (get cells address)]))
                                 (and (= :literal op) (contains? (::stored-record-keys ir) address))
                                 [::stored-record type (get-in ir [::stored-record-keys address])]
-                                (capture/bounded-value? known (:hiccup-raw-string shapes/runtime-predicates))
-                                [:value (if (and (= :literal op) (= {} known))
-                                          ;; An authored empty map has no entries to validate against a scoped binder.
-                                          (variables/canonical-value-binders type)
-                                          type)
-                                 known]
-                                ;; Large typed callback inputs keep the key of their checked
-                                ;; invocation cell. Nested readers inherit that same cell.
-                                (or (and (= :supplied op) (= :any type) (contains? supplied address)
-                                         (instance? clojure.lang.Atom known) (get cells address))
-                                    (and (= :supplied op) (contains? (:record-parameter-leaves ir) address)
-                                         (contains? supplied address) (get cells address)
-                                         (or (and (types/list-type? type) (vector? known))
-                                             (and (types/map-type? type) (map? known))))
-                                    (and (= :supplied op) (contains? supplied address) (get cells address)
-                                         (types/list-type? type) (deferred-items? known))
-                                    ;; A materialized list may contain host functions
-                                    ;; (for example Ring handlers in route data). Never
-                                    ;; hash those values or share their key across calls.
-                                    (and (= :supplied op) (= [:list :any] type) (contains? supplied address)
-                                         (get cells address) (= PersistentVector (class known))
-                                         (capture/bounded-value? known fn?))
-                                    (and (= :supplied op) (= :any type) (fn? known) (get cells address)
-                                         (contains? (:guarded-host-inputs ir) address))
-                                    ;; A checked keyword lookup may carry a host function.
-                                    ;; Avoid hashing it or sharing the cell across invocations.
-                                    (and (= :supplied op) (= [:map :keyword :any] type)
-                                         (get cells address) (map? known)
-                                         (when-let [ks (get-in ir [:guarded-host-maps address])]
-                                           (and (capture/bounded-value? known fn?)
-                                                (some #(fn? (get known %)) ks)
-                                                (capture/safe-value? (apply dissoc known ks)))))
-                                    ;; Pure native walks can visit route values
-                                    ;; containing callables or lazy collections.
-                                    (and (= :supplied op) (contains? (:opaque-walk-arguments ir) address)
-                                         (get cells address))
-                                    ;; An authenticated dictionary can carry a host service
-                                    ;; function. Share its identity only within the call frame.
-                                    (and (= :supplied op) (contains? dictionaries address)
-                                         (map? known) (get cells address)))
-                                [:cell type (get cells address)]
-                                :else (if-let [row-key (when (= :supplied op) (postgres-json-row-key known))]
-                                        [::postgres-json-row type row-key]
-                                        (ir/reject! :opaque-input-key-required {:address address})))]
+                                :else
+                                (let [shape (capture/value-shape known (:hiccup-raw-string shapes/runtime-predicates))]
+                                  (cond
+                                    (= :bounded shape)
+                                    [:value (if (and (= :literal op) (= {} known))
+                                              ;; An authored empty map has no entries to validate against a scoped binder.
+                                              (variables/canonical-value-binders type)
+                                              type)
+                                     known]
+                                    ;; Large typed callback inputs keep the key of their checked
+                                    ;; invocation cell. Nested readers inherit that same cell.
+                                    (or (and (= :supplied op) (contains? supplied address) (get cells address)
+                                             (= :oversized shape))
+                                        (and (= :supplied op) (= :any type) (contains? supplied address)
+                                             (instance? clojure.lang.Atom known) (get cells address))
+                                        (and (= :supplied op) (contains? (:record-parameter-leaves ir) address)
+                                             (contains? supplied address) (get cells address)
+                                             (or (and (types/list-type? type) (vector? known))
+                                                 (and (types/map-type? type) (map? known))))
+                                        (and (= :supplied op) (contains? supplied address) (get cells address)
+                                             (types/list-type? type) (deferred-items? known))
+                                        ;; A materialized list may contain host functions
+                                        ;; (for example Ring handlers in route data). Never
+                                        ;; hash those values or share their key across calls.
+                                        (and (= :supplied op) (= [:list :any] type) (contains? supplied address)
+                                             (get cells address) (= PersistentVector (class known))
+                                             (capture/bounded-value? known fn?))
+                                        (and (= :supplied op) (= :any type) (fn? known) (get cells address)
+                                             (contains? (:guarded-host-inputs ir) address))
+                                        ;; A checked keyword lookup may carry a host function.
+                                        ;; Avoid hashing it or sharing the cell across invocations.
+                                        (and (= :supplied op) (= [:map :keyword :any] type)
+                                             (get cells address) (map? known)
+                                             (when-let [ks (get-in ir [:guarded-host-maps address])]
+                                               (and (capture/bounded-value? known fn?)
+                                                    (some #(fn? (get known %)) ks)
+                                                    (capture/safe-value? (apply dissoc known ks)))))
+                                        ;; Pure native walks can visit route values
+                                        ;; containing callables or lazy collections.
+                                        (and (= :supplied op) (contains? (:opaque-walk-arguments ir) address)
+                                             (get cells address))
+                                        ;; An authenticated dictionary can carry a host service
+                                        ;; function. Share its identity only within the call frame.
+                                        (and (= :supplied op) (contains? dictionaries address)
+                                             (map? known) (get cells address)))
+                                    [:cell type (get cells address)]
+                                    :else (if-let [row-key (when (= :supplied op) (postgres-json-row-key known))]
+                                            [::postgres-json-row type row-key]
+                                            (ir/reject! :opaque-input-key-required {:address address})))))]
                     (vswap! result assoc memo-address value)
                     value))))
             (key-for

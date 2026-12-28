@@ -328,7 +328,7 @@
       {:ok false :status :rejected :http-status 403 :error "Forbidden" :error-data {:reason :forbidden}}
       (or (= :input/invalid-wire-value type)
           (and (= :input/compile-rejected type)
-               (#{:unknown-input-field :record-input-required :invalid-comparison-values :invalid-reference-argument} code)))
+               (#{:unknown-input-field :record-input-required :invalid-reference-argument} code)))
       {:ok false :status :rejected :http-status 400 :error "Invalid structured arguments"
        :error-data {:reason :invalid-structured-arguments :code (or code :invalid-wire-value)}}
       (contains? #{:input/unresolved-contract :input/compile-rejected :input/invalid-binding :input/invalid-row

@@ -45,12 +45,13 @@ async function change(page, dialog, button) {
     page.waitForResponse(postTo('/api/structured-input/preview')),
     dialog.getByRole('button', {name: button, exact: true}).click(),
   ]);
+  assert.ok(preview.ok(), `Preview returned HTTP ${preview.status()}`);
   const previewResult = await preview.json();
-  assert.ok(preview.ok() && previewResult.ok, JSON.stringify(previewResult));
+  assert.ok(previewResult.ok, JSON.stringify(previewResult));
   const response = await applied;
   if (response instanceof Error) throw response;
+  assert.equal(response.status(), 200, `Apply returned HTTP ${response.status()}`);
   const result = await response.json();
-  assert.equal(response.status(), 200, JSON.stringify(result));
   assert.equal(result.committed, true, JSON.stringify(result));
   await dialog.waitFor({state: 'hidden'});
   // The committed response precedes the replacement of the selected subtree.

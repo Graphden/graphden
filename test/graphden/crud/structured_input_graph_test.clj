@@ -3,6 +3,7 @@
     [cheshire.core :as json]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.auth.provider :as auth]
+    [graphden.executor.context :as context]
     [graphden.input.access :as access]
     [graphden.input.route-mounts :as mounts]
     [graphden.input.wire-values :as wire-values]
@@ -30,6 +31,8 @@
                                              {:fn-id (:id inner) :position (inc index)
                                               :slot-id (:id (sp/create-entity storage :slot field))}))
                               extra-fields))
+    ;; Direct fixture writes bypass the editor commands that invalidate the shared graph.
+    (context/invalidate-graph-cache! (:ctx golden/*bootstrap*) [(:id owner) (:id input) (:id inner)])
     (:id owner)))
 
 

@@ -86,7 +86,7 @@
                   (assoc row :input-type-fn-id input))
                 row))
             records))
-    records))
+    (refuse! :type-source-mismatch)))
 
 
 (def ^:private generated-key (Object.))
@@ -126,7 +126,7 @@
                 (when-not (every? #{:fn :binding :binding-list-item} (keys groups))
                   (refuse! :type-source-mismatch))
                 (constructors/storage-rows installed owners (:binding groups) (:binding-list-item groups))))))
-    records))
+    (refuse! :type-source-mismatch)))
 
 
 (defn- checked-input
@@ -151,8 +151,11 @@
   "Keep tenant grants scoped to a single child. In a standalone installation
    bind only the independently checked identities in the current CRUD batch."
   [storage groups]
-  (let [batch? (and source/*installed-inputs* (not (authority/operations (versioned/unwrap storage))))]
-    (doseq [entity [:fn :slot :fn-slot :binding :binding-list-item]
+  (when-not (and source/*installed-inputs*
+                 (every? #{:fn :slot :fn-slot :input-binding} (keys groups)))
+    (refuse! :type-source-mismatch))
+  (let [batch? (not (authority/operations (versioned/unwrap storage)))]
+    (doseq [entity [:fn :slot :fn-slot]
             rows (partition-all (min 512 sp/*max-batch-size*) (sort-by (comp boolean :input-type-fn-id) (groups entity)))]
       (if batch?
         (let [types (into {} (keep (fn [row] (when-let [input (checked-input row)] [(:id row) input]))) rows)

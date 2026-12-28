@@ -22,7 +22,6 @@
     [graphden.input.editor-projections :as projections]
     [graphden.input.editor-types :as editor-types]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.sync :as sync]
     [graphden.storage.expected-source :as expected-source]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
@@ -138,7 +137,7 @@
       (when-not (every? #(or (editor-types/declaration? installed %) (browser-input/inherited? installed %)) (vals owners))
         (refuse! :type-source-mismatch 422))
       (vary-meta (captures/resolve-receivers installed owners declared) assoc ::cohort/addresses (projections/public-addresses installed parents owners)))
-    records))
+    (refuse! :invalid-template-source 422)))
 
 
 (defn- plan
@@ -241,9 +240,8 @@
 (defn- create!
   [storage prepared]
   (let [records (:records prepared)
-        by-entity (group-by :kind records)
         chunk-size (min 512 sp/*max-batch-size*)]
-    (when (or (sync/records-seal-rej storage records) (sync/records-vault-path-rej storage records))
+    (when (some :resolver-fn-id records)
       (refuse! :invalid-template-source 422))
     (doseq [row (get-in prepared [:manifest :namespaces])]
       (when-not (sp/create-entity storage :ns (dissoc row :path))
@@ -251,25 +249,16 @@
     ;; Keep the same entity order under the caller's ONE writer transaction.
     ;; Decorated batch CRUD retains each row's ACL/branch checks, projected
     ;; quota and uniqueness guards while avoiding a round trip per record.
-    (if source/*installed-inputs*
-      (let [graph (bundle/graph records)
-            expected (or (expected-source/canonical-graph storage graph)
-                         (refuse! :expected-source-unavailable 422))
-            ids (preparation/create-records! storage records)
-            authorize! (tenancy/browser-source-policy storage)]
-        ;; A whole UI contains more owners than a single browser closure.
-        ;; Verify the fixed manifest in bounded reads inside the writer.
-        (doseq [batch (partition-all chunk-size ids)]
-          (when-not (contract/matches? expected (source/capture-nodes storage batch authorize!) (set batch))
-            (refuse! :write-source-mismatch 422))))
-      (doseq [entity [:fn :slot :fn-slot :binding :binding-list-item]
-              chunk (partition-all chunk-size (get by-entity entity))]
-        (let [expected (mapv :id chunk)
-              created (vec (sp/create-entities storage entity (mapv #(dissoc % :kind) chunk)))
-              actual (mapv :id created)]
-          (when-not (and (= (count expected) (count actual))
-                         (= (set expected) (set actual)))
-            (refuse! :write-refused 403)))))
+    (let [graph (bundle/graph records)
+          expected (or (expected-source/canonical-graph storage graph)
+                       (refuse! :expected-source-unavailable 422))
+          ids (preparation/create-records! storage records)
+          authorize! (tenancy/browser-source-policy storage)]
+      ;; A whole UI contains more owners than a single browser closure.
+      ;; Verify the fixed manifest in bounded reads inside the writer.
+      (doseq [batch (partition-all chunk-size ids)]
+        (when-not (contract/matches? expected (source/capture-nodes storage batch authorize!) (set batch))
+          (refuse! :write-source-mismatch 422))))
     {:ok true :committed true :manifest (wire-manifest (:manifest prepared))}))
 
 

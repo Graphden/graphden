@@ -102,3 +102,16 @@
         (is (thrown? clojure.lang.ExceptionInfo (collect stored entity))))
       (is (thrown? clojure.lang.ExceptionInfo
             (browser-input/check! installed (assoc graph :bindings [{:id (random-uuid) :fn-id (:id row)}])))))))
+
+
+(deftest creation-requires-installed-contracts-before-writing
+  (let [row {:kind :fn :id (random-uuid)}]
+    (binding [source/*installed-inputs* nil]
+      (doseq [prepare [#(cohort/inherit-input [row] {})
+                       #(preparation/create-records! nil [row])]]
+        (is (= :type-source-mismatch
+               (try (prepare) (catch clojure.lang.ExceptionInfo e (:reason (ex-data e))))))))
+    (binding [source/*installed-inputs* {}]
+      (is (= :type-source-mismatch
+             (try (cohort/create-declarations! nil {:binding [row]})
+                  (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))))))

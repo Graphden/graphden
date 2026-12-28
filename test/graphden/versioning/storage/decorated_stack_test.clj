@@ -13,6 +13,7 @@
    it."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.executor.test-setup :as setup]
     [graphden.schema.graph.schema :as gds]
     [graphden.schema.malli.core :as mds]
     [graphden.schema.protocol.protocol :as ds]
@@ -391,24 +392,32 @@
 
 
 ;; ============================================================================
-;; N+1 — merged list items' owners are read once
-;; ============================================================================
+;; Merged input rows are resolved as a batch.
 
-(deftest merged-list-items-read-their-bindings-once
-  (with-stack (fn [_pg deco v]
-                (let [owner (sp/create-entity v :fn {:name "owner" :parent-ids [] :description "o"})
-                      slot (sp/create-entity v :slot {:name "xs" :type-fn-id (:id owner)})
-                      b (sp/create-entity v :binding {:fn-id (:id owner) :slot-id (:id slot)
-                                                      :list-append true})
-                      feat (vs/create-branch! v "items")
-                      vf (vs/switch-branch v (:id feat))]
-                  (doseq [i (range 6)]
-                    (sp/create-entity vf :binding-list-item {:binding-id (:id b) :position i :value i}))
-                  (vs/merge-branch! v (:id feat))
-                  (reset! (:reads deco) {})
-                  (is (= 6 (count (sp/query-entities v :binding-list-item {:binding-id (:id b)}))))
-                  (is (zero? (get @(:reads deco) :binding 0))
-                      "no per-item read of the owning binding")))))
+(deftest merged-inputs-resolve-without-per-row-owner-reads
+  (with-stack
+    (fn [pg deco v]
+      (let [owner (setup/create-derived! v {:id (random-uuid) :name "owner" :parent-ids []})
+            type (sp/create-entity v :fn {:name "field-type" :parent-ids []})
+            fields (mapv #(sp/create-entity v :slot {:name (str "field-" %) :type-fn-id (:id type)}) (range 6))
+            feat (vs/create-branch! v "inputs")
+            vf (vs/switch-branch v (:id feat))]
+        (doseq [[position field] (map-indexed vector fields)]
+          (setup/attach-slot! v (:id owner) (:id field) position))
+        (reset! (:refused deco) #{[:create :input-binding-version]})
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"refused by the decorator"
+                              (setup/bind-value! vf (:id owner) (:id (first fields)) 99)))
+        (is (empty? (sp/query-entities pg :input-binding {:fn-id (:id owner)}))
+            "Refusing the version rolls back the binding identity")
+        (reset! (:refused deco) #{})
+        (doseq [[value field] (map-indexed vector fields)]
+          (setup/bind-value! vf (:id owner) (:id field) value))
+        (vs/merge-branch! v (:id feat))
+        (reset! (:reads deco) {})
+        (is (= (set (range 6))
+               (into #{} (map :value) (sp/query-entities v :input-binding {:fn-id (:id owner)}))))
+        (is (zero? (get @(:reads deco) :fn 0)) "No per-row read of the owning function")
+        (is (zero? (get @(:reads deco) :input-binding 0)) "No point reads of merged binding identities")))))
 
 
 ;; ============================================================================
@@ -492,7 +501,8 @@
   ;; that no longer existed. It now re-reads the slot under the lock.
   (with-stack
     (fn [pg _deco v]
-      (let [host (sp/create-entity v :fn {:name "host" :parent-ids [] :description "h"})
+      (let [host (setup/create-derived! v {:id (random-uuid) :name "host" :parent-ids [] :description "h"})
+            input (:input-type-fn-id host)
             xb (vs/create-branch! v "scratch")
             vb (vs/switch-branch v (:id xb))
             made (sp/create-entity vb :fn {:name "made" :parent-ids [] :description "x"})
@@ -508,10 +518,9 @@
                       (deliver deleted true)
                       @commit)))]
         (deref deleted 15000 nil)
-        (let [fs (attempt #(sp/create-entity v :fn-slot {:fn-id (:id host) :slot-id (:id slot)
-                                                         :position 0}))
-              b (attempt #(sp/create-entities v :binding [{:fn-id (:id host) :slot-id (:id slot)
-                                                           :value 1}]))]
+        (let [membership {:fn-id input :slot-id (:id slot) :position 0}
+              fs (attempt #(sp/create-entity v :fn-slot membership))
+              b (attempt #(sp/create-entities v :fn-slot [membership]))]
           (is (= 2 (await-waiters (:pool pg) 2)) "both writes wait on the slot's lock")
           (deliver commit true)
           @del
@@ -519,4 +528,8 @@
           (is (= :constraint-violation/missing-slot @b) "and so does a batch create")
           (is (empty? (sp/query-entities pg :slot {:id (:id slot)})) "the slot is gone")
           (is (empty? (sp/query-entities pg :fn-slot {:slot-id (:id slot)}))
-              "and nothing points at it"))))))
+              "and nothing points at it")
+          (is (= :input/invalid-row
+                 @(attempt #(setup/bind-value! v (:id host) (:id slot) 1)))
+              "A V2 binding cannot use the purged field")
+          (is (empty? (sp/query-entities pg :input-binding {:fn-id (:id host)}))))))))

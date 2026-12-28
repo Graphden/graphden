@@ -7,7 +7,8 @@
     [graphden.executor.test-setup :as setup]
     [graphden.packages.records :as records]
     [graphden.storage.protocol.core :as sp]
-    [graphden.test-infra.golden-app :as golden]))
+    [graphden.test-infra.golden-app :as golden]
+    [graphden.test-infra.graph-harness :as harness]))
 
 
 (use-fixtures :once (golden/fixture (ns-name *ns*)))
@@ -21,10 +22,10 @@
 
 (deftest create-identity-parsing-never-changes-the-update-contract
   (let [id (random-uuid)]
-    (is (= {:id id} (parsed :_parse-svc-form-create-id-fragment {:create-id (str id)})))
-    (is (= {} (parsed :_parse-svc-form-create-id-fragment {})))
+    (is (= id (:id (parsed :parse-service-create-from-form {:create-id (str id)}))))
+    (is (not (contains? (parsed :parse-service-create-from-form {}) :id)))
     (doseq [value [nil "" "not-a-uuid"]]
-      (is (thrown? Exception (parsed :_parse-svc-form-create-id-fragment {:create-id value}))))
+      (is (thrown? Exception (parsed :parse-service-create-from-form {:create-id value}))))
     (is (not (contains? (parsed :parse-service-from-form {:create-id (str id)}) :id))
         "The ordinary PUT field parser cannot change service identity")))
 
@@ -32,8 +33,9 @@
 (deftest service-form-creation-rejects-an-existing-proposed-identity
   (let [{:keys [ctx storage]} golden/*bootstrap*
         _ (setup/sync-and-invalidate! ctx storage
-                                      [{:name :service-identity-worker :parent :future
-                                        :args {:body {:parent :const :args {:value true}}}}])
+                                      [{:name :service-identity-body :parent :const :bind {:value [:value true]}}
+                                       {:name :service-identity-worker :parent :future
+                                        :bind {:body [:ref :service-identity-body]}}])
         fn-id (records/fn-id nil :service-identity-worker)
         id (random-uuid)
         form {:create-id (str id) :fn-id (str fn-id) :enabled? "false"
@@ -56,16 +58,18 @@
 
 (defn- instances-response
   [service-id]
-  (setup/via-graph golden/*bootstrap* :_partial-service-instances-handler
-                   {:uri "/partials/service-instances" :request-method :get
-                    :query-params {"service-id" (str service-id)}}))
+  (binding [harness/*graph* golden/*bootstrap*]
+    (harness/via-route :partial-service-instances :_partial-service-instances-handler
+                       {:uri "/partials/service-instances" :request-method :get
+                        :query-string (str "service-id=" service-id)})))
 
 
 (deftest service-instances-partial-reads-only-the-requested-identity
   (let [{:keys [ctx storage]} golden/*bootstrap*
         _ (setup/sync-and-invalidate! ctx storage
-                                      [{:name :instance-read-worker :parent :future
-                                        :args {:body {:parent :const :args {:value true}}}}])
+                                      [{:name :instance-read-body :parent :const :bind {:value [:value true]}}
+                                       {:name :instance-read-worker :parent :future
+                                        :bind {:body [:ref :instance-read-body]}}])
         fn-id (records/fn-id nil :instance-read-worker)
         services (mapv (fn [_]
                          (sp/create-entity storage :service

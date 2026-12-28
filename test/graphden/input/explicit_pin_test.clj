@@ -6,43 +6,40 @@
     [graphden.input.compile :as input]
     [graphden.input.context :as context]
     [graphden.input.metadata :as metadata]
-    [graphden.input.package-execution :as execution]
-    [graphden.input.source-package-fixtures :as fixtures]
-    [graphden.input.source-snapshot :as snapshot]
+    [graphden.input.stored-named-types-test :as fixtures]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]))
+    [graphden.test-infra.native-packages :as packages]
+    [graphden.types.core :as types]))
 
 
-(use-fixtures :each (fn [f] (binding [registry/*rich-types-override* (atom {:by-name {} :by-id {}})] (f))))
+(use-fixtures :each (fn [f]
+                      (binding [registry/*rich-types-override* (atom {:by-name {} :by-id {}})
+                                types/*type-aliases-override* (atom {})] (f))))
+
+
+(def ^:private native-keys (delay (get-in (packages/load-native ["core"]) [:base-fn-defs :keys :impl])))
 
 
 (defn- fixture
   [pin?]
   (let [domain [:union :keyword :text [:list :any] [:map :keyword :any]]
-        producer {:namespace "explicit-pin" :name :producer :args {} :return-type domain}
-        key-definition (first (fixtures/declarations "packages/core/collections/fns.edn" #{:keys}))
-        sources [key-definition producer
-                 {:namespace "explicit-pin" :name :keyword-map :map {:key :keyword :value :any}}
-                 {:namespace "explicit-pin" :name :example :parent :keys
-                  :args {:map (cond-> {:ref :producer} pin? (assoc :type :keyword-map))}}]
-        native (ids/fn-id "core.collections" :keys)
-        producer-id (ids/fn-id "explicit-pin" :producer)
-        root (ids/fn-id "explicit-pin" :example)
+        producer {:name :producer :input {} :return-type domain}
+        key-definition (first (filter #(= :keys (:name %)) (:fns (packages/module-source "core" "collections"))))
+        forms [key-definition producer
+               {:name :keyword-map :map {:key :keyword :value :any}}
+               {:name :example :parent :keys
+                :bind {:map [:ref :producer]}
+                :configure (if pin? {[:map] {:type :keyword-map}} {})}]
         values (atom {:ok 42})
         calls (atom 0)
-        native-impl (:impl (get @fixtures/web-base-definitions :keys))
-        implementations {native (fn [args ctx] (let [result (native-impl args ctx)] (swap! calls inc) result))
-                         producer-id (fn [_ _] @values)}
-        _ (registry/record-rich-types! native :keys key-definition)
-        _ (registry/record-rich-types! producer-id :producer producer)
-        signatures (:by-id @registry/*rich-types-override*)
-        package (snapshot/package-index (parse/prepare-module sources {} {}) sources)
-        frozen #(select-keys (:context (snapshot/freeze-invocation package root signatures)) [:fns :fields :members :bindings])
-        trusted (into {} (map (fn [[id impl]] [id {:signature (get signatures id) :impl impl}])) implementations)]
-    {:values values :calls calls :frozen frozen :root root :native native
-     :source #(execution/compile-package package root signatures implementations)
-     :stored #(input/compile-stored (context/build-context (frozen)) root trusted)
-     :stored-rows #(input/compile-stored (context/build-context %) root trusted)}))
+        implementations {:keys (fn [args ctx] (let [result (@native-keys args ctx)] (swap! calls inc) result))
+                         :producer (fn [_ _] @values)}
+        {:keys [owner names cold frozen trusted]} (fixtures/prepare "explicit-pin" forms :example implementations)]
+    {:values values :calls calls :frozen #(select-keys cold [:fns :fields :members :bindings])
+     :root owner :native (:keys names)
+     :source #(input/compile-stored frozen owner trusted)
+     :stored #(input/compile-stored cold owner trusted)
+     :stored-rows #(input/compile-stored (context/build-context %) owner trusted)}))
 
 
 (defn- error-data

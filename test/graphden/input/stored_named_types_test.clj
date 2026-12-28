@@ -34,33 +34,40 @@
     (into records (stored-rows/parse-module records names {:input-format 2 :namespace module-name :fns [declaration]}))))
 
 
+(defn prepare
+  "Build both snapshots before compilation, including for negative compilation tests."
+  [module-name forms name natives]
+  (let [names (into {} (map (fn [{:keys [name]}] [name (ids/fn-id module-name name)])) forms)
+        owner (names name)
+        base-forms (filterv (complement :parent) forms)
+        _ (sync/register-type-aliases! (mapv #(assoc % :namespace module-name) base-forms))
+        _ (doseq [{:keys [name input] :as base} base-forms :when (natives name)]
+            (registry/record-rich-types! (names name) name
+                                         (merge (assoc base :namespace module-name :args input :impl (natives name))
+                                                (select-keys (meta (natives name)) [:lazy-seq-args]))))
+        signatures (:by-id @registry/*rich-types-override*)
+        trusted (into {} (for [[label impl] natives :let [id (names label)]]
+                           [id {:signature (get signatures id) :impl impl}]))
+        originals (stored-rows/parse-module {:input-format 2 :namespace module-name :fns base-forms})
+        records (reduce #(append-derived %1 {:namespace module-name :names names} %2)
+                        originals (filter :parent forms))
+        cold (stored-rows/collect records owner (constantly nil))
+        tables (group-by :kind records)
+        index #(into {} (map (juxt :id identity)) (tables %))
+        frozen (context/build-context {:fns (index :fn) :fields (index :slot)
+                                       :members (view/input-members (:fn tables) (group-by :fn-id (:fn-slot tables))) :bindings (index :input-binding)})]
+    {:owner owner :records records :cold cold :frozen frozen :trusted trusted :names names}))
+
+
 (defn fixture
   "Compile authored V2 declarations both directly and through an authorized cold read."
   ([forms name] (fixture forms name {}))
   ([forms name natives] (fixture "empty-record-fixture" forms name natives))
   ([module-name forms name natives]
-   (let [names (into {} (map (fn [{:keys [name]}] [name (ids/fn-id module-name name)])) forms)
-         owner (names name)
-         base-forms (filterv (complement :parent) forms)
-         _ (sync/register-type-aliases! (mapv #(assoc % :namespace module-name) base-forms))
-         _ (doseq [{:keys [name input] :as base} base-forms :when (natives name)]
-             (registry/record-rich-types! (names name) name
-                                          (merge (assoc base :namespace module-name :args input :impl (natives name))
-                                                 (select-keys (meta (natives name)) [:lazy-seq-args]))))
-         signatures (:by-id @registry/*rich-types-override*)
-         trusted (into {} (for [[label impl] natives :let [id (names label)]]
-                            [id {:signature (get signatures id) :impl impl}]))
-         originals (stored-rows/parse-module {:input-format 2 :namespace module-name :fns base-forms})
-         records (reduce #(append-derived %1 {:namespace module-name :names names} %2)
-                         originals (filter :parent forms))
-         cold (stored-rows/collect records owner (constantly nil))
-         tables (group-by :kind records)
-         index #(into {} (map (juxt :id identity)) (tables %))
-         frozen (context/build-context {:fns (index :fn) :fields (index :slot)
-                                        :members (view/input-members (:fn tables) (group-by :fn-id (:fn-slot tables))) :bindings (index :input-binding)})]
-     {:owner owner :records records :cold cold :frozen frozen :trusted trusted
-      :source (input/compile-stored frozen owner trusted)
-      :stored (input/compile-stored cold owner trusted)})))
+   (let [{:keys [owner cold frozen trusted] :as prepared} (prepare module-name forms name natives)]
+     (assoc prepared
+            :source (input/compile-stored frozen owner trusted)
+            :stored (input/compile-stored cold owner trusted)))))
 
 
 (defn observe

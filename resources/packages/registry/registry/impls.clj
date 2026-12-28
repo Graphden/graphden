@@ -18,6 +18,7 @@
     [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.wire :as wire]
+    [graphden.packages.registry-module :as registry-module]
     [graphden.packages.registry-shared :as shared]
     [graphden.packages.semver :as semver]
     [graphden.packages.structured-bundle :as structured]
@@ -662,11 +663,12 @@
                                                   {:name pkg-name :version (:version pin)}))]
             (if-not version
               "package-source-unavailable"
-              (let [ids (into #{} (map (fn [f]
-                                         (ids/fn-id
-                                           (version-qualified-ns (:ns-root version) (:version pin)
-                                                                 (:namespace f))
-                                           (:name f)))) (:fns version))]
+              (let [relocate #(version-qualified-ns (:ns-root version) (:version pin) %)
+                    definitions (:fns version)
+                    source (structured/registry-module definitions relocate)
+                    ids (if (registry-module/module? source)
+                          (registry-module/installed-ids ctx storage source)
+                          (into #{} (map #(ids/fn-id (relocate (:namespace %)) (:name %))) definitions))]
                 (if (or (empty? ids) (pin-usage/in-use? storage ids))
                   "package-in-use"
                   (do (sp/delete-entity storage :package-install (:id pin))

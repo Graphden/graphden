@@ -238,6 +238,17 @@
                  groups))))
 
 
+(defn installed-ids
+  "Return the verified installation including generated constructors and
+   input descriptors. Unpin must count only references from outside it."
+  [ctx storage source]
+  (let [paths (ns-path/path-map (sp/query-entities storage :ns {}))
+        namespaces (into {} (map (fn [[id path]] [path id])) paths)
+        groups (read-module (assoc ctx :storage storage) storage source namespaces)]
+    (when (matches? (assoc ctx :storage storage) storage groups)
+      (into #{} (map :id) (:fn groups)))))
+
+
 (defn facts
   [ctx storage {:keys [entries] :as source}]
   (let [ids (mapv (comp reference-id entry-label) entries)

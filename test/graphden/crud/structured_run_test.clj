@@ -71,6 +71,24 @@
       (is (thrown? clojure.lang.ExceptionInfo (prepare unsafe result))))))
 
 
+(deftest typed-list-run-validates-the-public-surface-and-every-result
+  (let [root (random-uuid)
+        signature {:execution #{:jvm-server} :effects #{} :return [:list :int]}
+        analysis {:public-input {:root {:type {:left {:value :int} :right {:value :int}}}}
+                  :scopes {[] {:signature signature :configured-contract {:type {:items [:list :any]}}}}}
+        prepare (fn [model result]
+                  (#'run/prepare-run {} {} root {:analysis model :invoke (constantly result)}))
+        invoke (fn [result] ((:invoke (prepare analysis result)) {} {}))]
+    (is (= [7 9] (invoke [7 9])))
+    (is (thrown? clojure.lang.ExceptionInfo (invoke [7 "9"])))
+    (is (thrown? clojure.lang.ExceptionInfo (invoke [(Object.)])))
+    (doseq [unsafe [(assoc-in analysis [:public-input :root :type :left] :any)
+                    (assoc-in analysis [:scopes [] :signature :effects] #{:db})
+                    (assoc-in analysis [:scopes [] :signature :return] [:list :any])
+                    (assoc-in analysis [:scopes [] :signature :execution] :unknown)]]
+      (is (thrown? clojure.lang.ExceptionInfo (prepare unsafe [1]))))))
+
+
 (deftest closed-hiccup-run-preserves-effects-and-rejects-opaque-output
   (let [root (random-uuid)
         signature {:execution #{:jvm-server} :effects #{:env}

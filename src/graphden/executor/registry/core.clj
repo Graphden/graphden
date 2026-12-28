@@ -516,6 +516,7 @@
                    (:taint-propagate? fn-def)  (assoc :taint-propagate? true)
                    (true? (:share-read? fn-def)) (assoc :share-read? true)
                    (seq (:eager-callbacks fn-def)) (assoc :eager-callbacks (:eager-callbacks fn-def))
+                   (:lookup-mode fn-def) (assoc :lookup-mode (:lookup-mode fn-def))
                    (:map-key-arg fn-def) (assoc :map-key-arg (:map-key-arg fn-def))
                    (:forwards-arg fn-def) (assoc :forwards-arg (:forwards-arg fn-def))
                    (true? (:once-per-input? fn-def)) (assoc :once-per-input? true)

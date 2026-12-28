@@ -365,7 +365,7 @@
    loader simply hands impl-fn through."
   [fn-def impl-entry]
   (let [{:keys [impl return-type-rule slot-types-rule nav-types-rule local-type-rules local-type-rule-aliases
-                taint-propagate? lazy-seq-args compile-time-value? materialized-result? share-read? once-per-input? eager-callbacks map-key-arg forwards-arg request-body-reader? decodes-type?]}
+                taint-propagate? lazy-seq-args compile-time-value? materialized-result? share-read? once-per-input? eager-callbacks lookup-mode map-key-arg forwards-arg request-body-reader? decodes-type?]}
         (impl-entry->parts impl-entry)]
     (cond-> {:args (normalize-args (native/abi-fields fn-def))
              :return-type (:return-type fn-def)
@@ -402,6 +402,7 @@
       ;; identical uses in the same invocation. The :db effect covers writes too.
       (true? share-read?) (assoc :share-read? true)
       (seq eager-callbacks) (assoc :eager-callbacks eager-callbacks)
+      (#{:key :path} lookup-mode) (assoc :lookup-mode lookup-mode)
       (simple-keyword? map-key-arg) (assoc :map-key-arg map-key-arg)
       (simple-keyword? forwards-arg) (assoc :forwards-arg forwards-arg)
       (true? once-per-input?) (assoc :once-per-input? true)

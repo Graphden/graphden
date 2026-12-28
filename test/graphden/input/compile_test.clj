@@ -872,7 +872,7 @@
         lookup (ids/fn-id "core.collections" :get)
         args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
         implementation {:base-fn-id lookup
-                        :root-entry {:fn-id lookup :namespace "core.collections" :name :get
+                        :root-entry {:fn-id lookup :namespace "core.collections" :name :get :lookup-mode :key
                                      :args args :return :any :effects #{}}
                         :argument-paths (into {} (map #(vector % [(ids/slot-id lookup %)])) (keys args))}
         lookup-scope [root [usage]]
@@ -929,7 +929,7 @@
         checks [(assoc check :expected-type narrow)
                 (assoc check :expected-type (variables/type-in-scope implementation declared))]
         source {:base-fn-id id :argument-paths {:coll [field]}
-                :root-entry {:fn-id id :name :get :namespace "core.collections" :effects #{}
+                :root-entry {:fn-id id :name :get :lookup-mode :key :namespace "core.collections" :effects #{}
                              :args {:coll declared :key :any :default :any} :return :any}}
         graph {:diagnostics checks :substitution {}
                :scopes {[] {:signature-source source :signature {:return :any}

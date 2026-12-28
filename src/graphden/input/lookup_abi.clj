@@ -16,25 +16,21 @@
 
 
 (def ^:private lookups
-  (let [signature (fn [name argument other-args collection-arms]
-                    (let [id (ids/fn-id "core.collections" name)]
-                      [id {:name name :argument argument :path [(ids/slot-id id argument)]
-                           :other-args other-args :collection-arms collection-arms}]))]
-    (into {} [(signature :get :coll {:key :any :default :any} get-arms)
-              (signature :get-in :map {:path [:list [:union :int :keyword :text]] :default :any} [#{:null}])])))
+  {:key {:argument :coll :other-args {:key :any :default :any} :collection-arms get-arms}
+   :path {:argument :map :other-args {:path [:list [:union :int :keyword :text]] :default :any}
+          :collection-arms [#{:null}]}})
 
 
 (defn collection-argument
-  "Match the frozen UUID and complete native ABI, including binder identity."
-  [{module-ns :namespace :keys [fn-id name args return]} variable]
-  (when-let [lookup (get lookups fn-id)]
-    (let [{:keys [argument collection-arms other-args]} lookup]
-      (when (and (= "core.collections" module-ns) (= name (:name lookup)) (= return :any)
-                 (= other-args (dissoc args argument))
-                 (some #(= (conj % [:map variable :any])
-                           (set (types/union-members (get args argument))))
-                       collection-arms))
-        (select-keys lookup [:argument :path])))))
+  "Match a trusted native lookup mode and its complete signature, including the key binder."
+  [{:keys [fn-id lookup-mode args return effects]} variable]
+  (when-let [{:keys [argument collection-arms other-args]} (get lookups lookup-mode)]
+    (when (and (uuid? fn-id) (= #{} effects) (= return :any)
+               (= other-args (dissoc args argument))
+               (some #(= (conj % [:map variable :any])
+                         (set (types/union-members (get args argument))))
+                     collection-arms))
+      {:argument argument :path [(ids/slot-id fn-id argument)]})))
 
 
 (defn secret-text-read
@@ -48,7 +44,7 @@
         (when-let [reader (domain/value-scope analysis expressions address)]
           (let [{:keys [root-entry argument-paths]} (get scopes reader)
                 literal (fn [k] (select-keys (get expressions [reader (argument-paths k)]) [:op :value]))]
-            (when (and (= :get (:name root-entry)) (collection-argument root-entry 'a)
+            (when (and (= :key (:lookup-mode root-entry)) (collection-argument root-entry 'a)
                        (domain/native? analysis scopes reader (:fn-id root-entry) (:args root-entry) :any #{})
                        (= :literal (:op (literal :key)))
                        (keyword? (:value (literal :key)))
@@ -122,7 +118,8 @@
   [graph scope {:keys [root-entry] :as implementation} key result]
   (when (and (types/union-type? result) (:value-present key) (keyword? (:value key))
              (collection-argument root-entry 'a)
-             (domain/native-source? implementation (ids/fn-id "core.collections" :get) (:args root-entry) :any #{}))
+             (= :key (:lookup-mode root-entry))
+             (domain/native-source? implementation (:fn-id root-entry) (:args root-entry) :any #{}))
     (when-let [[_ path :as producer] (let [address [scope (get-in implementation [:argument-paths :coll])]]
                                        (value-child graph address (get-in graph [:scopes (second scope) :bindings address])))]
       (let [node (get-in graph [:scopes path])
@@ -179,7 +176,8 @@
             entry (:root-entry source)
             key (get-in node [:signature :resolved-bindings :key])]
         (when (and (:value-present key) (collection-argument entry 'a)
-                   (domain/native-source? source (ids/fn-id "core.collections" :get) (:args entry) :any #{})
+                   (= :key (:lookup-mode entry))
+                   (domain/native-source? source (:fn-id entry) (:args entry) :any #{})
                    (null-zipmap-entry? analysis
                                        (projected-value analysis [scope (get-in source [:argument-paths :coll])])
                                        (:value key) (get-in node [:signature :resolved-bindings :default])))
@@ -196,7 +194,7 @@
           source (:signature-source node)
           entry (:root-entry source)
           {:keys [coll key default]} (get-in node [:signature :resolved-bindings])
-          id (ids/fn-id "core.collections" :get)]
+          id (when (= :key (:lookup-mode entry)) (:fn-id entry))]
       (when (and (= {:kind :ref :fn-id (:fn-id node)} (:expression binding))
                  (some #(= [address [root child] :value (:fn-id node)]
                            (mapv % [:from :to :mode :target-fn-id])) (:dependencies analysis))
@@ -242,7 +240,7 @@
     (when (and (uuid? binding-id) (uuid? (:fn-id node)) (uuid? (:binding-id coll))
                (= :value (:mode reference)) (= returned (:actual-type reference) (get-in node [:signature :return]))
                (= {:kind :ref :fn-id (:fn-id node)} expression)
-               (= base-fn-id (:fn-id root-entry) (ids/fn-id "core.collections" :get))
+               (= base-fn-id (:fn-id root-entry)) (= :key (:lookup-mode root-entry))
                (collection-argument root-entry 'a) (= #{} (:effects root-entry))
                (= argument-paths (into {} (map (fn [name] [name [(ids/slot-id base-fn-id name)]])) [:coll :key :default]))
                (= {:mode :literal :actual-type :keyword} (:reference key))
@@ -365,7 +363,7 @@
   (let [{:keys [root-entry argument-paths]} (get scopes reader)
         fallback [reader (:default argument-paths)]
         node (get-in analysis [:scopes (second reader)])]
-    (and reader (= kind (:name root-entry)) (collection-argument root-entry 'a)
+    (and reader (= kind (:lookup-mode root-entry)) (collection-argument root-entry 'a)
          (domain/native? analysis scopes reader (:fn-id root-entry) (:args root-entry) :any #{})
          (= :any (get-in node [:signature :return]))
          (= :literal (get-in expressions [fallback :op])) (nil? (get-in expressions [fallback :value]))
@@ -392,15 +390,15 @@
          (= (:id row) (:binding-id input)) (= (:fn-id row) (:origin-fn-id input))
          (= path (:target-path row)) (= "ref" (:expression-kind row))
          (= (:ref-fn-id row) (get-in input [:expression :fn-id])) (nil? (:type-override-fn-id row))
-         (lookup-arm? first-choice :get-in)
+         (lookup-arm? first-choice :path)
          (let [second-choice (child first-choice :default)
                fallback (child second-choice :default)
                entry (get-in scopes [fallback :root-entry])
                nullable-text [:union :null :text]]
            (and (= nullable-text (get-in analysis [:scopes (second fallback) :signature :return]))
                 (domain/native? analysis scopes fallback (:fn-id entry) (:args entry) nullable-text #{})
-                (or (lookup-arm? second-choice :get)
-                    (lookup-arm? second-choice :get-in)))))))
+                (or (lookup-arm? second-choice :key)
+                    (lookup-arm? second-choice :path)))))))
 
 
 (defn json-field?
@@ -613,9 +611,6 @@
 (def ^:private assoc-id (ids/fn-id "core.collections" :assoc))
 
 
-(def ^:private lookup-id (ids/fn-id "core.collections" :get))
-
-
 (defn- value-producer
   [graph [[_ path] :as address]]
   (let [{:keys [binding-id reference expression]} (get-in graph [:scopes path :bindings address])
@@ -642,7 +637,7 @@
     (let [source (value-producer graph address)]
       (boolean
         (or (fresh-text-key source)
-            (when (= lookup-id (get-in source [:signature-source :base-fn-id]))
+            (when (= :key (get-in source [:signature-source :root-entry :lookup-mode]))
               (let [{:keys [coll key]} (get-in source [:signature :resolved-bindings])
                     outer (value-producer graph (:address coll))]
                 (and (:value-present key) (string? (:value key)) (= (:value key) (fresh-text-key outer))
@@ -784,7 +779,7 @@
         {:keys [root-entry base-fn-id]} (:signature-source node)
         {:keys [reference expression expected-type]} (get-in node [:bindings address])
         implementation (variables/implementation-scope base-fn-id owner)]
-    (when (and (#{:get :contains? :count} (:name root-entry))
+    (when (and (or (= :key (:lookup-mode root-entry)) (#{:contains? :count} (:name root-entry)))
                (= :projection (:mode reference) (:kind expression))
                (= :jsonb (:actual-type reference) expected-type)
                (= (:source reference) ((juxt :scope :path) expression))
@@ -844,7 +839,7 @@
   (let [{:keys [base-fn-id root-entry argument-paths]} (scopes scope)
         operand [scope (:map argument-paths)]
         record (:type (expressions operand))]
-    (when (and (= base-fn-id (ids/fn-id "core.collections" :get-in))
+    (when (and (= base-fn-id (:fn-id root-entry)) (= :path (:lookup-mode root-entry))
                (= :map (:argument (collection-argument root-entry 'a)))
                (domain/native? analysis scopes scope base-fn-id (:args root-entry) :any #{})
                (types/record-type? record) (= :read (:op (expressions operand))))
@@ -897,7 +892,7 @@
         source-slot (descriptor/find-node (:configured-contract node) source-path)
         reader-slot (descriptor/find-node (:configured-contract node) path)
         type-id (ids/primitive-fn-id :jsonb)]
-    (when (and (= :read op) (= :get (:name root-entry)) (= #{} (:effects root-entry))
+    (when (and (= :read op) (= :key (:lookup-mode root-entry)) (= #{} (:effects root-entry))
                (= base-fn-id (:fn-id root-entry)) (= native-path path (:coll argument-paths))
                (jsonb-get-collection-type? expected)
                (= :projection (:mode reference) (:kind expression))
@@ -957,7 +952,7 @@
                                (= {:kind :projection :scope (first source) :path (second source)} expression)
                                (= 1 (count (second source))))
                       source)))]
-    (when (and (= fn-id (ids/fn-id "core.collections" :get))
+    (when (and (= :key (:lookup-mode root-entry))
                (= :coll argument) (= path native-path (:coll argument-paths))
                (types/union-type? expected)
                (= (set (types/union-members expected))
@@ -1015,7 +1010,7 @@
         produced (get-in analysis [:scopes (second producer)])
         native (:signature-source produced)
         result (get-in produced [:signature :return])
-        id (ids/fn-id "core.collections" :get)]
+        id (when (= :key (:lookup-mode root-entry)) (:fn-id root-entry))]
     (when (and (types/map-type? expected) (not (types/type-any? types/type-var? expected))
                (= :invoke read-op coll-op) (= target (:fn-id node)) (verified-native? node (get scopes scope))
                (= id base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))

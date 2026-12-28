@@ -129,13 +129,13 @@
 
 
 (defn- declared-jsonb-lookup?
-  [node row expected actual witness]
-  (let [native (ids/fn-id "core.collections" :get)
-        reader (ids/slot-id native :coll)]
-    (and (= :jsonb actual witness) (= (:type-override-fn-id row) (ids/primitive-fn-id :jsonb))
-         (= "projection" (:expression-kind row))
-         (= reader (:id node)) (= [reader] (:target-path row))
-         (lookup-abi/jsonb-get-collection-type? expected))))
+  [ctx scope node row expected actual witness]
+  (when (and (= :jsonb actual witness) (= (:type-override-fn-id row) (ids/primitive-fn-id :jsonb))
+             (= "projection" (:expression-kind row)) (= [(:id node)] (:target-path row))
+             (lookup-abi/jsonb-get-collection-type? expected))
+    (let [signature (get-in ctx [:signatures (or (:origin-fn-id row) (first scope))])]
+      (and (= :key (:lookup-mode signature))
+           (= (:target-path row) (:path (lookup-abi/collection-argument signature 'a)))))))
 
 
 (defn- narrow-type
@@ -170,7 +170,7 @@
         (context/reject! :type-widening {:address address}))
       {:node (merge (dissoc node :fields :alternatives) override)
        :proof (cond
-                (declared-jsonb-lookup? node row expected actual witness)
+                (declared-jsonb-lookup? ctx scope node row expected actual witness)
                 {:status :checked :substitution substitution}
                 check-expression
                 (check-expression {:address address :expected expected :actual actual

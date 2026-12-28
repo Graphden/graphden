@@ -10,9 +10,11 @@
     [graphden.executor.test-setup :as setup]
     [graphden.input.authoring-principal :as principal]
     [graphden.input.compile :as compile]
+    [graphden.input.lookup-abi :as lookup]
     [graphden.input.read-view :as view]
     [graphden.packages.export :as export]
     [graphden.packages.loader :as loader]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-bundle :as structured]
     [graphden.packages.sync :as sync]
@@ -175,6 +177,12 @@
         consumer-id (ids/fn-id "guests" :same-profile)
         run #(principal/with-standalone-request ctx request %)
         import! #(run (fn [] (sync/sync-graph-bundle! storage % ctx)))]
+    (testing "trusted lookup contracts reach the installed native signatures"
+      (doseq [[label arg] [[:get :coll] [:get-in :map]]
+              :let [id (ids/fn-id "core.collections" label)
+                    entry (get (::owned/native-signatures (meta base-fns)) id)]]
+        (is (= {:argument arg :path [(ids/slot-id id arg)]}
+               (lookup/collection-argument entry 'a)))))
     (testing "a cycle refuses the graph before either owner is created"
       (is (thrown? clojure.lang.ExceptionInfo
             (import! [consumer (assoc source :bind {:profile [:ref :guests/same-profile]})])))

@@ -355,7 +355,7 @@
         source [root [request]]
         domain {:uri :text}
         native {:base-fn-id get-in-id :argument-paths paths
-                :root-entry {:fn-id get-in-id :namespace "core.collections" :name :get-in
+                :root-entry {:fn-id get-in-id :namespace "core.collections" :name :get-in :lookup-mode :path
                              :args '{:map [:union :null [:map a :any]]
                                      :path [:list [:union :int :keyword :text]] :default :any}
                              :return :any :effects #{}}}
@@ -597,7 +597,7 @@
         dict [:map :any :any]
         expected [:union :null [:list :any] [:map :any :any] [:set :any]]
         abi {:base-fn-id native :argument-paths paths
-             :root-entry {:fn-id native :namespace "core.collections" :name :get :effects #{} :return :any
+             :root-entry {:fn-id native :namespace "core.collections" :name :get :lookup-mode :key :effects #{} :return :any
                           :args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}}}
         call {:kind :ref :fn-id native}
         analysis {:scopes {[] {:signature-source abi
@@ -625,7 +625,7 @@
         zipper (ids/fn-id "core.collections" :zipmap)
         host-abi (fn [id name args result]
                    {:base-fn-id id :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
-                    :root-entry {:fn-id id :namespace "core.collections" :name name
+                    :root-entry {:fn-id id :namespace "core.collections" :name name :lookup-mode (when (= :get name) :key)
                                  :args args :return result :effects #{}}})
         reader (host-abi native :contains? '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any} :bool)
         zip (host-abi zipper :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v])
@@ -956,7 +956,7 @@
         page-type [:union :null {:rows list-type}]
         native (fn [module name args return effects]
                  (let [id (ids/fn-id module name)]
-                   {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :args args :return return :effects effects}
+                   {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :lookup-mode (when (= :get name) :key) :args args :return return :effects effects}
                     :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}))
         retained (native "core.collections" :take '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a] #{})
         get-row (native "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]]
@@ -1125,7 +1125,7 @@
         getter [(first scope) [picked]]
         entry (fn [module name args return]
                 (let [id (ids/fn-id module name)]
-                  {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :args args :return return :effects #{}}
+                  {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :lookup-mode (when (= :get name) :key) :args args :return return :effects #{}}
                    :argument-paths (into {} (map (fn [arg] [arg [(ids/slot-id id arg)]])) (keys args))}))
         comparison (entry "core.logic" :equal? '{:a a :b a} :bool)
         lookup (entry "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any)
@@ -1425,7 +1425,7 @@
         binding {:expression {:kind :projection} :expected-type type
                  :reference {:mode :projection :actual-type type}}
         analysis {:scopes {(second scope) {:bindings {address binding}}}}
-        lookup-entry {:fn-id lookup :namespace "core.collections" :name :get :effects #{}
+        lookup-entry {:fn-id lookup :namespace "core.collections" :name :get :lookup-mode :key :effects #{}
                       :args '{:coll [:union :null [:list :any] [:map a :any]]
                               :key :any :default :any}
                       :return :any}
@@ -1704,7 +1704,7 @@
         native-path [(ids/slot-id lookup :coll)]
         input [call native-path]
         lookup-abi {:base-fn-id lookup :argument-paths {:coll native-path}
-                    :root-entry {:fn-id lookup :namespace "core.collections" :name :get :return :any
+                    :root-entry {:fn-id lookup :namespace "core.collections" :name :get :lookup-mode :key :effects #{} :return :any
                                  :args '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any}}}
         project (fn [[scope path :as addr]]
                   {:expected-type shape :expression {:kind :projection :scope scope :path path}
@@ -1866,7 +1866,7 @@
         declared (variables/type-in-scope scope (:coll args))
         binder (variables/type-in-scope scope 'a)
         node {:signature-source {:base-fn-id native :argument-paths {:coll path}
-                                 :root-entry {:fn-id native :name :get :namespace "core.collections" :args args :return :any}}
+                                 :root-entry {:fn-id native :name :get :lookup-mode :key :effects #{} :namespace "core.collections" :args args :return :any}}
               :bindings {reader {:expression {:kind :projection :scope scope :path (second input)}
                                  :reference {:mode :projection :source input} :expected-type declared}
                          input {:expression {:kind :value :value {:name "n"}} :reference {:mode :literal}}}}
@@ -1906,7 +1906,7 @@
         declared (variables/type-in-scope scope (:coll args))
         domain [:union :null [:list :any] [:map :any :any]]
         implementation {:base-fn-id id :argument-paths {:coll path}
-                        :root-entry {:fn-id id :name :get :namespace "core.collections" :args args :return :any}}
+                        :root-entry {:fn-id id :name :get :lookup-mode :key :effects #{} :namespace "core.collections" :args args :return :any}}
         graph {:scopes {[] {:bindings {reader {:expression {:kind :projection :scope scope :path (second input)}
                                                :reference {:mode :projection :source input :actual-type declared}
                                                :expected-type declared}}}}}
@@ -1951,7 +1951,7 @@
         source [parent [dictionary-id]]
         dictionary [:union :null [:map :any :any]]
         expected [:union :null [:list :any] [:map :any :any] [:set :any]]
-        abi {:base-fn-id id :root-entry {:fn-id id :name :get :namespace "core.collections"
+        abi {:base-fn-id id :root-entry {:fn-id id :name :get :lookup-mode :key :namespace "core.collections"
                                          :args args :return :any :effects #{}}
              :argument-paths paths}
         projection (fn [[source-scope source-path :as at] type]
@@ -3238,7 +3238,7 @@
         args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
         paths (into {} (map #(vector % [(ids/slot-id lookup %)])) (keys args))
         native {:base-fn-id lookup :argument-paths paths
-                :root-entry {:fn-id lookup :namespace "core.collections" :name :get :args args :return :any :effects #{}}}
+                :root-entry {:fn-id lookup :namespace "core.collections" :name :get :lookup-mode :key :args args :return :any :effects #{}}}
         coll [child (:coll paths)]
         fallback [child (:default paths)]
         source [child [(random-uuid)]]
@@ -3272,7 +3272,7 @@
         args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
         paths (into {} (map (fn [k] [k [(ids/slot-id id k)]]) (keys args)))
         native {:base-fn-id id :argument-paths paths
-                :root-entry {:fn-id id :name :get :namespace "core.collections" :args args :return :any :effects #{}}}
+                :root-entry {:fn-id id :name :get :lookup-mode :key :namespace "core.collections" :args args :return :any :effects #{}}}
         coll [scope (:coll paths)]
         key-cell [scope (:key paths)]
         path [(random-uuid)]
@@ -3563,9 +3563,10 @@
     (is (= [[:child true]] (run root :read hiccup hiccup)))
     (is (empty? (run root :read hiccup :any)))
     (is (= [[:child true]] (run root :read :any hiccup)))
-    (is (empty? (run root :read hiccup [:list hiccup])))
-    (is (empty? (run root :invoke :any [:list hiccup])))
-    (is (empty? (run mapper :invoke :any [:list hiccup])))))
+    ;; The declared result controls realization even when the callback type is opaque.
+    (is (= [[:child true]] (run root :read hiccup [:list hiccup])))
+    (is (= [[:child true]] (run root :invoke :any [:list hiccup])))
+    (is (= [[:child true]] (run mapper :invoke :any [:list hiccup])))))
 
 
 (deftest nullable-identifier-is-checked-only-at-its-projected-reader
@@ -4077,7 +4078,7 @@
         args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
         paths (into {} (map (fn [k] [k [(ids/slot-id id k)]]) (keys args)))
         native {:base-fn-id id :argument-paths paths
-                :root-entry {:fn-id id :name :get :namespace "core.collections" :args args :return :any :effects #{}}}
+                :root-entry {:fn-id id :name :get :lookup-mode :key :namespace "core.collections" :args args :return :any :effects #{}}}
         coll [scope (:coll paths)]
         keyed [scope (:key paths)]
         selected [scope [(random-uuid)]]

@@ -55,7 +55,7 @@
 (defn- native-source
   [module n fields result]
   (let [id (ids/fn-id module n)]
-    {:base-fn-id id :root-entry {:fn-id id :name n :namespace module :args fields :return result :effects #{}}
+    {:base-fn-id id :root-entry {:fn-id id :name n :lookup-mode ({:get :key :get-in :path} n) :namespace module :args fields :return result :effects #{}}
      :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys fields))}))
 
 
@@ -278,7 +278,7 @@
         native (ids/fn-id "core.collections" :get) producer-id (random-uuid) type [:map :uuid :text]
         paths (into {} (map (fn [name] [name [(ids/slot-id native name)]])) [:coll :key :default])
         abi {:base-fn-id native :argument-paths paths
-             :root-entry {:fn-id native :name :get :namespace "core.collections" :effects #{} :return :any
+             :root-entry {:fn-id native :name :get :lookup-mode :key :namespace "core.collections" :effects #{} :return :any
                           :args '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any}}}
         facts {:base-fn-id producer-id :root-entry {:fn-id producer-id :return {:paths type}} :argument-paths {}}
         arguments {[getter (:key paths)] {:op :literal :value :paths} [getter (:default paths)] {:op :literal :value {}}
@@ -545,7 +545,7 @@
         scope [owner []]
         child [owner [edge]]
         id (ids/fn-id "core.collections" :get-in)
-        signature {:namespace "core.collections" :name :get-in :fn-id id :effects #{} :return :any
+        signature {:namespace "core.collections" :name :get-in :lookup-mode :path :fn-id id :effects #{} :return :any
                    :args '{:map [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]] :default :any}}
         paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys (:args signature)))
         native {:root-entry signature :base-fn-id id :argument-paths paths}
@@ -582,7 +582,7 @@
                 {:fn-id id :signature-source {:base-fn-id (native :assoc)}
                  :signature {:resolved-bindings {:map (literal {}) :key (literal k) :value {:address value}}}})
         graph {:scopes {[] {:bindings {address (edge a get-id)}}
-                        [a] {:fn-id get-id :signature-source {:base-fn-id (native :get)}
+                        [a] {:fn-id get-id :signature-source {:base-fn-id (native :get) :root-entry {:lookup-mode :key}}
                              :signature {:resolved-bindings {:coll {:address coll} :key (literal "post")}}
                              :bindings {coll (edge b outer-id)}}
                         [a b] (assoc (fresh outer-id "post") :bindings {value (edge c inner-id)})
@@ -620,7 +620,7 @@
         local-entry {:address address :expected-type expected
                      :expression {:kind :projection :scope [owner []] :path [source]}
                      :reference {:mode :projection :source [[owner []] [source]] :actual-type nullable}}
-        entry {:fn-id id :name :get :namespace "core.collections" :effects #{} :return :any
+        entry {:fn-id id :name :get :lookup-mode :key :namespace "core.collections" :effects #{} :return :any
                :args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}}
         reader {:reference {:mode :projection :source address :actual-type expected}
                 :expression {:kind :projection :scope scope :path [field]}}
@@ -703,7 +703,8 @@
                    {:base-fn-id id
                     :root-entry {:fn-id id :namespace "core.collections" :name label :args args :return result :effects #{}}
                     :argument-paths (into {} (for [key (keys args)] [key [(ids/slot-id id key)]]))}))
-        reader (native :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any)
+        reader (assoc-in (native :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any)
+                         [:root-entry :lookup-mode] :key)
         zip (native :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v])
         coll [[owner []] (get-in reader [:argument-paths :coll])]
         vals-address [[owner [z]] (get-in zip [:argument-paths :vals])]
@@ -724,3 +725,16 @@
     (is (nil? (read-list (assoc-in graph keys-path [:items :items]) :items)))
     (is (nil? (read-list (assoc-in graph keys-path [:count :items :extra]) :items)))
     (is (nil? (read-list (update graph :dependencies pop) :items)))))
+
+
+(deftest lookup-mode-belongs-to-the-implementation
+  (let [id (random-uuid)
+        signature {:fn-id id :namespace "example" :name :read-entry :lookup-mode :key
+                   :args '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any}
+                   :effects #{} :return :any}
+        operand #(lookup/collection-argument % 'a)]
+    (is (= {:argument :coll :path [(ids/slot-id id :coll)]} (operand signature)))
+    (is (nil? (operand (assoc signature :lookup-mode :path))))
+    (is (nil? (operand (assoc signature :effects #{:io}))))
+    (is (nil? (operand (assoc (dissoc signature :lookup-mode)
+                              :namespace "core.collections" :name :get :fn-id (ids/fn-id "core.collections" :get)))))))

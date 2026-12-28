@@ -1043,10 +1043,10 @@
    :cons {:impl cons-fn :taint-propagate? true}
    :conj {:impl conj-any-fn :return-type-rule conj-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :get {:impl get-fn :return-type-rule get-return-rule
+   :get {:impl get-fn :lookup-mode :key :return-type-rule get-return-rule
          :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :_callback-envelope-value {:impl callback-envelope-value :taint-propagate? true}
-   :get-in {:impl get-in-fn :return-type-rule get-in-return-rule
+   :get-in {:impl get-in-fn :lookup-mode :path :return-type-rule get-in-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :assoc {:impl assoc-any-fn :map-key-arg :key :return-type-rule assoc-return-rule
            :local-type-rules #{:return-type-rule} :taint-propagate? true}

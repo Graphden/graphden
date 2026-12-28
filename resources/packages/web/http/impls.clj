@@ -281,7 +281,7 @@
 
 
 (def impls
-  {:http-server http-server
+  {:http-server {:impl http-server :boot-access :listener}
    :http-stop http-stop
    :realize-request-body {:impl realize-request-body :taint-propagate? true :materialized-result? true}
    :stringify-response-headers {:impl stringify-response-headers :taint-propagate? true}

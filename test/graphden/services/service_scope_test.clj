@@ -26,7 +26,6 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.compile-runtime :as cr]
     [graphden.input.http-boot :as http-boot]
-    [graphden.packages.records.ids :as ids]
     [graphden.services.reconciler :as reconciler]
     [graphden.system.branch-router :as br]))
 
@@ -67,11 +66,12 @@
 
 
 (deftest prepared-branch-handler-starts-the-platform-listener
-  (let [listener (ids/fn-id "app.server" :web-server)
-        application (ids/fn-id "app.server" :_app-ring-response)
+  (let [listener (random-uuid)
+        base (random-uuid)
+        application (random-uuid)
         router {:prepare-ring (constantly identity) :handler-fn-id application}
         stopper (fn [])
-        ctx {}
+        ctx {:stock-source {:fns {listener {:parent-ids [base]} base {}} :boot-access {base :listener}}}
         started (atom [])
         tenant (random-uuid)
         other (random-uuid)]
@@ -80,7 +80,7 @@
                     (fn [context owner handler _]
                       (swap! started conj [:listener context owner handler])
                       (constantly stopper))
-                    cr/execute
+                    reconciler/execute-service
                     (fn [context owner args]
                       (swap! started conj [:executor context owner args])
                       stopper)]

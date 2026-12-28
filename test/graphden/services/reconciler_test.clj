@@ -20,6 +20,7 @@
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
+    [graphden.packages.owned :as owned]
     [graphden.schema.services.schema :as svcs]
     [graphden.services.instances :as instances]
     [graphden.services.liveness :as liveness]
@@ -33,10 +34,6 @@
 
 (use-fixtures :once
   (setup/create-container-fixture)
-  ;; Isolate the runtime base-fn registrations these tests do
-  ;; (`exec/register-base-fn! :test-needs-arg` and similar) into a
-  ;; thread-local override atom — keeps them out of the process-
-  ;; global registry that sibling test ns'es read from.
   exec/with-clean-registry
   ;; `record-rich-types-raw!` writes inside the validate-create-rejects
   ;; tests restore to a stub (effects #{}) rather than dissoc; the
@@ -92,6 +89,51 @@
 ;; Storage-driven: reconcile-once! actually starts + stops
 ;; ============================================================================
 
+(def ^:dynamic *natives* nil)
+
+
+(use-fixtures :each
+  (fn [run]
+    (binding [*natives* (atom {:implementations {} :signatures {}})]
+      (run))))
+
+
+(defn- execution-context
+  [storage]
+  (let [{:keys [implementations signatures]} @*natives*]
+    (exec/create-context {:storage storage
+                          :base-fns (with-meta implementations {::owned/native-signatures signatures})})))
+
+
+(defn- install-service-native!
+  "Give the service native its declared fields and trusted implementation."
+  ([storage base-name impl]
+   (:base (install-service-native! storage base-name {} #{:process} impl)))
+  ([storage base-name args effects impl]
+   (let [key (keyword base-name)
+         definition {:name key :input (update-vals args #(hash-map :type % :required true))
+                     :return-type :any :effects effects :execution #{:jvm-server} :impl impl}
+         {:keys [native-signatures records]} (registry/prepare-native-declarations!
+                                               {key definition} setup/primitive-fn-ids nil)
+         [id {:keys [physical-abi]}] (first native-signatures)
+         _ (doseq [row records :when (and (= :fn (:kind row)) (not= id (:id row)))]
+             (sp/create-entity storage :fn (dissoc row :kind :namespace)))
+         base (setup/create-derived! storage {:id id :name base-name :parent-ids []
+                                              :return-type-fn-id (:return-type-id physical-abi)})
+         fields (into {}
+                      (map-indexed
+                        (fn [position [arg {:keys [field-id type-id required]}]]
+                          (let [field (sp/create-entity storage :slot {:id field-id :name (name arg)
+                                                                       :type-fn-id type-id :required required})]
+                            (setup/attach-slot! storage id field-id position)
+                            [arg field])))
+                      (:arguments physical-abi))]
+     (owned/record-owned-impls! {id impl})
+     (swap! *natives* #(-> % (assoc-in [:implementations key] impl)
+                           (update :signatures merge native-signatures)))
+     {:base base :fields fields})))
+
+
 (defn- make-trackable-fn!
   "Register a no-arg base-fn whose impl records each invocation into
    `calls` and returns a stopper-thunk that records its own invocation
@@ -104,11 +146,10 @@
         composed-name (str "my-test-trackable-" suffix)
         impl-fn (fn [_args _ctx]
                   (swap! calls conj {:suffix suffix})
-                  (fn [] (swap! stops conj {:suffix suffix})))]
-    (exec/register-base-fn! (keyword base-name) impl-fn)
-    (let [base (setup/create-base-fn! storage base-name :any)]
-      {:base base
-       :composed (setup/create-composed-fn! storage composed-name (:id base))})))
+                  (fn [] (swap! stops conj {:suffix suffix})))
+        base (install-service-native! storage base-name impl-fn)]
+    {:base base
+     :composed (setup/create-composed-fn! storage composed-name (:id base))}))
 
 
 (defn- make-service-row!
@@ -143,19 +184,19 @@
         _ (sp/update-entity storage :service (:id svc) {:org-id "acme"})]
     (try
       (testing "a nil-shard (compile-all shared) pod never starts a tenant service"
-        (let [c (setup/default-registry-ctx storage)
+        (let [c (execution-context storage)
               running (atom {})
               r (recon/reconcile-once! c running)]
           (is (= [] (:started r)))
           (is (empty? @calls))))
       (testing "a foreign shard leaves it alone too"
-        (let [c (assoc (setup/default-registry-ctx storage) :executor-orgs #{"public" "beta"})
+        (let [c (assoc (execution-context storage) :executor-orgs #{"public" "beta"})
               running (atom {})
               r (recon/reconcile-once! c running)]
           (is (= [] (:started r)))
           (is (empty? @calls))))
       (testing "the org's own dedicated shard starts it"
-        (let [c (assoc (setup/default-registry-ctx storage) :executor-orgs #{"public" "acme"})
+        (let [c (assoc (execution-context storage) :executor-orgs #{"public" "acme"})
               running (atom {})
               r (recon/reconcile-once! c running)]
           (is (= [(:id svc)] (:started r)))
@@ -172,7 +213,7 @@
         {composed :composed}
         (make-trackable-fn! storage "start" calls stops)
         svc (make-service-row! storage (:id composed) true)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       (let [r (recon/reconcile-once! c running)]
@@ -195,7 +236,7 @@
         {composed :composed}
         (make-trackable-fn! storage "stop-disabled" calls stops)
         svc (make-service-row! storage (:id composed) true)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       ;; First pass — starts the service.
@@ -230,14 +271,13 @@
   (let [storage (setup/create-branch-versioned-test-storage)
         seen-org (atom nil)
         base-name "test-org-observer"
-        _ (exec/register-base-fn! (keyword base-name)
-                                  (fn [_args _ctx]
-                                    (reset! seen-org (tctx/current-org))
-                                    (fn [])))
-        base (setup/create-base-fn! storage base-name :any)
+        base (install-service-native! storage base-name
+                                      (fn [_args _ctx]
+                                        (reset! seen-org (tctx/current-org))
+                                        (fn [])))
         composed (setup/create-composed-fn! storage "my-test-org-observer" (:id base))
         svc (make-service-row! storage (:id composed) true)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       (tctx/with-org "acme"
@@ -262,7 +302,7 @@
         {composed :composed}
         (make-trackable-fn! storage "idem" calls stops)]
     (make-service-row! storage (:id composed) true)
-    (let [c (setup/default-registry-ctx storage)
+    (let [c (execution-context storage)
           running (atom {})]
       (try
         (recon/reconcile-once! c running)
@@ -286,7 +326,7 @@
         {a :composed} (make-trackable-fn! storage "drift-a" calls stops)
         {b :composed} (make-trackable-fn! storage "drift-b" calls stops)
         svc (make-service-row! storage (:id a) true)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       (recon/reconcile-once! c running)
@@ -318,7 +358,7 @@
         {b :composed} (make-trackable-fn! storage "drain-b" calls stops)]
     (make-service-row! storage (:id a) true)
     (make-service-row! storage (:id b) true)
-    (let [c (setup/default-registry-ctx storage)
+    (let [c (execution-context storage)
           running (atom {})]
       (try
         (recon/reconcile-once! c running)
@@ -397,7 +437,7 @@
   ;; the `:_create-service-free-args-rej` and `:_create-service-no-
   ;; process-rej` graph fn-defs that compose the production
   ;; `:process-create-entity` rejection chain. Calls the underlying
-  ;; mechanisms directly (`fn-exec-lookup/free-arg-slot-map` +
+  ;; mechanisms directly (`fn-exec-run/public-free-slots` +
   ;; `entities/chain-has-process-effect?`) — same code paths the
   ;; defbase wrappers `free-arg-slot-map` and
   ;; `chain-has-process-effect?` invoke.
@@ -406,14 +446,12 @@
         ;; instance inherits the slot as a free arg.
         base-name "test-needs-arg"
         composed-name "my-test-needs-arg"
-        _impl (exec/register-base-fn! (keyword base-name) (fn [_ _] :ok))
-        base (setup/create-base-fn! storage base-name :any)
-        port-slot (setup/create-slot! storage "port" :int)
-        _ (setup/attach-slot! storage (:id base) (:id port-slot) 0)
+        {base :base {port-slot :port} :fields}
+        (install-service-native! storage base-name {:port :int} #{} (fn [_ _] :ok))
         composed (setup/create-composed-fn! storage composed-name (:id base))
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         free-arg-slot-map (requiring-resolve
-                            'graphden.crud.fn-execution.lookup/free-arg-slot-map)
+                            'graphden.crud.structured-run/public-free-slots)
         chain-process? (requiring-resolve
                          'graphden.crud.entities/chain-has-process-effect?)]
     (try
@@ -473,7 +511,7 @@
         (make-trackable-fn! storage "branch-record" calls stops)
         feat-id (random-uuid)
         svc (make-service-row! storage (:id composed) true feat-id)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       (recon/reconcile-once! c running)
@@ -500,7 +538,7 @@
         {composed :composed}
         (make-trackable-fn! storage "no-router" calls stops)
         _ (make-service-row! storage (:id composed) true (random-uuid))
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       (br/clear-active-router!)
@@ -527,7 +565,7 @@
         branch-y (random-uuid)
         _svc-a (make-service-row! storage (:id a-composed) true branch-x)
         _svc-b (make-service-row! storage (:id b-composed) true branch-y)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       (br/clear-active-router!)
@@ -563,7 +601,7 @@
         (make-trackable-fn! storage "legacy-nil-branch" calls stops)
         _svc (make-service-row! storage (:id composed) true nil)
         default-id (random-uuid)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       ;; Minimal "router": the reconciler only reads `:default-branch-id`
@@ -601,28 +639,27 @@
                   (swap! attempts inc)
                   (if @fail?
                     (throw (ex-info "port in use" {:type :test/bind-err}))
-                    (fn [] :stopped)))]
-    (exec/register-base-fn! (keyword base-name) impl-fn)
-    (let [base (setup/create-base-fn! storage base-name :any)
-          composed (setup/create-composed-fn! storage composed-name (:id base))
-          svc (sp/create-entity storage :service
-                                {:fn-id (:id composed)
-                                 :enabled? true
-                                 :restart-policy :never})
-          c (setup/default-registry-ctx storage)
-          running (atom {})]
-      (try
+                    (fn [] :stopped)))
+        base (install-service-native! storage base-name impl-fn)
+        composed (setup/create-composed-fn! storage composed-name (:id base))
+        svc (sp/create-entity storage :service
+                              {:fn-id (:id composed)
+                               :enabled? true
+                               :restart-policy :never})
+        c (execution-context storage)
+        running (atom {})]
+    (try
+      (recon/reconcile-once! c running {:max-retries 0 :backoff-ms 0})
+      (testing "a failed start is a transient ::start-failed placeholder, not a give-up map"
+        (is (= :graphden.services.reconciler/start-failed (get @running (:id svc))))
+        (is (= 1 @attempts)))
+      (testing "the next tick re-attempts (reconvergence) — and succeeds once startable"
+        (reset! fail? false)
         (recon/reconcile-once! c running {:max-retries 0 :backoff-ms 0})
-        (testing "a failed start is a transient ::start-failed placeholder, not a give-up map"
-          (is (= :graphden.services.reconciler/start-failed (get @running (:id svc))))
-          (is (= 1 @attempts)))
-        (testing "the next tick re-attempts (reconvergence) — and succeeds once startable"
-          (reset! fail? false)
-          (recon/reconcile-once! c running {:max-retries 0 :backoff-ms 0})
-          (is (= 2 @attempts) "the failed service was retried, not left for dead")
-          (is (map? (get @running (:id svc))) "it is now a live running entry")
-          (is (some? (-> @running (get (:id svc)) :stopper))))
-        (finally (sp/close storage))))))
+        (is (= 2 @attempts) "the failed service was retried, not left for dead")
+        (is (map? (get @running (:id svc))) "it is now a live running entry")
+        (is (some? (-> @running (get (:id svc)) :stopper))))
+      (finally (sp/close storage)))))
 
 
 ;; ============================================================================
@@ -643,30 +680,29 @@
                   (let [n (swap! attempt-counter inc)]
                     (if (<= n fail-times)
                       (throw (ex-info "transient failure" {:attempt n}))
-                      (fn [] :stopped))))]
-    (exec/register-base-fn! (keyword base-name) impl-fn)
-    (let [base (setup/create-base-fn! storage base-name :any)
-          composed (setup/create-composed-fn! storage composed-name (:id base))
-          svc (sp/create-entity storage :service
-                                {:fn-id (:id composed)
-                                 :enabled? true
-                                 :restart-policy :always})
-          c (setup/default-registry-ctx storage)
-          running (atom {})]
-      (try
-        ;; Backoff 0ms so the test is fast — supervisor still loops the
-        ;; specified max-retries times.
-        (recon/reconcile-once! c running {:max-retries 5 :backoff-ms 0})
-        (testing "the impl was retried until it succeeded"
-          (is (= 3 @attempt-counter)
-              "2 failures + 1 success = 3 invocations"))
-        (testing "running entry has the SUCCESSFUL stopper and start-attempts=3"
-          (let [entry (get @running (:id svc))]
-            (is (fn? (:stopper entry)))
-            (is (= 3 (:start-attempts entry)))
-            (is (nil? (:start-failed-at entry))
-                "no give-up marker — we eventually succeeded")))
-        (finally (sp/close storage))))))
+                      (fn [] :stopped))))
+        base (install-service-native! storage base-name impl-fn)
+        composed (setup/create-composed-fn! storage composed-name (:id base))
+        svc (sp/create-entity storage :service
+                              {:fn-id (:id composed)
+                               :enabled? true
+                               :restart-policy :always})
+        c (execution-context storage)
+        running (atom {})]
+    (try
+      ;; Backoff 0ms so the test is fast — supervisor still loops the
+      ;; specified max-retries times.
+      (recon/reconcile-once! c running {:max-retries 5 :backoff-ms 0})
+      (testing "the impl was retried until it succeeded"
+        (is (= 3 @attempt-counter)
+            "2 failures + 1 success = 3 invocations"))
+      (testing "running entry has the SUCCESSFUL stopper and start-attempts=3"
+        (let [entry (get @running (:id svc))]
+          (is (fn? (:stopper entry)))
+          (is (= 3 (:start-attempts entry)))
+          (is (nil? (:start-failed-at entry))
+              "no give-up marker — we eventually succeeded")))
+      (finally (sp/close storage)))))
 
 
 (deftest supervisor-respects-policy-never-test
@@ -677,23 +713,22 @@
           composed-name "my-test-fail-never-svc"
           impl-fn (fn [_args _ctx]
                     (swap! attempt-counter inc)
-                    (throw (ex-info "always fails" {})))]
-      (exec/register-base-fn! (keyword base-name) impl-fn)
-      (let [base (setup/create-base-fn! storage base-name :any)
-            composed (setup/create-composed-fn! storage composed-name (:id base))
-            svc (sp/create-entity storage :service
-                                  {:fn-id (:id composed)
-                                   :enabled? true
-                                   :restart-policy :never})
-            c (setup/default-registry-ctx storage)
-            running (atom {})]
-        (try
-          (recon/reconcile-once! c running {:max-retries 99 :backoff-ms 0})
-          (testing "exactly one call — max-retries ignored for :never"
-            (is (= 1 @attempt-counter)))
-          (testing "the failed start is the transient ::start-failed placeholder"
-            (is (= :graphden.services.reconciler/start-failed (get @running (:id svc)))))
-          (finally (sp/close storage)))))))
+                    (throw (ex-info "always fails" {})))
+          base (install-service-native! storage base-name impl-fn)
+          composed (setup/create-composed-fn! storage composed-name (:id base))
+          svc (sp/create-entity storage :service
+                                {:fn-id (:id composed)
+                                 :enabled? true
+                                 :restart-policy :never})
+          c (execution-context storage)
+          running (atom {})]
+      (try
+        (recon/reconcile-once! c running {:max-retries 99 :backoff-ms 0})
+        (testing "exactly one call — max-retries ignored for :never"
+          (is (= 1 @attempt-counter)))
+        (testing "the failed start is the transient ::start-failed placeholder"
+          (is (= :graphden.services.reconciler/start-failed (get @running (:id svc)))))
+        (finally (sp/close storage))))))
 
 
 (deftest supervisor-exhausts-retries-and-gives-up-test
@@ -704,25 +739,24 @@
           composed-name "my-test-permafail-svc"
           impl-fn (fn [_args _ctx]
                     (swap! attempt-counter inc)
-                    (throw (ex-info "permafail" {})))]
-      (exec/register-base-fn! (keyword base-name) impl-fn)
-      (let [base (setup/create-base-fn! storage base-name :any)
-            composed (setup/create-composed-fn! storage composed-name (:id base))
-            svc (sp/create-entity storage :service
-                                  {:fn-id (:id composed)
-                                   :enabled? true
-                                   :restart-policy :always})
-            c (setup/default-registry-ctx storage)
-            running (atom {})]
-        (try
-          (recon/reconcile-once! c running {:max-retries 3 :backoff-ms 0})
-          (testing "exactly 1 + max-retries = 4 attempts within one pass before giving up"
-            (is (= 4 @attempt-counter)))
-          (testing "the failed start is the transient ::start-failed placeholder
+                    (throw (ex-info "permafail" {})))
+          base (install-service-native! storage base-name impl-fn)
+          composed (setup/create-composed-fn! storage composed-name (:id base))
+          svc (sp/create-entity storage :service
+                                {:fn-id (:id composed)
+                                 :enabled? true
+                                 :restart-policy :always})
+          c (execution-context storage)
+          running (atom {})]
+      (try
+        (recon/reconcile-once! c running {:max-retries 3 :backoff-ms 0})
+        (testing "exactly 1 + max-retries = 4 attempts within one pass before giving up"
+          (is (= 4 @attempt-counter)))
+        (testing "the failed start is the transient ::start-failed placeholder
                     (S1/S2: no held slot, reconverges next tick — not a
                     give-up map treated as running forever)"
-            (is (= :graphden.services.reconciler/start-failed (get @running (:id svc)))))
-          (finally (sp/close storage)))))))
+          (is (= :graphden.services.reconciler/start-failed (get @running (:id svc)))))
+        (finally (sp/close storage))))))
 
 
 (deftest restart-services-depending-on-recompiles-affected-test
@@ -746,7 +780,7 @@
         (make-trackable-fn! storage "restart-dep-b" calls-b stops-b)
         _svc-a (make-service-row! storage (:id a-composed) true)
         _svc-b (make-service-row! storage (:id b-composed) true)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})
         ;; Fake reverse-dep index: edits to `dep-fn-id` cascade only
         ;; to A. Empty for everything else.
@@ -797,7 +831,7 @@
         {composed :composed}
         (make-trackable-fn! storage "restart-dep-cold" calls stops)
         _svc (make-service-row! storage (:id composed) true)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       (br/clear-active-router!)
@@ -828,7 +862,7 @@
         {composed :composed}
         (make-trackable-fn! storage "restart-dep-empty" calls stops)
         _svc (make-service-row! storage (:id composed) true)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       (br/clear-active-router!)
@@ -853,39 +887,38 @@
   ;; path ~7 s under `reconcile-monitor`.
   (let [storage (setup/create-branch-versioned-test-storage)
         attempts (atom 0)
-        base-name "test-restart-hook-permafail"]
-    (exec/register-base-fn! (keyword base-name)
-                            (fn [_args _ctx] (swap! attempts inc) (throw (ex-info "port taken" {}))))
-    (let [base (setup/create-base-fn! storage base-name :any)
-          failing (setup/create-composed-fn! storage (str "my-" base-name) (:id base))
-          _ (make-service-row! storage (:id failing) true)
-          calls (atom [])
-          stops (atom [])
-          {ok :composed} (make-trackable-fn! storage "restart-hook-ok" calls stops)
-          _ (make-service-row! storage (:id ok) true)
-          c (setup/default-registry-ctx storage)
-          running (atom {})
-          dep-fn-id (random-uuid)]
-      (try
-        (br/clear-active-router!)
-        (recon/reconcile-once! c running {:max-retries 0 :backoff-ms 0})
-        (is (= 1 @attempts))
-        (reset! (:compile-deps c)
-                {:reverse-deps {dep-fn-id #{(:id ok)}} :forward-deps {}})
-        (testing "an edit that touches no running service runs no pass at all"
-          (is (= {:started [] :stopped [] :not-our-lock []}
-                 (recon/restart-services-depending-on! c running #{(random-uuid)})))
-          (is (= {:started [] :stopped [] :not-our-lock []}
-                 (recon/restart-services-on-branch! c running (random-uuid))))
-          (is (= 1 @attempts) "the failed service was not re-started"))
-        (testing "a real restart re-attempts the failed service ONCE, retry-free"
-          (recon/restart-services-depending-on! c running #{dep-fn-id})
-          (is (= 2 (count @calls)) "the matched service restarted")
-          (is (= 2 @attempts) "one attempt, not 1 + default retries"))
-        (finally
-          (recon/stop-all! running)
-          (sp/close storage)
-          (br/clear-active-router!))))))
+        base-name "test-restart-hook-permafail"
+        base (install-service-native! storage base-name
+                                      (fn [_args _ctx] (swap! attempts inc) (throw (ex-info "port taken" {}))))
+        failing (setup/create-composed-fn! storage (str "my-" base-name) (:id base))
+        _ (make-service-row! storage (:id failing) true)
+        calls (atom [])
+        stops (atom [])
+        {ok :composed} (make-trackable-fn! storage "restart-hook-ok" calls stops)
+        _ (make-service-row! storage (:id ok) true)
+        c (execution-context storage)
+        running (atom {})
+        dep-fn-id (random-uuid)]
+    (try
+      (br/clear-active-router!)
+      (recon/reconcile-once! c running {:max-retries 0 :backoff-ms 0})
+      (is (= 1 @attempts))
+      (reset! (:compile-deps c)
+              {:reverse-deps {dep-fn-id #{(:id ok)}} :forward-deps {}})
+      (testing "an edit that touches no running service runs no pass at all"
+        (is (= {:started [] :stopped [] :not-our-lock []}
+               (recon/restart-services-depending-on! c running #{(random-uuid)})))
+        (is (= {:started [] :stopped [] :not-our-lock []}
+               (recon/restart-services-on-branch! c running (random-uuid))))
+        (is (= 1 @attempts) "the failed service was not re-started"))
+      (testing "a real restart re-attempts the failed service ONCE, retry-free"
+        (recon/restart-services-depending-on! c running #{dep-fn-id})
+        (is (= 2 (count @calls)) "the matched service restarted")
+        (is (= 2 @attempts) "one attempt, not 1 + default retries"))
+      (finally
+        (recon/stop-all! running)
+        (sp/close storage)
+        (br/clear-active-router!)))))
 
 
 (deftest restart-on-edit-end-to-end-with-real-compile-deps-test
@@ -899,37 +932,22 @@
   ;; `restart-services-depending-on!` chain so a regression in any
   ;; link shows up here.
   (let [storage (setup/create-branch-versioned-test-storage)
-        up-calls (atom [])
-        up-stops (atom [])
-        down-calls (atom [])
-        down-stops (atom [])
-        ;; UPSTREAM — own base-fn + composed fn-def, own tracker.
-        {up-composed :composed}
-        (make-trackable-fn! storage "rod-up" up-calls up-stops)
-        ;; DOWNSTREAM — own base-fn + composed fn-def, own tracker.
-        ;; To make `forward-deps-of` emit an edge into UPSTREAM, the
-        ;; composed fn-def lists `[down-base, up-composed]` as its
-        ;; parent-ids (multi-inheritance). The down-base contributes
-        ;; the IMPL; up-composed contributes the dep edge that the
-        ;; reverse-dep index will invert into
-        ;; `up-composed → #{down-composed}` — which is exactly what
-        ;; the restart-on-edit hook needs.
-        {down-composed :composed}
-        (let [base-name "test-trackable-rod-down"
-              composed-name "my-test-trackable-rod-down"
-              impl-fn (fn [_args _ctx]
-                        (swap! down-calls conj {:suffix "rod-down"})
-                        (fn [] (swap! down-stops conj {:suffix "rod-down"})))
-              _ (exec/register-base-fn! (keyword base-name) impl-fn)
-              base (setup/create-base-fn! storage base-name :any)
-              composed (sp/create-entity storage :fn
-                                         {:name composed-name
-                                          :parent-ids [(:id base)
-                                                       (:id up-composed)]})]
-          {:base base :composed composed})
-        _svc-up (make-service-row! storage (:id up-composed) true)
-        _svc-down (make-service-row! storage (:id down-composed) true)
-        c (setup/default-registry-ctx storage)
+        starts (atom 0)
+        stops (atom [])
+        ;; Each invocation owns a different stopper, even when both services
+        ;; inherit the same implementation and have no input fields.
+        impl (fn [_args _ctx]
+               (let [instance (swap! starts inc)]
+                 (with-meta (fn [] (swap! stops conj instance)) {::instance instance})))
+        base (install-service-native! storage "test-trackable-rod" impl)
+        up-composed (setup/create-composed-fn! storage "rod-up" (:id base))
+        down-composed (setup/create-composed-fn! storage "rod-down" (:id up-composed))
+        svc-up (make-service-row! storage (:id up-composed) true)
+        svc-down (make-service-row! storage (:id down-composed) true)
+        instance-ids (fn [running]
+                       (set (map #(-> (get running (:id %)) :stopper meta ::instance)
+                                 [svc-up svc-down])))
+        c (execution-context storage)
         running (atom {})]
     (try
       (br/clear-active-router!)
@@ -937,8 +955,9 @@
       ;; Phase 1 — initial reconcile starts both services.
       (recon/reconcile-once! c running)
       (is (= 2 (count @running)))
-      (is (= 1 (count @up-calls)) "upstream started once")
-      (is (= 1 (count @down-calls)) "downstream started once")
+      (is (= 2 @starts))
+      (is (= #{1 2} (instance-ids @running)) "Both services started with distinct stoppers")
+      (is (empty? @stops))
 
       ;; Phase 2 — populate :compile-deps via the REAL rebuild path,
       ;; not a hand-rolled `(reset! ... {})`. This reads the storage
@@ -963,12 +982,10 @@
       ;; reconcile to restart it.
       (recon/restart-services-depending-on! c running #{(:id up-composed)})
 
-      (testing "upstream stopped + restarted (it IS in the blast — seeds included)"
-        (is (= [{:suffix "rod-up"}] @up-stops))
-        (is (= 2 (count @up-calls))))
-      (testing "downstream cascaded — stopped + restarted via reverse-dep"
-        (is (= [{:suffix "rod-down"}] @down-stops))
-        (is (= 2 (count @down-calls))))
+      (testing "An edit to the upstream service restarts both inherited instances"
+        (is (= [1 2] (sort @stops)) "Each original stopper ran exactly once")
+        (is (= 4 @starts))
+        (is (= #{3 4} (instance-ids @running)) "Both services own fresh stoppers"))
       (testing "both services still tracked"
         (is (= 2 (count @running))))
       (finally (sp/close storage) (br/clear-active-router!)))))
@@ -981,26 +998,25 @@
           base-name "test-fireforget-svc"
           composed-name "my-test-fireforget-svc"
           ;; returns nil — a legitimate fire-and-forget service (no stopper)
-          impl-fn (fn [_args _ctx] nil)]
-      (exec/register-base-fn! (keyword base-name) impl-fn)
-      (let [base (setup/create-base-fn! storage base-name :any)
-            composed (setup/create-composed-fn! storage composed-name (:id base))
-            svc (sp/create-entity storage :service
-                                  {:fn-id (:id composed)
-                                   :enabled? true
-                                   :restart-policy :on-failure})
-            c (setup/default-registry-ctx storage)
-            running (atom {})]
-        (try
-          (recon/reconcile-once! c running {:max-retries 3 :backoff-ms 0})
-          (let [entry (get @running (:id svc))]
-            (is (= 1 (count @running)) "service tracked")
-            (is (nil? (:stopper entry)) "nil stopper — the fn's fire-and-forget return")
-            (is (nil? (:start-failed-at entry)) "NOT a failure — no give-up stamp")
-            (is (= 1 (:start-attempts entry)) "succeeded on the first attempt, no retries"))
-          (finally
-            (recon/stop-all! running)
-            (sp/close storage)))))))
+          impl-fn (fn [_args _ctx] nil)
+          base (install-service-native! storage base-name impl-fn)
+          composed (setup/create-composed-fn! storage composed-name (:id base))
+          svc (sp/create-entity storage :service
+                                {:fn-id (:id composed)
+                                 :enabled? true
+                                 :restart-policy :on-failure})
+          c (execution-context storage)
+          running (atom {})]
+      (try
+        (recon/reconcile-once! c running {:max-retries 3 :backoff-ms 0})
+        (let [entry (get @running (:id svc))]
+          (is (= 1 (count @running)) "service tracked")
+          (is (nil? (:stopper entry)) "nil stopper — the fn's fire-and-forget return")
+          (is (nil? (:start-failed-at entry)) "NOT a failure — no give-up stamp")
+          (is (= 1 (:start-attempts entry)) "succeeded on the first attempt, no retries"))
+        (finally
+          (recon/stop-all! running)
+          (sp/close storage))))))
 
 
 ;; ============================================================================
@@ -1049,7 +1065,7 @@
   "A ctx that looks like it has a lock connection, so the reconciler
    takes the multi-pod code path instead of the nil-conn fallback."
   [storage]
-  (assoc (setup/default-registry-ctx storage) :service-locks-connection ::fake-conn))
+  (assoc (execution-context storage) :service-locks-connection ::fake-conn))
 
 
 (deftest singleton-service-runs-on-exactly-one-pod-test
@@ -1376,7 +1392,7 @@
         svc (sp/create-entity storage :service
                               {:fn-id (:id composed) :enabled? true
                                :restart-policy :always :cardinality :per-pod})
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         pod (atom {})]
     (try
       (recon/reconcile-once! c pod)
@@ -1413,7 +1429,7 @@
         sibling-branch (random-uuid)
         _svc-same (make-service-row! storage (:id same-composed) true edit-branch)
         _svc-sib (make-service-row! storage (:id sib-composed) true sibling-branch)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})
         dep-fn-id (random-uuid)]
     (try
@@ -1453,11 +1469,10 @@
                   (swap! calls conj {:suffix suffix})
                   (with-meta (fn [] (swap! stops conj {:suffix suffix}))
                     (cond-> {:alive? (fn [] @alive) :exit exit}
-                      port (assoc :endpoint {:port port}))))]
-    (exec/register-base-fn! (keyword base-name) impl-fn)
-    (let [base (setup/create-base-fn! storage base-name :any)]
-      {:base base
-       :composed (setup/create-composed-fn! storage composed-name (:id base))})))
+                      port (assoc :endpoint {:port port}))))
+        base (install-service-native! storage base-name impl-fn)]
+    {:base base
+     :composed (setup/create-composed-fn! storage composed-name (:id base))}))
 
 
 (defn- instances-of
@@ -1477,7 +1492,7 @@
         calls (atom []) stops (atom []) alive (atom true) exit (atom nil)
         {composed :composed} (make-listener-fn! storage "inst" 43210 calls stops alive exit)
         svc (make-service-row! storage (:id composed) true)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       (recon/reconcile-once! c running)
@@ -1528,7 +1543,7 @@
                    (delete-entity [_ en id] (sp/delete-entity storage en id))
 
                    (query-latest-per-group [_ en where cols] (sp/query-latest-per-group storage en where cols)))
-        c (assoc (setup/default-registry-ctx storage) :executor-orgs #{"public" "acme"})
+        c (assoc (execution-context storage) :executor-orgs #{"public" "acme"})
         running (atom {})]
     (try
       (instances/create-instance! c counting (sp/read-entity storage :service (:id svc)) nil)
@@ -1544,7 +1559,7 @@
         calls (atom []) stops (atom []) alive (atom true) exit (atom nil)
         {composed :composed} (make-listener-fn! storage "inst-host" 43211 calls stops alive exit)
         svc (make-service-row! storage (:id composed) true)
-        c (assoc (setup/default-registry-ctx storage) :executor-id "graphden-1.graphden-headless")
+        c (assoc (execution-context storage) :executor-id "graphden-1.graphden-headless")
         running (atom {})]
     (try
       (recon/reconcile-once! c running)
@@ -1559,7 +1574,7 @@
         calls (atom []) stops (atom [])
         {composed :composed} (make-trackable-fn! storage "no-port" calls stops)
         svc (make-service-row! storage (:id composed) true)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       (recon/reconcile-once! c running)
@@ -1574,7 +1589,7 @@
         calls (atom []) stops (atom []) alive (atom true) exit (atom nil)
         {composed :composed} (make-listener-fn! storage "inst-drain" 43212 calls stops alive exit)
         svc (make-service-row! storage (:id composed) true)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       (recon/reconcile-once! c running)
@@ -1590,7 +1605,7 @@
         calls (atom []) stops (atom []) alive (atom true) exit (atom nil)
         {composed :composed} (make-listener-fn! storage "live-always" 43213 calls stops alive exit)
         svc (service-row-with-policy! storage (:id composed) :always)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       (recon/reconcile-once! c running)
@@ -1617,7 +1632,7 @@
         calls (atom []) stops (atom []) alive (atom true) exit (atom nil)
         {composed :composed} (make-listener-fn! storage "live-backoff" 43214 calls stops alive exit)
         svc (service-row-with-policy! storage (:id composed) :always)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})
         ;; The stub copies share `alive`: flip it false so THIS pass sees
         ;; the copy dead, and back to true afterwards so the restarted
@@ -1663,7 +1678,7 @@
         calls (atom []) stops (atom []) alive (atom true) exit (atom nil)
         {composed :composed} (make-listener-fn! storage "live-never" 43214 calls stops alive exit)
         svc (service-row-with-policy! storage (:id composed) :never)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       (recon/reconcile-once! c running)
@@ -1692,7 +1707,7 @@
         calls (atom []) stops (atom []) alive (atom true) exit (atom nil)
         {composed :composed} (make-listener-fn! storage "live-onfail" 43215 calls stops alive exit)
         svc (service-row-with-policy! storage (:id composed) :on-failure)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})]
     (try
       (recon/reconcile-once! c running)
@@ -1723,7 +1738,7 @@
         calls (atom []) stops (atom [])
         {composed :composed} (make-trackable-fn! storage "reap" calls stops)
         svc (make-service-row! storage (:id composed) true)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         running (atom {})
         long-ago (java.time.Instant/.minusMillis (java.time.Instant/now)
                                                  (* 20 svcs/default-stale-after-ms))

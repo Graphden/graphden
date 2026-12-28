@@ -523,6 +523,7 @@
                    (:map-merge-arg fn-def) (assoc :map-merge-arg (:map-merge-arg fn-def))
                    (:forwards-arg fn-def) (assoc :forwards-arg (:forwards-arg fn-def))
                    (true? (:once-per-input? fn-def)) (assoc :once-per-input? true)
+                   (:boot-access fn-def) (assoc :boot-access (:boot-access fn-def))
                    (true? (:request-body-reader? fn-def)) (assoc :request-body-reader? true)
                    (true? (:decodes-type? fn-def)) (assoc :decodes-type? true)
                    ;; Traversing the native result's checked fields does

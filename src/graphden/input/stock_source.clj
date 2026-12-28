@@ -10,7 +10,7 @@
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
     [graphden.input.stock-catalog :as stock-catalog]
-    [graphden.packages.records.ids :as ids]
+    [graphden.packages.owned :as owned]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.versioning.storage.core :as versioned]))
@@ -63,6 +63,9 @@
    the same native generation to one storage handle."
   [storage catalog {:keys [template-modules base-fns]}]
   (assoc (bind-catalog storage catalog)
+         :boot-access (into {} (keep (fn [[id signature]]
+                                       (when-let [role (:boot-access signature)] [id role])))
+                            (::owned/native-signatures (meta base-fns)))
          :template-modules template-modules
          :native-list-fields (constructors/native-list-fields base-fns)
          :native-constructors (constructors/native-constructors base-fns)))
@@ -73,34 +76,39 @@
   (every? #(and (tenancy/platform-tier? (:org-id %)) (not (:branch-local? %))) rows))
 
 
-(def ^:private deployment-setting-reader (ids/fn-id "core.system" :deploy-config))
-
-
 (defn- stock-owner?
-  [{:keys [id name org-id branch-local? parent-ids base-fn-id]}]
+  [catalog {:keys [id org-id branch-local? parent-ids base-fn-id]}]
   (and (tenancy/platform-tier? org-id)
        (or (not branch-local?)
-           ;; This primitive reads the process's public boot snapshot. Its
-           ;; branch-local marker keeps deployment settings out of merges.
-           (and (= id deployment-setting-reader) (= "deploy-config" name)
+           (and (= :settings (get-in catalog [:boot-access id]))
                 (empty? parent-ids) (nil? base-fn-id)))))
 
 
-(def ^:private http-server (ids/fn-id "web.http" :http-server))
-
-
 (defn- listener-owner?
-  [{:keys [id name org-id parent-ids base-fn-id] :as row}]
-  (or (stock-owner? row)
-      (and (= id http-server) (= name "http-server") (tenancy/platform-tier? org-id)
+  [catalog {:keys [id org-id parent-ids base-fn-id] :as row}]
+  (or (stock-owner? catalog row)
+      (and (= :listener (get-in catalog [:boot-access id])) (tenancy/platform-tier? org-id)
            (empty? parent-ids) (nil? base-fn-id))))
+
+
+(defn listener?
+  "Identify a listener by installed ancestry. Preparation separately verifies snapshot rows."
+  [{:keys [stock-source]} owner]
+  (let [{:keys [fns boot-access]} stock-source]
+    (loop [pending [owner] seen #{}]
+      (if-let [id (peek pending)]
+        (cond
+          (or (seen id) (nil? (get fns id))) (recur (pop pending) seen)
+          (= :listener (get boot-access id)) true
+          :else (recur (into (pop pending) (:parent-ids (get fns id))) (conj seen id)))
+        false))))
 
 
 (defn- policy
   [{:keys [fns slots members bindings] :as catalog} owner?]
   (with-meta
     (fn [{:keys [id] :as row}]
-      (when-not (and (owner? row) (migration/same-edn? (fns id) (row-data :fn row)))
+      (when-not (and (owner? catalog row) (migration/same-edn? (fns id) (row-data :fn row)))
         (reject!))
       (when (contracts/bare-primitive-owner? row) :bare-type))
     {::factories (::factories (meta catalog))
@@ -144,7 +152,7 @@
     (doseq [[id row] fns]
       (if (= {:id id} row)
         (let [installed (get-in catalog [:fns id])]
-          (when-not (and (stock-owner? installed) (contracts/bare-primitive-owner? installed))
+          (when-not (and (stock-owner? catalog installed) (contracts/bare-primitive-owner? installed))
             (reject!)))
         (check row)))
     (verify! :fn-slot (keys fns) (mapcat val members))

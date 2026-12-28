@@ -574,7 +574,7 @@
    :current-time-ms current-time-ms
    :current-instant current-instant
    :env env-fn
-   :deploy-config deploy-config-fn
+   :deploy-config {:impl deploy-config-fn :boot-access :settings}
    :ex-info {:impl ex-info-fn :taint-propagate? true}
    :throw {:impl throw-fn :taint-propagate? true}
    :read-resource-or-nil read-resource-or-nil

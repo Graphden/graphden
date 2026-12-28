@@ -36,10 +36,13 @@
     [clojure.math]
     [clojure.set]
     [clojure.tools.logging :as log]
+    [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.compile.deps :as compile-deps]
+    [graphden.input.compile :as compile]
     [graphden.input.http-boot :as http-boot]
-    [graphden.packages.records.ids :as ids]
+    [graphden.input.read-view :as view]
+    [graphden.input.stock-source :as stock-source]
     [graphden.schema.services.schema :as svc-schema]
     [graphden.services.instances :as instances]
     [graphden.services.liveness :as liveness]
@@ -115,18 +118,35 @@
   ::start-error)
 
 
-(def ^:private platform-web-server (ids/fn-id "app.server" :web-server))
+(defn- execute-service
+  "Freeze the authorized graph before starting a service. Its stopper and
+   callbacks stay on the JVM and never cross the JSON execution boundary."
+  [ctx root args]
+  (let [invoke (source/with-context-snapshot
+                 ctx (:storage ctx)
+                 (fn [storage authorize!]
+                   (let [guard (:execute-guard ctx)
+                         scoped (assoc ctx :storage storage)
+                         _ (when guard (guard scoped root))
+                         frozen (view/collect storage root authorize!)
+                         {:keys [invoke analysis subprogram-targets]}
+                         (compile/compile-boot-stored (:base-fns ctx) frozen root)]
+                     (when guard
+                       (doseq [id (into (set subprogram-targets) (map :target-fn-id) (:dependencies analysis))]
+                         (guard scoped id)))
+                     invoke)))]
+    (cr/execute (assoc (cr/defer-handler-call-cache ctx) ::cr/named-root [root invoke]) root args)))
 
 
 (defn- invoke-service-start
   [ctx {:keys [fn-id org-id]} args]
   (let [router (br/current-router)]
-    (if (and (:prepare-ring router) (= fn-id platform-web-server) (nil? org-id))
+    (if (and (:prepare-ring router) (nil? org-id) (stock-source/listener? ctx fn-id))
       (let [ring #(br/dispatch router %)
             start (http-boot/prepare-listener ctx fn-id (:handler-fn-id router)
                                               (fn [_ _] (constantly ring)))]
         (start args))
-      (cr/execute ctx fn-id args))))
+      (execute-service ctx fn-id args))))
 
 
 (defn- start-service-once!

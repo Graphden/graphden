@@ -5,24 +5,13 @@
     [graphden.executor.registry.core :as registry]
     [graphden.input.compile :as compile]
     [graphden.input.context :as context]
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.host-callable :as host]
+    [graphden.input.inheritance :as inheritance]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
     [graphden.input.stock-source :as stock-source]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
-
-
-(def ^:private handler-ports
-  (into #{}
-        (map (fn [[ns-label owner field]] (ids/slot-id (ids/fn-id ns-label owner) field)))
-        [["web.http" :http-server :handler]
-         ["web.errors" :error-boundary-wrap :handler]
-         ["web.http" :response-cache-wrap :base-handler]
-         ["web.http" :_call-base-handler :base-handler]
-         ["web.http" :realize-body-wrap :base-handler]
-         ["web.ring-adapter" :_secure-headers-handler-result :base-handler]
-         ["web.branch-router" :branch-routing-wrap :base-handler]]))
 
 
 (def ^:private request-fields
@@ -34,10 +23,23 @@
   (context/reject! :unrecognized-http-handler-link {:fn-id owner}))
 
 
+(defn- ring-contract?
+  [type]
+  (and (host/host-contract? type)
+       (let [request-type (:request (types/fn-args type))
+             response-type (types/fn-ret type)]
+         (and (= #{:request} (set (keys (types/fn-args type))))
+              (types/record-type? request-type) (types/record-type? response-type)
+              (= request-fields (set (keys request-type)))
+              (= #{:status :headers :body} (set (keys response-type)))))))
+
+
 (defn- handler-edge
   [storage authorize! owner]
-  (let [[edge & others] (filter #(and (empty? (:scope-path %)) (= 1 (count (:target-path %)))
-                                      (handler-ports (peek (:target-path %))))
+  (let [ctx (view/collect-declaration storage owner authorize!)
+        contract (:contract (inheritance/declared-view ctx owner))
+        [edge & others] (filter #(and (empty? (:scope-path %)) (= 1 (count (:target-path %)))
+                                      (ring-contract? (:type (descriptor/find-node contract (:target-path %)))))
                                 (view/owner-bindings storage owner authorize!))]
     (when-not (and edge (empty? others) (= "ref" (:expression-kind edge)) (uuid? (:ref-fn-id edge))
                    (not-any? some? (map edge [:type-override-fn-id :public-name :resolver-fn-id :required :terminal])))
@@ -55,13 +57,9 @@
         [[handler-path field] & others] (filter (fn [[_ entry]] (= [[owner []] (:target-path edge)] (:address entry))) routes)
         request (get routes [:request])
         type (:type field)
-        request-type (:request (types/fn-args type))
-        response-type (types/fn-ret type)]
+        request-type (:request (types/fn-args type))]
     (when-not (and (seq handler-path) (empty? others) (= :input-field (:kind field)) (:whole-bindable? field)
-                   (host/host-contract? type) (= #{:request} (set (keys (types/fn-args type))))
-                   (types/record-type? request-type) (types/record-type? response-type)
-                   (= request-fields (set (keys request-type)))
-                   (= #{:status :headers :body} (set (keys response-type)))
+                   (ring-contract? type)
                    (or (nil? request)
                        (and (= :input-field (:kind request)) (:whole-bindable? request) (= request-type (:type request)))))
       (reject! owner))

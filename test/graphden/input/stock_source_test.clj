@@ -4,7 +4,7 @@
     [graphden.executor.browser-source :as source]
     [graphden.input.read-view :as view]
     [graphden.input.stock-source :as stock]
-    [graphden.packages.records.ids :as ids]
+    [graphden.packages.owned :as owned]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.versioning.storage.core :as versioned]))
@@ -64,10 +64,11 @@
 (deftest branch-local-http-server-is-limited-to-the-installed-listener
   (let [branch (random-uuid)
         storage {:branch-id branch}
-        server {:id (ids/fn-id "web.http" :http-server) :name "http-server" :branch-local? true :parent-ids []}
+        server {:id (random-uuid) :name "renamed" :branch-local? true :parent-ids []}
         unrelated (assoc server :id (random-uuid))
         catalog {:branch branch :fn [server unrelated] :slot [] :fn-slot [] :input-binding []}
-        ctx {:storage storage :stock-source (stock/bind-catalog storage catalog)}]
+        ctx {:storage storage :stock-source (stock/bind-installation storage catalog
+                                                                     {:base-fns (with-meta {} {::owned/native-signatures {(:id server) {:boot-access :listener}}})})}]
     (with-redefs [source/with-read-snapshot (fn [storage f] (f storage))
                   sp/read-entity (fn [_ _ id] {:id id :name "main"})]
       (stock/with-listener-snapshot
@@ -83,10 +84,11 @@
 (deftest exact-public-deployment-setting-reader-remains-available-in-stock-application
   (let [branch (random-uuid)
         storage {:branch-id branch}
-        reader {:id (ids/fn-id "core.system" :deploy-config) :name "deploy-config" :branch-local? true :parent-ids []}
+        reader {:id (random-uuid) :name "renamed" :branch-local? true :parent-ids []}
         unrelated (assoc reader :id (random-uuid))
         catalog {:branch branch :fn [reader unrelated] :slot [] :fn-slot [] :input-binding []}
-        ctx {:storage storage :stock-source (stock/bind-catalog storage catalog)}
+        ctx {:storage storage :stock-source (stock/bind-installation storage catalog
+                                                                     {:base-fns (with-meta {} {::owned/native-signatures {(:id reader) {:boot-access :settings}}})})}
         authorize (fn [row] (stock/with-snapshot ctx (fn [_ authorize!] (authorize! row))))]
     (with-redefs [source/with-read-snapshot (fn [storage f] (f storage))
                   sp/read-entity (fn [_ _ id] {:id id :name "main"})]

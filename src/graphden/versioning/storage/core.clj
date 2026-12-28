@@ -36,6 +36,7 @@
     [graphden.http-host.lease :as http-lease]
     [graphden.input.access :as input-access]
     [graphden.input.authority :as input-authority]
+    [graphden.input.rows :as input-rows]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.grouped-read :as grouped]
     [graphden.storage.postgres.graph-epoch :as epoch]
@@ -241,6 +242,27 @@
         (:id row)))))
 
 
+(defn- input-content
+  "Postgres returns JSONB paths as strings and omitted nullable columns as
+   nil. Only addresses carry UUID semantics. A value's presence is encoded
+   separately, so a bound null remains distinct from an absent expression."
+  [data]
+  (reduce-kv (fn [out field value]
+               (cond
+                 (nil? value) out
+                 (#{:scope-path :target-path :projection-scope-path :projection-path} field)
+                 (assoc out field (input-rows/uuid-path value))
+                 :else (assoc out field value)))
+             {} data))
+
+
+(defn- version-changed?
+  [entity current candidate]
+  (and (not= current candidate)
+       (or (not= :input-binding entity)
+           (not= (input-content current) (input-content candidate)))))
+
+
 (defn- create-entity-versioned!
   "Create one versioned entity: identity row + version row."
   [base-storage branch-id entity-name data]
@@ -279,7 +301,7 @@
                                                              version-id-field))
                                               version-data-fields))
                   new-data (select-keys normalized version-data-fields)]
-              (when (or (nil? current-version) (not= current-data new-data))
+              (when (or (nil? current-version) (version-changed? entity-name current-data new-data))
                 (create-version-record! st entity-name id branch-id normalized))))
           normalized)
         ;; Serialize the collision check and version insert on the same key.
@@ -376,8 +398,9 @@
         ;; version-gated and already threw not-found. The batch path, which
         ;; the package sync uses, resolves identity-as-is and therefore
         ;; needs the explicit versionless guard it carries.)
-        (when (not= (select-keys current version-data-fields)
-                    (select-keys merged version-data-fields))
+        (when (version-changed? entity-name
+                                (select-keys current version-data-fields)
+                                (select-keys merged version-data-fields))
           (if (and (= :fn entity-name) (:input-type-fn-id current)
                    (every? #{:name :description} (keys data)))
             (write-retaining-input! st entity-name current
@@ -570,11 +593,6 @@
         ;; fallback), so a content-equal update diffs to nothing — and
         ;; without a version row the READ path (`resolve-all-entities`,
         ;; which lists only entities that have one) never returns it.
-        ;; Such remnants are real: item-ids are deterministic per
-        ;; (binding, position), so an older, longer list leaves identity
-        ;; rows that a later sync re-touches. Growing a package list
-        ;; through one silently dropped a route from the live demo's
-        ;; router while a fresh-DB run stayed green.
         ;; So: force a version for any id that has none, whatever the
         ;; diff. The hard-delete path now purges a sole-branch identity
         ;; outright (see `delete-entities` :else), so this is the
@@ -593,7 +611,7 @@
                             merged (merge current data)
                             current-data (select-keys current version-data-fields)
                             merged-data (select-keys merged version-data-fields)]
-                        (when (or (not= current-data merged-data)
+                        (when (or (version-changed? entity-name current-data merged-data)
                                   (contains? versionless-ids id))
                           (stamp/version-record config id branch-id
                                                 timestamp merged)))))

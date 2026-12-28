@@ -5,6 +5,7 @@
   (:require
     [clojure.set :as set]
     [clojure.string :as str]
+    [graphden.input.rows :as input-rows]
     [graphden.storage.postgres.util :as pg-util]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
@@ -33,12 +34,8 @@
        "SELECT 'fn-slot', id, branch_id, change_id, change_revision, created_at, deleted_at, "
        "author_label FROM fn_slot_version WHERE fn_id = ? "
        "UNION ALL "
-       "SELECT 'binding', id, branch_id, change_id, change_revision, created_at, deleted_at, "
-       "author_label FROM binding_version WHERE fn_id = ? "
-       "UNION ALL "
-       "SELECT 'list-item', v.id, v.branch_id, v.change_id, v.change_revision, v.created_at, "
-       "v.deleted_at, v.author_label FROM binding_list_item_version v "
-       "JOIN binding b ON b.id = v.binding_id WHERE b.fn_id = ?"
+       "SELECT 'input-binding', id, branch_id, change_id, change_revision, created_at, deleted_at, "
+       "author_label FROM input_binding_version WHERE fn_id = ?"
        ") e WHERE branch_id IN (%s) "))
 
 
@@ -104,13 +101,13 @@
           []
           (pg-util/exec! (tx/datasource base)
                          (into [(row-query placeholders)]
-                               (concat (repeat 4 fn-id) branch-ids
+                               (concat (repeat 3 fn-id) branch-ids
                                        [(inc limit) offset]))))))))
 
 
 (defn change-events
-  "One page of raw change metadata across a fn, its fn-slots, bindings and
-   list items. A missing or unreadable fn returns nil. Old rows without a
+  "One page of raw change metadata across a fn, its slots and input bindings.
+   A missing or unreadable fn returns nil. Old rows without a
    change-id cannot be grouped into a transaction. No payload values are returned."
   [storage fn-id limit offset]
   (when-let [rows (visible-page storage fn-id limit offset
@@ -185,19 +182,37 @@
          vec)))
 
 
+(defn referenced-slot-ids
+  "Both endpoints of a projection address fields. Scope paths instead name
+   reference edges and must never be treated as slot identities."
+  [{:keys [fn-slots input-bindings]}]
+  (let [ids (into (into #{} (keep :slot-id) fn-slots)
+                  (mapcat (fn [row]
+                            (concat (input-rows/uuid-path (:target-path row))
+                                    (some-> (:projection-path row) input-rows/uuid-path))))
+                  input-bindings)]
+    (when (> (count ids) max-snapshot-rows)
+      (throw (ex-info "Historical field set exceeds its bound"
+                      {:type :history/too-large})))
+    ids))
+
+
+(defn referenced-fn-ids
+  "A function's input descriptor is an independent, versioned dependency."
+  [snapshot slots]
+  (let [owner (:fn snapshot)]
+    (cond-> (field-diff/ref-ids (concat [owner] (:input-bindings snapshot) slots))
+      (:input-type-fn-id owner) (conj (:input-type-fn-id owner)))))
+
+
 (defn- dependency-anchors
   "Pin readable referenced functions to their version at this revision.
    Names come from that version, never from today's identity projection."
   [base fn-id branch-id revision rows]
-  (let [slot-ids (into #{} (keep :slot-id)
-                       (concat (:fn-slots rows) (:bindings rows)))
+  (let [slot-ids (referenced-slot-ids rows)
         slots (when (seq slot-ids)
                 (vals (sp/read-entities base :slot (vec slot-ids))))
-        ids (disj (field-diff/ref-ids
-                    (concat (when-let [f (:fn rows)] [f])
-                            (:fn-slots rows) (:bindings rows)
-                            (:list-items rows) slots))
-                  fn-id)]
+        ids (disj (referenced-fn-ids rows slots) fn-id)]
     (when (> (count ids) max-snapshot-rows)
       (throw (ex-info "Historical dependency set exceeds its bound"
                       {:type :history/too-large})))
@@ -225,32 +240,25 @@
   "Load the bounded identity set once for both sides of a diff."
   [storage fn-id]
   (let [base (vs/unwrap storage)
-        bindings (owned-rows base :binding :binding-version :binding-id
-                             {:fn-id fn-id})
-        binding-ids (mapv :id bindings)
+        inputs (owned-rows base :input-binding :input-binding-version
+                           :input-binding-id {:fn-id fn-id})
         slots (owned-rows base :fn-slot :fn-slot-version :fn-slot-id
-                          {:fn-id fn-id})
-        items (if (seq binding-ids)
-                (owned-rows base :binding-list-item :binding-list-item-version
-                            :item-id {:binding-id binding-ids})
-                [])]
-    (when (> (+ (count slots) (count bindings) (count items)) max-snapshot-rows)
+                          {:fn-id fn-id})]
+    (when (> (+ (count slots) (count inputs)) max-snapshot-rows)
       (throw (ex-info "Historical graph exceeds its identity bound"
                       {:type :history/too-large})))
     {:fn-identity (sp/read-entity base :fn fn-id)
      :slots slots
-     :bindings bindings
-     :items items}))
+     :input-bindings inputs}))
 
 
 (defn- current-version-anchors
   "The effective version IDs are a value-free CAS basis. One batched lookup
    per entity kind also captures winning tombstones and branch merges."
-  [base branch-id {:keys [fn-identity slots bindings items]}]
+  [base branch-id {:keys [fn-identity slots input-bindings]}]
   (->> [[:fn (some-> fn-identity :id vector)]
         [:fn-slot (mapv :id slots)]
-        [:binding (mapv :id bindings)]
-        [:binding-list-item (mapv :id items)]]
+        [:input-binding (mapv :id input-bindings)]]
        (mapcat (fn [[kind ids]]
                  (when (seq ids)
                    (let [winners (resolution/winning-candidates-at
@@ -258,32 +266,26 @@
                      (keep (fn [id]
                              (when-let [version (get-in winners [id :version])]
                                [(name kind) (str id) (str (:id version))
-                                (:change-revision version)]))
+                                (:fn-id version) (:change-revision version)]))
                            ids)))))
        (sort-by (juxt first second))
        vec))
 
 
 (defn- snapshot-data
-  [storage fn-id branch-id revision {:keys [fn-identity slots bindings items]}]
+  [storage fn-id branch-id revision {:keys [fn-identity slots input-bindings]}]
   (let [base (vs/unwrap storage)
         fn-row (first (rows-at base :fn [fn-identity] branch-id revision))
         slots-at (when fn-row
                    (filterv #(= fn-id (:fn-id %))
                             (rows-at base :fn-slot slots branch-id revision)))
-        bindings-at (when fn-row
-                      (filterv #(= fn-id (:fn-id %))
-                               (rows-at base :binding bindings branch-id revision)))
-        active-binding-ids (into #{} (map :id) bindings-at)
-        items-at (when fn-row
-                   (filterv #(contains? active-binding-ids (:binding-id %))
-                            (rows-at base :binding-list-item items branch-id revision)))
-        rows {:fn fn-row :fn-slots slots-at :bindings bindings-at
-              :list-items items-at}]
+        inputs-at (when fn-row
+                    (filterv #(= fn-id (:fn-id %))
+                             (rows-at base :input-binding input-bindings branch-id revision)))
+        rows {:fn fn-row :fn-slots slots-at :input-bindings inputs-at}]
     {:fn fn-row
      :fn-slots slots-at
-     :bindings bindings-at
-     :list-items items-at
+     :input-bindings inputs-at
      :dependency-versions (dependency-anchors base fn-id branch-id revision rows)
      :branch-id (str branch-id)
      :revision revision
@@ -296,23 +298,13 @@
 
 (defn- redact-resolver-values
   [snapshot]
-  (let [secret-binding-ids (into #{} (comp (filter :resolver-fn-id) (map :id))
-                                 (:bindings snapshot))]
-    (-> snapshot
-        (update :bindings
-                (fn [rows]
-                  (mapv (fn [row]
-                          (if (contains? secret-binding-ids (:id row))
-                            (assoc row :value nil :value-redacted? true)
-                            row))
-                        rows)))
-        (update :list-items
-                (fn [rows]
-                  (mapv (fn [row]
-                          (if (contains? secret-binding-ids (:binding-id row))
-                            (assoc row :value nil :literal nil :value-redacted? true)
-                            row))
-                        rows))))))
+  (update snapshot :input-bindings
+          (fn [rows]
+            (mapv (fn [row]
+                    (if (:resolver-fn-id row)
+                      (assoc row :value nil :value-redacted? true)
+                      row))
+                  rows))))
 
 
 (defn- with-coherent-read
@@ -404,17 +396,15 @@
   (into {}
         (for [[kind rows] [[:fn (some-> (:fn snapshot) vector)]
                            [:fn-slot (:fn-slots snapshot)]
-                           [:binding (:bindings snapshot)]
-                           [:list-item (:list-items snapshot)]]
+                           [:input-binding (:input-bindings snapshot)]]
               row rows]
           [[kind (:id row)] row])))
 
 
 (defn- diff-entry
-  [[kind id] before after secret-item-ids]
-  (let [secret? (or (and (= kind :binding)
-                         (or (:resolver-fn-id before) (:resolver-fn-id after)))
-                    (and (= kind :list-item) (contains? secret-item-ids id)))
+  [[kind id] before after]
+  (let [secret? (and (= kind :input-binding)
+                     (or (:resolver-fn-id before) (:resolver-fn-id after)))
         fields (remove #{:id} (field-diff/changed-fields before after))]
     (when (seq fields)
       {:kind (name kind)
@@ -422,12 +412,11 @@
        :status (cond (nil? before) "added" (nil? after) "removed" :else "changed")
        :fields
        (mapv (fn [field]
-               {:field (name field)
-                :before (if (and secret? (#{:value :literal} field)) "•••"
-                            (field-diff/display-value {} field (get before field)))
-                :after (if (and secret? (#{:value :literal} field)) "•••"
-                           (field-diff/display-value {} field (get after field)))
-                :redacted? (boolean (and secret? (#{:value :literal} field)))})
+               (let [mask? (boolean (and secret? (= field :value)))]
+                 {:field (name field)
+                  :before (if mask? "•••" (field-diff/field-value {} before field))
+                  :after (if mask? "•••" (field-diff/field-value {} after field))
+                  :redacted? mask?}))
              fields)})))
 
 
@@ -438,22 +427,11 @@
   [before-snapshot after-snapshot]
   (let [before (snapshot-index before-snapshot)
         after (snapshot-index after-snapshot)
-        secret-binding-ids (into #{}
-                                 (comp (filter :resolver-fn-id) (map :id))
-                                 (concat (:bindings before-snapshot)
-                                         (:bindings after-snapshot)))
-        secret-item-ids (into #{}
-                              (comp (filter #(contains? secret-binding-ids
-                                                        (:binding-id %)))
-                                    (map :id))
-                              (concat (:list-items before-snapshot)
-                                      (:list-items after-snapshot)))
         ids (sort-by (fn [[kind id]] [(name kind) (str id)])
                      (set/union (set (keys before)) (set (keys after))))
         entries (into []
                       (keep (fn [id]
-                              (diff-entry id (get before id) (get after id)
-                                          secret-item-ids)))
+                              (diff-entry id (get before id) (get after id))))
                       ids)]
     (when (> (count entries) max-snapshot-rows)
       (throw (ex-info "Historical diff exceeds its row bound"

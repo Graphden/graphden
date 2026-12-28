@@ -9,6 +9,8 @@
   (:require
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.input.access :as access]
+    [graphden.input.rows :as input-rows]
     [graphden.packages.records.types :as record-types]
     [graphden.schema.graph.schema :as gds]
     [graphden.schema.malli.core :as mds]
@@ -49,8 +51,80 @@
 
 
 ;; ============================================================================
-;; wrap-with-versioning / versioned-storage? / unwrap / current-branch-id
+;; Structured input fixtures
 ;; ============================================================================
+
+(defn- input-owner!
+  ([storage label fields] (input-owner! storage label fields {}))
+  ([storage label fields attrs]
+   (let [id (random-uuid)
+         descriptor (:id (sp/create-entity storage :fn {:name (str label "-input") :parent-ids []}))]
+     (doseq [[position field] (map-indexed vector fields)]
+       (sp/create-entity storage :fn-slot {:fn-id descriptor :slot-id (:id field) :position position}))
+     (binding [access/*package-input-types* {id descriptor}]
+       (sp/create-entity storage :fn (merge {:id id :name label :parent-ids [] :input-type-fn-id descriptor} attrs))))))
+
+
+(defn- input-field!
+  [storage label]
+  (let [type-id (:id (sp/create-entity storage :fn {:name (str label "-type") :parent-ids []}))]
+    (sp/create-entity storage :slot {:name label :type-fn-id type-id})))
+
+
+(defn- input-row
+  [owner field data]
+  (merge {:id (random-uuid) :fn-id (:id owner) :scope-path [] :target-path [(:id field)]
+          :expression-kind "value" :value-present true} data))
+
+
+(defn- bind-input!
+  [storage owner field data]
+  (let [row (input-row owner field data)]
+    (access/with-binding-write (:id owner) (:id row) #(sp/create-entity storage :input-binding row))))
+
+
+(defn- create-inputs!
+  [storage rows]
+  (access/with-binding-creates (vs/current-branch-id storage) rows
+                               #(sp/create-entities storage :input-binding rows)))
+
+
+(defn- delete-input!
+  [storage {:keys [fn-id id]}]
+  (let [versions (when-not vs/*tombstone-delete?*
+                   (sp/query-entities (vs/unwrap storage) :input-binding-version
+                                      {:branch-id (vs/current-branch-id storage) :input-binding-id id}))]
+    (access/with-binding-write fn-id id
+                               (fn []
+                                 (access/with-branch-binding-deletes [id] (mapv :id versions)
+                                                                     #(sp/delete-entity storage :input-binding id))))))
+
+
+(defn- upsert-input!
+  [storage row]
+  (access/with-binding-write (:fn-id row) (:id row)
+                             #(sp/upsert-entities storage :input-binding [row])))
+
+
+(defn- collision-code
+  [write!]
+  (try
+    (write!)
+    nil
+    (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))
+
+
+(defn- update-input!
+  [storage row patch]
+  (access/with-binding-write (:fn-id row) (:id row)
+                             #(sp/update-entity storage :input-binding (:id row) patch)))
+
+
+(defn- history-revision
+  [base row]
+  (apply max (map :change-revision (sp/query-entities base :input-binding-version
+                                                      {:input-binding-id (:id row)}))))
+
 
 (deftest polymorphic-fn-constraints-survive-postgres-and-branch-resolution
   (let [base (base-storage)
@@ -61,7 +135,8 @@
       (let [main (vs/wrap-with-versioning base)
             _ (sp/create-entity main :fn (dissoc original :kind))
             slot (sp/create-entity main :slot {:name "ordinary-json" :type-fn-id type-id})
-            ordinary (sp/create-entity main :binding {:fn-id type-id :slot-id (:id slot) :value 'a})
+            owner (input-owner! main "ordinary" [slot])
+            ordinary (bind-input! main owner slot {:value 'a})
             old (vs/switch-branch main (:id (vs/create-branch! main "read-types")))
             version (first (sp/query-entities base :fn-version {:fn-id type-id}))]
         (doseq [row [(sp/read-entity base :fn type-id) version
@@ -71,10 +146,10 @@
           (let [reparsed (type-row (:constraint row))]
             (is (= body-hash (:anonymous-hash reparsed)))
             (is (= type-id (:id reparsed)))))
-        (is (= "a" (:value (sp/read-entity old :binding (:id ordinary)))))
-        (sp/update-entity old :binding (:id ordinary) {:value body})
+        (is (= "a" (:value (sp/read-entity old :input-binding (:id ordinary)))))
+        (update-input! old ordinary {:value body})
         (is (= [:fn {:item "a"} [:set "a"] :any :unknown]
-               (:value (sp/read-entity old :binding (:id ordinary))))))
+               (:value (sp/read-entity old :input-binding (:id ordinary))))))
       (finally (sp/close base)))))
 
 
@@ -165,34 +240,31 @@
   ;; absent from the binding `version-data-fields`, so a branch-only
   ;; change wrote through to the SHARED identity row and leaked the
   ;; narrowing onto every other branch. Now versioned like its sibling
-  ;; binding flags (`:terminal`, `:list-append`, …).
+  ;; input flags such as :terminal.
   (let [base (base-storage)
         v    (vs/wrap-with-versioning base)]
     (try
-      (let [owner (sp/create-entity v :fn {:name "req-iso-fn" :parent-ids []
-                                           :description "h"})
-            slot  (sp/create-entity v :slot {:name "x" :type-fn-id (:id owner)})
-            bnd   (sp/create-entity v :binding {:fn-id (:id owner)
-                                                :slot-id (:id slot)
-                                                :value "v"})
-            id    (:id bnd)
+      (let [slot (input-field! v "x")
+            owner (input-owner! v "req-iso-fn" [slot])
+            bnd (bind-input! v owner slot {:value "v"})
+            id (:id bnd)
             feature (vs/create-branch! v "req-iso-feature")
             vf      (vs/switch-branch v (:id feature))
-            _       (sp/update-entity vf :binding id {:required true})
+            _       (update-input! vf bnd {:required true})
             revision (apply max (map :change-revision
-                                     (sp/query-entities base :binding-version
-                                                        {:binding-id id})))]
+                                     (sp/query-entities base :input-binding-version
+                                                        {:input-binding-id id})))]
         (testing "a branch-only :required change does NOT leak to main"
-          (is (not (true? (:required (sp/read-entity v :binding id))))
+          (is (not (true? (:required (sp/read-entity v :input-binding id))))
               "main keeps the binding non-required")
-          (is (true? (:required (sp/read-entity vf :binding id)))
+          (is (true? (:required (sp/read-entity vf :input-binding id)))
               "feature branch sees the narrowed :required true")
           (is (not (true? (-> (history/snapshot-at v (:id owner)
                                                    (vs/current-branch-id v) revision)
-                              :bindings first :required))))
+                              :input-bindings first :required))))
           (is (true? (-> (history/snapshot-at vf (:id owner)
                                               (:id feature) revision)
-                         :bindings first :required)))))
+                         :input-bindings first :required)))))
       (finally (sp/close base)))))
 
 
@@ -457,7 +529,7 @@
   ;; A `POST /api/branches/:target/merge` would create the merge row
   ;; but reads on the target STILL saw the target's own version. The
   ;; user-visible symptom we hit in the browser smoke pass: smoke-branch
-  ;; sets a list-item value to 100, main holds 42, merge endpoint
+  ;; sets a input value to 100, main holds 42, merge endpoint
   ;; returns ok:true, executor on main still answers 42. The
   ;; per-entity `resolve-version` did walk merges; only the batch
   ;; path lagged.
@@ -465,7 +537,7 @@
   ;; Acceptance: a `:fn` row whose only version overlay lives on the
   ;; merged-in source branch must show that overlay on the target
   ;; after `merge-branch!`. Same shape as the failing scenario, just
-  ;; using `:description` instead of a list-item value because the
+  ;; using `:description` instead of a input value because the
   ;; versioning machinery is the same for any version-data field.
   (let [base (base-storage)
         v    (vs/wrap-with-versioning base)]
@@ -579,99 +651,42 @@
 
 
 (deftest branch-local-binding-does-not-propagate-on-merge-test
-  ;; Child-rows extension of the previous test. A `:binding` row's
-  ;; visibility on a sibling branch after merge ALSO depends on the
-  ;; owning fn's effective `:branch-local?`. Without this, main
-  ;; would see orphan bindings whose `:fn-id` doesn't resolve there
-  ;; — cosmetic noise + the `/api/graph/entities` payload bloated
-  ;; with sticky-local subtree leaves.
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [sticky-parent (sp/create-entity v :fn
-                                            {:name "bind-sticky-parent"
-                                             :parent-ids []
-                                             :description "h"
-                                             :branch-local? true})
-            plain-parent  (sp/create-entity v :fn
-                                            {:name "bind-plain-parent"
-                                             :parent-ids []
-                                             :description "h"})
-            slot          (sp/create-entity v :slot
-                                            {:name "x"
-                                             :type-fn-id (:id sticky-parent)})
+      (let [field (input-field! v "field")
+            sticky-parent (input-owner! v "sticky-parent" [field] {:branch-local? true})
+            plain-parent (input-owner! v "plain-parent" [field])
             feature (vs/create-branch! v "binding-feat")
-            vf      (vs/switch-branch v (:id feature))
-            sticky-child  (sp/create-entity vf :fn
-                                            {:name "bind-sticky-child"
-                                             :parent-ids [(:id sticky-parent)]
-                                             :description "h"})
-            plain-child   (sp/create-entity vf :fn
-                                            {:name "bind-plain-child"
-                                             :parent-ids [(:id plain-parent)]
-                                             :description "h"})
-            sticky-binding (sp/create-entity vf :binding
-                                             {:fn-id (:id sticky-child)
-                                              :slot-id (:id slot)
-                                              :value "sticky-val"})
-            plain-binding  (sp/create-entity vf :binding
-                                             {:fn-id (:id plain-child)
-                                              :slot-id (:id slot)
-                                              :value "plain-val"})]
-        (testing "before merge: main sees neither binding"
-          (is (nil? (sp/read-entity v :binding (:id sticky-binding))))
-          (is (nil? (sp/read-entity v :binding (:id plain-binding)))))
-
+            vf (vs/switch-branch v (:id feature))
+            sticky-child (input-owner! vf "sticky-child" [field] {:parent-ids [(:id sticky-parent)]})
+            plain-child (input-owner! vf "plain-child" [field] {:parent-ids [(:id plain-parent)]})
+            sticky (bind-input! vf sticky-child field {:value "sticky-val"})
+            plain (bind-input! vf plain-child field {:value "plain-val"})]
+        (is (nil? (sp/read-entity v :input-binding (:id sticky))))
+        (is (nil? (sp/read-entity v :input-binding (:id plain))))
         (vs/merge-branch! v (:id feature))
-
-        (testing "after merge: plain-binding propagates, sticky-binding does NOT"
-          (is (= "plain-val"
-                 (:value (sp/read-entity v :binding (:id plain-binding))))
-              "binding under a non-branch-local fn surfaces normally")
-          (is (nil? (sp/read-entity v :binding (:id sticky-binding)))
-              "binding under a sticky-local fn is filtered alongside the fn")))
+        (is (= "plain-val" (:value (sp/read-entity v :input-binding (:id plain)))))
+        (is (nil? (sp/read-entity v :input-binding (:id sticky)))))
       (finally (sp/close base)))))
 
 
-(deftest branch-local-list-item-does-not-propagate-on-merge-test
-  ;; Finding-2 regression. The binding EXISTS on main (so it resolves
-  ;; via inheritance and is NEVER filtered as a source-only row), but an
-  ;; ITEM-ONLY edit on a branch-local fn's list arg (`:schedule` cron /
-  ;; `:env` multi-value) was leaking across the merge: a
-  ;; binding-list-item version row carries only `:binding-id`, and the
-  ;; resolver's owner lookup used to return nil for it, so the
-  ;; branch-local filter never fired.
+(deftest branch-local-list-value-does-not-propagate-on-merge-test
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [type-fn (sp/create-entity v :fn {:name "li-type" :parent-ids []
-                                             :description "h"})
-            sticky  (sp/create-entity v :fn {:name "li-sticky" :parent-ids []
-                                             :description "h" :branch-local? true})
-            plain   (sp/create-entity v :fn {:name "li-plain" :parent-ids []
-                                             :description "h"})
-            s-slot  (sp/create-entity v :slot {:name "s-xs" :type-fn-id (:id type-fn)})
-            p-slot  (sp/create-entity v :slot {:name "p-xs" :type-fn-id (:id type-fn)})
-            _       (sp/create-entity v :fn-slot {:fn-id (:id sticky) :slot-id (:id s-slot) :position 0})
-            _       (sp/create-entity v :fn-slot {:fn-id (:id plain) :slot-id (:id p-slot) :position 0})
-            ;; Bindings live on MAIN — they inherit onto the feature
-            ;; branch, so they are not source-only rows.
-            s-bind  (sp/create-entity v :binding {:fn-id (:id sticky) :slot-id (:id s-slot) :list-append true})
-            p-bind  (sp/create-entity v :binding {:fn-id (:id plain) :slot-id (:id p-slot) :list-append true})
-            feature (vs/create-branch! v "li-feat")
-            vf      (vs/switch-branch v (:id feature))]
-        ;; ITEM-ONLY edit on the feature branch: touch neither binding
-        ;; nor fn row, just add one item to each list.
-        (sp/create-entity vf :binding-list-item
-                          {:binding-id (:id s-bind) :position 0 :value "sticky-item"})
-        (sp/create-entity vf :binding-list-item
-                          {:binding-id (:id p-bind) :position 0 :value "plain-item"})
+      (let [slot (input-field! v "items")
+            sticky (input-owner! v "sticky-list" [slot] {:branch-local? true})
+            plain (input-owner! v "plain-list" [slot])
+            s-bind (bind-input! v sticky slot {:value []})
+            p-bind (bind-input! v plain slot {:value []})
+            feature (vs/create-branch! v "list-values")
+            vf (vs/switch-branch v (:id feature))]
+        (update-input! vf s-bind {:value ["sticky-item"]})
+        (update-input! vf p-bind {:value ["plain-item"]})
         (vs/merge-branch! v (:id feature))
-        (testing "after merge: plain fn's item propagates, sticky fn's item does NOT"
-          (is (= 1 (count (sp/query-entities v :binding-list-item {:binding-id (:id p-bind)})))
-              "item under a non-branch-local fn surfaces on main")
-          (is (empty? (sp/query-entities v :binding-list-item {:binding-id (:id s-bind)}))
-              "item under a sticky-local fn is filtered — no cross-branch leak")))
+        (is (= ["plain-item"] (:value (sp/read-entity v :input-binding (:id p-bind)))))
+        (is (= [] (:value (sp/read-entity v :input-binding (:id s-bind))))))
       (finally (sp/close base)))))
 
 
@@ -757,42 +772,24 @@
       (finally (sp/close base)))))
 
 
-(deftest rebind-after-unbind-revives-the-natural-key-identity-test
-  ;; A binding's identity is its `(fn-id, slot-id)` — UNIQUE at the base
-  ;; table. Unbinding tombstones the version and leaves the identity, so
-  ;; binding the same slot again used to insert a SECOND identity for the
-  ;; key and bounce off the index (409). The create now re-uses the dead
-  ;; identity: same id, a fresh live version with the new value.
+(deftest rebind-after-unbind-preserves-input-history-test
   (let [base (base-storage)
         v (vs/wrap-with-versioning base)]
     (try
-      (let [owner (sp/create-entity v :fn {:name "rebind-fn" :parent-ids [] :description "h"})
-            slot (sp/create-entity v :slot {:name "x" :type-fn-id (:id owner)})
-            first-b (sp/create-entity v :binding {:fn-id (:id owner) :slot-id (:id slot) :value "one"})]
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            branch-id (vs/current-branch-id v)
+            row (bind-input! v owner field {:value "one"})
+            initial (history-revision base row)]
         (binding [vs/*tombstone-delete?* true]
-          (sp/delete-entity v :binding (:id first-b)))
-        (is (nil? (sp/read-entity v :binding (:id first-b))) "unbound → absent")
-        (let [versions (sort-by :change-revision
-                                (sp/query-entities base :binding-version
-                                                   {:binding-id (:id first-b)}))
-              branch-id (vs/current-branch-id v)
-              before (:change-revision (first versions))
-              after (:change-revision (last versions))]
-          (is (= [(:id first-b)]
-                 (mapv :id (:bindings (history/snapshot-at v (:id owner)
-                                                           branch-id before)))))
-          (is (empty? (:bindings (history/snapshot-at v (:id owner)
-                                                      branch-id after))))
-          (is (some #(and (= "binding" (:kind %)) (= "removed" (:status %)))
-                    (:entries (history/diff-at v (:id owner) branch-id
-                                               before after)))))
-        (let [again (sp/create-entity v :binding {:fn-id (:id owner) :slot-id (:id slot) :value "two"})]
-          (is (= (:id first-b) (:id again)) "the dead identity is re-used, not duplicated")
-          (is (= "two" (:value (sp/read-entity v :binding (:id again))))
-              "with the new value as its live version"))
-        (testing "a LIVE duplicate is still refused"
-          (is (thrown? Exception
-                (sp/create-entity v :binding {:fn-id (:id owner) :slot-id (:id slot) :value "three"})))))
+          (delete-input! v row))
+        (is (nil? (sp/read-entity v :input-binding (:id row))))
+        (is (= [(:id row)] (mapv :id (:input-bindings (history/snapshot-at v (:id owner) branch-id initial)))))
+        (is (empty? (:input-bindings (history/snapshot-at v (:id owner) branch-id (history-revision base row)))))
+        (let [again (bind-input! v owner field {:id (:id row) :value "two"})]
+          (is (= (:id row) (:id again)))
+          (is (= "two" (:value (sp/read-entity v :input-binding (:id again)))))
+          (is (= :occupied (collision-code #(bind-input! v owner field {:value "three"}))))))
       (finally (sp/close base)))))
 
 
@@ -913,15 +910,12 @@
               storage
               (fn [st]
                 (let [dep (sp/create-entity st :fn {:name "change-group-dep" :parent-ids []})
-                      f (sp/create-entity st :fn {:name "change-group" :parent-ids []})
                       slot (sp/create-entity st :slot {:name "value" :type-fn-id (:id dep)})
-                      binding-row (sp/create-entity st :binding
-                                                    {:fn-id (:id f) :slot-id (:id slot)
-                                                     :value "before"})]
-                  [dep f binding-row])))
+                      f (input-owner! st "change-group" [slot])]
+                  [dep f (bind-input! st f slot {:value "before"})])))
             fn-version (first (sp/query-entities base :fn-version {:fn-id (:id f)}))
-            binding-version (first (sp/query-entities base :binding-version
-                                                      {:binding-id (:id binding-row)}))]
+            binding-version (first (sp/query-entities base :input-binding-version
+                                                      {:input-binding-id (:id binding-row)}))]
         (is (uuid? (:change-id fn-version)))
         (is (= (:change-id fn-version) (:change-id binding-version)))
         (is (pos-int? (:change-revision fn-version)))
@@ -929,24 +923,25 @@
                (:change-revision binding-version)))
         (is (= "before"
                (get-in (res/winning-candidates-at
-                         base :binding [(:id binding-row)] (:branch-id binding-version)
+                         base :input-binding [(:id binding-row)] (:branch-id binding-version)
                          (:change-revision binding-version))
                        [(:id binding-row) :version :value])))
         (is (= "before"
                (get-in (history/snapshot-at storage (:id f) (:branch-id binding-version)
                                             (:change-revision binding-version))
-                       [:bindings 0 :value])))
-        (is (= [{:fn-id (str (:id dep))
-                 :version-id (str (:id (first (sp/query-entities
-                                                base :fn-version {:fn-id (:id dep)}))))
-                 :name "change-group-dep" :revision-pinned? true :deleted? false}]
-               (:dependency-versions
-                 (history/snapshot-at storage (:id f) (:branch-id binding-version)
-                                      (:change-revision binding-version)))))
+                       [:input-bindings 0 :value])))
+        (let [snapshot (history/snapshot-at storage (:id f) (:branch-id binding-version)
+                                            (:change-revision binding-version))
+              anchors (into {} (map (juxt :fn-id identity)) (:dependency-versions snapshot))]
+          (is (= #{(str (:id dep)) (str (:input-type-fn-id f))} (set (keys anchors))))
+          (is (= {:fn-id (str (:id dep))
+                  :version-id (str (:id (first (sp/query-entities base :fn-version {:fn-id (:id dep)}))))
+                  :name "change-group-dep" :revision-pinned? true :deleted? false}
+                 (anchors (str (:id dep))))))
         (is (not (contains? (sp/read-entity storage :fn (:id f)) :change-id)))
         (is (not (contains? (sp/read-entity storage :fn (:id f)) :change-revision)))
         (let [events (history/change-events storage (:id f) 10 0)]
-          (is (= #{"fn" "binding"} (set (map :kind (:events events)))))
+          (is (= #{"fn" "input-binding"} (set (map :kind (:events events)))))
           (is (every? :has-change-id? (:events events)))
           (is (every? :has-change-revision? (:events events)))
           (is (= 1 (count (set (map :change-id (:events events))))))
@@ -955,32 +950,32 @@
         (let [groups (history/change-groups storage (:id f) 10 0)]
           (is (= 1 (count (:groups groups))))
           (is (= 2 (get-in groups [:groups 0 :event-count])))
-          (is (= "binding, fn" (get-in groups [:groups 0 :kinds])))
+          (is (= "fn, input-binding" (get-in groups [:groups 0 :kinds])))
           (is (get-in groups [:groups 0 :has-change-id?])))
         (is (get-in (history/change-groups storage (:id f) 10 0)
                     [:groups 0 :has-change-revision?]))
-        (sp/update-entity storage :binding (:id binding-row) {:value "after"})
-        (let [versions (sp/query-entities base :binding-version
-                                          {:binding-id (:id binding-row)})]
+        (update-input! storage binding-row {:value "after"})
+        (let [versions (sp/query-entities base :input-binding-version
+                                          {:input-binding-id (:id binding-row)})]
           (is (= 2 (count versions)))
           (is (= 2 (count (set (map :change-id versions)))))
           (is (< (:change-revision binding-version)
                  (apply max (map :change-revision versions))))
           (is (= "before"
                  (get-in (res/winning-candidates-at
-                           base :binding [(:id binding-row)] (:branch-id binding-version)
+                           base :input-binding [(:id binding-row)] (:branch-id binding-version)
                            (:change-revision binding-version))
                          [(:id binding-row) :version :value])))
           (is (= "after"
                  (get-in (res/winning-candidates-at
-                           base :binding [(:id binding-row)] (:branch-id binding-version)
+                           base :input-binding [(:id binding-row)] (:branch-id binding-version)
                            (apply max (map :change-revision versions)))
                          [(:id binding-row) :version :value])))
           (is (= "after"
                  (get-in (history/snapshot-at
                            storage (:id f) (:branch-id binding-version)
                            (apply max (map :change-revision versions)))
-                         [:bindings 0 :value])))
+                         [:input-bindings 0 :value])))
           (is (some #(= {:field "value" :before "before" :after "after"
                          :redacted? false} %)
                     (get-in (history/diff-at
@@ -989,15 +984,15 @@
                               (apply max (map :change-revision versions)))
                             [:entries 0 :fields]))))
         (let [before-secret (apply max (map :change-revision
-                                            (sp/query-entities base :binding-version
-                                                               {:binding-id (:id binding-row)})))]
-          (sp/update-entity storage :binding (:id binding-row)
-                            {:value "secret/path" :resolver-fn-id (:id f)})
+                                            (sp/query-entities base :input-binding-version
+                                                               {:input-binding-id (:id binding-row)})))]
+          (update-input! storage binding-row
+                         {:value "secret/path" :resolver-fn-id (:id f)})
           (let [secret-revision (apply max (map :change-revision
-                                                (sp/query-entities base :binding-version
-                                                                   {:binding-id (:id binding-row)})))]
+                                                (sp/query-entities base :input-binding-version
+                                                                   {:input-binding-id (:id binding-row)})))]
             (is (= {:value nil :value-redacted? true}
-                   (select-keys (first (:bindings
+                   (select-keys (first (:input-bindings
                                          (history/snapshot-at storage (:id f)
                                                               (:branch-id binding-version)
                                                               secret-revision)))
@@ -1017,15 +1012,16 @@
           (is (= 1 (:next-offset first-page)))
           (is (not= (get-in first-page [:groups 0 :group-id])
                     (get-in second-page [:groups 0 :group-id]))))
-        (sp/create-entity base :binding-version
-                          (assoc binding-version :id (random-uuid)
-                                 :created-at (java.time.Instant/now)
-                                 :change-id nil
-                                 :change-revision nil))
+        (access/with-binding-write (:id f) (:id binding-row)
+                                   #(sp/create-entity base :input-binding-version
+                                                      (assoc binding-version :id (random-uuid)
+                                                             :created-at (java.time.Instant/now)
+                                                             :change-id nil
+                                                             :change-revision nil)))
         (is (= :history/incomplete-provenance
                (:type (ex-data
                         (try (res/winning-candidates-at
-                               base :binding [(:id binding-row)] (:branch-id binding-version)
+                               base :input-binding [(:id binding-row)] (:branch-id binding-version)
                                (:change-revision binding-version))
                              (catch clojure.lang.ExceptionInfo e e))))))
         (is (= {:branch-id (str (:branch-id binding-version))
@@ -1150,32 +1146,6 @@
 
 
 ;; ============================================================================
-;; binding-list-item position-collision check — replaces the retired
-;; base-table `UNIQUE (binding_id, position)` index. The constraint is
-;; now per-branch + per-resolved-view, enforced in `VersionedStorage`.
-;; ============================================================================
-
-(defn- make-list-binding!
-  "Seed an empty `:list-append` binding on `v` and return the binding
-   row. Sufficient parent rows (fn, type-fn, slot, fn-slot, binding)
-   are created so the binding-list-item tests have a real owner. The
-   :fn rows are versioned (live on the wrapper's current branch)."
-  [v label]
-  (let [type-fn (sp/create-entity v :fn {:name (str label "-list-type") :parent-ids []
-                                         :description "h"})
-        owner   (sp/create-entity v :fn {:name (str label "-fn") :parent-ids []
-                                         :description "h"})
-        slot    (sp/create-entity v :slot {:name (str label "-xs")
-                                           :type-fn-id (:id type-fn)})
-        _       (sp/create-entity v :fn-slot {:fn-id (:id owner)
-                                              :slot-id (:id slot)
-                                              :position 0})
-        bind (sp/create-entity v :binding {:fn-id (:id owner)
-                                           :slot-id (:id slot)
-                                           :list-append true})]
-    bind))
-
-
 (deftest diff-branches-respects-branch-merge-test
   ;; Regression for the "diff ignores branch_merge edges" gap.
   ;; Setup: sibling branches A and B off main. A creates fn X. Merge
@@ -1215,135 +1185,60 @@
       (finally (sp/close base)))))
 
 
-(deftest list-item-cross-branch-position-test
-  ;; Legitimate cross-branch case: TWO SIBLING branches off main, both
-  ;; adding an item at the same position to a binding that was empty
-  ;; at fork. Pre-fix the legacy `UNIQUE (binding_id, position)` on
-  ;; the IDENTITY table rejected the second insert (regardless of
-  ;; which branch wrote it). Post-fix the constraint is gone; each
-  ;; sibling gets its own identity row, the per-branch resolved-view
-  ;; check passes because neither sibling inherits from the other.
+(deftest historical-inputs-are-isolated-on-sibling-branches
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        main (vs/wrap-with-versioning base)]
     (try
-      (let [b (make-list-binding! v "x")
-            branch-a (vs/create-branch! v "li-sibling-a")
-            branch-b (vs/create-branch! v "li-sibling-b")
-            va (vs/switch-branch v (:id branch-a))
-            vb (vs/switch-branch v (:id branch-b))
-            item-a (sp/create-entity va :binding-list-item
-                                     {:binding-id (:id b)
-                                      :position 0
-                                      :value "a-val"})
-            item-b (sp/create-entity vb :binding-list-item
-                                     {:binding-id (:id b)
-                                      :position 0
-                                      :value "b-val"})]
-        (testing "each sibling branch sees its own item at position 0"
-          (let [a-rows (sp/query-entities va :binding-list-item
-                                          {:binding-id (:id b)})
-                b-rows (sp/query-entities vb :binding-list-item
-                                          {:binding-id (:id b)})]
-            (is (= 1 (count a-rows)))
-            (is (= 1 (count b-rows)))
-            (is (= "a-val" (:value (first a-rows))))
-            (is (= "b-val" (:value (first b-rows))))
-            (is (not= (:id item-a) (:id item-b))
-                "the two siblings got distinct identity rows")))
-
-        (testing "main sees neither sibling's item — both are branch-local"
-          (let [main-rows (sp/query-entities v :binding-list-item
-                                             {:binding-id (:id b)})]
-            (is (empty? main-rows))))
-        (testing "historical snapshots preserve branch-local list membership"
-          (let [revision (apply max (map :change-revision
-                                         (sp/query-entities base :binding-list-item-version
-                                                            {:item-id [(:id item-a) (:id item-b)]})))
-                owner-id (:fn-id b)
-                before (apply min (map :change-revision
-                                       (sp/query-entities base :binding-version
-                                                          {:binding-id (:id b)})))
-                after-a (:change-revision
-                          (first (sp/query-entities base :binding-list-item-version
-                                                    {:item-id (:id item-a)})))]
-            (is (empty? (:list-items (history/snapshot-at v owner-id
-                                                          (vs/current-branch-id v) revision))))
-            (is (= ["a-val"] (mapv :value (:list-items
-                                            (history/snapshot-at va owner-id
-                                                                 (:id branch-a) revision)))))
-            (is (= ["b-val"] (mapv :value (:list-items
-                                            (history/snapshot-at vb owner-id
-                                                                 (:id branch-b) revision)))))
-            (is (some #(and (= "list-item" (:kind %)) (= "added" (:status %)))
-                      (:entries (history/diff-at va owner-id (:id branch-a)
-                                                 before after-a)))))))
+      (let [field (input-field! main "sibling")
+            owner (input-owner! main "history-siblings" [field])
+            a (vs/switch-branch main (:id (vs/create-branch! main "history-a")))
+            b (vs/switch-branch main (:id (vs/create-branch! main "history-b")))
+            row-a (bind-input! a owner field {:value ["a"]})
+            row-b (bind-input! b owner field {:value ["b"]})
+            revision (history-revision base row-b)
+            snapshot #(history/snapshot-at % (:id owner) (vs/current-branch-id %) revision)]
+        (is (not= (:id row-a) (:id row-b)))
+        (is (empty? (:input-bindings (snapshot main))))
+        (is (= [["a"]] (mapv :value (:input-bindings (snapshot a)))))
+        (is (= [["b"]] (mapv :value (:input-bindings (snapshot b)))))
+        (is (= [{:kind "input-binding" :status "added"}]
+               (mapv #(select-keys % [:kind :status])
+                     (:entries (history/diff-at b (:id owner) (vs/current-branch-id b)
+                                                (history-revision base row-a) revision))))))
       (finally (sp/close base)))))
 
 
-(deftest historical-list-item-value-is-redacted-with-its-resolver-binding
+(deftest historical-resolver-values-are-redacted-on-both-sides
+  (let [base (base-storage)
+        storage (vs/wrap-with-versioning base)]
+    (try
+      (let [field (input-field! storage "secret")
+            owner (input-owner! storage "secret-history" [field])
+            row (bind-input! storage owner field {:value "secret/before" :resolver-fn-id (:id owner)})
+            before (history-revision base row)
+            branch (vs/current-branch-id storage)]
+        (update-input! storage row {:value "secret/after"})
+        (let [after (history-revision base row)
+              snapshot (history/snapshot-at storage (:id owner) branch after)
+              diff (history/diff-at storage (:id owner) branch before after)]
+          (is (= {:value nil :value-redacted? true}
+                 (select-keys (first (:input-bindings snapshot)) [:value :value-redacted?])))
+          (is (= [{:field "value" :redacted? true :before "•••" :after "•••"}]
+                 (get-in diff [:entries 0 :fields])))
+          (is (not (str/includes? (pr-str [snapshot diff]) "secret/")))))
+      (finally (sp/close base)))))
+
+
+(deftest input-path-collision-via-ancestor-test
   (let [base (base-storage)
         v (vs/wrap-with-versioning base)]
     (try
-      (let [b (make-list-binding! v "secret-history")
-            item (sp/create-entity v :binding-list-item
-                                   {:binding-id (:id b) :position 0
-                                    :value "secret/before"})
-            before (:change-revision
-                     (first (sp/query-entities base :binding-list-item-version
-                                               {:item-id (:id item)})))
-            branch-id (vs/current-branch-id v)]
-        (sp/update-entity v :binding (:id b) {:resolver-fn-id (:fn-id b)})
-        (sp/update-entity v :binding-list-item (:id item)
-                          {:value "secret/after"})
-        (let [after (apply max (map :change-revision
-                                    (sp/query-entities base :binding-list-item-version
-                                                       {:item-id (:id item)})))
-              snapshot (history/snapshot-at v (:fn-id b) branch-id after)
-              entries (:entries (history/diff-at v (:fn-id b) branch-id
-                                                 before after))]
-          (is (= {:value nil :value-redacted? true}
-                 (select-keys (first (:list-items snapshot))
-                              [:value :value-redacted?])))
-          (is (some #(and (= "list-item" (:kind %))
-                          (some (fn [field]
-                                  (and (= "value" (:field field))
-                                       (:redacted? field)
-                                       (= "•••" (:before field))
-                                       (= "•••" (:after field))))
-                                (:fields %)))
-                    entries))))
-      (finally (sp/close base)))))
-
-
-(deftest list-item-position-collision-via-ancestor-test
-  ;; The OTHER kind of cross-branch case: child branch wants the same
-  ;; position as an item that's already visible via inheritance from
-  ;; main. The per-branch resolved view would have two items at the
-  ;; same position — which is what the check protects against. So
-  ;; this MUST be rejected.
-  (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
-    (try
-      (let [b (make-list-binding! v "anc")
-            _ (sp/create-entity v :binding-list-item
-                                {:binding-id (:id b)
-                                 :position 0
-                                 :value "from-main"})
-            child (vs/create-branch! v "li-child")
-            vc (vs/switch-branch v (:id child))
-            ex (try (sp/create-entity vc :binding-list-item
-                                      {:binding-id (:id b)
-                                       :position 0
-                                       :value "from-child"})
-                    (catch clojure.lang.ExceptionInfo e e))]
-        (testing "child branch rejects pos=0 because main's item already lives there"
-          (is (= :constraint-violation/position-collision
-                 (:type (ex-data ex)))))
-        (testing "child branch still sees main's item as the only resolved row"
-          (let [rows (sp/query-entities vc :binding-list-item
-                                        {:binding-id (:id b)})]
-            (is (= 1 (count rows)))
-            (is (= "from-main" (:value (first rows)))))))
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            original (bind-input! v owner field {:value "parent"})
+            child (vs/switch-branch v (:id (vs/create-branch! v "input-child")))]
+        (is (= :occupied (collision-code #(bind-input! child owner field {:value "child"}))))
+        (is (= [(:id original)] (mapv :id (sp/query-entities child :input-binding {:fn-id (:id owner)})))))
       (finally (sp/close base)))))
 
 
@@ -1389,95 +1284,41 @@
       (finally (sp/close base)))))
 
 
-(deftest list-item-batch-permutation-does-not-self-collide-test
-  ;; Regression: a BATCH update that permutes the positions of a
-  ;; binding's items (declarative re-sync of a reordered list, merge
-  ;; surfacing a reorder) must check against the POST-batch view. The
-  ;; pre-fix check compared each candidate against the siblings'
-  ;; CURRENT positions, so a plain swap "collided" with an item that
-  ;; was itself moving away in the same batch — and a re-sync over a
-  ;; reordered DB deadlocked the boot forever.
+(deftest input-batch-permutation-does-not-self-collide-test
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [b  (make-list-binding! v "perm")
-            i0 (sp/create-entity v :binding-list-item
-                                 {:binding-id (:id b) :position 0 :value "a"})
-            i1 (sp/create-entity v :binding-list-item
-                                 {:binding-id (:id b) :position 1 :value "b"})
-            i2 (sp/create-entity v :binding-list-item
-                                 {:binding-id (:id b) :position 2 :value "c"})]
-        (testing "a batched swap of two positions passes the collision check"
-          (sp/update-entities v :binding-list-item
-                              [{:id (:id i0) :position 1}
-                               {:id (:id i1) :position 0}])
-          (is (= [(:id i1) (:id i0) (:id i2)]
-                 (->> (sp/query-entities v :binding-list-item
-                                         {:binding-id (:id b)})
-                      (sort-by :position)
-                      (mapv :id)))))
-        (testing "a batched rotation of all three passes too"
-          (sp/update-entities v :binding-list-item
-                              [{:id (:id i1) :position 2}
-                               {:id (:id i0) :position 0}
-                               {:id (:id i2) :position 1}])
-          (is (= [(:id i0) (:id i2) (:id i1)]
-                 (->> (sp/query-entities v :binding-list-item
-                                         {:binding-id (:id b)})
-                      (sort-by :position)
-                      (mapv :id)))))
-        (testing "a batch that REALLY collides (two items to one position) still rejects"
-          (let [ex (try (sp/update-entities v :binding-list-item
-                                            [{:id (:id i0) :position 2}
-                                             {:id (:id i2) :position 2}])
-                        (catch clojure.lang.ExceptionInfo e e))]
-            (is (some? ex))
-            (is (= :constraint-violation/position-collision
-                   (:type (ex-data ex))))))
-        (testing "a single-row update onto an occupied position still rejects"
-          (let [ex (try (sp/update-entity v :binding-list-item (:id i0)
-                                          {:position (:position
-                                                       (sp/read-entity
-                                                         v :binding-list-item (:id i2)))})
-                        (catch clojure.lang.ExceptionInfo e e))]
-            (is (some? ex))
-            (is (= :constraint-violation/position-collision
-                   (:type (ex-data ex)))))))
+      (let [[a b c :as fields] (mapv #(input-field! v %) ["a" "b" "c"])
+            owner (input-owner! v "permutation" fields)
+            rows (mapv #(input-row owner % {:value (:name %)}) fields)
+            permute! (fn [order]
+                       (create-inputs! v (mapv #(assoc %1 :target-path [(:id %2)]) rows order)))
+            paths #(mapv (fn [row]
+                           (-> (sp/read-entity v :input-binding (:id row))
+                               :target-path input-rows/uuid-path first))
+                         rows)]
+        (create-inputs! v rows)
+        (permute! [b a c])
+        (is (= (mapv :id [b a c]) (paths)))
+        (permute! [c b a])
+        (is (= (mapv :id [c b a]) (paths)))
+        (is (= :occupied (collision-code #(permute! [a a b]))))
+        (is (= :occupied (collision-code #(update-input! v (first rows) {:target-path [(:id b)]}))))
+        (is (= (mapv :id [c b a]) (paths))))
       (finally (sp/close base)))))
 
 
-(deftest list-item-same-branch-position-collision-test
+(deftest input-same-branch-path-collision-test
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [b (make-list-binding! v "y")
-            _first (sp/create-entity v :binding-list-item
-                                     {:binding-id (:id b)
-                                      :position 0
-                                      :value 1})
-            ex (try (sp/create-entity v :binding-list-item
-                                      {:binding-id (:id b)
-                                       :position 0
-                                       :value 2})
-                    (catch clojure.lang.ExceptionInfo e e))]
-        (testing "second insert at the same branch + position is rejected"
-          (is (some? ex))
-          (is (= :constraint-violation/position-collision
-                 (:type (ex-data ex)))))
-        (testing "the failed insert did NOT land — branch still has 1 item"
-          (is (= 1 (count (sp/query-entities v :binding-list-item
-                                             {:binding-id (:id b)}))))))
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            first-row (bind-input! v owner field {:value 1})]
+        (is (= :occupied (collision-code #(bind-input! v owner field {:value 2}))))
+        (is (= [(:id first-row)] (mapv :id (sp/query-entities v :input-binding {:fn-id (:id owner)})))))
       (finally (sp/close base)))))
 
-
-;; ============================================================================
-;; fn (namespace-id, name) collision check — replaces the retired base-table
-;; `UNIQUE (namespace_id, name)` index. Same doctrine as list-item positions:
-;; uniqueness is a per-branch resolved-view property. The raw index kept
-;; soft-deleted identities in the key forever (delete a fn in a namespace →
-;; that (ns, name) pair bounced every future create/move), and never covered
-;; NULL namespace-id (root fns) at all.
-;; ============================================================================
 
 (deftest fn-name-ghost-frees-the-name-test
   ;; THE regression that motivated the retirement: create a fn inside a
@@ -1668,112 +1509,64 @@
       (finally (sp/close base)))))
 
 
-(deftest list-item-concurrent-same-position-serialized-test
-  ;; The per-binding advisory lock serializes concurrent appends to the SAME
-  ;; binding, so racing inserts that computed the same position can't both land
-  ;; (which would corrupt the sequence order). Without the lock this races and
-  ;; 2+ can land; with it, exactly one lands and the rest hit the (now
-  ;; committed-visible) collision check.
+(deftest input-concurrent-same-path-serialized-test
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [b (make-list-binding! v "cc")
-            n 8
-            results (->> (repeatedly n
-                                     (fn []
-                                       (future
-                                         (try
-                                           (sp/create-entity v :binding-list-item
-                                                             {:binding-id (:id b)
-                                                              :position 0
-                                                              :value 1})
-                                           :ok
-                                           (catch clojure.lang.ExceptionInfo e
-                                             (:type (ex-data e)))))))
-                         doall
-                         (mapv deref))
-            landed (sp/query-entities v :binding-list-item {:binding-id (:id b)})]
-        (testing "exactly one concurrent insert at position 0 lands"
-          (is (= 1 (count landed)))
-          (is (= 1 (count (filter #{:ok} results)))))
-        (testing "every loser hit the position-collision check (no silent double-insert)"
-          (is (every? #{:constraint-violation/position-collision}
-                      (remove #{:ok} results)))))
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            ready (promise)
+            attempts (mapv (fn [value]
+                             (future
+                               @ready
+                               (or (collision-code #(bind-input! v owner field {:value value})) :created)))
+                           (range 6))]
+        (deliver ready true)
+        (is (= {:created 1 :occupied 5} (frequencies (mapv deref attempts))))
+        (is (= 1 (count (sp/query-entities v :input-binding {:fn-id (:id owner)})))))
       (finally (sp/close base)))))
 
 
-(deftest list-item-batch-duplicate-position-test
+(deftest input-batch-duplicate-path-test
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [b (make-list-binding! v "z")
-            ex (try (sp/create-entities v :binding-list-item
-                                        [{:binding-id (:id b) :position 0 :value "a"}
-                                         {:binding-id (:id b) :position 0 :value "b"}])
-                    (catch clojure.lang.ExceptionInfo e e))]
-        (testing "intra-batch duplicate (binding-id, position) is rejected"
-          (is (= :constraint-violation/position-collision
-                 (:type (ex-data ex))))
-          (is (zero? (count (sp/query-entities v :binding-list-item
-                                               {:binding-id (:id b)}))))))
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            rows (mapv #(input-row owner field {:value %}) [1 2])]
+        (is (= :occupied (collision-code #(create-inputs! v rows))))
+        (is (empty? (sp/query-entities v :input-binding {:fn-id (:id owner)}))))
       (finally (sp/close base)))))
 
 
-(deftest list-item-batch-multi-binding-collision-test
-  ;; The batch collision check queries EVERY touched binding's versions in
-  ;; one round-trip, then scopes each item back to its OWN binding. An
-  ;; existing item at position 0 in binding A must NOT falsely collide with
-  ;; a batch item at position 0 in binding B (a naive all-versions-together
-  ;; check would); a batch item at the taken position in binding A must.
+(deftest input-batch-multi-owner-collision-test
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [bind-a (make-list-binding! v "mba")
-            bind-b (make-list-binding! v "mbb")
-            _existing (sp/create-entity v :binding-list-item
-                                        {:binding-id (:id bind-a) :position 0 :value 1})]
-        (testing "batch item at position 0 in a DIFFERENT binding does not collide"
-          (sp/create-entities v :binding-list-item
-                              [{:binding-id (:id bind-b) :position 0 :value 2}])
-          (is (= 1 (count (sp/query-entities v :binding-list-item {:binding-id (:id bind-b)})))))
-        (testing "multi-binding batch: the item at the taken (A,0) collides, and nothing lands"
-          (let [ex (try (sp/create-entities v :binding-list-item
-                                            [{:binding-id (:id bind-b) :position 9 :value 3}
-                                             {:binding-id (:id bind-a) :position 0 :value 4}])
-                        (catch clojure.lang.ExceptionInfo e e))]
-            (is (= :constraint-violation/position-collision (:type (ex-data ex))))
-            (is (= (:id bind-a) (:binding-id (ex-data ex)))
-                "collision is attributed to binding A, not the free B item")
-            (is (= 1 (count (sp/query-entities v :binding-list-item {:binding-id (:id bind-b)})))
-                "the free B item did not land — batch is all-or-nothing")
-            (is (= 1 (count (sp/query-entities v :binding-list-item {:binding-id (:id bind-a)})))))))
+      (let [slot (input-field! v "shared")
+            other (input-field! v "available")
+            a (input-owner! v "multi-a" [slot])
+            b (input-owner! v "multi-b" [slot other])
+            a1 (bind-input! v a slot {:value 1})
+            b1 (input-row b slot {:value 2})]
+        (create-inputs! v [b1])
+        (is (= :occupied (collision-code #(create-inputs! v [(input-row b other {:value 3})
+                                                             (input-row a slot {:value 4})]))))
+        (is (= #{(:id a1) (:id b1)} (set (map :id (sp/query-entities v :input-binding {}))))))
       (finally (sp/close base)))))
 
 
-(deftest list-item-delete-then-recreate-test
+(deftest input-delete-then-recreate-test
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [b (make-list-binding! v "w")
-            orig (sp/create-entity v :binding-list-item
-                                   {:binding-id (:id b) :position 0 :value 1})
-            _ (sp/delete-entity v :binding-list-item (:id orig))
-            ;; Regression for the original workaround in
-            ;; `process-sequence-append`: with the constraint dropped
-            ;; and the per-branch resolved-view check, recreating at
-            ;; the same `(binding-id, position)` after a soft-delete
-            ;; should succeed (the orphan identity row no longer
-            ;; resolves on this branch).
-            replacement (sp/create-entity v :binding-list-item
-                                          {:binding-id (:id b)
-                                           :position 0
-                                           :value 99})]
-        (testing "recreate after delete succeeds; resolved view shows new value"
-          (is (some? replacement))
-          (let [rows (sp/query-entities v :binding-list-item
-                                        {:binding-id (:id b)})]
-            (is (= 1 (count rows)))
-            (is (= 99 (:value (first rows)))))))
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            original (bind-input! v owner field {:value 1})]
+        (delete-input! v original)
+        (let [replacement (bind-input! v owner field {:value 2})]
+          (is (not= (:id original) (:id replacement)))
+          (is (= [2] (mapv :value (sp/query-entities v :input-binding {:fn-id (:id owner)}))))))
       (finally (sp/close base)))))
 
 
@@ -1882,43 +1675,24 @@
 
 
 (deftest upsert-onto-versionless-identity-writes-a-version-test
-  ;; A package re-sync grows a list: `upsert-entities` classifies an item
-  ;; whose IDENTITY row already exists as an update. If that identity has
-  ;; NO version row on the chain (a remnant of an older list — item-ids are
-  ;; deterministic per (binding, position), so they come back), the diff ran
-  ;; against the identity itself, came out empty, and no version row was
-  ;; written — while the read path needs one, so the item stayed INVISIBLE.
-  ;; Live consequence: appending a route mid-list dropped
-  ;; `:api-routes` from the demo's route list and every /api/* 404'd.
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [b (make-list-binding! v "w")
-            ;; A versionless identity row: written straight to BASE storage,
-            ;; exactly the shape an old sync left behind.
-            orphan-id (random-uuid)
-            _ (sp/create-entity base :binding-list-item
-                                {:id orphan-id :binding-id (:id b)
-                                 :position 0 :value 1})]
-        (testing "precondition: invisible through the versioned view"
-          (is (empty? (sp/query-entities v :binding-list-item
-                                         {:binding-id (:id b)}))))
-        (testing "upsert of the SAME content makes it visible (version row written)"
-          (sp/upsert-entities v :binding-list-item
-                              [{:id orphan-id :binding-id (:id b)
-                                :position 0 :value 1}])
-          (let [rows (sp/query-entities v :binding-list-item
-                                        {:binding-id (:id b)})]
-            (is (= 1 (count rows)))
-            (is (= 1 (:value (first rows))))))
-        (testing "and a subsequent no-op upsert stays a no-op (no version churn)"
-          (let [before (count (sp/query-entities base :binding-list-item-version
-                                                 {:item-id orphan-id}))]
-            (sp/upsert-entities v :binding-list-item
-                                [{:id orphan-id :binding-id (:id b)
-                                  :position 0 :value 1}])
-            (is (= before (count (sp/query-entities base :binding-list-item-version
-                                                    {:item-id orphan-id})))))))
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            row (input-row owner field {:value 1})
+            id (:id row)
+            versions #(sp/query-entities base :input-binding-version {:input-binding-id id})]
+        (access/with-binding-write (:id owner) id #(sp/create-entity base :input-binding row))
+        (is (empty? (sp/query-entities v :input-binding {:fn-id (:id owner)})))
+        (upsert-input! v row)
+        (is (= 1 (:value (sp/read-entity v :input-binding id))))
+        (let [before (versions)]
+          (is (= 1 (count before)))
+          (upsert-input! v row)
+          (update-input! v row {:target-path [(:id field)]})
+          (bind-input! v owner field row)
+          (is (= before (versions)))))
       (finally (sp/close base)))))
 
 
@@ -1955,162 +1729,93 @@
 
 
 (deftest singular-update-onto-versionless-identity-is-not-found-test
-  ;; The asymmetry with the batch path above is deliberate and pinned here:
-  ;; singular `update-entity` resolves through the VERSION-gated
-  ;; `resolve-entity`, so a versionless identity is simply absent on this
-  ;; branch → :not-found. Only the batch path (what the package sync drives)
-  ;; resolves identity-as-is, which is why the versionless guard lives there.
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [b (make-list-binding! v "w")
-            orphan-id (random-uuid)
-            _ (sp/create-entity base :binding-list-item
-                                {:id orphan-id :binding-id (:id b)
-                                 :position 0 :value 7})]
-        (is (empty? (sp/query-entities v :binding-list-item {:binding-id (:id b)}))
-            "precondition: invisible")
-        (is (thrown? clojure.lang.ExceptionInfo
-              (sp/update-entity v :binding-list-item orphan-id {:value 7}))))
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            row (input-row owner field {:value 7})]
+        (access/with-binding-write (:id owner) (:id row) #(sp/create-entity base :input-binding row))
+        (is (empty? (sp/query-entities v :input-binding {:fn-id (:id owner)})))
+        (is (= :not-found (try (update-input! v row {:value 7})
+                               (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))
       (finally (sp/close base)))))
 
 
-;; ============================================================================
-;; Hard delete purges sole-branch identities (ghost-identity prevention)
-;; ============================================================================
-
 (deftest hard-delete-purges-sole-branch-identity-test
-  ;; The shrink-regrow class at its root: a sync hard delete
-  ;; used to drop only this branch's version rows, leaving a versionless
-  ;; identity that a later regrow of the same deterministic id revived
-  ;; through the update path — content-equal, no version written,
-  ;; invisible on every list read. Now the identity goes too (no other
-  ;; branch retains a version), so the regrow flows through
-  ;; create-entities and is visible immediately.
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [b (make-list-binding! v "hd")
-            item (sp/create-entity v :binding-list-item
-                                   {:binding-id (:id b) :position 0 :value 1})]
-        (sp/delete-entity v :binding-list-item (:id item))
-        (testing "identity row is gone at the base plane"
-          (is (empty? (sp/read-entities base :binding-list-item [(:id item)]))))
-        (testing "regrow of the SAME id goes through create and is visible"
-          (sp/upsert-entities v :binding-list-item
-                              [{:id (:id item) :binding-id (:id b)
-                                :position 0 :value 1}])
-          (let [rows (sp/query-entities v :binding-list-item
-                                        {:binding-id (:id b)})]
-            (is (= 1 (count rows)))
-            (is (= 1 (:value (first rows)))))))
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            row (bind-input! v owner field {:value 1})]
+        (delete-input! v row)
+        (is (empty? (sp/read-entities base :input-binding [(:id row)])))
+        (upsert-input! v row)
+        (is (= [1] (mapv :value (sp/query-entities v :input-binding {:fn-id (:id owner)})))))
       (finally (sp/close base)))))
 
 
 (deftest hard-delete-retains-identity-pinned-by-another-branch-test
-  ;; Per-branch isolation: a feature branch that diverged an item pins
-  ;; the identity row — main's hard delete removes main's versions only,
-  ;; and the feature branch keeps resolving its own version.
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [b (make-list-binding! v "pin")
-            item (sp/create-entity v :binding-list-item
-                                   {:binding-id (:id b) :position 0 :value 1})
-            feature (vs/create-branch! v "hd-pin-feature")
-            vf (vs/switch-branch v (:id feature))]
-        (sp/update-entity vf :binding-list-item (:id item) {:value 42})
-        (sp/delete-entity v :binding-list-item (:id item))
-        (testing "identity survives — the feature branch pins it"
-          (is (= 1 (count (sp/read-entities base :binding-list-item [(:id item)])))))
-        (testing "main no longer resolves the item"
-          (is (empty? (sp/query-entities v :binding-list-item
-                                         {:binding-id (:id b)}))))
-        (testing "feature still resolves its own version"
-          (let [rows (sp/query-entities vf :binding-list-item
-                                        {:binding-id (:id b)})]
-            (is (= 1 (count rows)))
-            (is (= 42 (:value (first rows)))))))
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            row (bind-input! v owner field {:value 1})
+            vf (vs/switch-branch v (:id (vs/create-branch! v "hd-pin-feature")))]
+        (update-input! vf row {:value 42})
+        (delete-input! v row)
+        (is (= [(:id row)] (vec (keys (sp/read-entities base :input-binding [(:id row)])))))
+        (is (empty? (sp/query-entities v :input-binding {:fn-id (:id owner)})))
+        (is (= [42] (mapv :value (sp/query-entities vf :input-binding {:fn-id (:id owner)})))))
       (finally (sp/close base)))))
 
 
 (deftest hard-delete-retains-parent-identity-while-child-survives-test
-  ;; A binding whose item identity is pinned by another branch must keep
-  ;; its own identity row too — nothing may dangle. The versionless
-  ;; backstop in update-entities still heals such a binding on the next
-  ;; content-equal write.
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [b (make-list-binding! v "dang")
-            item (sp/create-entity v :binding-list-item
-                                   {:binding-id (:id b) :position 0 :value 1})
-            feature (vs/create-branch! v "hd-dang-feature")
-            vf (vs/switch-branch v (:id feature))]
-        (sp/update-entity vf :binding-list-item (:id item) {:value 2})
-        ;; Leaves first, like reconcile-fn-bodies!: the item's identity
-        ;; is pinned by the feature branch, so it stays…
-        (sp/delete-entity v :binding-list-item (:id item))
-        (is (= 1 (count (sp/read-entities base :binding-list-item [(:id item)]))))
-        ;; …and therefore the parent binding's identity must stay too.
-        (sp/delete-entity v :binding (:id b))
-        (testing "binding identity survives while a child references it"
-          (is (= 1 (count (sp/read-entities base :binding [(:id b)])))))
-        (testing "but main's resolved view no longer shows the binding"
-          (is (empty? (sp/query-entities v :binding {:fn-id (:fn-id b)})))))
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            row (bind-input! v owner field {:value 1})
+            vf (vs/switch-branch v (:id (vs/create-branch! v "child-retained")))]
+        (update-input! vf row {:value 2})
+        (delete-input! v row)
+        (is (= (:id row) (:id (sp/read-entity base :input-binding (:id row)))))
+        (sp/delete-entity v :fn (:id owner))
+        (is (= (:id owner) (:id (sp/read-entity base :fn (:id owner)))))
+        (is (nil? (sp/read-entity v :fn (:id owner)))))
       (finally (sp/close base)))))
 
 
 (deftest versionless-probe-is-chain-scoped-test
-  ;; The versionless backstop must not be satisfied by a version living
-  ;; only on an UNRELATED branch: visibility is per-chain. Pre-fix the
-  ;; probe queried all branches, so an item created on a feature branch
-  ;; stayed invisible on main even after a content-equal main write.
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [b (make-list-binding! v "chain")
-            feature (vs/create-branch! v "probe-feature")
-            vf (vs/switch-branch v (:id feature))
-            item (sp/create-entity vf :binding-list-item
-                                   {:binding-id (:id b) :position 0 :value 5})]
-        (testing "precondition: invisible on main (version only on feature)"
-          (is (empty? (sp/query-entities v :binding-list-item
-                                         {:binding-id (:id b)}))))
-        (testing "content-equal upsert on main forces a main version"
-          (sp/upsert-entities v :binding-list-item
-                              [{:id (:id item) :binding-id (:id b)
-                                :position 0 :value 5}])
-          (let [rows (sp/query-entities v :binding-list-item
-                                        {:binding-id (:id b)})]
-            (is (= 1 (count rows)))
-            (is (= 5 (:value (first rows)))))))
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            vf (vs/switch-branch v (:id (vs/create-branch! v "probe-feature")))
+            row (bind-input! vf owner field {:value 5})]
+        (is (empty? (sp/query-entities v :input-binding {:fn-id (:id owner)})))
+        (upsert-input! v row)
+        (is (= [5] (mapv :value (sp/query-entities v :input-binding {:fn-id (:id owner)})))))
       (finally (sp/close base)))))
 
 
-;; ============================================================================
-;; Audit-5: identity-INSERT framework strip + create identity-field diff +
-;; inbound-ref purge guard
-;; ============================================================================
-
 (deftest create-strips-all-version-framework-cols-test
-  ;; The identity INSERT must survive a caller echoing a RAW version row
-  ;; (which carries :branch-id / :created-at / :deleted-at / the
-  ;; version-id-field) — the identity table has none of those columns.
-  ;; Symmetric with prepare-version-record's whitelist on the version side.
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [b (make-list-binding! v "fw")
-            item-id (random-uuid)
-            echoed {:id item-id :binding-id (:id b) :position 0 :value 3
-                    :branch-id (random-uuid) :created-at (java.time.Instant/now)
-                    :deleted-at nil :item-id item-id}]
-        (sp/create-entity v :binding-list-item echoed)
-        (let [rows (sp/query-entities v :binding-list-item
-                                      {:binding-id (:id b)})]
-          (is (= 1 (count rows)))
-          (is (= 3 (:value (first rows))))))
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            id (random-uuid)
+            data {:id id :value 3 :branch-id (random-uuid) :created-at (java.time.Instant/now)
+                  :deleted-at nil :input-binding-id id}]
+        (bind-input! v owner field data)
+        (is (= [3] (mapv :value (sp/query-entities v :input-binding {:fn-id (:id owner)}))))
+        (is (= (vs/current-branch-id v)
+               (:branch-id (first (sp/query-entities base :input-binding-version {:input-binding-id id}))))))
       (finally (sp/close base)))))
 
 
@@ -2130,19 +1835,15 @@
 
 
 (deftest hard-delete-retains-fn-referenced-by-inbound-refs-test
-  ;; A hard delete of a fn some OTHER row still references must keep the
-  ;; identity (conservative purge) — otherwise the purge silently
-  ;; manufactures the dangling-refs class integrity.clj hunts.
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [target (sp/create-entity v :fn {:name "inb-target" :parent-ids []
-                                            :description "h"})
-            b (make-list-binding! v "inb")
-            _ (sp/update-entity v :binding (:id b) {:ref-fn-id (:id target)})]
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            target (sp/create-entity v :fn {:name "inbound-target" :parent-ids []})]
+        (bind-input! v owner field {:expression-kind "ref" :value-present false :ref-fn-id (:id target)})
         (sp/delete-entity v :fn (:id target))
-        (testing "identity survives — a binding's ref-fn-id points at it"
-          (is (= 1 (count (sp/read-entities base :fn [(:id target)]))))))
+        (is (= (:id target) (:id (sp/read-entity base :fn (:id target))))))
       (finally (sp/close base)))))
 
 
@@ -2257,8 +1958,8 @@
 ;; DISTINCT entities independently created on divergent branches with the
 ;; same per-branch-unique key are NOT a conflict (detect-conflicts keys on
 ;; [entity-name entity-id]); surfacing BOTH onto the target would leave two
-;; live rows sharing (namespace-id, name) [fn] or (binding-id, position)
-;; [list-item] — which direct create/update reject. The post-merge
+;; live functions with the same namespace and name or two input bindings
+;; occupying the same scoped field. The post-merge
 ;; uniqueness guard must reject the merge (and roll it back) instead.
 ;; ============================================================================
 
@@ -2289,98 +1990,58 @@
       (finally (sp/close base)))))
 
 
-(deftest merge-rejects-duplicate-list-item-position-collision-test
+(deftest merge-rejects-duplicate-input-path-collision-test
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      ;; Binding lives on main so both siblings inherit its identity; each
-      ;; then adds a DISTINCT item (random id) at position 0.
-      (let [b (make-list-binding! v "mrg")
-            target (vs/create-branch! v "li-dup-target")
-            source (vs/create-branch! v "li-dup-source")
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            target (vs/create-branch! v "path-target")
+            source (vs/create-branch! v "path-source")
             vt (vs/switch-branch v (:id target))
             vsrc (vs/switch-branch v (:id source))
-            item-t (sp/create-entity vt :binding-list-item
-                                     {:binding-id (:id b) :position 0 :value "t"})
-            item-s (sp/create-entity vsrc :binding-list-item
-                                     {:binding-id (:id b) :position 0 :value "s"})]
-        (is (not= (:id item-t) (:id item-s))
-            "distinct items sharing (binding-id, position 0) across siblings")
-        (testing "merging source into target is rejected — two items would share position 0"
-          (let [ex (try (vs/merge-branch! vt (:id source))
-                        (is false "merge should have thrown on the position collision")
-                        (catch clojure.lang.ExceptionInfo e e))]
-            (is (= :constraint-violation/position-collision (:type (ex-data ex))))))
-        (testing "the merge rolled back — no branch-merge record"
-          (is (empty? (sp/query-entities base :branch-merge {:source-branch-id (:id source)}))
-              "the corrupt merge did not commit")))
+            target-row (bind-input! vt owner field {:value "t"})
+            source-row (bind-input! vsrc owner field {:value "s"})]
+        (is (not= (:id target-row) (:id source-row)))
+        (is (= :occupied (collision-code #(vs/merge-branch! vt (:id source)))))
+        (is (empty? (sp/query-entities base :branch-merge {:source-branch-id (:id source)})))
+        (is (= ["t"] (mapv :value (sp/query-entities vt :input-binding {:fn-id (:id owner)})))))
       (finally (sp/close base)))))
 
 
-;; ============================================================================
-;; M3 — a versioned create writes a base-identity row AND a version row.
-;; Off the lock path (a plain :binding / :fn-slot create has no advisory-lock
-;; key) both must land under ONE transaction, else a crash between them leaves
-;; a versionless GHOST identity (invisible to resolved reads). Fault-inject
-;; the version write and assert the base row rolled back with it.
-;; ============================================================================
-
 (deftest versioned-single-create-is-transactional-test
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [type-fn (sp/create-entity v :fn {:name "m3s-type" :parent-ids [] :description "h"})
-            owner   (sp/create-entity v :fn {:name "m3s-owner" :parent-ids [] :description "h"})
-            slot    (sp/create-entity v :slot {:name "m3s-x" :type-fn-id (:id type-fn)})
-            bid (random-uuid)
-            threw? (atom false)]
-        ;; Inject the version-row failure through the THREAD-LOCAL
-        ;; `*create-entity-override*` seam (house pattern — the batch
-        ;; twin below). The former `with-redefs-fn` of the private
-        ;; version-row writer was a process-global root rebind: its
-        ;; injected `boom` leaked into whatever sibling NS happened to
-        ;; run a versioned create during the window (observed:
-        ;; merge.core-test's fixture dying with `{:injected true}` in
-        ;; a landing gate).
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            bid (random-uuid)]
         (binding [pg-crud/*create-entity-override*
-                  (fn [ds ename data fields]
-                    (if (= :binding-version ename)
+                  (fn [ds entity data fields]
+                    (if (= :input-binding-version entity)
                       (throw (ex-info "boom" {:injected true}))
-                      (#'pg-crud/create-entity-impl ds ename data fields)))]
-          (try
-            (sp/create-entity v :binding {:id bid :fn-id (:id owner)
-                                          :slot-id (:id slot) :value 1})
-            (catch clojure.lang.ExceptionInfo _ (reset! threw? true))))
-        (is @threw? "the injected version-write failure propagates")
-        (is (nil? (sp/read-entity base :binding bid))
-            "base :binding identity row rolled back with the failed version write — no ghost"))
+                      (#'pg-crud/create-entity-impl ds entity data fields)))]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
+                (bind-input! v owner field {:id bid :value 1}))))
+        (is (nil? (sp/read-entity base :input-binding bid))))
       (finally (sp/close base)))))
 
 
 (deftest versioned-batch-create-is-transactional-test
   (let [base (base-storage)
-        v    (vs/wrap-with-versioning base)]
+        v (vs/wrap-with-versioning base)]
     (try
-      (let [type-fn (sp/create-entity v :fn {:name "m3b-type" :parent-ids [] :description "h"})
-            owner   (sp/create-entity v :fn {:name "m3b-owner" :parent-ids [] :description "h"})
-            slot    (sp/create-entity v :slot {:name "m3b-x" :type-fn-id (:id type-fn)})
-            bid (random-uuid)
-            threw? (atom false)]
-        ;; The batch path writes base rows then version rows through the
-        ;; postgres `create-entities` — inject a failure on the version
-        ;; entity, delegating the base write to the real impl.
+      (let [field (input-field! v "value")
+            owner (input-owner! v "owner" [field])
+            bid (random-uuid)]
         (binding [pg-crud/*create-entities-override*
-                  (fn [ds ename dseq fields]
-                    (if (= :binding-version ename)
+                  (fn [ds entity data fields]
+                    (if (= :input-binding-version entity)
                       (throw (ex-info "boom" {:injected true}))
-                      (#'pg-crud/create-entities-impl ds ename dseq fields)))]
-          (try
-            (sp/create-entities v :binding [{:id bid :fn-id (:id owner)
-                                             :slot-id (:id slot) :value 1}])
-            (catch clojure.lang.ExceptionInfo _ (reset! threw? true))))
-        (is @threw? "the injected batch version-write failure propagates")
-        (is (nil? (sp/read-entity base :binding bid))
-            "base :binding identity rows rolled back with the failed version batch — no ghost"))
+                      (#'pg-crud/create-entities-impl ds entity data fields)))]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
+                (create-inputs! v [(input-row owner field {:id bid :value 1})]))))
+        (is (nil? (sp/read-entity base :input-binding bid))))
       (finally (sp/close base)))))
 
 
@@ -2394,16 +2055,16 @@
   (let [base (base-storage)
         v    (vs/wrap-with-versioning base)]
     (try
-      (let [f (sp/create-entity v :fn {:name "rm-fn" :parent-ids []})
-            s (sp/create-entity v :slot {:name "rm-x" :type-fn-id (:id f)})
-            b (sp/create-entity v :binding {:fn-id (:id f) :slot-id (:id s) :value "v0"})
+      (let [s (input-field! v "rm-x")
+            f (input-owner! v "rm-fn" [s])
+            b (bind-input! v f s {:value "v0"})
             main (vs/current-branch-id v)
             src (vs/create-branch! v "rm-src")
-            bval #(:value (sp/read-entity (vs/switch-branch v main) :binding (:id b)))]
-        (sp/update-entity (vs/switch-branch v (:id src)) :binding (:id b) {:value "v_S"})
+            bval #(:value (sp/read-entity (vs/switch-branch v main) :input-binding (:id b)))]
+        (update-input! (vs/switch-branch v (:id src)) b {:value "v_S"})
         (vs/merge-branch! (vs/switch-branch v main) (:id src))          ; merge #1
         (is (= "v_S" (bval)) "merge #1 brings the source's value to the target")
-        (sp/update-entity (vs/switch-branch v main) :binding (:id b) {:value "v_T"})
+        (update-input! (vs/switch-branch v main) b {:value "v_T"})
         (is (= "v_T" (bval)) "the target's own later edit wins over merge #1")
         (vs/merge-branch! (vs/switch-branch v main) (:id src))          ; merge #2, src unchanged
         (testing "re-merging the unchanged source does NOT revert the target's edit"
@@ -2418,16 +2079,16 @@
   (let [base (base-storage)
         v    (vs/wrap-with-versioning base)]
     (try
-      (let [f (sp/create-entity v :fn {:name "rm2-fn" :parent-ids []})
-            s (sp/create-entity v :slot {:name "rm2-x" :type-fn-id (:id f)})
-            b (sp/create-entity v :binding {:fn-id (:id f) :slot-id (:id s) :value "v0"})
+      (let [s (input-field! v "rm2-x")
+            f (input-owner! v "rm2-fn" [s])
+            b (bind-input! v f s {:value "v0"})
             main (vs/current-branch-id v)
             src (vs/create-branch! v "rm2-src")
-            bval #(:value (sp/read-entity (vs/switch-branch v main) :binding (:id b)))]
-        (sp/update-entity (vs/switch-branch v (:id src)) :binding (:id b) {:value "v_S1"})
+            bval #(:value (sp/read-entity (vs/switch-branch v main) :input-binding (:id b)))]
+        (update-input! (vs/switch-branch v (:id src)) b {:value "v_S1"})
         (vs/merge-branch! (vs/switch-branch v main) (:id src))          ; merge #1
         (is (= "v_S1" (bval)))
-        (sp/update-entity (vs/switch-branch v (:id src)) :binding (:id b) {:value "v_S2"})  ; new src edit
+        (update-input! (vs/switch-branch v (:id src)) b {:value "v_S2"})  ; new src edit
         (vs/merge-branch! (vs/switch-branch v main) (:id src))          ; merge #2
         (testing "re-merge carries the source's genuine new edit"
           (is (= "v_S2" (bval)))))
@@ -2475,16 +2136,16 @@
   (let [base (base-storage)
         v    (vs/wrap-with-versioning base)]
     (try
-      (let [f (sp/create-entity v :fn {:name "inh-fn" :parent-ids []})
-            s (sp/create-entity v :slot {:name "inh-x" :type-fn-id (:id f)})
-            b (sp/create-entity v :binding {:fn-id (:id f) :slot-id (:id s) :value "v0"})
+      (let [s (input-field! v "inh-x")
+            f (input-owner! v "inh-fn" [s])
+            b (bind-input! v f s {:value "v0"})
             main (vs/current-branch-id v)
             r  (vs/create-branch! v "inh-R")
-            _  (sp/update-entity (vs/switch-branch v (:id r)) :binding (:id b) {:value "vR"})
+            _  (update-input! (vs/switch-branch v (:id r)) b {:value "vR"})
             stacked (vs/create-branch! (vs/switch-branch v (:id r)) "inh-S")  ; S.base = R
-            bmain #(:value (sp/read-entity (vs/switch-branch v main) :binding (:id b)))]
+            bmain #(:value (sp/read-entity (vs/switch-branch v main) :input-binding (:id b)))]
         (testing "S shows R's inherited value; main still shows v0"
-          (is (= "vR" (:value (sp/read-entity (vs/switch-branch v (:id stacked)) :binding (:id b)))))
+          (is (= "vR" (:value (sp/read-entity (vs/switch-branch v (:id stacked)) :input-binding (:id b)))))
           (is (= "v0" (bmain))))
         (testing "merging the stacked branch into main is REFUSED (would drop R's change)"
           (let [ex (try (vs/merge-branch! (vs/switch-branch v main) (:id stacked))
@@ -2497,7 +2158,7 @@
             (is (= "v0" (bmain)) "main is unchanged — the merge did not commit")))
         (testing "a two-level stack names the plan in base-chain order"
           (let [r2 (vs/create-branch! (vs/switch-branch v (:id r)) "inh-R2")
-                _  (sp/update-entity (vs/switch-branch v (:id r2)) :binding (:id b) {:value "vR2"})
+                _  (update-input! (vs/switch-branch v (:id r2)) b {:value "vR2"})
                 s2 (vs/create-branch! (vs/switch-branch v (:id r2)) "inh-S2")
                 ex (try (vs/merge-branch! (vs/switch-branch v main) (:id s2))
                         (catch clojure.lang.ExceptionInfo e e))]
@@ -2518,22 +2179,22 @@
   (let [base (base-storage)
         v    (vs/wrap-with-versioning base)]
     (try
-      (let [f (sp/create-entity v :fn {:name "ok-fn" :parent-ids []})
-            s (sp/create-entity v :slot {:name "ok-x" :type-fn-id (:id f)})
-            b (sp/create-entity v :binding {:fn-id (:id f) :slot-id (:id s) :value "v0"})
+      (let [s (input-field! v "ok-x")
+            f (input-owner! v "ok-fn" [s])
+            b (bind-input! v f s {:value "v0"})
             main (vs/current-branch-id v)
             feat (vs/create-branch! v "ok-feat")]      ; forked off main (= target)
-        (sp/update-entity (vs/switch-branch v (:id feat)) :binding (:id b) {:value "v_feat"})
+        (update-input! (vs/switch-branch v (:id feat)) b {:value "v_feat"})
         (vs/merge-branch! (vs/switch-branch v main) (:id feat))
         (testing "the forked-off-target merge is not blocked and carries the edit"
-          (is (= "v_feat" (:value (sp/read-entity (vs/switch-branch v main) :binding (:id b)))))))
+          (is (= "v_feat" (:value (sp/read-entity (vs/switch-branch v main) :input-binding (:id b)))))))
       (finally (sp/close base)))))
 
 
 (deftest batch-create-rejects-fn-name-collision-with-existing-test
   ;; The batch write path (sp/create-entities → create-entities-versioned!, the
-  ;; path MCP upsert-fn-defs / package sync use) previously ran ONLY the
-  ;; list-item check — NOT check-fn-name-collision! — so a same-(ns,name) fn
+  ;; path MCP upsert-fn-defs / package sync use) previously missed the
+  ;; check-fn-name-collision! guard, so a same-(ns,name) fn
   ;; under a DIFFERENT id (editor random-id + sync deterministic-id) landed as a
   ;; duplicate live row, turning bare-name resolution ambiguous. Now guarded.
   (let [base (base-storage)
@@ -2572,18 +2233,14 @@
   (let [base (base-storage)
         storage (vs/wrap-with-versioning base)]
     (try
-      (let [owner (sp/create-entity storage :fn
-                                    {:name "restore-owned" :parent-ids []})
-            slot (sp/create-entity storage :slot
-                                   {:name "value" :type-fn-id (:id owner)})
-            binding (sp/create-entity storage :binding
-                                      {:fn-id (:id owner) :slot-id (:id slot)
-                                       :value "first"})
+      (let [slot (input-field! storage "value")
+            owner (input-owner! storage "restore-owned" [slot])
+            binding (bind-input! storage owner slot {:value "first"})
             branch-id (vs/current-branch-id storage)
             revision (:change-revision
-                       (first (sp/query-entities base :binding-version
-                                                 {:binding-id (:id binding)})))]
-        (sp/update-entity storage :binding (:id binding) {:value "second"})
+                       (first (sp/query-entities base :input-binding-version
+                                                 {:input-binding-id (:id binding)})))]
+        (update-input! storage binding {:value "second"})
         (is (= :history/future-revision
                (:reason (restore/preview storage (:id owner) branch-id
                                          Long/MAX_VALUE))))
@@ -2595,87 +2252,67 @@
                  (:status (restore/apply-restore!
                             storage (:id owner) branch-id revision
                             (:expected-current proposal)))))
-          (is (= "first" (:value (sp/read-entity storage :binding (:id binding)))))
+          (is (= "first" (:value (sp/read-entity storage :input-binding (:id binding)))))
           (is (= :no-op (:status (restore/preview storage (:id owner)
                                                   branch-id revision)))))
-        (sp/update-entity storage :binding (:id binding) {:value "third"})
+        (update-input! storage binding {:value "third"})
         (let [proposal (restore/preview storage (:id owner) branch-id revision)]
-          (sp/update-entity storage :binding (:id binding) {:value "fourth"})
+          (update-input! storage binding {:value "fourth"})
           (is (= :history/stale-current
                  (:reason (restore/apply-restore!
                             storage (:id owner) branch-id revision
                             (:expected-current proposal)))))
-          (is (= "fourth" (:value (sp/read-entity storage :binding (:id binding)))))))
+          (is (= "fourth" (:value (sp/read-entity storage :input-binding (:id binding)))))))
       (finally (sp/close base)))))
 
 
-(deftest restore-owned-membership-and-list-items-test
+(deftest restore-owned-membership-scoped-projection-and-reference
   (let [base (base-storage)
         storage (vs/wrap-with-versioning base)]
     (try
-      (let [owner (sp/create-entity storage :fn
-                                    {:name "restore-list" :parent-ids []})
-            slot (sp/create-entity storage :slot
-                                   {:name "items" :type-fn-id (:id owner)})
+      (let [field (input-field! storage "projected")
+            source (input-field! storage "source")
+            alternate (input-field! storage "alternate")
+            child (input-owner! storage "child" [field])
+            owner (input-owner! storage "restore-scoped" [field source alternate])
             membership (sp/create-entity storage :fn-slot
-                                         {:fn-id (:id owner) :slot-id (:id slot)
-                                          :position 0})
-            binding-row (sp/create-entity storage :binding
-                                          {:fn-id (:id owner) :slot-id (:id slot)
-                                           :list-append true})
-            first-item (sp/create-entity storage :binding-list-item
-                                         {:binding-id (:id binding-row) :position 0
-                                          :value "first"})
-            second-item (sp/create-entity storage :binding-list-item
-                                          {:binding-id (:id binding-row) :position 1
-                                           :value "second"})
-            branch-id (vs/current-branch-id storage)
-            revision (:change-revision
-                       (first (sp/query-entities base :binding-list-item-version
-                                                 {:item-id (:id second-item)})))]
-        (is (some? (sp/read-entity base :binding-list-item (:id second-item))))
-        (is (some? revision))
-        (sp/update-entity storage :fn-slot (:id membership) {:position 5})
+                                         {:fn-id (:id owner) :slot-id (:id source) :position 0})
+            edge (bind-input! storage owner field {:expression-kind "ref" :value-present false
+                                                   :ref-fn-id (:id child)})
+            projection (bind-input! storage owner field
+                                    {:scope-path [(:id edge)] :expression-kind "projection"
+                                     :value-present false :projection-scope-path []
+                                     :projection-path [(:id source)]})
+            branch (vs/current-branch-id storage)
+            revision (history-revision base projection)]
+        (update-input! storage projection
+                       {:scope-path [(:id edge)] :target-path [(:id field)]
+                        :projection-scope-path [] :projection-path [(:id source)]})
+        (is (= revision (history-revision base projection)))
+        (update-input! storage projection {:projection-path [(:id alternate)]})
+        (is (= ["projection-path"]
+               (mapv :field (get-in (history/diff-at storage (:id owner) branch revision
+                                                     (history-revision base projection))
+                                    [:entries 0 :fields]))))
         (binding [vs/*tombstone-delete?* true]
-          (sp/delete-entity storage :binding-list-item (:id second-item)))
-        (is (some? (sp/read-entity base :binding-list-item (:id second-item))))
-        (let [new-item (sp/create-entity storage :binding-list-item
-                                         {:binding-id (:id binding-row) :position 2
-                                          :value "new"})
-              proposal (restore/preview storage (:id owner) branch-id revision)]
-          (is (some #(= revision (:change-revision %))
-                    (sp/query-entities base :binding-list-item-version
-                                       {:item-id (:id second-item)})))
-          (is (= #{(:id first-item) (:id second-item)}
-                 (set (map :id (:list-items
-                                 (history/snapshot-at storage (:id owner)
-                                                      branch-id revision))))))
-          (is (= :ready (:status proposal)))
+          (doseq [row [projection edge]]
+            (access/with-binding-write (:id owner) (:id row)
+                                       #(sp/delete-entity storage :input-binding (:id row)))))
+        (sp/update-entity storage :fn-slot (:id membership) {:position 1})
+        (let [extra (bind-input! storage owner source {:value "extra"})
+              preview (restore/preview storage (:id owner) branch revision)]
+          (is (= :ready (:status preview)))
           (is (= :committed
-                 (:status (restore/apply-restore!
-                            storage (:id owner) branch-id revision
-                            (:expected-current proposal)))))
+                 (:status (restore/apply-restore! storage (:id owner) branch revision
+                                                  (:expected-current preview)))))
           (is (zero? (:position (sp/read-entity storage :fn-slot (:id membership)))))
-          (is (= "first" (:value (sp/read-entity storage :binding-list-item
-                                                 (:id first-item)))))
-          (is (= "second" (:value (sp/read-entity storage :binding-list-item
-                                                  (:id second-item)))))
-          (is (nil? (sp/read-entity storage :binding-list-item (:id new-item))))
-          (is (= :no-op (:status (restore/preview storage (:id owner)
-                                                  branch-id revision))))
-          (sp/update-entities storage :binding-list-item
-                              [{:id (:id first-item) :position 1}
-                               {:id (:id second-item) :position 0}])
-          (let [reorder (restore/preview storage (:id owner) branch-id revision)]
-            (is (= :committed
-                   (:status (restore/apply-restore!
-                              storage (:id owner) branch-id revision
-                              (:expected-current reorder)))))
-            (is (= [(:id first-item) (:id second-item)]
-                   (->> (sp/query-entities storage :binding-list-item
-                                           {:binding-id (:id binding-row)})
-                        (sort-by :position)
-                        (mapv :id)))))))
+          (is (nil? (sp/read-entity storage :input-binding (:id extra))))
+          (let [restored (input-rows/normalize (sp/read-entity storage :input-binding (:id projection)))]
+            (is (= [(:id edge)] (:scope-path restored)))
+            (is (= [(:id field)] (:target-path restored)))
+            (is (= [(:id source)] (:projection-path restored)))
+            (is (= [] (:projection-scope-path restored))))
+          (is (= :no-op (:status (restore/preview storage (:id owner) branch revision))))))
       (finally (sp/close base)))))
 
 
@@ -2683,19 +2320,14 @@
   (let [base (base-storage)
         storage (vs/wrap-with-versioning base)]
     (try
-      (let [owner (sp/create-entity storage :fn
-                                    {:name "restore-secret" :parent-ids []})
-            slot (sp/create-entity storage :slot
-                                   {:name "path" :type-fn-id (:id owner)})
-            secret (sp/create-entity storage :binding
-                                     {:fn-id (:id owner) :slot-id (:id slot)
-                                      :value "secret/old"
-                                      :resolver-fn-id (:id owner)})
+      (let [slot (input-field! storage "path")
+            owner (input-owner! storage "restore-secret" [slot])
+            secret (bind-input! storage owner slot {:value "secret/old" :resolver-fn-id (:id owner)})
             branch-id (vs/current-branch-id storage)
             revision (:change-revision
-                       (first (sp/query-entities base :binding-version
-                                                 {:binding-id (:id secret)})))]
-        (sp/update-entity storage :binding (:id secret) {:value "secret/new"})
+                       (first (sp/query-entities base :input-binding-version
+                                                 {:input-binding-id (:id secret)})))]
+        (update-input! storage secret {:value "secret/new"})
         (let [proposal (restore/preview storage (:id owner) branch-id revision)]
           (is (= :conflict (:status proposal)))
           (is (= :history/secret-change (:reason proposal)))
@@ -2705,7 +2337,7 @@
                  (:reason (restore/apply-restore!
                             storage (:id owner) branch-id revision
                             (:expected-current proposal)))))
-          (is (= "secret/new" (:value (sp/read-entity storage :binding
+          (is (= "secret/new" (:value (sp/read-entity storage :input-binding
                                                       (:id secret)))))))
       (finally (sp/close base)))))
 
@@ -2714,29 +2346,54 @@
   (let [base (base-storage)
         main (vs/wrap-with-versioning base)]
     (try
-      (let [owner (sp/create-entity main :fn
-                                    {:name "restore-inherited" :parent-ids []})
-            slot (sp/create-entity main :slot
-                                   {:name "value" :type-fn-id (:id owner)})
-            binding-row (sp/create-entity main :binding
-                                          {:fn-id (:id owner) :slot-id (:id slot)
-                                           :value "original"})
+      (let [slot (input-field! main "value")
+            owner (input-owner! main "restore-inherited" [slot])
+            binding-row (bind-input! main owner slot {:value "original"})
             revision (:change-revision
-                       (first (sp/query-entities base :binding-version
-                                                 {:binding-id (:id binding-row)})))
+                       (first (sp/query-entities base :input-binding-version
+                                                 {:input-binding-id (:id binding-row)})))
             child-id (:id (vs/create-branch! main "restore-child"))
             child (vs/switch-branch main child-id)]
-        (sp/update-entity child :binding (:id binding-row) {:value "child-edit"})
+        (update-input! child binding-row {:value "child-edit"})
         (let [proposal (restore/preview child (:id owner) child-id revision)]
           (is (= :ready (:status proposal)))
           (is (= :committed
                  (:status (restore/apply-restore!
                             child (:id owner) child-id revision
                             (:expected-current proposal)))))
-          (is (= "original" (:value (sp/read-entity child :binding
+          (is (= "original" (:value (sp/read-entity child :input-binding
                                                     (:id binding-row)))))
-          (is (= "original" (:value (sp/read-entity main :binding
+          (is (= "original" (:value (sp/read-entity main :input-binding
                                                     (:id binding-row)))))
-          (is (< 1 (count (sp/query-entities base :binding-version
-                                             {:binding-id (:id binding-row)}))))))
+          (is (< 1 (count (sp/query-entities base :input-binding-version
+                                             {:input-binding-id (:id binding-row)}))))))
+      (finally (sp/close base)))))
+
+
+(deftest restore-rechecks-source-permission-and-restores-the-input-descriptor
+  (let [base (base-storage)
+        storage (vs/wrap-with-versioning base)]
+    (try
+      (let [field (input-field! storage "descriptor")
+            owner (input-owner! storage "restore-type" [field])
+            id (:id owner)
+            row (bind-input! storage owner field {:value nil})
+            revision (history-revision base row)
+            branch (vs/current-branch-id storage)
+            alternate (:input-type-fn-id (input-owner! storage "other" [field]))]
+        (binding [access/*package-input-types* {id alternate}]
+          (sp/update-entity storage :fn id {:input-type-fn-id alternate}))
+        (update-input! storage row {:value "changed"})
+        (let [proposal (restore/preview storage id branch revision)
+              apply! #(restore/apply-restore! storage id branch revision (:expected-current proposal))]
+          (is (= :ready (:status proposal)))
+          (is (some #(= "null" (:after %)) (mapcat :fields (:changes proposal))))
+          (with-redefs [tenancy-context/browser-source-policy
+                        (fn [_] (fn [_] (throw (ex-info "No source access" {:type :authz/forbidden}))))]
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No source access" (apply!))))
+          (is (= alternate (:input-type-fn-id (sp/read-entity storage :fn id))))
+          (is (= :committed (:status (apply!))))
+          (is (= (:input-type-fn-id owner) (:input-type-fn-id (sp/read-entity storage :fn id))))
+          (is (= {:value-present true :value nil}
+                 (select-keys (sp/read-entity storage :input-binding (:id row)) [:value-present :value])))))
       (finally (sp/close base)))))

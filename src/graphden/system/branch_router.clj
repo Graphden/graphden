@@ -82,7 +82,8 @@
    takes a ctx and only touches that ctx's caches."
   [base-ctx branch-id]
   (let [base-storage (vs/unwrap (:storage base-ctx))
-        branch-storage (vs/->VersionedStorage base-storage branch-id)]
+        branch-storage (vs/->VersionedStorage base-storage branch-id)
+        application (or (:stock-source base-ctx) (:stock-application-source base-ctx))]
     (cond-> (ctx/create-context {:storage branch-storage
                                  :base-fns (:base-fns base-ctx)
                                  :clock (:clock base-ctx)
@@ -101,7 +102,9 @@
       ;; must not retire the shared cache; the owning Integrant context does.
       (:checker-cache base-ctx) (assoc :checker-cache (:checker-cache base-ctx))
       (:source-manifest base-ctx) (assoc :source-manifest (:source-manifest base-ctx))
-      (:stock-source base-ctx) (assoc :stock-application-source (:stock-source base-ctx))
+      ;; The router can itself start on a branch. Keep its sealed application
+      ;; source separate from the new branch's ordinary source permissions.
+      application (assoc :stock-application-source application)
       ;; Privileged structural-read storage for THIS branch (§4 Design B): the
       ;; raw PG re-wrapped at branch-id, so `rebuild!` compiles every org's fns
       ;; in this executor's shard (isolation stays on the org-scoped `:storage`

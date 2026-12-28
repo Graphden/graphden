@@ -50,6 +50,18 @@
 (use-fixtures :once (setup/create-container-fixture))
 
 
+(deftest branch-router-preserves-the-sealed-application-across-branch-switches
+  (let [source (Object.)
+        backend (Object.)
+        child (#'br/build-branch-ctx {:storage backend :stock-source source} (random-uuid))
+        target (random-uuid)
+        switched (#'br/build-branch-ctx child target)]
+    (is (identical? source (:stock-application-source switched)))
+    (is (nil? (:stock-source switched)))
+    (is (identical? backend (get-in switched [:storage :base-storage])))
+    (is (= target (get-in switched [:storage :branch-id])))))
+
+
 (deftest cached-stock-ring-refreshes-when-main-is-outside-the-branch-chain-visible-to-the-writer
   (let [main (random-uuid)
         child (random-uuid)

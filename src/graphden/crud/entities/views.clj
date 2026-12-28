@@ -13,6 +13,7 @@
     [graphden.executor.registry.core :as registry]
     [graphden.input.read-view :as input-view]
     [graphden.lint.graph :as lint]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
@@ -356,6 +357,12 @@
            (boolean (some #(not (has-clauses? by-id % #{})) (:referenced-views cohort))))))
 
 
+(defn- selectable?
+  [ctx]
+  (let [private-ids (::owned/private-fn-ids (meta (:base-fns ctx)))]
+    (fn [{:keys [id name]}] (and name (not (contains? private-ids id))))))
+
+
 (defn project-view-cohort
   "Expose one concealed metadata cohort to a pure graph selector. Stored-view
    decoding, reverse-reference reachability and scoped diagnostics stay native;
@@ -373,7 +380,7 @@
         ;; Views list named functions. Anonymous input descriptors can be
         ;; reference targets, but never need a selector invocation.
         visible @(:roled-fns env)
-        rows (filterv :name visible)
+        rows (filterv (selectable? ctx) visible)
         by-id (into {} (map (juxt :id identity)) rows)
         uses (into #{} (mapcat :uses) filters)
         kinds (into #{} (mapcat :kinds) filters)
@@ -439,11 +446,12 @@
         preds (into [] (mapcat #(view-filter-preds env storage %)) filters)
         rows @(:roled-fns env)
         known (into #{} (map :id) rows)
+        eligible? (selectable? ctx)
         missing-uses (into #{} (comp (mapcat :uses) (remove known)) filters)
         matches (if (or empty-view? (empty? preds) (seq missing-views) (seq unsupported-views))
                   []
                   (filterv (fn [row]
-                             (and (:name row) (not (str/starts-with? (:name row) "_anon-"))
+                             (and (eligible? row)
                                   (every? #(% row) preds))) rows))
         missing (cond-> {}
                   (seq missing-uses) (assoc :uses (vec (sort missing-uses)))

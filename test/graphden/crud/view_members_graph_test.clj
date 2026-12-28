@@ -8,6 +8,7 @@
     [graphden.executor.context :as context]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
@@ -52,7 +53,7 @@
               {:id c :name "gamma" :namespace-id n-tests :role :fn :parent-ids [b]}
               {:id d :name "Record" :namespace-id n-app :role :record :parent-ids []}
               {:id e :name "application" :namespace-id n-utils :role :fn :parent-ids []}
-              {:id anon :name "_anon-hidden" :namespace-id n-app :role :fn :parent-ids [a]}
+              {:id anon :name "_anon-user-defined" :namespace-id n-app :role :fn :parent-ids [a]}
               {:id unnamed :name nil :namespace-id n-app :role :fn :parent-ids []}]
         namespaces [{:id n-app :name "app"} {:id n-tools :name "tools" :parent-id n-app}
                     {:id n-tests :name "tests" :parent-id n-app} {:id n-utils :name "apputils"}]
@@ -99,9 +100,9 @@
                   (is (= (views/view-members harness/*context* filters)
                          (select-members normalized))
                       (pr-str filters))))
-              (is (= [b c] (mapv :id (:fns (select-members {:uses [a]})))))
+              (is (= [b c anon] (mapv :id (:fns (select-members {:uses [a]})))))
               (is (= [b] (mapv :id (:fns (select-members {:views [v-tools]})))))
-              (is (= [c d e] (mapv :id (:fns (select-members {:unused true})))))))))
+              (is (= [c d e anon] (mapv :id (:fns (select-members {:unused true})))))))))
 
 
 (deftest graph-selector-intersects-before-the-final-cap
@@ -118,6 +119,23 @@
                 (is (= [(last ids)] (mapv :id (:fns result))))
                 (is (= 1 (:total result)))
                 (is (false? (:truncated? result))))))))
+
+
+(deftest view-membership-uses-declared-privacy-independent-of-spelling
+  (let [hidden (random-uuid)
+        visible (random-uuid)
+        rows [{:id hidden :name "ordinary" :parent-ids [] :role :fn}
+              {:id visible :name "_anon-authored" :parent-ids [] :role :fn}]
+        ctx (assoc harness/*context* :base-fns (with-meta {} {::owned/private-fn-ids #{hidden}}))]
+    (cohort rows [] [] {} {}
+            (fn [_]
+              (is (= [visible] (mapv :id (:fns (views/view-members ctx {:unused true})))))
+              (views/project-view-cohort
+                ctx (views/normalise-filters {:unused true})
+                (fn [facts]
+                  (is (= [visible] (mapv :id (:rows facts))))
+                  (is (true? (get-in facts [:known-ids hidden])))
+                  {:ids [visible] :total 1 :truncated? false}))))))
 
 
 (deftest canonical-cohort-rejects-forged-or-over-budget-selection

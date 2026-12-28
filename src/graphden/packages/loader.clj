@@ -873,7 +873,9 @@
     (log/info "Loaded" (count (:base-fn-defs combined)) "base functions,"
               (count (:fn-defs combined)) "fn-defs")
     (cond-> combined
-      structured (assoc :structured-graph (:graph structured) :structured-modules (:modules structured))
+      structured (assoc :structured-graph (:graph structured)
+                        :structured-modules (:modules structured)
+                        :private-fn-ids (into #{} (mapcat :generated-ids) (vals (:admissions structured))))
       (:signatures structured) (assoc :structured-signatures (:signatures structured)))))
 
 

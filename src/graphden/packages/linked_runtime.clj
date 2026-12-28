@@ -29,4 +29,5 @@
     (owned/record-owned-ids! (map :id (:fn catalog)))
     (-> prepared
         (update :base-fns installed-inputs catalog)
+        (update :base-fns vary-meta assoc ::owned/private-fn-ids (:private-fn-ids packages))
         (update :base-fns vary-meta assoc ::defaults/switches (defaults/switches (:base-fn-defs packages))))))

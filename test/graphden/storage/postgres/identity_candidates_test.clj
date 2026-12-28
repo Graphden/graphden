@@ -18,13 +18,13 @@
 
 
 (def ^:private versions
-  {:version-entity :binding-version :version-id-field :binding-id
+  {:version-entity :input-binding-version :version-id-field :input-binding-id
    :version-data-fields #{:fn-id}})
 
 
 (defn- query-candidates
   [connection where cap]
-  (crud/query-identity-candidates connection :binding where fields versions cap))
+  (crud/query-identity-candidates connection :input-binding where fields versions cap))
 
 
 (defn- explain-nodes
@@ -39,18 +39,18 @@
 
 (defn- populate
   [pool]
-  (jdbc/execute! pool ["CREATE TABLE binding(id uuid PRIMARY KEY, org_id text)"])
-  (jdbc/execute! pool ["CREATE TABLE binding_version(id uuid PRIMARY KEY, binding_id uuid REFERENCES binding(id), fn_id uuid)"])
-  (jdbc/execute! pool ["CREATE INDEX binding_owner_candidates ON binding_version(fn_id)"])
-  (jdbc/execute! pool ["INSERT INTO binding SELECT md5(('identity'||i)::text)::uuid,'visible' FROM generate_series(1,30000) i"])
-  (jdbc/execute! pool ["INSERT INTO binding_version SELECT md5(('version'||i)::text)::uuid,md5(('identity'||i)::text)::uuid,md5((i%10000)::text)::uuid FROM generate_series(1,30000) i"])
-  (jdbc/execute! pool ["INSERT INTO binding_version SELECT md5(('history'||i)::text)::uuid,md5('identity1')::uuid,md5('1')::uuid FROM generate_series(1,12) i"])
-  (jdbc/execute! pool ["UPDATE binding SET org_id='foreign' WHERE id=md5('identity2')::uuid"])
-  (jdbc/execute! pool ["ALTER TABLE binding ENABLE ROW LEVEL SECURITY"])
-  (jdbc/execute! pool ["ALTER TABLE binding FORCE ROW LEVEL SECURITY"])
-  (jdbc/execute! pool ["CREATE POLICY candidate_visibility ON binding USING (org_id=current_setting('graphden.test_org',true))"])
-  (jdbc/execute! pool ["ANALYZE binding"])
-  (jdbc/execute! pool ["ANALYZE binding_version"]))
+  (jdbc/execute! pool ["CREATE TABLE input_binding(id uuid PRIMARY KEY, org_id text)"])
+  (jdbc/execute! pool ["CREATE TABLE input_binding_version(id uuid PRIMARY KEY, input_binding_id uuid REFERENCES input_binding(id), fn_id uuid)"])
+  (jdbc/execute! pool ["CREATE INDEX input_binding_owner_candidates ON input_binding_version(fn_id)"])
+  (jdbc/execute! pool ["INSERT INTO input_binding SELECT md5(('identity'||i)::text)::uuid,'visible' FROM generate_series(1,30000) i"])
+  (jdbc/execute! pool ["INSERT INTO input_binding_version SELECT md5(('version'||i)::text)::uuid,md5(('identity'||i)::text)::uuid,md5((i%10000)::text)::uuid FROM generate_series(1,30000) i"])
+  (jdbc/execute! pool ["INSERT INTO input_binding_version SELECT md5(('history'||i)::text)::uuid,md5('identity1')::uuid,md5('1')::uuid FROM generate_series(1,12) i"])
+  (jdbc/execute! pool ["UPDATE input_binding SET org_id='foreign' WHERE id=md5('identity2')::uuid"])
+  (jdbc/execute! pool ["ALTER TABLE input_binding ENABLE ROW LEVEL SECURITY"])
+  (jdbc/execute! pool ["ALTER TABLE input_binding FORCE ROW LEVEL SECURITY"])
+  (jdbc/execute! pool ["CREATE POLICY candidate_visibility ON input_binding USING (org_id=current_setting('graphden.test_org',true))"])
+  (jdbc/execute! pool ["ANALYZE input_binding"])
+  (jdbc/execute! pool ["ANALYZE input_binding_version"]))
 
 
 (deftest sparse-version-candidates-keep-rls-and-avoid-unrelated-identity-scans
@@ -60,7 +60,7 @@
       (populate pool)
       (jdbc/execute! pool [(str "CREATE ROLE " role " NOLOGIN NOSUPERUSER NOBYPASSRLS")])
       (try
-        (jdbc/execute! pool [(str "GRANT SELECT ON binding,binding_version TO " role)])
+        (jdbc/execute! pool [(str "GRANT SELECT ON input_binding,input_binding_version TO " role)])
         (jdbc/with-transaction [connection pool {:read-only true :isolation :repeatable-read}]
                                (jdbc/execute! connection [(str "SET LOCAL ROLE " role)])
                                (jdbc/execute! connection ["SELECT set_config('graphden.test_org','visible',true)"])
@@ -71,7 +71,7 @@
                                                                                     (jdbc/execute! ds query opts))}]
                                             (query-candidates connection {:fn-id owners} 192))
                                      flat (pg/call-with-flat-read-plans #(query-candidates connection {:fn-id owners} 192))
-                                     scans (filter #(= "binding" (get % "Relation Name"))
+                                     scans (filter #(= "input_binding" (get % "Relation Name"))
                                                    (explain-nodes connection (first @queries)))]
                                  (is (= (set flat) (set rows)) "ANY matching version and RLS have unchanged membership")
                                  (is (= 191 (count rows)))

@@ -1,16 +1,8 @@
 (ns ^:integration graphden.versioning.storage.collision-parity-test
-  "Parity guard for the write-path resolved-view-collision drift class.
-
-   The singular (`create-entity`/`update-entity`) and batch
-   (`create-entities`/`update-entities`) versioned-write paths must BOTH reject
-   the same per-branch resolved-view collisions — a duplicate live
-   `(namespace-id, name)` fn, or two list-items at the same `(binding-id,
-   position)`. The batch path once ran ONLY the list-item check and no fn-name
-   check (fixed: it now shares `batch-collision-guard!`); this matrix
-   pins that every write path stays in lock-step, so a future refactor that
-   drops a check on one path reddens CI here rather than corrupting the graph."
+  "Singular and batch writes must reject the same name and input address collisions."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.input.access :as access]
     [graphden.schema.graph.schema :as gds]
     [graphden.schema.malli.core :as mds]
     [graphden.schema.protocol.protocol :as ds]
@@ -19,6 +11,7 @@
     [graphden.storage.postgres.core :as pg]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.protocol.postgres-test-helpers :as th]
+    [graphden.test-infra.input-writes :as inputs]
     [graphden.versioning.storage.core :as vs]))
 
 
@@ -68,27 +61,21 @@
       (finally (sp/close v)))))
 
 
-(deftest list-item-position-collision-rejected-on-every-write-path
+(deftest occupied-input-rejected-on-every-write-path
   (let [v (versioned)]
     (try
-      (let [f (sp/create-entity v :fn {:name "li-fn" :parent-ids []})
-            t (sp/create-entity v :fn {:name "li-type" :parent-ids []})
-            slot (sp/create-entity v :slot {:name "li-slot" :type-fn-id (:id t)})
-            bnd (sp/create-entity v :binding {:fn-id (:id f) :slot-id (:id slot) :list-append true})
-            bid (:id bnd)]
-        (sp/create-entity v :binding-list-item {:binding-id bid :position 0 :value "x"})
-        (testing "singular create at an occupied position"
-          (is (= :constraint-violation/position-collision
-                 (err-type #(sp/create-entity v :binding-list-item
-                                              {:binding-id bid :position 0 :value "y"})))))
-        (testing "batch create at an occupied position"
-          (is (= :constraint-violation/position-collision
-                 (err-type #(sp/create-entities v :binding-list-item
-                                                [{:id (random-uuid) :binding-id bid
-                                                  :position 0 :value "z"}])))))
-        (testing "batch create with an intra-batch duplicate position"
-          (is (= :constraint-violation/position-collision
-                 (err-type #(sp/create-entities v :binding-list-item
-                                                [{:id (random-uuid) :binding-id bid :position 5 :value "a"}
-                                                 {:id (random-uuid) :binding-id bid :position 5 :value "b"}]))))))
+      (let [owner (:id (sp/create-entity v :fn {:name "owner"}))
+            field (fn [label] (:id (sp/create-entity v :slot {:name label :type-fn-id owner})))
+            a (field "first")
+            b (field "second")
+            batch! (fn [rows]
+                     (access/with-binding-creates (vs/current-branch-id v) rows
+                                                  #(sp/create-entities v :input-binding rows)))]
+        (inputs/declare! v owner [a b])
+        (inputs/insert! v (inputs/literal owner a "x"))
+        (doseq [write [#(inputs/insert! v (inputs/literal owner a "y"))
+                       #(batch! [(inputs/literal owner a "z")])
+                       #(batch! [(inputs/literal owner b "a") (inputs/literal owner b "b")])]]
+          (is (= :input/invalid-binding (err-type write))))
+        (is (= 1 (count (sp/query-entities v :input-binding {:fn-id owner})))))
       (finally (sp/close v)))))

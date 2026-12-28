@@ -1,69 +1,18 @@
 (ns ^:integration graphden.integration.secret-flow-test
-  "End-to-end integration tests for the `:secret` type-system pipeline
-
-   Parallel-safe (un-pinned): the registry mutations the
-   old `^:serial` cited are both thread-locally scoped now —
-   `with-clean-registry` writes through `*registry-override*` and
-   `check-fn-def!`'s rich-type writes go through
-   `*rich-types-override*`, and BOTH Vars are in the kaocha parallel
-   plugin's isolation-vars (bound per NS-thread), so this NS's
-   seeding never leaks to sibling NSes.
-   Wired up across T1–T6:
-
-   - T1: `:secret` is a refinement-marker with asymmetric subtyping.
-   - T2: per-base-fn `:return-type-rule`s propagate the marker through
-     composition (substring(secret) → secret(text)).
-   - T3: ~80 base-fns annotated with `taint-with-secret-if-tainted`.
-   - T4: `/api/execute` redacts the result body when the fn-def's
-     effective return-type carries the marker.
-   - T6 (this commit): `:sql-query` / `:sql-exec` declare
-     `:password [:secret :text]` so any composition that flows a
-     vault-sourced value into the slot is allowed, while a downstream
-     attempt to strip the marker is rejected at type-check.
-
-   The tests below exercise the FULL stack: real PG container +
-   package loader + type-checker + executor. No mocks.
-
-   The two scenarios:
-     1. Compose `secret-leaf` (return `[:secret :text]`) into a
-        propagating string op (`str-upper`). The composed fn-def's
-        recorded return is `[:secret :text]`, an inline `/api/execute`
-        succeeds with `:result nil` and `:tainted? true`.
-
-     2. The structural leak attempt — a sink whose slot is plain
-        `:text` (e.g. a hand-rolled `clone-as-text` shim) bound to a
-        secret-returning fn — is rejected at type-check, so the
-        fn-def never lands in storage."
+  "Exercise the type checker’s internal signatures and secret propagation.
+   Stored Vault resolver execution is covered by vault-tenant-read-test."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.context :as ctx]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
-    [graphden.executor.runtime :as runtime]
-    [graphden.executor.test-setup :as setup]
-    [graphden.storage.protocol.core :as sp]
     [graphden.types.check :as check]
     [graphden.types.core :as types-core]))
-
-
-(use-fixtures :once (setup/create-container-fixture))
 
 
 (use-fixtures :each exec/with-clean-registry
   (fn [t]
     (types-core/clear-aliases!)
     (t)))
-
-
-(defn- secret-text-rich!
-  "Register a stand-in `:secret-text` rich type whose `:return` is
-   `[:secret :text]`. The Followup-4 validation gate reads the
-   slot's `type-fn-id` → fn-row → looks the name up in the rich-
-   types registry; tests that exercise the gate need a registered
-   fn-name whose rich-type carries the `:secret` marker."
-  []
-  (registry/record-rich-types! :secret-text
-                               {:args {} :return-type [:secret :text]}))
 
 
 (deftest secret-propagates-through-str-upper-then-hides-at-execute-test
@@ -289,99 +238,6 @@
           (check/check-fn-def! {:name :leak-via-any-assoc
                                 :parent :plain-text-sink
                                 :args {:s :_tainted-assoc}})))))
-
-
-(deftest secret-path-binding-derefs-via-vault-at-execute-test
-  ;; F-4: end-to-end of the CURRENT mechanism — a `:vault-get`
-  ;; RESOLVER binding (the only secret-binding shape since the
-  ;; :override-kind column retirement) derefs through the executor's
-  ;; generic resolved-value path: the impl receives the secret, never
-  ;; the path. We stub :vault-get's impl so the test stays
-  ;; self-contained; the real OpenBao integration is covered by
-  ;; clients/vault_test.clj.
-  (let [storage (setup/create-test-storage)
-        impl-captured (atom nil)
-        ;; Register a stub base-fn whose impl captures what it
-        ;; received under `:cred` — that's how we assert the
-        ;; deref'd value reached the impl, not the path.
-        _ (exec/register-base-fn! :stub-sink
-                                  (fn [args _ctx]
-                                    (let [cred (runtime/resolve-arg
-                                                 args :cred)]
-                                      (reset! impl-captured cred))
-                                    42))
-        ;; Stand-in for `:secret-text` so the validation gate sees
-        ;; the slot's type as carrying `:secret`.
-        _ (secret-text-rich!)
-        secret-text-fn (sp/create-entity
-                         storage :fn
-                         {:id (random-uuid)
-                          :name "secret-text"
-                          :parent-ids []})
-        slot (sp/create-entity storage :slot
-                               {:id (random-uuid)
-                                :name "cred"
-                                :type-fn-id (:id secret-text-fn)})
-        base (setup/create-base-fn! storage "stub-sink" :int)
-        _ (setup/attach-slot! storage (:id base) (:id slot) 0)
-        composed (setup/create-composed-fn! storage "_uses-secret" (:id base))
-        ;; :vault-get resolver — row + `path` slot (the single free
-        ;; arg the resolver callable binds the stored value to) +
-        ;; stubbed impl (real one wraps the vault client; the stub
-        ;; asserts it got the PATH).
-        vg (setup/create-base-fn! storage "vault-get" :text)
-        vg-slot (setup/create-slot! storage "path" :text)
-        _ (setup/attach-slot! storage (:id vg) (:id vg-slot) 0)
-        _ (exec/register-base-fn! :vault-get
-                                  (fn [args _ctx]
-                                    (let [path (runtime/resolve-arg args :path)]
-                                      (is (= "user-db/password" path)
-                                          ":vault-get is called with the PATH from binding.value")
-                                      "derefed-secret-value")))
-        ;; The CURRENT (and only) secret-binding shape — the
-        ;; :vault-get resolver with the path stored in :value.
-        _ (sp/create-entity storage :binding
-                            {:id (random-uuid)
-                             :fn-id (:id composed)
-                             :slot-id (:id slot)
-                             :value "user-db/password"
-                             :value-present true
-                             :resolver-fn-id (:id vg)})
-        ;; `create-context` only honours :storage / :base-fns /
-        ;; :clock; the :vault client rides as an extra record-key
-        ;; (same pattern as `system/core` ig/init-key on
-        ;; `:exec/context`).
-        ctx (assoc (ctx/create-context
-                     {:storage storage :base-fns (exec/get-default-registry)})
-                   :vault {:address "http://stub" :token "stub"})]
-    (try
-      (exec/execute ctx (:id composed) {})
-      (testing "impl received the derefed value, not the path"
-        (is (= "derefed-secret-value" @impl-captured)))
-      (finally (sp/close storage)))))
-
-
-(deftest secret-path-binding-rejected-on-non-secret-slot-test
-  ;; F-4 post-retirement: the column is GONE, so a stale client's
-  ;; `:override-kind` write dies at the storage layer as an unknown
-  ;; field; the laundering protection for the CURRENT (resolver) form
-  ;; is `resolver-rej` (`:capability/resolver-marker-laundering`),
-  ;; covered by the validation suite.
-  (let [storage (setup/create-test-storage)]
-    (try
-      (let [slot (setup/create-slot! storage "plain-text" :text)
-            owner (setup/create-base-fn! storage "owner-fn" :int)
-            _ (setup/attach-slot! storage (:id owner) (:id slot) 0)]
-        (testing "a legacy :override-kind write throws unknown-field"
-          (is (thrown-with-msg?
-                clojure.lang.ExceptionInfo #"(?i)unknown field|override"
-                (sp/create-entity storage :binding
-                                  {:id (random-uuid)
-                                   :fn-id (:id owner)
-                                   :slot-id (:id slot)
-                                   :value "user-db/password"
-                                   :override-kind :secret-path})))))
-      (finally (sp/close storage)))))
 
 
 (deftest secret-ref-into-secret-sink-also-passes-test

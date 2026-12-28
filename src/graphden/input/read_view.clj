@@ -21,6 +21,11 @@
 (def ^:private max-relations 8192)
 
 
+;; Branch resolution also scans tombstones and identities from other branches.
+;; Allow one additional closure of historical candidates across the entire walk.
+(def ^:private max-relation-candidates (* 2 max-relations))
+
+
 (defn- exact-rows
   [storage entity ids]
   (let [rows (when (seq ids) (sp/read-entities storage entity ids))]
@@ -237,20 +242,30 @@
                remaining)))))
 
 
+(defn- read-frontier
+  [storage owners binding-owners candidates relations]
+  (let [[members candidates] (owned-rows storage :fn-slot owners candidates)
+        [bindings candidates] (owned-rows storage :input-binding binding-owners candidates)
+        relations (- relations (count members) (count bindings))]
+    (when (or (neg? candidates) (neg? relations))
+      (context/reject! :stored-input-function-limit {}))
+    [members bindings candidates relations]))
+
+
 (defn- read-rows
   "Read the reachable v2 declaration and binding rows in bounded breadth-first
    batches. The caller supplies an owned read snapshot and its authorizer.
    Every source owner is authorized before any of its relations are loaded."
   [storage roots authorize! detached?]
-  (loop [pending (set roots), view {:fns {} :fields {} :members {} :bindings {}}, remaining max-relations]
+  (loop [pending (set roots), view {:fns {} :fields {} :members {} :bindings {}}
+         candidates max-relation-candidates, relations max-relations]
     (if (empty? pending)
       view
       (let [_ (when (> (+ (count pending) (count (:fns view))) (+ max-functions max-descriptors))
                 (context/reject! :stored-input-function-limit {}))
             {:keys [fns owners]} (authorized-source storage authorize! (exact-rows storage :fn pending))
             binding-owners (into #{} (filter #(get-in fns [% :input-type-fn-id])) owners)
-            [members remaining] (owned-rows storage :fn-slot owners remaining)
-            [bindings remaining] (owned-rows storage :input-binding binding-owners remaining)
+            [members bindings candidates relations] (read-frontier storage owners binding-owners candidates relations)
             _ (verify-rows! authorize! :fn-slot owners members)
             _ (verify-rows! authorize! :input-binding binding-owners bindings)
             slots (exact-rows storage :slot (into #{} (map :slot-id) members))
@@ -270,7 +285,7 @@
                    (update :fields merge slots)
                    (update :members merge (group-by :fn-id members))
                    (update :bindings into (map (juxt :id identity) bindings)))
-               remaining)))))
+               candidates relations)))))
 
 
 (defn- collect*

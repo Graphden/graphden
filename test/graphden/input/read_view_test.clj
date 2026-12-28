@@ -213,3 +213,22 @@
         (is (= [active local] (apply-rows changed inputs)))))
     (let [extra (conj pair (assoc inherited :id (random-uuid)))]
       (is (= extra (apply-rows ctx extra))))))
+
+
+(deftest historical-candidates-and-live-relations-have-independent-bounds
+  (let [seen (atom [])
+        read! (fn [_ entity _ candidates]
+                (swap! seen conj [entity candidates])
+                ;; Three identities scanned, only one visible on this branch.
+                [[{:id (random-uuid)}] (- candidates 3)])
+        frontier (fn [candidates relations]
+                   (try
+                     (subvec (#'view/read-frontier nil #{} #{} candidates relations) 2)
+                     (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))]
+    (with-redefs-fn {#'view/owned-rows read!}
+      (fn []
+        (is (= [6 2] (frontier 12 4)))
+        (is (= [[:fn-slot 12] [:input-binding 9]] @seen))
+        (is (= [0 0] (frontier 6 2)))
+        (is (= :stored-input-function-limit (frontier 5 2)))
+        (is (= :stored-input-function-limit (frontier 6 1)))))))

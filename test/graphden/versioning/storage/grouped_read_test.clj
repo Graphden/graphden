@@ -4,9 +4,11 @@
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.executor.browser-source :as source]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.access :as access]
     [graphden.storage.grouped-read :as grouped]
     [graphden.storage.postgres.util :as util]
     [graphden.storage.protocol.core :as sp]
+    [graphden.test-infra.input-writes :as inputs]
     [graphden.versioning.storage.core :as vs]
     [next.jdbc :as jdbc]))
 
@@ -17,9 +19,9 @@
 (defn- queries
   [fn-slot binding-row item]
   [{:op :query :entity :fn-slot :where {:id [(:id fn-slot)]}}
-   {:op :query :entity :binding :where {:id [(:id binding-row)] :value-present true}}
-   {:op :query :entity :binding-list-item :where {:id [(:id item)]}}
-   {:op :query :entity :binding :where {:id []}}])
+   {:op :query :entity :input-binding :where {:id [(:id binding-row)] :value-present true}}
+   {:op :query :entity :input-binding :where {:id [(:id item)]}}
+   {:op :query :entity :input-binding :where {:id []}}])
 
 
 (defn- compare-reads
@@ -35,15 +37,17 @@
         owner (sp/create-entity storage :fn {:name "grouped-owner"})
         slot (sp/create-entity storage :slot {:name "value" :type-fn-id (:id owner)})
         fn-slot (sp/create-entity storage :fn-slot {:fn-id (:id owner) :slot-id (:id slot) :position 0})
-        binding-row (sp/create-entity storage :binding {:fn-id (:id owner) :slot-id (:id slot) :value false})
-        item (sp/create-entity storage :binding-list-item {:binding-id (:id binding-row) :position 0 :value "old"})
+        extra (sp/create-entity storage :slot {:name "other" :type-fn-id (:id owner)})
+        _ (inputs/declare! storage (:id owner) [(:id slot) (:id extra)])
+        binding-row (inputs/insert! storage (inputs/literal (:id owner) (:id slot) false))
+        item (inputs/insert! storage (inputs/literal (:id owner) (:id extra) "old"))
         feature (vs/switch-branch storage (:id (vs/create-branch! storage "grouped-source")))
         target (vs/switch-branch storage (:id (vs/create-branch! storage "grouped-target")))
         requests (queries fn-slot binding-row item)]
-    (sp/update-entity feature :binding (:id binding-row) {:value nil})
+    (inputs/update! feature binding-row {:value nil})
     (sp/update-entity feature :fn-slot (:id fn-slot) {:position 2})
     (binding [vs/*tombstone-delete?* true]
-      (sp/delete-entity feature :binding-list-item (:id item)))
+      (access/with-binding-write (:id owner) (:id item) #(sp/delete-entity feature :input-binding (:id item))))
     (let [[slots bindings items empty-rows] (compare-reads storage requests)]
       (is (= [0 false "old" #{}]
              [(:position (first slots)) (:value (first bindings))
@@ -57,7 +61,7 @@
       (is (empty? items)))
     (is (= [#{} #{}]
            (compare-reads target
-                          [{:op :query :entity :binding
+                          [{:op :query :entity :input-binding
                             :where {:id [(:id binding-row)] :fn-id (random-uuid)}}
                            {:op :query :entity :fn-slot
                             :where {:id [(random-uuid)]}}])))
@@ -133,6 +137,23 @@
     (sp/query-bounded-entities base-storage e where n)))
 
 
+(defn- read-closure
+  [snapshot root]
+  (loop [pending #{root} graph {}]
+    (if (empty? pending)
+      graph
+      (let [owners (sp/read-entities snapshot :fn (vec pending))
+            requests (mapv (fn [entity]
+                             (let [where {:fn-id (vec pending)}
+                                   candidates (sp/query-identity-candidates snapshot entity where nil 128)]
+                               {:op :query :entity entity :where (assoc where :id (mapv :id candidates))}))
+                           [:fn-slot :input-binding])
+            [members bindings] (grouped/read-operations snapshot requests)
+            graph (assoc graph pending [owners (set members) (set bindings)])
+            seen (into #{} cat (keys graph))]
+        (recur (into #{} (comp (mapcat :parent-ids) (remove seen)) (vals owners)) graph)))))
+
+
 (defn- observed-closure
   [storage root]
   (let [calls (atom [])
@@ -144,14 +165,13 @@
                                               :execute-one! (observe jdbc/execute-one!)}]
                 (source/with-snapshot storage
                                       (fn [snapshot _]
-                                        (source/collect-closure snapshot [root] (constantly nil)))))]
-    {:graph (update-vals graph set) :sql @calls}))
+                                        (read-closure snapshot root))))]
+    {:graph graph :sql @calls}))
 
 
 (deftest grouped-source-reduces-real-exchanges-with-depth-and-shared-dependencies
   (let [storage (setup/create-versioned-test-storage)
         type (sp/create-entity storage :fn {:name "grouped-shared-type"})
-        slot (sp/create-entity storage :slot {:name "value" :type-fn-id (:id type)})
         owners (reduce (fn [rows n]
                          (conj rows
                                (sp/create-entity storage :fn
@@ -160,9 +180,11 @@
                                                                 (seq rows) (conj (:id (peek rows))))})))
                        [] (range 8))
         root (:id (peek owners))]
-    (doseq [owner owners]
+    (doseq [owner owners
+            :let [slot (sp/create-entity storage :slot {:name (:name owner) :type-fn-id (:id type)})]]
       (sp/create-entity storage :fn-slot {:fn-id (:id owner) :slot-id (:id slot) :position 0})
-      (sp/create-entity storage :binding {:fn-id (:id owner) :slot-id (:id slot) :value nil}))
+      (inputs/declare! storage (:id owner) [(:id slot)])
+      (inputs/insert! storage (inputs/literal (:id owner) (:id slot) nil)))
     (let [scalar (observed-closure (->ScalarReads storage) root)
           together (observed-closure storage root)
           unions (filter #(str/includes? % "UNION ALL") (:sql together))]

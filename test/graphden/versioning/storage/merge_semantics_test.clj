@@ -21,6 +21,7 @@
     [graphden.storage.postgres.core :as pg]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.protocol.postgres-test-helpers :as th]
+    [graphden.test-infra.input-writes :as inputs]
     [graphden.versioning.merge.core :as mp]
     [graphden.versioning.storage.core :as vs]))
 
@@ -311,14 +312,15 @@
             p    (sp/create-entity v :fn {:name "p" :parent-ids []})
             q    (sp/create-entity v :fn {:name "q" :parent-ids []})
             s    (sp/create-entity v :slot {:name "arg" :type-fn-id (:id f)})
-            b    (sp/create-entity v :binding {:fn-id (:id f) :slot-id (:id s) :value "v0"})
+            _ (inputs/declare! v (:id f) [(:id s)])
+            b (inputs/insert! v (inputs/literal (:id f) (:id s) "v0"))
             feat (vs/create-branch! v "feat")]
         (tick)
-        (sp/update-entity (on v feat) :binding (:id b) {:ref-fn-id (:id p) :value nil})
-        (sp/update-entity (on v main) :binding (:id b) {:ref-fn-id (:id q) :value nil})
+        (inputs/update! (on v feat) b {:expression-kind "ref" :value-present false :ref-fn-id (:id p) :value nil})
+        (inputs/update! (on v main) b {:expression-kind "ref" :value-present false :ref-fn-id (:id q) :value nil})
         (let [[c :as cs] (conflicts v feat main)]
           (is (= 1 (count cs)))
-          (is (= :binding (:entity-name c)))
+          (is (= :input-binding (:entity-name c)))
           (is (= "arg" (:slot-name c)))
           (is (= [{:field "ref-fn-id" :source ":p" :target ":q"}] (:fields c)))))
       (finally (sp/close base)))))

@@ -1,6 +1,5 @@
 (ns graphden.schema.input.schema
-  "Additive structured input storage. Record descriptors reuse fn/slot/fn-slot;
-   these bindings are offline-only until the coordinated runtime cutover."
+  "Structured input bindings address fields of record descriptors built from fn, slot and fn-slot rows."
   (:require
     [graphden.schema.protocol.protocol :as ds]))
 

@@ -6,10 +6,9 @@
    - Dynamic var for container binding
    - Helper function for creating test storage
    - Production-shape graph schema (`make-graph-schema` returns the
-     fn / slot / fn-slot / binding / binding-list-item schema)
+     fn / slot / fn-slot / input-binding schema)
    - CRUD helpers (`create-base-fn!`, `create-composed-fn!`,
-     `create-slot!`, `create-fn-slot!`, `create-binding!`,
-     `create-list-item!`)
+     `create-slot!`, `create-fn-slot!`, `create-binding!`)
 
    Usage in test namespaces:
    ```clojure
@@ -21,6 +20,7 @@
      ...)
    ```"
   (:require
+    [graphden.input.access :as access]
     [graphden.packages.records :as records]
     [graphden.schema.graph.schema :as graph-schema]
     [graphden.schema.malli.core :as mds]
@@ -79,8 +79,7 @@
 
 
 (defn make-graph-schema
-  "Builds the production graph schema (fn / slot / fn-slot / binding /
-   binding-list-item) plus the namespace entity. Suitable for any
+  "Builds the production graph schema (fn / slot / fn-slot / input-binding) plus the namespace entity. Suitable for any
    integration test that needs the live storage shape."
   []
   (graph-schema/build-schema (mds/create-builder)))
@@ -144,56 +143,10 @@
 
 
 (defn create-binding!
-  "Creates a binding row at `(fn-id, slot-id)`. Pass any combination of
-   `:value`, `:ref-fn-id`, `:rename-to`, `:type-override-fn-id`,
-   `:list-append`, `:list-closed`, `:description`."
-  [storage fn-id slot-id & {:as fields}]
-  (sp/create-entity storage :binding
-                    (merge {:fn-id fn-id :slot-id slot-id} fields)))
-
-
-(defn create-list-item!
-  "Creates a binding-list-item row under `binding-id` at `position`."
-  [storage binding-id position & {:keys [value ref-fn-id literal]}]
-  (sp/create-entity storage :binding-list-item
-                    (cond-> {:binding-id binding-id :position position}
-                      (some? value) (assoc :value value)
-                      ref-fn-id (assoc :ref-fn-id ref-fn-id)
-                      (some? literal) (assoc :literal literal))))
-
-
-(defn create-arg!
-  "Compatibility helper that bridges legacy `arg`-table call sites to
-   the slot/binding model. Two flavours:
-
-   1. **Primary form** (no `:source-id`): creates a slot owned by
-      `fn-id` and attaches it via fn-slot. Returns the slot record.
-
-   2. **Inherited form** (`:source-id` set, slot record/id passed as
-      the source): emits a binding row at `(fn-id, source-slot-id)`
-      with `:value` or `:ref-id` as supplied.
-
-   New tests should call `create-slot!` / `create-fn-slot!` /
-   `create-binding!` directly; this shim only exists so existing
-   integration tests can link against the new helpers without
-   wholesale rewrite."
-  ([storage fn-id opts]
-   (create-arg! storage fn-id opts 0))
-  ([storage fn-id
-    {arg-name :name arg-type :type
-     :keys [source-id value ref-id]} position]
-   (cond
-     source-id
-     (let [;; `:source-id` carries the slot record / slot-id directly
-           ;; in the new model — primary args (form 1 above) return the
-           ;; slot row, so callers thread `(:id slot)` here.
-           slot-id source-id]
-       (cond
-         (some? value) (create-binding! storage fn-id slot-id :value value)
-         (some? ref-id) (create-binding! storage fn-id slot-id :ref-fn-id ref-id)
-         :else nil))
-
-     :else
-     (let [slot (create-slot! storage arg-name (or arg-type :any))]
-       (create-fn-slot! storage fn-id (:id slot) position)
-       slot))))
+  "Connect a field to a referenced function in the raw storage fixture."
+  [storage fn-id slot-id & {:keys [ref-fn-id]}]
+  (let [id (random-uuid)]
+    (access/with-binding-write fn-id id
+                               #(sp/create-entity storage :input-binding
+                                                  {:id id :fn-id fn-id :scope-path [] :target-path [slot-id]
+                                                   :expression-kind "ref" :value-present false :ref-fn-id ref-fn-id}))))

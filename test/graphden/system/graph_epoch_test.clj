@@ -559,7 +559,7 @@
         (testing "failed publication retains its pending epoch for recovery"
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"publication failed"
                 (br-epoch/call-with-published-write!
-                  base #(do (epoch/bump! base :binding)
+                  base #(do (epoch/bump! base :input-binding)
                             (throw (ex-info "publication failed" {}))))))
           (is (false? (:noted? (get @(:graph-epoch-local base) (epoch/current base))))))
         (testing "an outer transaction cannot publish before commit or rollback"

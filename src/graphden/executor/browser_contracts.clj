@@ -51,13 +51,13 @@
 
 
 (defn owner-form
-  "Select only an exact trusted legacy or prepared V2 storage declaration.
+  "Match the stored declaration against the published type contract.
    Nominal identities are compared, never inferred from equal rich bodies."
-  [{expected :fn canonical :canonical-fn} row]
+  [{expected :fn} row]
   (let [fields [:id :name :parent-ids :base-fn-id :element-fn-id
                 :return-type-fn-id :anonymous-hash :constraint]]
-    (some #(when (and % (same-shape? (select-keys % fields) (select-keys row fields))) %)
-          [expected canonical])))
+    (when (and expected (same-shape? (select-keys expected fields) (select-keys row fields)))
+      expected)))
 
 
 (defn matches-owner?

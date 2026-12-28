@@ -51,7 +51,13 @@
 
     (query-identity-candidates
       [_ entity where _ max-candidates]
-      (let [where (bounded/candidate-where entity where max-candidates)
+      ;; These rows represent compiler expressions in memory. Persisted
+      ;; source only accepts owner predicates for the stored input model.
+      (let [where (if-let [owner ({:binding :fn-id :binding-list-item :binding-id} entity)]
+                    (if (some? (get where owner))
+                      (select-keys where [owner :id])
+                      (throw (ex-info "Missing expression owner" {:entity entity})))
+                    (bounded/candidate-where entity where max-candidates))
             rows (filterv (fn [row]
                             (every? (fn [[field values]]
                                       (contains? (set (if (coll? values) values [values]))

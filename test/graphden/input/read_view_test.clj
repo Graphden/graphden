@@ -232,3 +232,25 @@
         (is (= [0 0] (frontier 6 2)))
         (is (= :stored-input-function-limit (frontier 5 2)))
         (is (= :stored-input-function-limit (frontier 6 1)))))))
+
+
+(deftest interface-access-verifies-type-structure-before-following-edges
+  (let [id (random-uuid)
+        field (random-uuid)
+        row {:id id :name "result"}
+        slot {:id field :name "value" :type-fn-id (random-uuid) :required true}
+        link {:id (random-uuid) :fn-id id :slot-id field :position 0}
+        contract {:fn row :slots [slot] :fn-slots [link]}
+        policy (constantly {:type-contract contract})
+        verify (fn [owner slots members bindings]
+                 (let [{:keys [contracts fns]} (#'view/authorize-rows nil policy {id owner} true)]
+                   (#'view/check-type-contracts! contracts fns members slots bindings)))]
+    (is (nil? (verify row {field slot} [link] [])))
+    (doseq [[owner fields members bindings]
+            [[(assoc row :input-type-fn-id (random-uuid)) {field slot} [link] []]
+             [(assoc row :parent-ids [(random-uuid)]) {field slot} [link] []]
+             [row {field (assoc slot :type-fn-id (random-uuid))} [link] []]
+             [row {field slot} [(assoc link :position 1)] []]
+             [row {field slot} [link] [{:fn-id id :value-present true}]]]]
+      (is (thrown? clojure.lang.ExceptionInfo (verify owner fields members bindings))))
+    (is (thrown? clojure.lang.ExceptionInfo (#'view/authorized-source nil policy {id row})))))

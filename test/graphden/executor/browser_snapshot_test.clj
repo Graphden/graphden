@@ -563,9 +563,7 @@
         export-snapshot snapshot/export-snapshot
         run (fn [snapshot rich entries]
               (let [graph (:graph snapshot)
-                    storage (remote/from-bundle {:fn (:fns graph) :slot (:slots graph)
-                                                 :fn-slot (:fn-slots graph) :binding (:bindings graph)
-                                                 :binding-list-item (:list-items graph) :ns (:namespaces snapshot)})]
+                    storage (source/projected-storage graph (:namespaces snapshot))]
                 (preview/export-current {:storage storage :rich-types-atom (atom rich) :base-fns {}} entries)))]
     (with-redefs [tenancy/tenancy-addon-active? (constantly false)
                   source/with-snapshot (fn [storage f] (swap! calls conj :database) (f storage (constantly nil)))
@@ -849,8 +847,8 @@
         id (random-uuid)
         row {:kind :fn :id id :parent-ids [] :constraint [:fn {:item :request} :int #{}]}
         encoded (first (persisted/encode-rows [row] {:request dependency} "fixture"))
-        contract {:fn row :canonical-fn encoded :slots [] :fn-slots []}]
-    (is (contracts/matches? contract row [] [] []))
+        contract {:fn encoded :slots [] :fn-slots []}]
+    (is (not (contracts/matches? contract row [] [] [])))
     (is (contracts/matches? contract encoded [] [] []))
     (is (not (contracts/matches? contract
                                  (assoc-in encoded [:constraint 1 :item 1] (str (random-uuid))) [] [] [])))))

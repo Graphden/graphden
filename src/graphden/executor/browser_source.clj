@@ -14,7 +14,6 @@
     [graphden.executor.revision-manifest :as manifest]
     [graphden.executor.source-recipe-replay :as replay]
     [graphden.input.read-view :as input-view]
-    [graphden.storage.bounded-query :as bounded]
     [graphden.storage.grouped-read :as grouped]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.remote.core :as remote]
@@ -116,7 +115,8 @@
    advisory cache keep the ordinary bounded-query path."
   [storage ids budget]
   (let [where {:fn-id (vec ids)}]
-    (if (or *prefetched* (not (satisfies? sp/StorageGroupedRead storage)))
+    (if (or *prefetched* (not (satisfies? sp/StorageGroupedRead storage))
+            (not (satisfies? sp/StorageBoundedQuery storage)))
       [(limited-query storage :fn-slot where budget)
        (limited-query storage :binding where budget)]
       (try
@@ -124,12 +124,11 @@
               (mapv (fn [entity]
                       (check-snapshot!)
                       (let [remaining (- max-rows @budget)
-                            candidates (bounded/candidate-ids storage entity where nil remaining)
-                            physical-count (or (::sp/candidate-count (meta candidates))
-                                               (count candidates))]
+                            candidates (sp/query-identity-candidates storage entity where nil remaining)
+                            physical-count (max (count candidates) (::sp/candidate-count (meta candidates) 0))]
                         (when (> physical-count remaining) (reject! :source-row-limit))
                         (swap! budget + physical-count)
-                        {:op :query :entity entity :where (assoc where :id candidates)}))
+                        {:op :query :entity entity :where (assoc where :id (mapv :id candidates))}))
                     [:fn-slot :binding])]
           (check-snapshot!)
           (grouped/read-operations storage requests))
@@ -204,12 +203,25 @@
 (def ^:dynamic *installed-inputs* nil)
 
 
+(defn- projected-rows
+  [index ids budget]
+  (check-snapshot!)
+  (let [groups (keep @index (distinct (seq ids)))]
+    (when (> (swap! budget + (reduce + 0 (map count groups))) max-rows)
+      (reject! :source-row-limit))
+    (into [] cat groups)))
+
+
 (defn- projected-expressions
   [storage ids budget _fns _authorize!]
-  (let [[fn-slots bindings] (owner-rows storage ids budget)]
-    [fn-slots bindings (if (seq bindings)
-                         (limited-query storage :binding-list-item {:binding-id (mapv :id bindings)} budget)
-                         [])]))
+  (if-let [{:keys [by-owner by-binding]} (::projection (meta storage))]
+    (let [members (limited-query storage :fn-slot {:fn-id (vec ids)} budget)
+          bindings (projected-rows by-owner ids budget)]
+      [members bindings (projected-rows by-binding (map :id bindings) budget)])
+    (let [[fn-slots bindings] (owner-rows storage ids budget)]
+      [fn-slots bindings (if (seq bindings)
+                           (limited-query storage :binding-list-item {:binding-id (mapv :id bindings)} budget)
+                           [])])))
 
 
 (defn- expressions
@@ -615,8 +627,10 @@
   "Index the browser compiler's already authorized expressions for checking
    and cohort traversal. The remote graph wire format contains only stored rows."
   [{:keys [fns slots fn-slots bindings list-items input-bindings]} namespaces]
-  (remote/from-bundle {:fn fns :slot slots :fn-slot fn-slots :ns namespaces
-                       :input-binding input-bindings :binding bindings :binding-list-item list-items}))
+  (vary-meta (remote/from-bundle {:fn fns :slot slots :fn-slot fn-slots :ns namespaces
+                                  :input-binding input-bindings})
+             assoc ::projection {:by-owner (delay (group-by :fn-id bindings))
+                                 :by-binding (delay (group-by :binding-id list-items))}))
 
 
 (defn project-cohort

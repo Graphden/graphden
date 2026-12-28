@@ -107,24 +107,49 @@
     (verify! entity owners rows)))
 
 
-(defn- authorized-source
-  [storage authorize! fns]
+(defn- authorize-rows
+  [storage authorize! fns allow-types?]
   (when-let [prepare! (:graphden.tenancy.context/prepare-namespaces (meta authorize!))]
     (prepare! (vals fns)))
   (let [result (reduce-kv
                  (fn [result id row]
-                   (case (authorize! row)
-                     nil (-> result (update :owners conj id) (assoc-in [:fns id] row))
-                     :bare-type (if (contracts/bare-primitive-owner? row)
-                                  ;; Resolve the shipped type from the canonical ID only.
-                                  (assoc-in result [:fns id] {:id id})
-                                  (context/reject! :primitive-type-source-mismatch {}))
-                     (context/reject! :input-source-interface-only {})))
+                   (let [permission (authorize! row)]
+                     (case permission
+                       nil (-> result (update :owners conj id) (assoc-in [:fns id] row))
+                       :bare-type (if (contracts/bare-primitive-owner? row)
+                                    ;; Resolve the shipped type from the canonical ID only.
+                                    (assoc-in result [:fns id] {:id id})
+                                    (context/reject! :primitive-type-source-mismatch {}))
+                       (if-let [contract (when allow-types? (:type-contract permission))]
+                         (if (and (nil? (:input-type-fn-id row)) (contracts/matches-owner? contract row))
+                           (-> result (update :owners conj id)
+                               (assoc-in [:fns id] row)
+                               (assoc-in [:contracts id] contract))
+                           (context/reject! :public-type-contract-mismatch {}))
+                         (context/reject! :input-source-interface-only {})))))
                  {:owners #{} :fns {}} fns)]
     (when-let [[snapshot ids] *dependency-capture*]
       (when (identical? snapshot storage)
         (vswap! ids into (keys (:fns result)))))
     result))
+
+
+(defn- authorized-source
+  [storage authorize! fns]
+  (authorize-rows storage authorize! fns false))
+
+
+(defn- check-type-contracts!
+  "Verify the entire type frontier before following any type edge. Interface
+   access cannot authorize a stored binding, even on a nominal type."
+  [expected fns members slots bindings]
+  (when (seq expected)
+    (let [by-owner (group-by :fn-id members)
+          bodies (group-by :fn-id bindings)]
+      (doseq [[id contract] expected
+              :let [links (by-owner id)]]
+        (when-not (contracts/matches? contract (fns id) (map (comp slots :slot-id) links) links (bodies id))
+          (context/reject! :public-type-contract-mismatch {}))))))
 
 
 (defn- dependencies
@@ -263,13 +288,14 @@
       view
       (let [_ (when (> (+ (count pending) (count (:fns view))) (+ max-functions max-descriptors))
                 (context/reject! :stored-input-function-limit {}))
-            {:keys [fns owners]} (authorized-source storage authorize! (exact-rows storage :fn pending))
-            binding-owners (into #{} (filter #(get-in fns [% :input-type-fn-id])) owners)
+            {:keys [fns owners contracts]} (authorize-rows storage authorize! (exact-rows storage :fn pending) true)
+            binding-owners (into (set (keys contracts)) (filter #(get-in fns [% :input-type-fn-id])) owners)
             [members bindings candidates relations] (read-frontier storage owners binding-owners candidates relations)
             _ (verify-rows! authorize! :fn-slot owners members)
             _ (verify-rows! authorize! :input-binding binding-owners bindings)
             slots (exact-rows storage :slot (into #{} (map :slot-id) members))
             _ (verify-rows! authorize! :slot (keys slots) (vals slots))
+            _ (check-type-contracts! contracts fns members slots bindings)
             edges (if detached?
                     (map (fn [row]
                            (if (detached? row)

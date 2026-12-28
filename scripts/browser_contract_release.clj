@@ -38,9 +38,8 @@
         names-to-ids (into {} (map (fn [definition]
                                      [(:name definition) (ids/fn-id fn-namespace (:name definition))])) fns)]
     (mapcat (fn [definition]
-              (let [rows (parse/parse-fn-def (assoc definition :namespace fn-namespace) names-to-ids)
-                    encoded (into {} (map (juxt :id identity)) (persisted/encode-rows rows names-to-ids fn-namespace))]
-                (mapv #(with-meta % {:canonical-row (get encoded (:id %))}) rows)))
+              (let [rows (parse/parse-fn-def (assoc definition :namespace fn-namespace) names-to-ids)]
+                (persisted/encode-rows rows names-to-ids fn-namespace)))
             (filter #(contains? names (:name %)) fns))))
 
 
@@ -56,7 +55,7 @@
                       (into {}
                             (map (fn [row]
                                    (let [junctions (vec (get by-owner (:id row)))]
-                                     [(:id row) {:fn row :canonical-fn (or (:canonical-row (meta row)) row)
+                                     [(:id row) {:fn row
                                                  :fn-slots junctions
                                                  :slots (mapv #(get slots (:slot-id %)) junctions)}])))
                             (:fn grouped)))))

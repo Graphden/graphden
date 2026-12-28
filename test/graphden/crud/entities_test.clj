@@ -570,9 +570,11 @@
               (entities/create-entity
                 :fn {:name "_via-meta-put" :parent-ids [(:id vmp)]} c))))
 
-      (testing "parent :vault-metadata-get → ALLOWED (read-only)"
-        (is (some? (entities/create-entity
-                     :fn {:name "_via-meta-get" :parent-ids [(:id vmg)]} c))))
+      (testing "read-only metadata passes the vault gate but still requires an authorized writer"
+        (let [data {:name "_via-meta-get" :parent-ids [(:id vmg)]}]
+          (is (nil? (#'entities/secret-leaf-capability-rej storage data)))
+          (is (= :authz/forbidden (try (entities/create-entity :fn data c)
+                                       (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))
 
       (testing "a marker alone cannot authorize an unverified vault write"
         (is (thrown? clojure.lang.ExceptionInfo
@@ -615,23 +617,19 @@
                                            :_admin-secret-create true} c)))
         (is (empty? (sp/query-entities storage :fn {:name "_allowed"}))))
 
-      (testing "non-secret-leaf fn-defs are unaffected"
+      (testing "an ordinary parent passes the vault gate"
         (let [other (setup/create-base-fn! storage "other-base" :text)]
-          (is (some? (entities/create-entity
-                       :fn
-                       {:name "_normal" :parent-ids [(:id other)]}
-                       c)))))
+          (is (nil? (#'entities/secret-leaf-capability-rej storage {:parent-ids [(:id other)]})))))
 
-      (testing "F2: the UPDATE path is gated too — a plain fn PUT to
-                re-parent onto a gated base-fn is refused"
+      (testing "generic updates cannot replace a structured parent with a secret source"
         (let [other (setup/create-base-fn! storage "other-base-2" :text)
-              plain (entities/create-entity
-                      :fn {:name "_plain-to-reparent" :parent-ids [(:id other)]} c)]
-          (is (thrown-with-msg?
-                clojure.lang.ExceptionInfo #"created via POST /api/secrets"
-                (entities/update-entity :fn (:id plain) {:parent-ids [(:id sl)]} c)))
-          (testing "an update that doesn't touch :parent-ids is unaffected"
-            (is (some? (entities/update-entity :fn (:id plain) {:description "note"} c))))))
+              plain (setup/create-derived! storage {:id (random-uuid) :name "_plain-to-reparent"
+                                                    :parent-ids [(:id other)]})]
+          (is (= :authz/forbidden
+                 (try (entities/update-entity :fn (:id plain) {:parent-ids [(:id sl)]} c)
+                      (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
+          (is (= [(:id other)] (:parent-ids (sp/read-entity storage :fn (:id plain)))))
+          (is (some? (entities/update-entity :fn (:id plain) {:description "note"} c)))))
       (finally (sp/close storage)))))
 
 

@@ -1,7 +1,6 @@
 (ns graphden.input.repeated-call
   "Recognize repeated calls to the same checked database program with identical inputs."
   (:require
-    [graphden.input.callback-map :as callback]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.scoped-program-memo :as scoped]))
 
@@ -228,9 +227,8 @@
 
 (defn- selector-input?
   [analysis {:keys [scopes expressions]} external {:keys [op lexical-value-owner target-id scope]}]
-  (when (and (= :invoke op) lexical-value-owner (= callback/selector-id target-id)
-             (domain/native? analysis scopes scope target-id
-                             {:envelope :any :preferred :any :secondary :any :fallback :any} :any #{}))
+  (when (and (= :invoke op) lexical-value-owner (= target-id (get-in scopes [scope :base-fn-id]))
+             (domain/collection-op? analysis scopes scope :select-envelope))
     (let [argument #(expressions [scope (get-in scopes [scope :argument-paths %])])
           envelope (argument :envelope)
           carrier (:source envelope)]

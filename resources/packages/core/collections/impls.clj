@@ -1041,11 +1041,11 @@
   {:first {:collection-op :first-item :impl first-fn :taint-propagate? true}
    :rest {:collection-op :remaining-items :impl rest-fn :taint-propagate? true}
    :cons {:impl cons-fn :taint-propagate? true}
-   :conj {:impl conj-any-fn :return-type-rule conj-return-rule
+   :conj {:collection-op :add-item :impl conj-any-fn :return-type-rule conj-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :get {:impl get-fn :lookup-mode :key :return-type-rule get-return-rule
          :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :_callback-envelope-value {:impl callback-envelope-value :taint-propagate? true}
+   :_callback-envelope-value {:collection-op :select-envelope :impl callback-envelope-value :taint-propagate? true}
    :get-in {:impl get-in-fn :lookup-mode :path :return-type-rule get-in-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :assoc {:impl assoc-any-fn :map-key-arg :key :return-type-rule assoc-return-rule

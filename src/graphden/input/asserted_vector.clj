@@ -3,26 +3,20 @@
   (:require
     [graphden.input.list-read-domain :as domain]
     [graphden.input.variables :as variables]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
-
-
-(def ^:private assertion (ids/fn-id "core.logic" :assert-eq))
-(def ^:private actual-path [(ids/slot-id assertion :actual)])
-(def ^:private expected-path [(ids/slot-id assertion :expected)])
 
 
 (defn- asserted-operand
   [analysis expressions scopes]
   (let [root (:root-scope analysis)
-        address [root actual-path]
+        address [root (:actual (domain/root-arguments analysis))]
         node (get-in analysis [:scopes []])
         input (get-in node [:bindings address])
-        literal (get expressions [root expected-path])
+        literal (get expressions [root (:expected (domain/root-arguments analysis))])
         {child :scope :keys [binding-id target-id op]} (get expressions address)]
-    (when (and (domain/native? analysis scopes root assertion '{:actual a :expected a} 'a #{})
+    (when (and (domain/control-op? analysis scopes root :assert-equal)
                (= :literal (:op literal)) (vector? (:value literal))
-               (= {:kind :value :value (:value literal)} (get-in node [:bindings [root expected-path] :expression]))
+               (= {:kind :value :value (:value literal)} (get-in node [:bindings [root (:expected (domain/root-arguments analysis))] :expression]))
                (= :invoke op) (uuid? binding-id) (= binding-id (:binding-id input))
                (= child [(first root) [binding-id]]) (= :value (get-in input [:reference :mode]))
                (= target-id (get-in analysis [:scopes (second child) :fn-id]))
@@ -54,9 +48,9 @@
 (defn lookup-comparison-read-type
   "The literal comparison establishes the list contract of its result."
   [analysis expressions scopes [scope path :as address] expected]
-  (when (and (= scope (:root-scope analysis)) (= path actual-path) (types/list-type? expected))
+  (when (and (= scope (:root-scope analysis)) (= path (:actual (domain/root-arguments analysis))) (types/list-type? expected))
     (let [node (get-in analysis [:scopes (second scope)])
-          expected-address [scope expected-path]
+          expected-address [scope (:expected (domain/root-arguments analysis))]
           literal (get expressions expected-address)
           value (:value literal)
           literal-type (when (vector? value)
@@ -74,7 +68,7 @@
                     (get-in analysis [:scopes (second child) :signature :return]))
                  (= #{:coll :key :default} (set (keys lookup))) (= :any (:key lookup) (:default lookup))
                  (= #{:null [:list :any] '[:map a :any]} (set (types/union-members (:coll lookup))))
-                 (domain/native? analysis scopes scope assertion '{:actual a :expected a} 'a #{})
+                 (domain/control-op? analysis scopes scope :assert-equal)
                  (= :key (get-in scopes [child :root-entry :lookup-mode]))
                  (domain/native? analysis scopes child (get-in scopes [child :root-entry :fn-id]) lookup :any #{}))
         :any))))

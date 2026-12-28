@@ -26,7 +26,6 @@
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as input-view]
     [graphden.input.rows :as rows]
-    [graphden.input.type-values :as type-values]
     [graphden.lint.core :as lint]
     [graphden.packages.owned :as owned]
     [graphden.storage.protocol.core :as sp]
@@ -119,9 +118,8 @@
 
 
 (defn- index-targets
-  [graph {:keys [fn-id ref-fn-id resolver-fn-id type-override-fn-id] :as row}]
-  (let [type-id (or type-override-fn-id (type-values/reference-id row))
-        targets (remove nil? [ref-fn-id resolver-fn-id type-id])]
+  [graph {:keys [fn-id ref-fn-id resolver-fn-id type-override-fn-id]}]
+  (let [targets (remove nil? [ref-fn-id resolver-fn-id type-override-fn-id])]
     (if (seq targets)
       (update-in graph [::input-targets fn-id] (fnil into #{}) targets)
       graph)))

@@ -705,7 +705,7 @@
    :description "Render a guarded outcome only after the writer has committed or rolled back its truthy error sentinel. Keep optional response keys compatible."
    :parent :ensure-type
    :input {:value {:type :any, :description "Value to validate; never included in error data.", :required true}, :type {:type :any, :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return.", :required true}}
-   :bind {:type [:value [:graphden.input/nominal "5657b2e8-1924-5620-bad7-7f125f7111b8"]], :value [:ref :web.crud/_apply-formatted-outcome]}
+   :bind {:type [:value [:map :keyword :any]], :value [:ref :web.crud/_apply-formatted-outcome]}
    :return-type :keyword-map}
 
   {:name :_apply-create-parsed :parent :zipmap

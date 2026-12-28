@@ -17,7 +17,7 @@
   (let [groups [:map :uuid [:list [:map :keyword :any]]]
         group (assoc-in (native "core.hof" :group-by '{:coll [:union :null [:list a]] :key-fn [:fn {:item a} b #{} :unknown]}
                                 '[:map b [:list a]]) [:root-entry :collection-op] :group-items)
-        check (native "core.logic" :ensure-type {:type :any :value :any} :any)
+        check (assoc-in (native "sample" :check {:type :any :value :any} :any) [:root-entry :control-op] :validate-value)
         owner (random-uuid) edge (random-uuid) target (random-uuid)
         child [owner [edge]] key-scope [owner [edge (random-uuid)]]
         address [[owner []] [(random-uuid)]]

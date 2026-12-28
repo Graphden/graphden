@@ -6,6 +6,12 @@
     [graphden.types.core :as types]))
 
 
+(defn root-arguments
+  "Physical argument paths from the analyzed root declaration."
+  [analysis]
+  (get-in analysis [:scopes [] :signature-source :argument-paths]))
+
+
 (defn native-source?
   [{:keys [base-fn-id root-entry argument-paths]} id fields returned effects]
   (and (= id base-fn-id (:fn-id root-entry)) (= fields (:args root-entry)) (= returned (:return root-entry))
@@ -108,6 +114,8 @@
     :group-items [{:key-fn [:fn {:item a} b #{} :unknown] :coll [:union :null [:list a]]} [:map b [:list a]]]
     :fold-items [{:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]} a]
     :realize-vector [{:coll [:list a]} [:list a]]
+    :add-item [{:coll [:union :null [:list :any] [:map a :any]] :item :any} :any]
+    :select-envelope [{:envelope :any :preferred :any :secondary :any :fallback :any} :any]
     :map-keys [{:map [:map k v]} [:list k]]
     :map-values [{:map [:map k v]} [:list v]]
     :select-fields [{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any]]})
@@ -115,7 +123,12 @@
 
 (def ^:private control-contracts
   '{:choose [{:test :any :then a :else b} [:union a b]]
+    :assert-equal [{:actual a :expected a} a]
+    :decode-json [{:string :text :keywordize :bool} :jsonb]
+    :decode-edn [{:string [:union :null :text]} :any]
     :compare-equal [{:a a :b a} :bool]
+    :validate-value [{:type :any :value :any} :any]
+    :encode-json [{:data :jsonb} :text]
     :catch-error [{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]} [:union a b]]
     :apply-one [{:func [:fn {:arg a} b :any :unknown] :arg a} b]
     :invoke-one [{:func [:fn {:arg a} b :any :unknown] :arg a} b]})
@@ -483,8 +496,8 @@
   (let [{:keys [scope target-id binding-id]} (expressions anchor)
         binding (get-in analysis [:scopes (second (first anchor)) :bindings anchor])
         preferred (get-in scopes [scope :argument-paths :preferred])]
-    (and (= target-id (ids/fn-id "core.collections" :_callback-envelope-value)
-            (get-in scopes [scope :base-fn-id]))
+    (and (= target-id (get-in scopes [scope :base-fn-id]))
+         (collection-op? analysis scopes scope :select-envelope)
          (:host-selector? binding) (uuid? binding-id) (= binding-id (:binding-id binding))
          (= {:op :literal :value :storage-query}
             (select-keys (expressions [scope preferred]) [:op :value]))

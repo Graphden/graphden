@@ -7,14 +7,14 @@
 
 (deftest asserted-native-record-requires-the-actual-literal-and-verified-implementation
   (let [[owner writer field] (repeatedly 3 random-uuid)
-        native (ids/fn-id "core.logic" :ensure-type)
+        native (ids/fn-id "sample" :check)
         address [[owner []] [field]]
         producer [owner [writer]]
         expected {:id [:union :null :uuid] :metadata :jsonb}
         paths (into {} (map #(vector % [(ids/slot-id native %)])) [:type :value])
         type-address [producer (:type paths)]
         abi {:base-fn-id native :argument-paths paths
-             :root-entry {:fn-id native :namespace "core.logic" :name :ensure-type
+             :root-entry {:fn-id native :namespace "sample" :name :check :control-op :validate-value
                           :args {:value :any :type :any} :return :any :effects #{}}}
         expressions {address {:op :invoke :type expected :binding-id writer :target-id native :scope producer}
                      type-address {:op :literal :type :any :value expected}}

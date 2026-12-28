@@ -550,10 +550,10 @@
 ;; even a HASH of a secret leaks the value (rainbow tables, length
 ;; oracles), so the propagator is mandatory here.
 (def impls
-  {:to-json-string {:impl to-json-string :taint-propagate? true}
+  {:to-json-string {:control-op :encode-json :impl to-json-string :taint-propagate? true}
    :to-json-pretty {:impl to-json-pretty :taint-propagate? true}
-   :parse-json {:impl parse-json :taint-propagate? true}
-   :parse-edn {:impl parse-edn :taint-propagate? true}
+   :parse-json {:control-op :decode-json :impl parse-json :taint-propagate? true}
+   :parse-edn {:control-op :decode-edn :impl parse-edn :taint-propagate? true}
    :fn-def-id {:impl fn-def-id :taint-propagate? true}
    :platform-owned-def? {:impl platform-owned-def? :taint-propagate? true}
    :system-property system-property-fn

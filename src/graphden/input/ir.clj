@@ -260,7 +260,7 @@
               [:list map-type]))
           (and (not outer-list?) (= #{:null [:list :any]} (disj arms (first maps)))
                (or (lookup-argument? analysis address :coll)
-                   (native-argument? analysis address "core.collections" :conj :coll)
+                   (collection-argument? (get-in analysis [:scopes (second (first address)) :signature-source]) (second address) :add-item :coll)
                    (nil-predicate-read? analysis address expected op)))
           [:union :null [:list :any] [:map :any :any]]
           (and (not outer-list?) (= #{:null} (disj arms (first maps)))
@@ -899,8 +899,7 @@
           {:keys [op binding-id target-id type] child :scope} (get expressions origin)
           bound (get-in analysis [:scopes use-path :bindings origin])
           producer (get-in analysis [:scopes (second child)])
-          result (get-in producer [:signature :return])
-          serializer (ids/fn-id "core.system" :to-json-string)]
+          result (get-in producer [:signature :return])]
       ;; Native map returns a sequence. The JSON serializer accepts it as an
       ;; array, so this private forwarding port can retain a sequence check.
       (when (and (= :invoke op) (= :jsonb type (:expected-type bound))
@@ -915,8 +914,8 @@
           (when (and sink (empty? others) (or (= address origin) (= address sink))
                      (= {:op :read :type :jsonb :source origin}
                         (select-keys (get expressions sink) [:op :type :source]))
-                     (= [(ids/slot-id serializer :data)] (second sink))
-                     (list-domain/native? analysis scopes (first sink) serializer {:data :jsonb} :text #{}))
+                     (= (get-in scopes [(first sink) :argument-paths :data]) (second sink))
+                     (list-domain/control-op? analysis scopes (first sink) :encode-json))
             [:list :any]))))))
 
 
@@ -948,7 +947,7 @@
                                     (lookup-abi/dictionary-reader-argument (get-in scopes [(first address) :root-entry]) 'a)))))
                    (and (= actual-type [:map :any :any])
                         (or (= expected actual-type) (obligations/materializable-record? expected))
-                        (native-argument? analysis address "core.logic" :assert-eq :actual))
+                        (control-argument? analysis address :assert-equal :actual))
                    (and (= [:map :any :any] expected expected-type) (types/map-type? actual-type))
                    (and (= :any actual-type) (= expected expected-type)
                         (collection-argument? analysis scopes address :transform-items :coll)
@@ -962,7 +961,7 @@
                             (and (types/list-type? expected) (jsonb-scalar-union? (types/list-elem expected))
                                  ;; These native operations already realize their full input.
                                  (or (collection-argument? analysis scopes address :realize-vector :coll)
-                                     (native-argument? analysis address "core.collections" :distinct :coll)
+                                     (collection-argument? analysis scopes address :unique-items :coll)
                                      (collection-argument? analysis scopes address :filter-items :coll)
                                      (collection-argument? analysis scopes address :transform-items :coll)))))))
         expected))))
@@ -1080,7 +1079,7 @@
         (let [actual (get-in analysis [:scopes scope :bindings address :reference :actual-type])]
           (when (or (= [:list [:map :keyword :any]] expected actual)
                     (and (= :invoke op) (= [:list :text] expected actual)
-                         (native-argument? analysis address "core.logic" :assert-eq :actual))
+                         (control-argument? analysis address :assert-equal :actual))
                     (and (= [:list :any] actual) (contains? #{:bool :text :int :numeric :keyword :uuid} (types/list-elem expected))))
             expected))
         ;; A checked literal or producer can select a concrete arm without
@@ -1469,7 +1468,7 @@
                        (= :literal (get-in expressions [source :op]))
                        (= expected (get-in expressions [source :type]))
                        (vector? (get-in expressions [source :value]))
-                       (native-argument? analysis address "core.collections" :conj :coll))
+                       (collection-argument? (get-in analysis [:scopes (second (first address)) :signature-source]) (second address) :add-item :coll))
               expected)
             (when (= :invoke (get-in expressions [source :op]))
               (projected-sequence-result analysis expressions address source domain))
@@ -1727,8 +1726,7 @@
                (:callback-selector? binding)
                (= path (get-in scopes [scope :argument-paths :value]))
                (list-domain/nil-fallback? analysis scopes scope)
-               (list-domain/native? analysis scopes (list-domain/value-scope analysis expressions address)
-                                    callback-map/selector-id {:envelope :any :preferred :any :secondary :any :fallback :any} :any #{}))
+               (list-domain/collection-op? analysis scopes (list-domain/value-scope analysis expressions address) :select-envelope))
       (assoc (mapped-records/->ComputedElements :keyword) :nullable? true))))
 
 
@@ -1744,8 +1742,7 @@
         (let [binding (get-in analysis [:scopes (second scope) :bindings source])
               producer (list-domain/value-scope analysis expressions source)]
           (when (and (:callback-selector? binding) (= expected (:expected-type binding))
-                     (list-domain/native? analysis scopes producer callback-map/selector-id
-                                          {:envelope :any :preferred :any :secondary :any :fallback :any} :any #{}))
+                     (list-domain/collection-op? analysis scopes producer :select-envelope))
             (assoc (mapped-records/->ComputedElements :keyword) :nullable? true)))))))
 
 
@@ -1855,8 +1852,7 @@
    validation for every supplied flag, including projected reads."
   [analysis expressions scopes [scope path :as address] expected]
   (when (= :bool expected)
-    (let [parser (ids/fn-id "core.system" :parse-json)
-          flag (ids/slot-id parser :keywordize)]
+    (let [[flag] (get-in scopes [scope :argument-paths :keywordize])]
       (when (= [flag] path)
         (let [source (if (= :invoke (:op (expressions address))) address (checked-projection-source analysis expressions address expected #{}))
               node (get-in analysis [:scopes (second scope)])
@@ -1867,9 +1863,8 @@
           (when (and source producer (= path (second source))
                      (false? (:required (descriptor/find-node (:configured-contract node) path)))
                      (or (:host-selector? binding) (:callback-selector? binding))
-                     (list-domain/native? analysis scopes scope parser {:string :text :keywordize :bool} :jsonb #{})
-                     (list-domain/native? analysis scopes producer callback-map/selector-id
-                                          {:envelope :any :preferred :any :secondary :any :fallback :any} :any #{})
+                     (list-domain/control-op? analysis scopes scope :decode-json)
+                     (list-domain/collection-op? analysis scopes producer :select-envelope)
                      (= [[:literal :keywordize] [:literal flag] [:literal nil]] (mapv operand [:preferred :secondary :fallback])))
             [:union :bool :null]))))))
 
@@ -1970,8 +1965,7 @@
                       (when (and (= :invoke op) (empty? additional-types)
                                  (types/list-type? expected-type)
                                  (when-let [scope (list-domain/value-scope analysis expressions address)]
-                                   (list-domain/native? analysis scopes scope (ids/fn-id "core.system" :parse-edn)
-                                                        {:string [:union :null :text]} :any #{}))
+                                   (list-domain/control-op? analysis scopes scope :decode-edn))
                                  (validatable-type? expected-type))
                         expected-type)
                       (when (and (= :read op) (empty? additional-types))

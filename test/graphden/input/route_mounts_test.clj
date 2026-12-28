@@ -205,7 +205,8 @@
   (let [owner (random-uuid)
         root (ids/fn-id "test.codec" :decode)
         slot (ids/slot-id root :flag)
-        selector-id (ids/fn-id "core.collections" :_callback-envelope-value)
+        selector-id (ids/fn-id "example" :select)
+        args {:envelope :any :preferred :any :secondary :any :fallback :any}
         carrier [[owner []] [(random-uuid)]]
         closure {:raw-envelope-parameters [:request :flag] :call-sites [{:target carrier}]}
         edge (random-uuid)
@@ -214,7 +215,10 @@
         scopes {[] {:signature-source {:base-fn-id root :argument-paths {:flag [slot]}}
                     :bindings {address {:host-selector? true :expected-type :bool :binding-id edge
                                         :expression {:kind :ref :fn-id selector-id}}}}
-                [edge] {:signature-source {:base-fn-id selector-id}
+                [edge] {:signature-source {:base-fn-id selector-id
+                                           :argument-paths (update-vals (zipmap (keys args) (keys args)) #(vector (ids/slot-id selector-id %)))
+                                           :root-entry {:fn-id selector-id :namespace "example" :name :select
+                                                        :collection-op :select-envelope :args args :return :any :effects #{}}}
                         :bindings {(field :envelope) {:expression {:kind :projection :scope (first carrier) :path (second carrier)}}
                                    (field :preferred) {:expression {:kind :value :value :flag}}
                                    (field :secondary) {:expression {:kind :value :value slot}}
@@ -224,6 +228,7 @@
                                                :args {:flag {:required false :type :bool :value value}}}}))
         check #(defaults/envelope (options true) % closure)]
     (is (= {:flag true} (check scopes)))
+    (is (nil? (check (update-in scopes [[edge] :signature-source :root-entry] dissoc :collection-op))))
     (is (= {:flag false} (defaults/envelope (options false) scopes closure)))
     (is (nil? (defaults/envelope {} scopes closure)))
     (is (nil? (check (assoc-in scopes [[] :signature-source :base-fn-id] (random-uuid)))))

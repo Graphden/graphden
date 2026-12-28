@@ -10,7 +10,11 @@
     [graphden.types.core :as types]))
 
 
-(def ^:private compact-selector (ids/fn-id "core.collections" :_callback-envelope-value))
+(defn- selector-scope
+  [analysis scopes {:keys [op target-id scope]}]
+  (when (and (= :invoke op) (= target-id (get-in scopes [scope :base-fn-id]))
+             (domain/collection-op? analysis scopes scope :select-envelope))
+    scope))
 
 
 (def ^:private request-id (ids/fn-id "web.ring-adapter" :ring-request))
@@ -25,16 +29,6 @@
        (= [:container-type :container-materialization] [kind trigger])
        (empty? additional-types)
        (map? expected-type) (= request-keys (set (keys expected-type)))))
-
-
-(defn- native?
-  [analysis scopes scope id]
-  (let [implementation (get scopes scope)
-        signature (get-in analysis [:scopes (second scope) :signature-source])
-        abi (juxt :root-entry :base-fn-id :argument-paths)]
-    (and (= id (:base-fn-id implementation) (get-in implementation [:root-entry :fn-id]))
-         (= #{} (get-in implementation [:root-entry :effects]))
-         (= (abi implementation) (abi signature)))))
 
 
 (defn- argument
@@ -57,19 +51,11 @@
       address)))
 
 
-(defn- call
-  [analysis scopes expression target native]
-  (let [{:keys [op scope target-id]} expression]
-    (when (and (= :invoke op) (= target target-id)
-               (native? analysis scopes scope native))
-      scope)))
-
-
 (defn dictionary-selection?
   "Recognize a native selector reading the private argument of a checked callback."
   [analysis expressions scopes carriers address]
   (when (seq carriers)
-    (when-let [scope (call analysis scopes (expressions address) compact-selector compact-selector)]
+    (when-let [scope (selector-scope analysis scopes (expressions address))]
       (let [{:keys [op source]} (expressions (argument scopes scope :envelope))]
         (and (= :read op) (contains? carriers source))))))
 
@@ -118,7 +104,7 @@
 
 (defn- selector?
   [analysis expressions scopes carrier expression secondary]
-  (when-let [scope (call analysis scopes expression compact-selector compact-selector)]
+  (when-let [scope (selector-scope analysis scopes expression)]
     (let [arg #(get expressions (argument scopes scope %))]
       (and (= {:op :read :source carrier} (select-keys (arg :envelope) [:op :source]))
            (literal? (arg :preferred) :request)

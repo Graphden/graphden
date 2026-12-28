@@ -21,13 +21,12 @@
   [checks])
 
 
-(def ^:private encode-id (ids/fn-id "core.system" :to-json-string))
-(def ^:private type-expression-id (ids/fn-id "core.refinements" :type-expression))
+(def ^:private expression-type [:union :keyword :text [:list :any] [:map :keyword :any]])
 
 
 (defn encoder-source?
   [source]
-  (domain/native-source? source encode-id {:data :jsonb} :text #{}))
+  (domain/control-op? source :encode-json))
 
 
 (defn type-expression-domain?
@@ -37,7 +36,7 @@
 
 (defn type-expression-field?
   [{:keys [type-id type]}]
-  (and (= type-expression-id type-id) (type-expression-domain? type)))
+  (and (uuid? type-id) (type-expression-domain? type)))
 
 
 (defn nullable-type-expression?
@@ -52,18 +51,19 @@
   [analysis [scope path :as address] expected]
   (let [node (get-in analysis [:scopes (second scope)])]
     (when (encoder-source? (:signature-source node))
-      (let [data [scope [(ids/slot-id encode-id :data)]]
+      (let [data [scope (get-in analysis [:scopes (second scope) :signature-source :argument-paths :data])]
             reader (get-in node [:bindings data])
             field (descriptor/find-node (:configured-contract node) path)]
         (and (= expected (:type field)) (type-expression-field? field)
              (or (= address data)
-                 (and (= {:kind :projection :scope scope :path path} (:expression reader))
+                 (and (= (:type-id field) (:type-id (descriptor/find-node (:configured-contract node) (second data))))
+                      (= {:kind :projection :scope scope :path path} (:expression reader))
                       (= [:projection address] ((juxt :mode :source) (:reference reader))))))))))
 
 
 (defn- optional-encoder-input?
   [analysis expressions [scope :as address] expected]
-  (let [data [scope [(ids/slot-id encode-id :data)]]
+  (let [data [scope (get-in analysis [:scopes (second scope) :signature-source :argument-paths :data])]
         input-read (expressions data)]
     (and (= :read (:op input-read)) (:nil-when-absent? input-read)
          (or (= data address) (= address (:source input-read)))
@@ -85,8 +85,9 @@
                             (= at (:address proof)) (= (:binding-id binding) (:binding-id proof))
                             (= :accepted (:type-policy proof))
                             (or (types/record-type? type)
-                                (and (= type (:asserted-type proof) (types/resolve-alias :type-expression))
-                                     (= type-expression-id (:type-override-fn-id proof) (:type-override-fn-id policy))
+                                (and (= type (:asserted-type proof) expression-type)
+                                     (uuid? (:type-override-fn-id proof))
+                                     (= (:type-override-fn-id proof) (:type-override-fn-id policy))
                                      (= [(:binding-id binding) (:fn-id node) [] (second at)]
                                         ((juxt :id :fn-id :scope-path :target-path) policy)))))]
         (when (or (not (:type-override-fn-id proof)) same-type?)
@@ -133,7 +134,7 @@
 (defn decoded-fields
   "Find fields with an exact native decoder or a fixed lookup of its result."
   [analysis expressions scopes scope type]
-  (let [declared (types/resolve-alias :type-expression)]
+  (let [declared expression-type]
     (into #{} (keep (fn [[field operand]]
                       (when (and (= declared (type field)) (decoded? analysis expressions scopes operand declared))
                         field)))
@@ -197,7 +198,7 @@
 (defn- decoder-consumer?
   [analysis scopes [scope path]]
   (let [{:keys [fn-id args return]} (get-in scopes [scope :root-entry])
-        declared (types/resolve-alias :type-expression)]
+        declared expression-type]
     (and (some (fn [[arg p]]
                  (when (= p path)
                    (let [t (get args arg)]
@@ -237,7 +238,7 @@
     (when (and (uuid? (:fn-id node)) (= (:fn-id node)
                                         (get-in node [:bindings address :origin-fn-id]))
                (type-expression-field? (descriptor/find-node (:configured-contract node) path))
-               (= expected (types/resolve-alias :type-expression)))
+               (= expected expression-type))
       (let [arg (fn [s k] [s (get-in scopes [s :argument-paths k])])
             literal (fn [s k] ((juxt :op :value) (expressions (arg s k))))
             choice (domain/value-scope analysis expressions address)
@@ -252,7 +253,7 @@
 
 
 (defn optional-read-type
-  "An optional archived type-expression argument may carry nil through identity reads."
+  "An optional type-expression argument may carry nil through identity reads."
   [analysis expressions scopes address expected]
   (when (types/union-type? expected)
     (loop [[scope path :as at] address seen #{}]
@@ -282,10 +283,12 @@
                          (false? (:required field))
                          (or (optional-encoder-input? analysis expressions at expected)
                              (some (fn [{:keys [binding-id policy-row] :as proof}]
-                                     (and (= binding-id (ids/binding-id (:fn-id frame) (first path)))
-                                          (= [at :accepted expected type-expression-id]
+                                     (and (type-expression-domain? expected)
+                                          (uuid? (:type-override-fn-id proof))
+                                          (= binding-id (ids/binding-id (:fn-id frame) (first path)))
+                                          (= [at :accepted expected (:type-override-fn-id policy-row)]
                                              (mapv proof [:address :type-policy :asserted-type :type-override-fn-id]))
-                                          (= [binding-id (:fn-id frame) [] path type-expression-id nil]
+                                          (= [binding-id (:fn-id frame) [] path (:type-override-fn-id proof) nil]
                                              (mapv policy-row [:id :fn-id :scope-path :target-path :type-override-fn-id :expression-kind]))))
                                    (vals (:metadata-proofs frame)))))
                 (types/make-union [:null expected])))
@@ -326,7 +329,7 @@
     (and getter
          (some (fn [[arg p]]
                  (and (= p path)
-                      (nullable-type-expression? (types/resolve-alias :type-expression)
+                      (nullable-type-expression? expression-type
                                                  (get-in scopes [scope :root-entry :args arg]))))
                (get-in scopes [scope :argument-paths]))
          (domain/key-lookup? analysis scopes getter)
@@ -352,7 +355,7 @@
    operand, an unchanged projection, or a native type inspection."
   [analysis expressions scopes [scope path :as address] expected]
   (let [{:keys [op type]} (expressions address)
-        declared (types/resolve-alias :type-expression)]
+        declared expression-type]
     (cond
       ;; The mapper shares an untyped lookup with identity comparison. Validate
       ;; the full type expression only when a typed consumer demands it.

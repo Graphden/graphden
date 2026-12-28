@@ -10,7 +10,6 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.rows :as rows]
-    [graphden.input.type-values :as type-values]
     [graphden.storage.protocol.core :as sp]
     [graphden.types.field-receipt :as field-receipt]
     [graphden.types.nominal :as nominal]
@@ -65,14 +64,13 @@
             (let [ids (set batch)
                   [bindings] (owned-rows storage :input-binding ids (* max-relations (count ids)))]
               (into []
-                    (keep (fn [{:keys [fn-id target-path ref-fn-id resolver-fn-id type-override-fn-id] :as row}]
+                    (keep (fn [{:keys [fn-id target-path ref-fn-id resolver-fn-id type-override-fn-id]}]
                             (when-not (contains? ids fn-id)
                               (context/reject! :invalid-owner {}))
-                            (let [type-id (or type-override-fn-id (type-values/reference-id row))]
-                              (when (or ref-fn-id resolver-fn-id type-id)
-                                {:fn-id fn-id :slot-id (peek (rows/uuid-path target-path))
-                                 :ref-fn-id ref-fn-id :resolver-fn-id resolver-fn-id
-                                 :type-override-fn-id type-id}))))
+                            (when (or ref-fn-id resolver-fn-id type-override-fn-id)
+                              {:fn-id fn-id :slot-id (peek (rows/uuid-path target-path))
+                               :ref-fn-id ref-fn-id :resolver-fn-id resolver-fn-id
+                               :type-override-fn-id type-override-fn-id})))
                     bindings))))
         (partition-all 1024 owners)))
 
@@ -126,7 +124,6 @@
                 (mapcat :parent-ids fns)
                 (mapcat (juxt :input-type-fn-id :return-type-fn-id :base-fn-id :element-fn-id) fns)
                 (map :type-fn-id slots)
-                (keep type-values/reference-id bindings)
                 (mapcat (juxt :ref-fn-id :resolver-fn-id :type-override-fn-id) bindings))))
 
 

@@ -506,7 +506,7 @@
    :assert {:impl assert-fn
             :return-type-rule assert-some-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :assert-eq {:impl assert-eq-fn :taint-propagate? true}
+   :assert-eq {:control-op :assert-equal :impl assert-eq-fn :taint-propagate? true}
    ;; In structured inference predicate lookups see only the supplied frozen
    ;; signature view. An absent predicate keeps default-ret; no graph is run.
    :if {:control-op :choose :impl if-fn :return-type-rule if-return-rule
@@ -527,7 +527,7 @@
    :constant-time-equal? {:impl constant-time-equal?-fn
                           :taint-propagate? true}
    :is-a? {:impl is-a?-fn :taint-propagate? true}
-   :ensure-type {:impl ensure-type-fn
+   :ensure-type {:control-op :validate-value :impl ensure-type-fn
                  :return-type-rule (with-meta ensure-type-return-rule {:graphden.input/validated-type-argument :type})
                  :local-type-rules #{:return-type-rule}
                  :taint-propagate? true}})

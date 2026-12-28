@@ -9,7 +9,6 @@
     [graphden.input.runtime :as input]
     [graphden.input.type-expression-abi :as type-expression]
     [graphden.input.zipmap-abi :as zipmap]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator]))
 
@@ -126,9 +125,8 @@
 
 (defn- asserted-record?
   [analysis expressions scopes producer expected]
-  (let [id (ids/fn-id "core.logic" :ensure-type)
-        address [producer [(ids/slot-id id :type)]]]
-    (and (domain/native? analysis scopes producer id {:value :any :type :any} :any #{})
+  (let [address [producer (get-in scopes [producer :argument-paths :type])]]
+    (and (domain/control-op? analysis scopes producer :validate-value)
          (= {:kind :value :value expected} (get-in analysis [:scopes (second producer) :bindings address :expression]))
          (= [:literal expected] ((juxt :op :value) (expressions address))))))
 

@@ -44,7 +44,7 @@
 (deftest compare-a-keyword-record-with-its-checked-zipmap-prefix
   (let [root-id (random-uuid)
         root [root-id []]
-        assertion (native "core.logic" :assert-eq '{:actual a :expected a} 'a)
+        assertion (assoc-in (native "sample" :compare '{:actual a :expected a} 'a) [:root-entry :control-op] :assert-equal)
         zipped (assoc-in (native "core.collections" :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v]) [:root-entry :collection-op] :pair-lists)
         selected (:argument-paths assertion)
         binding (random-uuid)
@@ -80,7 +80,7 @@
   (let [[owner target edge] (repeatedly 3 random-uuid)
         root [owner []]
         variable (variables/type-in-scope root 'a)
-        assertion (native "core.logic" :assert-eq '{:actual a :expected a} 'a)
+        assertion (assoc-in (native "sample" :compare '{:actual a :expected a} 'a) [:root-entry :control-op] :assert-equal)
         {:keys [actual expected]} (:argument-paths assertion)
         narrow [:list :int]
         wide [:list :numeric]
@@ -114,7 +114,7 @@
 (deftest a-dynamic-record-is-checked-at-the-assertion-operand
   (let [[owner target edge] (repeatedly 3 random-uuid)
         root [owner []]
-        source (native "core.logic" :assert-eq '{:actual a :expected a} 'a)
+        source (assoc-in (native "sample" :compare '{:actual a :expected a} 'a) [:root-entry :control-op] :assert-equal)
         {:keys [actual expected]} (:argument-paths source)
         address [root actual]
         literal [root expected]

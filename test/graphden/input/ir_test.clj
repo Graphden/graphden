@@ -814,7 +814,7 @@
         producer [owner [binding-id]]
         serializer [owner [sink-use]]
         mapper-id (ids/fn-id "core.hof" :map)
-        serializer-id (ids/fn-id "core.system" :to-json-string)
+        serializer-id (ids/fn-id "sample" :serialize)
         origin [scope [field]]
         sink [serializer [(ids/slot-id serializer-id :data)]]
         list-type [:list {:name :text}]
@@ -826,7 +826,7 @@
                  :argument-paths (into {} (map (fn [name] [name [(ids/slot-id id name)]])) (keys args))}))
         scopes {scope {:argument-paths {}}
                 producer (assoc-in (abi "core.hof" :map '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b]) [:root-entry :collection-op] :transform-items)
-                serializer (abi "core.system" :to-json-string {:data :jsonb} :text)}
+                serializer (assoc-in (abi "sample" :serialize {:data :jsonb} :text) [:root-entry :control-op] :encode-json)}
         binding {:binding-id binding-id :expected-type :jsonb :expression {:kind :ref :fn-id mapper-id}
                  :reference {:mode :value :actual-type list-type}}
         analysis {:scopes {[] {:bindings {origin binding}}
@@ -868,8 +868,8 @@
         scopes {scope consumer child prefix}
         check #(#'ir/projected-coalesce-list %1 %2 %3 reader expected)
         result (check analysis cells scopes)]
-    (let [selector-abi (abi "core.collections" :_callback-envelope-value
-                            {:envelope :any :preferred :any :secondary :any :fallback :any} :any)
+    (let [selector-abi (assoc-in (abi "core.collections" :_callback-envelope-value
+                                      {:envelope :any :preferred :any :secondary :any :fallback :any} :any) [:root-entry :collection-op] :select-envelope)
           domain [:union :null [:list :keyword]]
           expr {reader (assoc (cells source) :type domain :target-id callback-map/selector-id)}
           graph (-> analysis
@@ -1786,10 +1786,14 @@
                                       :root-entry {:fn-id id :namespace module :name native :collection-op op
                                                    :effects #{} :return result
                                                    :args {:coll '[:union :null [:list a]] k callback}}})
-                                   :vec {:base-fn-id id :root-entry {:fn-id id :namespace module :name native
-                                                                     :collection-op :realize-vector :effects #{}
-                                                                     :args '{:coll [:list a]} :return '[:list a]}
-                                         :argument-paths {:coll [(ids/slot-id id :coll)]}}
+                                   :assert-eq {:base-fn-id id :root-entry {:fn-id id :namespace module :name native
+                                                                           :control-op :assert-equal :effects #{}
+                                                                           :args '{:actual a :expected a} :return 'a}
+                                               :argument-paths (into {} (for [k [:actual :expected]] [k [(ids/slot-id id k)]]))}
+                                   (:vec :distinct) {:base-fn-id id :root-entry {:fn-id id :namespace module :name native
+                                                                                 :collection-op (if (= native :vec) :realize-vector :unique-items) :effects #{}
+                                                                                 :args '{:coll [:list a]} :return '[:list a]}
+                                                     :argument-paths {:coll [(ids/slot-id id :coll)]}}
                                    {:base-fn-id id :root-entry {:fn-id id :namespace module :name native}
                                     :argument-paths {field [(ids/slot-id id field)]}})
                           address [[owner []] (get-in source [:argument-paths field])]
@@ -4314,20 +4318,21 @@
 
 
 (deftest absent-json-option-needs-a-verified-optional-callback-selector
-  (let [flag (ids/slot-id (ids/fn-id "core.system" :parse-json) :keywordize)
+  (let [flag (random-uuid)
         scope [(random-uuid) []]
         child [(first scope) [(random-uuid)]]
         address [scope [flag]]
         analysis {:scopes {[] {:configured-contract {:fields [{:id flag :required false}]}
                                :bindings {address {:host-selector? true}}}}}
-        scopes {child {:argument-paths {:preferred [:p] :secondary [:s] :fallback [:f]}}}
+        scopes {scope {:argument-paths {:keywordize [flag]}} child {:argument-paths {:preferred [:p] :secondary [:s] :fallback [:f]}}}
         cells {address {:op :invoke}
                [child [:p]] {:op :literal :value :keywordize}
                [child [:s]] {:op :literal :value flag}
                [child [:f]] {:op :literal :value nil}}
         check #(#'ir/optional-json-flag %1 %2 scopes address :bool)]
     (with-redefs [list-domain/value-scope (constantly child)
-                  list-domain/native? (constantly true)]
+                  list-domain/control-op? (fn [_ _ target op] (and (= scope target) (= :decode-json op)))
+                  list-domain/collection-op? (fn [_ _ scope op] (and (= child scope) (= :select-envelope op)))]
       (is (= [:union :bool :null] (check analysis cells)))
       (is (nil? (check (assoc-in analysis [:scopes [] :configured-contract :fields 0 :required] true) cells)))
       (is (nil? (check (assoc-in analysis [:scopes [] :bindings address] {}) cells)))

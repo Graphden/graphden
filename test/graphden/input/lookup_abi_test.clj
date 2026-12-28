@@ -38,11 +38,13 @@
 
 
 (deftest assert-eq-keeps-the-checked-text-list-validator-at-its-actual-read
-  (let [id (ids/fn-id "core.logic" :assert-eq)
+  (let [id (ids/fn-id "sample" :compare)
         field (ids/slot-id id :actual)
         address [[(random-uuid) []] [field]]
         domain [:list :text]
-        source {:base-fn-id id :root-entry {:fn-id id :name :assert-eq :namespace "core.logic"} :argument-paths {:actual [field]}}
+        source {:base-fn-id id :root-entry {:fn-id id :name :compare :namespace "sample" :control-op :assert-equal
+                                            :args '{:actual a :expected a} :return 'a :effects #{}}
+                :argument-paths {:actual [field] :expected [(ids/slot-id id :expected)]}}
         node {:signature-source source :bindings {address {:reference {:mode :value :actual-type domain}}}}
         proof (fn [n] (#'ir/field-read-type {:scopes {[] n}} {} address domain :invoke))
         check (validator/build (proof node))]

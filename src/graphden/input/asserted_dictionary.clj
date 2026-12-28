@@ -12,12 +12,6 @@
     [graphden.types.validator :as validator]))
 
 
-(def ^:private assertion (ids/fn-id "core.logic" :assert-eq))
-(def ^:private actual-path [(ids/slot-id assertion :actual)])
-(def ^:private expected-path [(ids/slot-id assertion :expected)])
-(def ^:private assertion-args '{:actual a :expected a})
-
-
 (defn- invoked-scope
   [graph scope path]
   (let [address [scope path]
@@ -63,21 +57,21 @@
   (let [root (:root-scope graph)
         node (get-in graph [:scopes (second root)])
         native (:signature-source node)
-        expected (get-in node [:bindings [root expected-path]])
+        expected (get-in node [:bindings [root (:expected (domain/root-arguments graph))]])
         literal (get-in expected [:expression :value])
         variable (variables/type-in-scope root 'a)
         narrow (get solution variable)]
-    (if (and (= assertion (:base-fn-id native)) (empty? (:metadata-proofs node))
+    (if (and (empty? (:metadata-proofs node))
              (map? literal) (seq literal) (every? keyword? (keys literal))
              (= {:kind :value :value literal} (:expression expected)) (= :literal (get-in expected [:reference :mode]))
              (types/record-type? narrow) (= narrow (get-in expected [:reference :actual-type]))
              (= variable (get-in node [:configured-contract :type :actual]) (get-in node [:configured-contract :type :expected]))
              (= (set (keys literal)) (set (keys narrow)))
-             (domain/native-source? native assertion assertion-args 'a #{}))
-      (let [child (invoked-scope graph root actual-path)
+             (domain/control-op? native :assert-equal))
+      (let [child (invoked-scope graph root (:actual (domain/root-arguments graph)))
             result (get-in graph [:scopes (second child)])
             native (:signature-source result)
-            broad (types/resolve solution (get-in node [:bindings [root actual-path] :reference :actual-type]))]
+            broad (types/resolve solution (get-in node [:bindings [root (:actual (domain/root-arguments graph))] :reference :actual-type]))]
         (if (and child (or (types/map-type? broad)
                            (and (types/record-type? broad) (= (set (keys narrow)) (set (keys broad)))))
                  (= broad (get-in result [:signature :return]))
@@ -155,13 +149,13 @@
   [solution graph]
   (let [root (:root-scope graph)
         node (get-in graph [:scopes []])
-        expected (get-in node [:bindings [root expected-path]])
+        expected (get-in node [:bindings [root (:expected (domain/root-arguments graph))]])
         variable (variables/type-in-scope root 'a)
         narrow (get solution variable)
-        child (invoked-scope graph root actual-path)
-        broad (get-in node [:bindings [root actual-path] :reference :actual-type])]
+        child (invoked-scope graph root (:actual (domain/root-arguments graph)))
+        broad (get-in node [:bindings [root (:actual (domain/root-arguments graph))] :reference :actual-type])]
     (when (and child narrow broad (not= narrow broad) (empty? (:metadata-proofs node))
-               (domain/native-source? (:signature-source node) assertion assertion-args 'a #{})
+               (domain/control-op? (:signature-source node) :assert-equal)
                (= :value (get-in expected [:expression :kind]))
                (= :literal (get-in expected [:reference :mode]))
                (= narrow (get-in expected [:reference :actual-type]))
@@ -185,7 +179,7 @@
 
 (defn reconcile
   [solution graph]
-  (if (= assertion (get-in graph [:scopes [] :signature-source :base-fn-id]))
+  (if (domain/control-op? (get-in graph [:scopes [] :signature-source]) :assert-equal)
     (or (literal-domain solution graph) (reconcile-root solution graph))
     solution))
 
@@ -194,7 +188,7 @@
   [analysis expressions scopes [scope path :as address] expected]
   (let [expression (get expressions address)
         bound (get-in analysis [:scopes (second scope) :bindings address])]
-    (when (and (= path expected-path) (= scope (:root-scope analysis)) (types/map-type? expected)
+    (when (and (= path (:expected (domain/root-arguments analysis))) (= scope (:root-scope analysis)) (types/map-type? expected)
                (= :literal (:op expression)) (map? (:value expression)) (every? keyword? (keys (:value expression)))
                (= {:kind :value :value (:value expression)} (:expression bound))
                (= :literal (get-in bound [:reference :mode]))
@@ -202,8 +196,8 @@
                (= (:expected-type bound) (get-in bound [:reference :actual-type]))
                (= (set (keys (:value expression))) (set (keys (:expected-type bound))))
                (= expected (:type expression))
-               (domain/native? analysis scopes scope assertion assertion-args 'a #{}))
-      (when-let [checked (zipmap-abi/open-dictionary-read-type analysis expressions scopes [scope actual-path] expected)]
+               (domain/control-op? analysis scopes scope :assert-equal))
+      (when-let [checked (zipmap-abi/open-dictionary-read-type analysis expressions scopes [scope (:actual (domain/root-arguments analysis))] expected)]
         [:map :keyword (types/map-val checked)]))))
 
 
@@ -211,16 +205,16 @@
   "Check a dynamic result against the literal's concrete record at the
    assertion read. Do not traverse sequences to establish element types."
   [graph expressions scopes [root path] expected]
-  (when (and (= root (:root-scope graph)) (#{actual-path expected-path} path)
+  (when (and (= root (:root-scope graph)) (some #{path} (vals (domain/root-arguments graph)))
              (types/record-type? expected) (seq expected)
-             (domain/native? graph scopes root assertion assertion-args 'a #{}))
+             (domain/control-op? graph scopes root :assert-equal))
     (let [node (get-in graph [:scopes []])
-          address [root actual-path]
+          address [root (:actual (domain/root-arguments graph))]
           actual (get-in node [:bindings address])
-          other [root expected-path]
+          other [root (:expected (domain/root-arguments graph))]
           literal (expressions other)
           bound (get-in node [:bindings other])
-          child (invoked-scope graph root actual-path)]
+          child (invoked-scope graph root (:actual (domain/root-arguments graph)))]
       (when (and child (= child (domain/value-scope graph expressions address))
                  (or (shallow-value? expected)
                      (and (domain/materialized-output? graph scopes child :any)
@@ -236,14 +230,14 @@
 
 (defn selected-record-read
   [graph expressions scopes [root path :as address] expected]
-  (when (and (= root (:root-scope graph)) (#{actual-path expected-path} path)
-             (domain/native? graph scopes root assertion assertion-args 'a #{}))
-    (let [other [root actual-path]
+  (when (and (= root (:root-scope graph)) (some #{path} (vals (domain/root-arguments graph)))
+             (domain/control-op? graph scopes root :assert-equal))
+    (let [other [root (:actual (domain/root-arguments graph))]
           child (domain/value-scope graph expressions other)
           node (get-in graph [:scopes (second child)])
-          literal (expressions [root expected-path])
-          bound (get-in graph [:scopes [] :bindings [root expected-path]])]
-      (when (and child (= child (invoked-scope graph root actual-path))
+          literal (expressions [root (:expected (domain/root-arguments graph))])
+          bound (get-in graph [:scopes [] :bindings [root (:expected (domain/root-arguments graph))]])]
+      (when (and child (= child (invoked-scope graph root (:actual (domain/root-arguments graph))))
                  (= expected (get-in graph [:scopes [] :bindings other :reference :actual-type])
                     (get-in node [:signature :return]) (get-in expressions [address :type]))
                  (= :literal (:op literal) (get-in bound [:reference :mode]))
@@ -254,9 +248,9 @@
 
 (defn record-read-type
   [graph expressions scopes closures [root path :as address] expected]
-  (when (and (= root (:root-scope graph)) (#{actual-path expected-path} path)
-             (domain/native? graph scopes root assertion assertion-args 'a #{}))
-    (let [other [root actual-path]
+  (when (and (= root (:root-scope graph)) (some #{path} (vals (domain/root-arguments graph)))
+             (domain/control-op? graph scopes root :assert-equal))
+    (let [other [root (:actual (domain/root-arguments graph))]
           zip (domain/value-scope graph expressions other)
           node (get-in graph [:scopes (second zip)])
           facts (get-in node [:signature :resolved-bindings])
@@ -271,7 +265,7 @@
                  (= (count expected) (count fixed-keys) (count fixed-values) (count addresses))
                  (every? #(and (:value-present %) (= :keyword (:type %))) fixed-keys)
                  (= expected typed (get-in node [:signature :return])) (= expected (get-in expressions [address :type])))
-        (if (= expected-path path)
+        (if (= (:expected (domain/root-arguments graph)) path)
           (let [e (get expressions address)
                 bound (get-in graph [:scopes [] :bindings address])
                 narrow (get-in bound [:reference :actual-type])]
@@ -298,8 +292,7 @@
                         (domain/key-lookup? graph scopes child))
                    (and (= [:list :any] actual)
                         (or (domain/collection-op? graph scopes child :realize-vector)
-                            (domain/native? graph scopes child (ids/fn-id "core.collections" :conj)
-                                            '{:coll [:union :null [:list :any] [:map a :any]] :item :any} :any #{})))))
+                            (domain/collection-op? graph scopes child :add-item)))))
       (mapped/->ComputedElements elem))))
 
 
@@ -308,16 +301,16 @@
    retains the producer's contract. Validate computed items as equality asks
    for them, leaving unrequested tails alone."
   [graph expressions scopes [root path :as address] expected]
-  (when (and (= root (:root-scope graph)) (#{actual-path expected-path} path)
+  (when (and (= root (:root-scope graph)) (some #{path} (vals (domain/root-arguments graph)))
              (or (types/list-type? expected) (open-collection? expected))
-             (domain/native? graph scopes root assertion assertion-args 'a #{}))
-    (let [other [root actual-path]
+             (domain/control-op? graph scopes root :assert-equal))
+    (let [other [root (:actual (domain/root-arguments graph))]
           child (domain/value-scope graph expressions other)
-          literal (expressions [root expected-path])
-          bound (get-in graph [:scopes [] :bindings [root expected-path]])
+          literal (expressions [root (:expected (domain/root-arguments graph))])
+          bound (get-in graph [:scopes [] :bindings [root (:expected (domain/root-arguments graph))]])
           narrow (get-in bound [:reference :actual-type])
           collection (types/strip-null expected)]
-      (when (and child (= child (invoked-scope graph root actual-path))
+      (when (and child (= child (invoked-scope graph root (:actual (domain/root-arguments graph))))
                  (= (get-in graph [:scopes [] :bindings other :reference :actual-type])
                     (get-in graph [:scopes (second child) :signature :return]))
                  (= expected (get-in expressions [address :type]))

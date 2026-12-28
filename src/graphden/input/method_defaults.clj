@@ -1,10 +1,8 @@
 (ns graphden.input.method-defaults
   "Optional native switches on generated request envelopes."
   (:require
+    [graphden.input.list-read-domain :as domain]
     [graphden.packages.records.ids :as ids]))
-
-
-(def ^:private selector-id (ids/fn-id "core.collections" :_callback-envelope-value))
 
 
 (defn switches
@@ -24,9 +22,11 @@
         native (:base-fn-id source)
         selected [owner (conj path (:binding-id binding))]
         node (get scopes (second selected))
+        selector-id (get-in binding [:expression :fn-id])
         operand (fn [key]
                   (get-in node [:bindings [selected [(ids/slot-id selector-id key)]] :expression]))]
-    (when (and (= selector-id (get-in node [:signature-source :base-fn-id]))
+    (when (and (domain/collection-op? (:signature-source node) :select-envelope)
+               (= selector-id (get-in node [:signature-source :base-fn-id]))
                (= {:kind :projection :scope (first carrier) :path (second carrier)} (operand :envelope))
                (or (= port (:value (operand :preferred))) (= port (:value (operand :secondary)))))
       (if (and (= {:kind :value :value port} (operand :preferred))
@@ -49,7 +49,7 @@
                (some #(= port (second %)) (keys defaults)))
       (let [values (into #{}
                          (keep (fn [[address binding]]
-                                 (when (= selector-id (get-in binding [:expression :fn-id]))
+                                 (when (= :ref (get-in binding [:expression :kind]))
                                    (selected-switch defaults scopes target port address binding))))
                          (mapcat (comp :bindings val) scopes))
             value (first values)]

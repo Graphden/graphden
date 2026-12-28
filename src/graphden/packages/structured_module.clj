@@ -3,6 +3,7 @@
    installed graph. No package implementation is evaluated here."
   (:require
     [graphden.input.core :as input]
+    [graphden.input.declared-members :as declared]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.format :as format]
     [graphden.input.inheritance :as inheritance]
@@ -240,41 +241,6 @@
         (:fields contract)))
 
 
-(defn- inherited-origin
-  "Locate the ancestor that introduced the membership. Descendants copy
-   that first identity even when several generations share the same slot."
-  [dependencies base lineage {:keys [id fn-id slot-id]}]
-  (or (some (fn [ancestor]
-              (let [original (ids/fn-slot-id ancestor slot-id)]
-                (when (= id (migration/derived-id :membership base original)) original)))
-            (concat lineage (keep #(get-in dependencies [:fns % :input-type-fn-id]) lineage)))
-      (when (= id (ids/fn-slot-id fn-id slot-id)) id)
-      (reject! :unknown-derived-membership)))
-
-
-(defn- json-request-member?
-  [base {:keys [id slot-id]}]
-  (and (= id (migration/derived-id :json-request-member base))
-       (= slot-id (migration/derived-id :json-request-field (ids/fn-id "web.crud" :parse-json-body)))))
-
-
-(defn- derived-members
-  [dependencies owner base inherited aliases]
-  (let [lineage (inheritance/declaration-order dependencies base)
-        extra (map-indexed (fn [position field] {:slot-id (:id field) :position position}) aliases)]
-    (mapv (fn [{:keys [slot-id] :as member}]
-            (if (json-request-member? base member)
-              (assoc (select-keys member [:slot-id :position]) :kind :fn-slot
-                     :id (migration/derived-id :json-request-member (:id owner))
-                     :fn-id (:id (migration/input-type-record owner)))
-              (let [origin (if (:id member)
-                             (inherited-origin dependencies base lineage member)
-                             (ids/fn-slot-id (:id owner) slot-id))
-                    row (assoc (select-keys member [:slot-id :position :input-default]) :id origin)]
-                (assoc (migration/input-membership-record owner row) :kind :fn-slot))))
-          (concat (remove #(capture/private-member? dependencies %) inherited) extra))))
-
-
 (defn- inherited-input
   "Rebind the checked parent field types to the new membership identities.
    Binding-specific assertions remain local to the parent."
@@ -453,7 +419,7 @@
           return-rows (records/inline-record-rows-for-return-type return-type names)
           owner (assoc (records/composed-declaration-record source parent-ids (when return-type (types/resolve-type-ref return-type names))) :namespace-id namespace-id)
           base-members (remove #(contains? replaced (:slot-id %)) (get-in dependencies [:members base-input]))
-          inherited-members (into (derived-members dependencies owner base base-members aliases) (:members capture))
+          inherited-members (into (declared/derived-members dependencies owner base base-members aliases) (:members capture))
           input-id (:id (migration/input-type-record owner))
           start (inc (reduce max -1 (map :position inherited-members)))
           shared-slots (shared/ordered-slots source projected shared-fields)
@@ -477,7 +443,7 @@
       ;; field types through every path. Occupancy is checked separately.
       (doseq [other (rest parent-ids)]
         (let [[other-input] (parent-input dependencies other)
-              rows (derived-members dependencies owner other (get-in dependencies [:members other-input]) aliases)]
+              rows (declared/derived-members dependencies owner other (get-in dependencies [:members other-input]) aliases)]
           (when-not (and (uuid? other-input) (= (set inherited-members) (set rows))
                          (migration/same-edn? inherited-record (inherited-input owner (get-in dependencies [:fns other-input :constraint]) rows)))
             (reject! :incompatible-derived-parents))))

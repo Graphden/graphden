@@ -29,7 +29,7 @@
                            [edge] {:fn-id target :signature-source decoder}}}
         expressions {address {:op :invoke :type declared :binding-id edge :target-id target :scope child}}
         build #(type-expression/build-check (type-expression/read-check %1 %2 %3 address %4))]
-    (binding [types/*type-aliases-override* (atom {:type-expression declared})]
+    (binding [types/*type-aliases-override* (atom {})]
       (let [check (build analysis expressions scopes declared)]
         (doseq [value [nil 'a :text 42 false [:list 'a] {:expected :text}]]
           (is (= value (check value))))
@@ -80,7 +80,7 @@
         (is (thrown? clojure.lang.ExceptionInfo ((check (assoc-in expressions [key-address :value] :name)) 'b))))
       (let [projection (random-uuid)
             source [scope [(random-uuid)]]
-            annotation (ids/fn-id "core.refinements" :type-expression)
+            annotation (random-uuid)
             proof {:binding-id projection :address address :type-policy :accepted :asserted-type declared
                    :type-override-fn-id annotation
                    :policy-row {:id projection :fn-id root :scope-path [] :target-path (second address)
@@ -105,15 +105,15 @@
 
 (deftest json-encoding-retains-the-declared-type-expression
   (let [scope [(random-uuid) []]
-        native (ids/fn-id "core.system" :to-json-string)
+        native (ids/fn-id "sample" :serialize)
         path [(ids/slot-id native :data)]
         input-alias [(random-uuid)]
         data [scope path]
         source [scope input-alias]
-        type-id (ids/fn-id "core.refinements" :type-expression)
+        type-id (random-uuid)
         declared [:union :keyword :text [:list :any] [:map :keyword :any]]
         node {:signature-source {:base-fn-id native :argument-paths {:data path}
-                                 :root-entry {:fn-id native :namespace "core.system" :name :to-json-string
+                                 :root-entry {:fn-id native :namespace "sample" :name :serialize :control-op :encode-json
                                               :args {:data :jsonb} :return :text :effects #{}}}
               :configured-contract {:fields [{:id (first path) :type-id type-id :type declared}
                                              {:id (first input-alias) :type-id type-id :type declared}]}
@@ -123,6 +123,7 @@
                 (type-expression/encoder-input? {:scopes {[] model}} address declared))]
     (is (check node data))
     (is (check node source))
+    (is (not (check (update-in node [:signature-source :root-entry] dissoc :control-op) data)))
     (is (not (check (assoc-in node [:signature-source :base-fn-id] (random-uuid)) data)))
     (is (not (check (assoc-in node [:configured-contract :fields 1 :type-id] (random-uuid)) source)))
     (is (not (check (assoc-in node [:bindings data :reference :source] data) source)))
@@ -137,7 +138,7 @@
         source [scope [slot]]
         reader [scope [(random-uuid)]]
         declared [:union :keyword :text [:list :any] [:map :keyword :any]]
-        annotation (ids/fn-id "core.refinements" :type-expression)
+        annotation (random-uuid)
         binding (ids/binding-id owner slot)
         proof {:binding-id binding :address source :type-policy :accepted :asserted-type declared
                :type-override-fn-id annotation
@@ -178,7 +179,7 @@
                            [edge] {:fn-id target :signature {:return expected}}}}
         cell {:op :invoke :type :any :binding-id edge :target-id target :scope child}
         check #(type-expression/read-check %1 {address %2} {scope reader} address %3)]
-    (binding [types/*type-aliases-override* (atom {:type-expression declared})]
+    (binding [types/*type-aliases-override* (atom {})]
       (is (= expected (check analysis cell expected)))
       (is (nil? (check analysis cell declared)))
       (is (nil? (check analysis (assoc cell :binding-id (random-uuid)) expected)))

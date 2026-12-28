@@ -214,7 +214,6 @@
         entry (get-in scopes [scope :root-entry])
         dictionary [:map :any :any]
         arms #{:null [:list :any] dictionary}
-        ensure-type (ids/fn-id "core.logic" :ensure-type)
         bound (get-in analysis [:scopes (second scope) :bindings address])]
     (if (and (= :any returned) (some #{[:map :keyword :any]} (types/union-members expected)))
       (keyword-zipmap analysis expressions scopes address expected)
@@ -230,9 +229,9 @@
                       dictionary)))
               (when (or (domain/collection-op? analysis scopes producer :transform-values)
                         (domain/collection-op? analysis scopes producer :collect-pairs)
-                        (and (domain/native? analysis scopes producer ensure-type {:type :any :value :any} :any #{})
+                        (and (domain/control-op? analysis scopes producer :validate-value)
                              (= {:op :literal :value dictionary}
-                                (select-keys (get expressions [producer [(ids/slot-id ensure-type :type)]])
+                                (select-keys (get expressions [producer (get-in scopes [producer :argument-paths :type])])
                                              [:op :value]))))
                 dictionary)))))))
 
@@ -355,10 +354,9 @@
   ;; ensure-type and the retained read still validates the entire dictionary.
   [analysis expressions scopes closures address child expected bound]
   (when (and child (= expected [:map :uuid [:list [:map :keyword :any]]]))
-    (let [check (ids/fn-id "core.logic" :ensure-type)
-          callback (get closures [child (get-in scopes [child :argument-paths :key-fn])])
+    (let [callback (get closures [child (get-in scopes [child :argument-paths :key-fn])])
           key-scope (:scope callback)
-          literal (get expressions [key-scope [(ids/slot-id check :type)]])]
+          literal (get expressions [key-scope (get-in scopes [key-scope :argument-paths :type])])]
       (and (= expected (:expected-type bound) (get-in bound [:reference :actual-type])
               (:type (get expressions address)) (get-in analysis [:scopes (second child) :signature :return])
               (validator/checked-type expected))
@@ -366,7 +364,7 @@
            (= [:item] (:parameters callback))
            (= [:fn {:item [:map :keyword :any]} :uuid #{} :unknown] (:type callback))
            (= :uuid (get-in analysis [:scopes (second key-scope) :signature :return]))
-           (domain/native? analysis scopes key-scope check {:type :any :value :any} :any #{})
+           (domain/control-op? analysis scopes key-scope :validate-value)
            (= {:op :literal :value :uuid} (select-keys literal [:op :value]))))))
 
 

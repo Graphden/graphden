@@ -8,21 +8,19 @@
     [graphden.crud.secrets :as secrets]
     [graphden.crud.structured-run :as run]
     [graphden.crud.structured-secret :as structured-secret]
-    [graphden.executor.compile-runtime :as runtime]
-    [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
-    [graphden.executor.test-setup :as setup]
     [graphden.input.access :as access]
-    [graphden.input.migration :as migration]
+    [graphden.input.route-mounts :as mounts]
+    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.sync :as packages]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
     [graphden.system.branch-router :as router]
-    [graphden.system.init.packages]
     [graphden.tenancy.context :as tenancy]
     [graphden.test-infra.golden-app :as golden]
-    [integrant.core :as ig]
+    [graphden.test-infra.installed-addition :as addition]
+    [graphden.test-infra.installed-stock :as installed]
     [org.httpkit.client :as http]
     [org.httpkit.server :as server]))
 
@@ -35,34 +33,23 @@
   (ids/fn-id "core.arithmetic" n))
 
 
-(defn- stage-native!
-  [storage id]
-  (let [root (sp/read-entity storage :fn id)
-        input (migration/input-type-record root)
-        members (sp/query-entities storage :fn-slot {:fn-id id})]
-    (sp/create-entity storage :fn input)
-    (sp/create-entities storage :fn-slot (mapv #(migration/input-membership-record root %) members))
-    (sp/update-entity storage :fn id {:input-type-fn-id (:id input)})))
-
-
 (deftest inspector-reads-checked-signatures-without-composed-registry
   (let [{:keys [storage ctx]} golden/*bootstrap*
         native (arithmetic :abs)
         clock (ids/fn-id "core.system" :current-time-ms)
         [root input clock-owner clock-input] (repeatedly 4 random-uuid)
-        corpus (ig/init-key :app/packages {:package-names ["core" "web" "app"]})
-        {:keys [base-fns]} (exec/with-isolated-rich-types #(packages/prepare-base-fns-from-packages! corpus))
         rich (atom {:by-id {} :by-name {}})
-        ctx (assoc ctx :base-fns base-fns :rich-types-atom rich)
+        ctx (assoc ctx :rich-types-atom rich)
         render (fn [part owner]
-                 (setup/exec-with-storage ctx storage (golden/fn-id part)
-                                          {:request {:query-params {"fn-id" (str owner)}}}))]
+                 (installed/execute-repeated
+                   ctx (golden/fn-id part)
+                   {:request (case part :_iov-returns-row-shown 4 :_iov-effects-row 5 1)}
+                   {:request (installed/ring-request {:request-method :get :uri "/"
+                                                      :query-string (str "fn-id=" owner)})}))]
     (binding [access/*offline?* true]
       (tx/in-transaction
         storage
         (fn [st]
-          (stage-native! st native)
-          (stage-native! st clock)
           (sp/create-entity st :fn {:id input :name "inspector-number-input"})
           (sp/create-entity st :fn {:id root :name "inspector-number" :parent-ids [native] :input-type-fn-id input})
           (sp/create-entity st :fn {:id clock-input :name "inspector-clock-input"})
@@ -101,7 +88,6 @@
       (tx/in-transaction
         storage
         (fn [st]
-          (doseq [base [floor ceil sqrt]] (stage-native! st base))
           (sp/create-entities st :fn [{:id input :name "nested-number-input"}
                                       {:id record :name "nested-number-fields"}])
           (sp/create-entity st :fn {:id root :name "nested-reference-floor" :parent-ids [floor] :input-type-fn-id input})
@@ -138,7 +124,10 @@
       (tx/in-transaction
         storage
         (fn [st]
-          (doseq [id [base upper substring]] (stage-native! st id))
+          (let [base-input (random-uuid)]
+            (sp/create-entity st :fn {:id base-input :name "transform-input"})
+            (sp/create-entity st :fn-slot {:fn-id base-input :slot-id payload :position 0})
+            (sp/update-entity st :fn base {:input-type-fn-id base-input}))
           (sp/create-entity st :fn {:id input :name "nested-callback-input"})
           (sp/create-entity st :fn {:id root :name "nested-captured-substring" :parent-ids [base] :input-type-fn-id input})
           (sp/create-entities st :fn-slot [{:fn-id input :slot-id payload :position 0}
@@ -165,17 +154,14 @@
 
 (deftest stored-nested-value-only-runs-when-read
   (let [storage (:storage golden/*bootstrap*)
-        packages (ig/init-key :app/packages {:package-names ["core" "web" "app" "runfields"]})
-        {:keys [base-fns]} (ig/init-key :exec/base-fns {:storage storage :packages packages})
+        {:keys [base-fns]} (packages/publish-addition! storage (loader/load-packages ["runfields"]))
         callback (install-callback! storage)
         {:keys [root projection invalid-path]} (install-graph! storage)
         token (str (random-uuid))
         denied (atom nil)
         guard (fn [_ id] (when (= id @denied) (throw (ex-info "Denied" {:type :authz/forbidden}))))
-        ctx (exec/create-context {:storage storage :base-fns base-fns :execute-guard guard
-                                  :auth-provider (auth/single-token-provider token)})
-        _ (runtime/rebuild! ctx)
-        app (router/create-router ctx "_app-ring-response")
+        ctx (assoc (addition/context base-fns) :execute-guard guard :auth-provider (auth/single-token-provider token))
+        app (router/create-router ctx "_app-ring-response" {:prepare-ring mounts/prepare-stock-application})
         handler (bound-fn [request] (update (router/dispatch app request) :headers update-keys name))
         stop (server/run-server handler {:ip "127.0.0.1" :port 0})
         origin (str "http://127.0.0.1:" (:local-port (meta stop)))

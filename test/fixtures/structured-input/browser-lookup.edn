@@ -1,0 +1,32 @@
+{:input-format 2
+ :namespace "test.input"
+ :fns
+ [{:name :lookup-record :type {:present :text :unused :int}}
+  {:name :open-lookup,
+   :input
+   {:record
+    {:type {:present :text, :unused :int},
+     :description nil,
+     :required false},
+    :coll
+    {:type [:union :null [:list :any] [:map a :any] [:set :any]],
+     :description
+     "Map, vector, or set to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.",
+     :required true},
+    :key
+    {:type :any,
+     :description "Lookup key (or vector index).",
+     :required true},
+    :by {:type :any, :description nil, :required false, :default nil},
+    :default
+    {:type :any,
+     :description "Returned when the key is absent.",
+     :required false}},
+   :parent :get,
+   :bind
+   {:key [:project [:by]],
+    :coll [:project [:record]],
+    :default [:value nil]},
+   :alias-order [:record :by],
+   :configure
+   {[:key] {:type :any}, [:coll] {:type :lookup-record}}}]}

@@ -13,15 +13,15 @@
     [graphden.input.compiler-fixture :as fixture]
     [graphden.input.field-default :as field-default]
     [graphden.input.inheritance :as inheritance]
-    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.module :as module]
     [graphden.input.obligations :as obligations]
     [graphden.input.source-primitive :as primitive]
-    [graphden.input.source-snapshot :as snapshot]
+    [graphden.packages.native-abi :as native-abi]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.sync :as sync]
     [graphden.test-infra.browser-plan :refer [run-browser]]
+    [graphden.test-infra.input-rows :as stored-rows]
     [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.check :as check]
     [graphden.types.core :as types]))
@@ -442,8 +442,24 @@
 
 (defn- shipped-declaration
   [module name]
-  (let [source (migration-fixture/original-module (str "packages/core/" module "/fns.edn"))]
+  (let [source (native-packages/module-source "core" module)]
     (assoc (some #(when (= name (:name %)) %) (:fns source)) :namespace (:namespace source))))
+
+
+(defn- native-records
+  [natives types]
+  (let [names (into {} (for [{path :namespace :keys [name]} (concat natives types)] [name (ids/fn-id path name)]))
+        records (reduce (fn [rows base]
+                          (let [source {:input-format 2 :namespace (:namespace base) :fns [(dissoc base :namespace)]}]
+                            (into rows (stored-rows/parse-module rows names source))))
+                        (if (seq types) (vec (parse/parse-module types)) []) natives)]
+    [records names]))
+
+
+(defn- native-context
+  [base types]
+  (let [[records names] (native-records [base] types)]
+    [(stored-rows/collect records (names (:name base)) (constantly nil)) records]))
 
 
 (defn- default-graph
@@ -452,14 +468,13 @@
         outer-id (ids/fn-id (:namespace outer) :assoc)
         predicate (shipped-declaration "strings" :str-starts-with?)
         pred-id (ids/fn-id (:namespace predicate) :str-starts-with?)
-        input (assoc (:args predicate) :string {:required false :type field-default/nullable-text :default fallback})
+        input (assoc (:input predicate) :string {:required false :type field-default/nullable-text :default fallback})
         staged {:input-format 2 :namespace (:namespace predicate)
                 :fns [{:name (:name predicate) :input input :return-type (:return-type predicate)}]}
         parsed (primitive/prepare staged pred-id)
         union (shipped-declaration "refinements" :nullable-text)
         rows (group-by :kind (into (:declaration-records parsed) (parse/parse-module [union])))
-        package (snapshot/package-index (parse/prepare-module [outer] {} {}) [outer])
-        ctx (:context (snapshot/freeze-declarations package [outer-id]))
+        [ctx] (native-context outer [])
         child (ids/fn-id "test.input" :starts-with-a)
         wrapper (ids/fn-id "test.input" :assoc-result)
         value-row (fn [id base key value]
@@ -556,7 +571,7 @@
   "A stored child of canonical hiccup projects an authored record into its
    optional attributes. Only the shipped primitive carries native code."
   [selected fallback]
-  (let [web-source (migration-fixture/original-module "packages/web/html/fns.edn")
+  (let [web-source (native-packages/module-source "web" "html")
         web-def (fn [name] (assoc (some #(when (= name (:name %)) %) (:fns web-source)) :namespace (:namespace web-source)))
         base (web-def :hiccup)
         base-id (ids/fn-id (:namespace base) :hiccup)
@@ -568,9 +583,8 @@
         parsed (primitive/prepare source owner {:left shape :right shape})
         union (shipped-declaration "refinements" :nullable-text)
         rows (group-by :kind (into (:declaration-records parsed) (parse/parse-module [union])))
-        declarations [(shipped-declaration "refinements" :keyword-or-text) (web-def :hiccup-node) base]
-        package (snapshot/package-index (parse/prepare-module declarations {} {}) declarations)
-        ctx (:context (snapshot/freeze-declarations package [base-id]))
+        types [(shipped-declaration "refinements" :keyword-or-text) (web-def :hiccup-node)]
+        [ctx declarations] (native-context base types)
         definition {:name :render-record :namespace "test.input" :parent :hiccup
                     :input (get-in source [:fns 0 :input])
                     :bind {:tag [:value "span"] :children [:value []] :attrs [:project [selected]]}}
@@ -591,8 +605,10 @@
         ctx (update ctx :bindings merge (index (get-in authored [:definitions 0 :bindings])))
         native (get @loaded-hiccup :hiccup)
         signature (binding [registry/*rich-types-override* (atom {})
-                            types/*type-aliases-override* (atom (:aliases ctx))]
-                    (get-in (registry/record-rich-types! base-id :hiccup native) [:by-id base-id]))
+                            types/*type-aliases-override* (atom {})]
+                    (sync/register-type-aliases! types)
+                    (let [registered (registry/record-rich-types! base-id :hiccup native)]
+                      (get (native-abi/with-physical-abis (:by-id registered) declarations) base-id)))
         trusted {base-id {:signature signature :impl (:impl native)}}
         {:keys [analysis implementations]} (jvm/analyze-stored ctx owner trusted)]
     {:analysis analysis :context ctx :snapshot-id (:snapshot-id ctx) :implementations implementations :trusted trusted
@@ -726,45 +742,49 @@
     (is (thrown? clojure.lang.ExceptionInfo (invoke {:coll {}} nil)))))
 
 
-(deftest native-whole-record-lookup-retains-open-keys-and-validates-fields-on-demand
-  (let [base (some #(when (= :get (:name %)) (assoc % :namespace "core.collections"))
-                   (:fns (migration-fixture/original-module "packages/core/collections/fns.edn")))
-        record {:namespace "test.input" :name :lookup-record :type {:present :text :unused :int}}
-        child {:namespace "test.input" :name :open-lookup :parent :get
-               :args {:coll {:as :record :type :lookup-record} :key {:as :by :type :any} :default nil}}
-        source [base record child]
-        native (get @loaded :get)
-        base-id (ids/fn-id "core.collections" :get)
-        owner (ids/fn-id "test.input" :open-lookup)]
+(defn- installed-program
+  [resource natives types label]
+  (let [source (edn/read-string (slurp (io/resource resource)))
+        [records names] (native-records natives types)
+        owner (ids/fn-id (:namespace source) label)
+        all (into records (stored-rows/parse-module records names source))
+        context (stored-rows/collect all owner (constantly nil))]
     (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
-              types/*type-aliases-override* (atom {:lookup-record (:type record)})]
-      (let [roots (:by-id (registry/record-rich-types! base-id :get native))
-            package (snapshot/package-index (parse/prepare-module source {} {}) source)
-            certified (snapshot/with-certified-owner package owner roots)
-            {:keys [context options]} (snapshot/freeze-source-analysis certified [owner] roots)
-            checked (analysis/analyze-effective-input context owner options)
-            options (assoc options :context context :snapshot-id (:snapshot-id context) :allow-fn? (constantly true)
-                           :implementations (update-vals (:implementations options) #(assoc % :impl (:impl native))))
-            invoke (jvm/compile-named checked options)
-            plan (browser/export-named checked options)
-            data {:present "yes" :unused false "present" 17}
-            cases [{:record data :by "present"} {:record data :by :present}
-                   {:record data :by :unused} {:record (dissoc data :present) :by "present"}]
-            results (run-browser plan cases)
-            ;; The browser graph-value codec has a narrower key domain than
-            ;; native ECMAScript Map. Exercise the runtime's ordinary host entry.
-            js (str "const g=require('./resources/packages/app/ui-preview/browser-runtime.js');"
-                    "const p=JSON.parse(require('fs').readFileSync(0,'utf8'));"
-                    "const m=new Map([[g.keyword('present'),'yes'],[g.keyword('unused'),false],[7,17]]);"
-                    "console.log(JSON.stringify(g.createRuntime(p).run('root',{record:m,by:7})));")
-            host (sh/sh "node" "-e" js :in (json/generate-string plan))]
-        (is (= [17 "yes"] (mapv #(invoke % nil) (take 2 cases))))
-        (is (= [["int" 17] ["string" "yes"]] (mapv :value (take 2 results))))
-        (is (= 17 (invoke {:record (assoc data 7 17) :by 7} nil)))
-        (is (zero? (:exit host)) (:err host))
-        (is (= 17 (json/parse-string (:out host))))
-        (doseq [bad (drop 2 cases)] (is (thrown? clojure.lang.ExceptionInfo (invoke bad nil))))
-        (is (every? :error (drop 2 results)))))))
+              types/*type-aliases-override* (atom {})]
+      (sync/register-type-aliases! (into (vec types) (map #(assoc % :namespace (:namespace source))) (:fns source)))
+      (doseq [{:keys [name]} natives]
+        (registry/record-rich-types! (names name) name (get @loaded name)))
+      (let [roots (native-abi/with-physical-abis (:by-id @registry/*rich-types-override*) records)
+            trusted (into {} (for [{:keys [name]} natives :let [id (names name)]]
+                               [id {:signature (roots id) :impl (get-in @loaded [name :impl])}]))
+            {:keys [analysis implementations]} (jvm/analyze-stored context owner trusted)]
+        [analysis {:context context :snapshot-id (:snapshot-id context) :allow-fn? (constantly true)
+                   :implementations implementations}]))))
+
+
+(deftest native-whole-record-lookup-retains-open-keys-and-validates-fields-on-demand
+  (let [[checked options] (installed-program "fixtures/structured-input/browser-lookup.edn"
+                                             [(shipped-declaration "collections" :get)] [] :open-lookup)
+        invoke (jvm/compile-named checked options)
+        plan (browser/export-named checked options)
+        data {:present "yes" :unused false "present" 17}
+        cases [{:record data :by "present"} {:record data :by :present}
+               {:record data :by :unused} {:record (dissoc data :present) :by "present"}]
+        results (run-browser plan cases)
+        ;; The browser graph-value codec has a narrower key domain than
+        ;; native ECMAScript Map. Exercise the runtime's ordinary host entry.
+        js (str "const g=require('./resources/packages/app/ui-preview/browser-runtime.js');"
+                "const p=JSON.parse(require('fs').readFileSync(0,'utf8'));"
+                "const m=new Map([[g.keyword('present'),'yes'],[g.keyword('unused'),false],[7,17]]);"
+                "console.log(JSON.stringify(g.createRuntime(p).run('root',{record:m,by:7})));")
+        host (sh/sh "node" "-e" js :in (json/generate-string plan))]
+    (is (= [17 "yes"] (mapv #(invoke % nil) (take 2 cases))))
+    (is (= [["int" 17] ["string" "yes"]] (mapv :value (take 2 results))))
+    (is (= 17 (invoke {:record (assoc data 7 17) :by 7} nil)))
+    (is (zero? (:exit host)) (:err host))
+    (is (= 17 (json/parse-string (:out host))))
+    (doseq [bad (drop 2 cases)] (is (thrown? clojure.lang.ExceptionInfo (invoke bad nil))))
+    (is (every? :error (drop 2 results)))))
 
 
 (deftest browser-and-jvm-validate-empty-map-elements
@@ -791,33 +811,9 @@
   (let [natives (for [[module names] [["hof" [:map :filter]] ["logic" [:coalesce :if :nil? :const]]]
                       name names]
                   (shipped-declaration module name))
-        ns-id "browser-filter-entry"
-        root (ids/fn-id ns-id :example)
-        authored [{:name :rows-type :list :keyword-map}
-                  {:name :optional-rows :union [:null :rows-type]}
-                  {:name :choose :parent :coalesce :args {:value {:as :items :type :optional-rows} :default {:value []}}}
-                  ;; A genuine portable predicate that always returns true. Its
-                  ;; typed row is the unselected branch of the conditional.
-                  {:name :predicate :parent :nil? :lambda-params [:row]
-                   :args {:value {:parent :if :args {:test {:value true} :then {:value nil}
-                                                     :else {:as :row :type :keyword-map}}}}}
-                  {:name :filtered :parent :filter :args {:coll :choose :pred :predicate}}
-                  {:name :wide :parent :const :lambda-params [:value] :args {:value {:type :any}}}
-                  {:name :example :parent :map :args {:coll :filtered :func :wide}}]
-        declarations (vec (concat natives (map #(shipped-declaration "refinements" %) [:keyword-map :positive-int :non-negative-int])
-                                  (map #(assoc % :namespace ns-id) authored)))]
-    (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
-              types/*type-aliases-override* (atom {})]
-      (sync/register-type-aliases! declarations)
-      (let [impls (into {} (for [{module-ns :namespace name :name} natives
-                                 :let [id (ids/fn-id module-ns name) base (get @loaded name)]]
-                             (do (registry/record-rich-types! id name base) [id (:impl base)])))
-            pkg (snapshot/package-index (parse/prepare-module declarations {} {}) declarations)
-            {:keys [context options]} (snapshot/freeze-invocation pkg root (:by-id @registry/*rich-types-override*))
-            checked (analysis/analyze-effective-input context root options)
-            options (assoc options :context context :snapshot-id (:snapshot-id context) :allow-fn? (constantly true)
-                           :implementations (update-vals (:implementations options) #(assoc % :impl (impls (:base-fn-id %)))))]
-        [(browser/export-named checked options) (jvm/compile-named checked options)]))))
+        [checked options] (installed-program "fixtures/structured-input/browser-filter.edn" natives
+                                             [(shipped-declaration "refinements" :keyword-map)] :example)]
+    [(browser/export-named checked options) (jvm/compile-named checked options)]))
 
 
 (deftest browser-checks-the-flat-filter-argument-at-predicate-entry

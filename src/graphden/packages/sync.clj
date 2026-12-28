@@ -214,37 +214,14 @@
 
 
 (defn- validate-route-handler-shapes!
-  "Bare (middleware-less) routes — `:get-route`/`:post-route` parents —
-   call their handler with the raw ring request positionally; a handler
-   whose DECLARED `:lambda-params` is anything but `[]`/`[:request]`
-   mis-binds the request silently at the wire (see
-   `graphden.web.route-shape`). Fail loud at sync so an external /
-   third-party package can't ship the class the repo's own corpus is
-   pinned against (`route-handler-shape-guard-test`); the editor write
-   path is guarded by `crud.validation/route-handler-shape-rej`.
-
-   Direct-parent detection mirrors the guard test: package routes
-   parent the templates directly. A qualified parent ref only counts
-   when it names the owning module (`app.routes.method`)."
+  "Reject a declared positional mismatch before installing route handlers."
   [packages]
-  (let [fn-defs (:fn-defs packages)
-        by-name (route-shape/handler-index fn-defs)
-        bare? (fn [p]
-                (and (keyword? p)
-                     (contains? route-shape/bare-route-parents
-                                (keyword (name p)))
-                     (or (nil? (namespace p))
-                         (= route-shape/bare-route-template-ns
-                            (namespace p)))))
-        offenders (for [r fn-defs
-                        :when (or (bare? (:parent r))
-                                  (some bare? (:parents r)))
-                        :let [h (route-shape/handler-ref r)
-                              handler (by-name h)
-                              lp (:lambda-params handler)]
-                        :when (and handler
+  (let [offenders (for [{:keys [route middleware? reference handler]}
+                        (route-shape/handlers (:fn-defs packages))
+                        :let [lp (:lambda-params handler)]
+                        :when (and (not middleware?)
                                    (not (route-shape/valid-handler-lambda-params? lp)))]
-                    {:route (:name r) :handler h :lambda-params (vec lp)})]
+                    {:route (:name route) :handler reference :lambda-params (vec lp)})]
     (when (seq offenders)
       (throw (ex-info (str "Bare-route handlers must declare :lambda-params"
                            " [] or [:request] — the raw positional ring call"

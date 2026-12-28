@@ -12,8 +12,7 @@
     [graphden.executor.test-setup :as setup]
     [graphden.packages.records :as records]
     [graphden.storage.protocol.core :as sp]
-    [graphden.versioning.storage.core :as vs]
-    [graphden.web.route-shape :as route-shape]))
+    [graphden.versioning.storage.core :as vs]))
 
 
 (use-fixtures :once (setup/create-container-fixture))
@@ -313,23 +312,26 @@
 ;; =============================================================================
 
 (defn- bare-route-scenario!
-  "A probe route parented on the REAL `:get-route` template id (the
-   deterministic package id the guard matches ancestor closures on),
-   with a `handler`-named slot + an unrelated `path` slot attached at
-   the template. Returns `{:route :handler-slot :other-slot}` ids."
+  "Arbitrary owner and field labels with a physical Ring handler projection."
   [storage]
-  (let [template-id (records/fn-id route-shape/bare-route-template-ns :get-route)
-        _ (sp/create-entity storage :fn {:id template-id
-                                         :name "get-route"
-                                         :parent-ids nil})
-        handler-slot (setup/create-slot! storage "handler" :any)
-        _ (setup/attach-slot! storage template-id (:id handler-slot) 0)
-        other-slot (setup/create-slot! storage "path" :any)
-        _ (setup/attach-slot! storage template-id (:id other-slot) 1)
-        route (setup/create-composed-fn! storage "rhs-probe-route" template-id)]
-    {:route (:id route)
-     :handler-slot (:id handler-slot)
-     :other-slot (:id other-slot)}))
+  (let [owner #(-> (setup/create-base-fn! storage %) :id)
+        slot #(-> (setup/create-slot! storage % :any) :id)
+        route (owner "example-route")
+        list-owner (owner "pair")
+        method (owner "verb")
+        adapter (owner "entry")
+        local (slot "callback-source")
+        destination (slot "callback-target")
+        edge (fn [id port to] (:id (reference! storage id (slot port) to)))
+        scope [(edge route "components" list-owner)
+               (edge list-owner "item-1" method)
+               (edge method "value" adapter)]]
+    (setup/bind-value! storage adapter (slot "key") "handler")
+    (setup/create-input! storage adapter [(slot "value")]
+                         {:expression-kind "projection" :projection-path [destination] :projection-scope-path []})
+    (setup/create-input! storage route [destination]
+                         {:scope-path scope :expression-kind "projection" :projection-path [local] :projection-scope-path []})
+    {:route route :handler-slot local :other-slot (slot "path")}))
 
 
 (defn- fn-with-params!

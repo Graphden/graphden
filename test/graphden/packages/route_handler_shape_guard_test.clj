@@ -22,6 +22,7 @@
     [clojure.test :refer [deftest is testing]]
     [graphden.packages.sync :as sync]
     [graphden.test-infra.native-packages :as native-packages]
+    [graphden.test-infra.route-contract :as route-contract]
     [graphden.web.route-shape :as route-shape]))
 
 
@@ -38,21 +39,13 @@
 
 (deftest bare-route-handlers-declare-request-or-empty-params
   (let [fn-defs (:fn-defs (native-packages/authored-packages package-set))
-        by-name (route-shape/handler-index fn-defs)
-        bare-routes (filter #(route-shape/bare-route-parents (:parent %)) fn-defs)
-        offenders (for [r bare-routes
-                        :let [h (route-shape/handler-ref r)
-                              handler (when (keyword? h) (by-name h))
-                              lp (:lambda-params handler)]
-                        ;; nil lambda-params = derived; the compile pipeline
-                        ;; validates those separately. Only DECLARED shapes
-                        ;; outside the allowed set break the wire path.
-                        :when (and handler
-                                   (not (route-shape/valid-handler-lambda-params? lp)))]
-                    {:route (:name r) :handler h :lambda-params (vec lp)})]
-    (is (seq bare-routes) "sanity: the loader surfaced bare routes to check")
-    (is (every? #(by-name (route-shape/handler-ref %)) bare-routes)
-        "Every shipped bare route must resolve to a checked handler")
+        bare-routes (remove :middleware? (route-shape/handlers fn-defs))
+        offenders (for [{:keys [route reference handler]} bare-routes
+                        :let [lp (:lambda-params handler)]
+                        :when (not (route-shape/valid-handler-lambda-params? lp))]
+                    {:route (:name route) :handler reference :lambda-params (vec lp)})]
+    (is (seq bare-routes) "the package set includes positional routes")
+    (is (every? :handler bare-routes) "Every positional route resolves to a handler")
     (is (empty? offenders)
         (str "bare (middleware-less) route handlers MUST declare :lambda-params"
              " [] or [:request] — the raw-ring positional call breaks any other"
@@ -103,7 +96,7 @@
 ;; hits at `register-base-fns-from-packages!` before any DB write.
 
 (deftest sync-validator-rejects-bad-bare-route-handler
-  (let [validate! #'sync/validate-route-handler-shapes!]
+  (let [validate! #(#'sync/validate-route-handler-shapes! (update % :fn-defs into route-contract/templates))]
     (testing "a bare route whose handler declares a wire-breaking shape throws"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"lambda-params"
             (validate! {:fn-defs [{:name :probe-route

@@ -9,7 +9,8 @@
     [clojure.test :refer [deftest is testing]]
     [graphden.packages.records :as records]
     [graphden.packages.records.parse :as records-parse]
-    [graphden.packages.sync :as sync]))
+    [graphden.packages.sync :as sync]
+    [graphden.test-infra.route-contract :as route-contract]))
 
 
 (def ^:private validate!
@@ -126,7 +127,7 @@
 
 (defn- routes-pkg
   [& fn-defs]
-  {:fn-defs (vec fn-defs)})
+  {:fn-defs (into route-contract/templates fn-defs)})
 
 
 (deftest bare-route-with-bad-handler-shape-throws
@@ -217,3 +218,20 @@
     (is (nil? (validate {path [:ref :b/h]
                          (conj path :handler) [:ref :a/h]})))
     (is (nil? (validate {path [:value :a/h]})))))
+
+
+(deftest positional-route-check-follows-renamed-fields-and-indirect-parents
+  (let [declarations [{:name :payload :namespace "api"
+                       :bind {:key [:value :handler] :value [:project [:work]]}}
+                      {:name :method-data :namespace "api"
+                       :bind {:key [:project [:verb]] :value [:ref :api/payload]}}
+                      {:name :pair :namespace "api"
+                       :bind {:parts [:list-builder {:tail :closed
+                                                    :items [[:project [:location]] [:ref :api/method-data]]}]}}
+                      {:name :patch :namespace "api" :parent :api/pair}
+                      {:name :action :namespace "api" :parent :api/patch
+                       :bind {[:parts :item-1 :value :work] [:ref :api/process]}}
+                      {:name :process :namespace "api" :lambda-params [:request :extra]}]]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Bare-route handlers"
+          (validate-routes! {:fn-defs declarations})))
+    (is (nil? (validate-routes! {:fn-defs (assoc-in declarations [0 :bind :key] [:value "other"])})))))

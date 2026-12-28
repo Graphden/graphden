@@ -515,83 +515,63 @@
                     (with-stored-binding storage data))))
 
 
-(defn- bare-route-fn?
-  "True when the fn's ancestor closure contains one of the bare
-   (middleware-less) route templates — matched by their deterministic
-   package ids (`route-shape/bare-route-template-ids`), never by name."
-  [storage fn-id]
-  (let [template-ids @route-shape/bare-route-template-ids]
-    (boolean
-      (or (template-ids fn-id)
-          (some (comp template-ids :id)
-                (collect-ancestor-closure storage [fn-id]))))))
+(defn- handler-address?
+  "Follow the physical route, list item and method value. The final
+   dictionary supplies the wire key and projects the callback field."
+  [storage binding]
+  (let [scope (rows/uuid-path (:scope-path binding))]
+    (when (= 3 (count scope))
+      (let [edges (sp/read-entities storage :input-binding scope)
+            [items item method] (mapv edges scope)
+            adapter (:ref-fn-id method)]
+        (when (and adapter
+                   (= (:ref-fn-id items) (:fn-id item))
+                   (= (:ref-fn-id item) (:fn-id method))
+                   (some #(= (:fn-id items) (:id %))
+                         (collect-ancestor-closure storage [(:fn-id binding)])))
+          (let [writes (filter #(empty? (:scope-path %))
+                               (sp/query-entities storage :input-binding {:fn-id adapter}))
+                fields (sp/read-entities storage :slot (vec (keep target-field (concat [item method] writes))))
+                port #(get-in fields [(target-field %) :name])
+                by-port (into {} (map (juxt port identity)) writes)
+                key-row (by-port "key")
+                value-row (by-port "value")]
+            (and (= "item-1" (port item)) (= "value" (port method))
+                 (= "value" (:expression-kind key-row))
+                 (contains? #{"handler" :handler} (:value key-row))
+                 (= "projection" (:expression-kind value-row))
+                 (= (rows/uuid-path (:target-path binding))
+                    (rows/uuid-path (:projection-path value-row))))))))))
 
 
-(defn- handler-slot?
-  "Is this the `:handler` slot? Binding rows always carry the SOURCE
-   slot id (renames create display-side view rows that still resolve
-   through it), so the source slot's name is authoritative."
-  [storage slot-id]
-  (some->> slot-id
-           (sp/read-entity storage :slot)
-           :name
-           (= "handler")))
+(defn- bare-handler-use?
+  [storage binding]
+  (if (seq (:scope-path binding))
+    (handler-address? storage binding)
+    (some #(and (= "projection" (:expression-kind %))
+                (empty? (:projection-scope-path %))
+                (= (rows/uuid-path (:target-path binding)) (rows/uuid-path (:projection-path %)))
+                (handler-address? storage %))
+          (sp/query-entities storage :input-binding {:fn-id (:fn-id binding)}))))
 
 
 (defn- route-handler-shape-rej
-  "Guard the bare-route handler calling convention (the silent
-   wire-break class): a handler referenced from a middleware-less
-   route (`:get-route`/`:post-route` ancestor closure) must declare
-   `:lambda-params` `[]` or `[:request]` — any other DECLARED shape
-   makes reitit's raw positional call mis-bind the ring request
-   (blank form fields / request rendered as markup). nil = derived,
-   validated by the compile pipeline separately.
-
-   Two write directions:
-   - a `:input-binding` write that refs a fn: reject when the target's
-     declared params are invalid AND the binding sits on the
-     `:handler` slot of a bare route;
-   - a `:fn` write that declares `:lambda-params`: reject when the
-     shape is invalid AND some bare route already references this fn
-     as its handler.
-
-   The repo's own corpus is pinned by
-   `route-handler-shape-guard-test`; this guard extends the same
-   contract to editor-authored fns."
+  "Check both direct handler edits and changes to a referenced callable."
   [storage entity-type data]
   (case entity-type
     :input-binding
-    (when-let [ref-id (:ref-fn-id data)]
-      (let [target (sp/read-entity storage :fn ref-id)]
-        (when (and target
-                   (not (route-shape/valid-handler-lambda-params?
-                          (:lambda-params target)))
-                   (handler-slot? storage (target-field data))
-                   (some->> (:fn-id data) (bare-route-fn? storage)))
-          {:reason (str "handler " (pr-str (:name target))
-                        " declares :lambda-params "
-                        (pr-str (vec (:lambda-params target)))
-                        " — a bare (middleware-less) route calls its handler"
-                        " with the raw ring request positionally; only [] or"
-                        " [:request] thread it correctly")})))
+    (let [binding (with-stored-binding storage data)]
+      (when-let [target (some->> (:ref-fn-id binding) (sp/read-entity storage :fn))]
+        (when (and (not (route-shape/valid-handler-lambda-params? (:lambda-params target)))
+                   (bare-handler-use? storage binding))
+          {:reason (str "Bare-route handler " (pr-str (:name target))
+                        " must declare [] or [:request] for the positional Ring request")})))
 
     :fn
-    (when (and (contains? data :lambda-params)
-               (not (route-shape/valid-handler-lambda-params?
-                      (:lambda-params data)))
-               (:id data))
-      (when-let [handler-use (some (fn [b]
-                                     (when (and (handler-slot? storage (target-field b))
-                                                (bare-route-fn? storage (:fn-id b)))
-                                       b))
-                                   (sp/query-entities storage :input-binding
-                                                      {:ref-fn-id (:id data)}))]
-        {:reason (str ":lambda-params " (pr-str (vec (:lambda-params data)))
-                      " is invalid for a bare-route handler — this fn is"
-                      " bound as the :handler of the middleware-less route "
-                      (:fn-id handler-use)
-                      "; only [] or [:request] thread the raw ring request"
-                      " correctly")}))
+    (when (and (:id data) (not (route-shape/valid-handler-lambda-params? (:lambda-params data))))
+      (when-let [handler-use (some #(when (bare-handler-use? storage %) %)
+                                   (sp/query-entities storage :input-binding {:ref-fn-id (:id data)}))]
+        {:reason (str "Bare route " (:fn-id handler-use) " requires handler parameters [] or [:request]")}))
 
     nil))
 

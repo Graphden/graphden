@@ -44,16 +44,11 @@
    :api-secret-rotate-value vault-ops})
 
 
-(defn- route-entry
-  [{:keys [name bind input] :as declaration}]
-  (when (and name (or (:path bind) (:path input)))
-    (when-let [handler (route-shape/handler-ref declaration)]
-      [name handler])))
-
-
 (defn handlers
   [definitions]
-  (into (sorted-map) (keep route-entry) definitions))
+  (into (sorted-map)
+        (map (fn [{:keys [route reference]}] [(:name route) reference]))
+        (route-shape/handlers definitions)))
 
 
 (defn check!

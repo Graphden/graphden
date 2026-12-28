@@ -741,13 +741,7 @@ function appendOccupiedStructuredInputs(host, path, {inputDescriptor, ancestorTy
       group.appendChild(row);
       continue;
     }
-    const binding = {
-      path: field.path, type: field.type, bindingId: field['binding-id'], versionId: field['version-id'],
-      scalarModes: field['scalar-input-modes'],
-    };
-    if (Object.hasOwn(field, 'edit-value')) binding.editValue = field['edit-value'];
-    if (field['edit-value-format']) binding.editValueFormat = field['edit-value-format'];
-    if (field['edit-ref']) binding.editRef = field['edit-ref'];
+    const binding = structuredEditorField(field);
     appendStructuredInputAction(row, structuredBind, 'edit', 'Edit', binding);
     appendStructuredInputAction(row, structuredBind, 'remove', 'Remove', binding);
     group.appendChild(row);

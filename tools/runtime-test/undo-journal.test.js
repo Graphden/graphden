@@ -289,56 +289,6 @@ function load(opts = {}) {
     assert(puts[1] === 'namespace-id=', 'root spelled as the bare key: ' + JSON.stringify(puts[1]));
   });
 
-  await test('binding write recorder: POST → DELETE the row; PUT → the pre-image back, both columns', async () => {
-    const calls = [];
-    const slot = { id: 's1', name: 'string' };
-    const bindingRow = { id: 'b1', 'fn-id': 'f1', 'slot-id': 's1', value: 'old', 'ref-fn-id': null };
-    const t = load({
-      lookups: { slotMap: new Map([['s1', slot]]),
-                 bindingByFnSlot: new Map([['f1|s1', bindingRow]]),
-                 bindingMap: new Map([['b1', bindingRow]]) },
-      authMutate: async (method, url, body) => { calls.push([method, url, body]); return { status: 200 }; },
-    });
-    t.ctx.loadGraphData = async () => { t.ctx.__loads = (t.ctx.__loads || 0) + 1; };
-    // A fresh binding (no pre-image): undo deletes it.
-    t.ctx.gdUndoRecordBindingWrite({ 'fn-id': 'f1', 'slot-id': 's1' }, { value: '"x"' }, null);
-    assert(t.ctx.gdUndoLastLabel() === 'Bound :string', 'label names the slot');
-    assert(await t.ctx.gdUndoLast() === true, 'undone');
-    assert(calls[0][0] === 'DELETE' && calls[0][1] === '/api/entities/binding/b1', 'the binding row was deleted: ' + JSON.stringify(calls[0]));
-    assert(t.ctx.__loads === 1, 'bindings reload (loadGraphData) after the inverse');
-    // A changed binding: verify against the live row, then PUT value + ref back.
-    bindingRow.value = 'new';
-    t.ctx.gdUndoRecordBindingWrite({ 'fn-id': 'f1', 'slot-id': 's1', 'binding-id': 'b1' }, { value: '"new"' },
-                                   { id: 'b1', 'fn-id': 'f1', 'slot-id': 's1', value: 'old', 'ref-fn-id': null });
-    assert(t.ctx.gdUndoLastLabel() === 'Changed :string', 'label');
-    assert(await t.ctx.gdUndoLast() === true, 'undone');
-    const put = calls[1];
-    assert(put[0] === 'PUT' && put[1] === '/api/entities/binding/b1' && /value=%22old%22/.test(put[2]) && /ref-fn-id=(&|$)/.test(put[2]),
-           'PUT restores the old value and clears the ref: ' + JSON.stringify(put));
-    // Changed again by someone else → stale, no write.
-    t.ctx.gdUndoRecordBindingWrite({ 'fn-id': 'f1', 'slot-id': 's1', 'binding-id': 'b1' }, { value: '"new"' },
-                                   { id: 'b1', 'fn-id': 'f1', 'slot-id': 's1', value: 'old' });
-    bindingRow.value = 'newer';
-    assert(await t.ctx.gdUndoLast() === false, 'stale');
-    assert(calls.length === 2, 'no write for a stale entry');
-  });
-
-  await test('deleted-binding recorder: undo re-creates it with its value or ref', async () => {
-    const calls = [];
-    const t = load({
-      lookups: { slotMap: new Map([['s1', { id: 's1', name: 'x' }]]) },
-      authMutate: async (method, url, body) => { calls.push([method, url, body]); return { status: 200 }; },
-    });
-    t.ctx.loadGraphData = async () => {};
-    t.ctx.gdUndoRecordBindingDeleted({ id: 'b1', 'fn-id': 'f1', 'slot-id': 's1', value: 42 });
-    assert(t.ctx.gdUndoLastLabel() === 'Unbound :x', 'label');
-    assert(await t.ctx.gdUndoLast() === true, 'undone');
-    assert(calls[0][0] === 'POST' && calls[0][2] === 'fn-id=f1&slot-id=s1&value=42', 'POST with the value: ' + calls[0][2]);
-    t.ctx.gdUndoRecordBindingDeleted({ id: 'b2', 'fn-id': 'f1', 'slot-id': 's1', 'ref-fn-id': 'other' });
-    assert(await t.ctx.gdUndoLast() === true, 'undone');
-    assert(calls[1][2] === 'fn-id=f1&slot-id=s1&ref-fn-id=other', 'POST with the ref: ' + calls[1][2]);
-  });
-
   await test('undo restores the exact ordered input, including duplicates, under the committed version', async () => {
     const calls = [];
     const {ctx} = load();
@@ -361,6 +311,26 @@ function load(opts = {}) {
     assert(command['expected-state'] === 'basis' && command['expected-version'] === 'v2', 'checked write');
     assert(command['binding-id'] === 'labels' && command['value-format'] === 'tagged' &&
       JSON.stringify(command.value) === JSON.stringify(previous), 'preserved list');
+  });
+
+  await test('undo a removed input by previewing the free path with its original reference', async () => {
+    const {ctx} = load();
+    const calls = [];
+    ctx.API.api_structured_input_preview = '/preview';
+    ctx.API.api_structured_input_apply = '/apply';
+    ctx.loadGraphData = async () => {};
+    ctx.authFetch = async (url, opts) => {
+      calls.push([url, JSON.parse(opts.body)]);
+      return {ok: true, json: async () => ({ok: true, 'expected-state': 'fresh'})};
+    };
+    vm.runInContext(fs.readFileSync(path.join(__dirname,
+      '../../resources/packages/app/editor/editor-edit-structured-input.js'), 'utf8'), ctx);
+    ctx.recordStructuredUndo({action: 'remove', 'fn-id': 'owner'}, {committed: true},
+      {path: ['options', 'value'], editRef: {id: 'source'}}, 'options.value');
+    assert(await ctx.gdUndoLast(), 'restored');
+    const body = calls[1][1];
+    assert(body.action === 'bind' && body.path.join('.') === 'options.value', 'same path');
+    assert(body['ref-fn-id'] === 'source' && body['expected-state'] === 'fresh', 'checked reference');
   });
 
   console.log(failures === 0

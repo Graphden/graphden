@@ -205,6 +205,16 @@ class MiniElement {
 
   removeAttribute(k) { delete this.attributes[k]; }
 
+  hasAttribute(k) { return Object.hasOwn(this.attributes, k); }
+
+  toggleAttribute(k, force) {
+    const present = this.hasAttribute(k);
+    const enabled = force === undefined ? !present : Boolean(force);
+    if (!enabled) this.removeAttribute(k);
+    else if (!present) this.setAttribute(k, '');
+    return enabled;
+  }
+
   // `hidden` is a reflected property in the real DOM: setting it must make
   // `[hidden]` match, which is exactly what the form collector relies on to
   // skip inactive union branches.

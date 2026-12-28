@@ -15,22 +15,10 @@
 // the checker's verdict (✓ compatible, or dimmed with the mismatch
 // explainer a click away) and its fit tier.
 //
-// THE LIST IS THE EXPLORER'S SEARCH. One scrolling list:
-//   - typing a name shows EVERY fn whose name or namespace contains it —
-//     an "Exact match" block first (the row the reader typed the full
-//     name of is always on top), then the rest grouped under namespace
-//     headers, compatible rows before incompatible ones inside a group,
-//     the incompatible ones dimmed rather than hidden;
-//   - with nothing typed the list is a browsable tree of compatible fns:
-//     namespace groups that fold and unfold like the Explorer's (the fn's
-//     own namespace open, the rest folded unless the whole list is short),
-//     with one toggle at the bottom to also show the fns of other types.
-// A fit tier (exact / needs inputs / ignores the input) is an ORDER and a
-// small chip on the row, not a fold — nothing the reader is looking for
-// is ever behind a header. The previous accordion (Compatible / Other,
-// each cut into collapsible tiers) hid the exact-name hit under six test
-// fns and folded one section when the other opened; see the header of
-// editor-fn-picker-rank.js for the whole story.
+// Keep exact names first while searching. With an empty query, group
+// candidates by namespace and offer a toggle for incompatible types.
+// Show fit on each row so ranking never hides a name match. The ranking
+// rules live in editor-fn-picker-rank.js.
 //
 // The candidate set: the loaded cache (graphData.fns) + the server's
 // whole-graph compatible set for the slot type (/api/types/candidates,

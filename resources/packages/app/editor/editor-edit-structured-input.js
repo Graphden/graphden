@@ -16,6 +16,30 @@ async function structuredInputRequest(endpoint, body) {
   return result;
 }
 
+async function readStructuredOwner(fnId) {
+  const response = await authFetch(API.api_graph_entities + '?scope=subtree&root-id=' + encodeURIComponent(fnId));
+  if (!response.ok) throw new Error(await responseError(response));
+  const graph = await response.json();
+  const view = graph.fns?.find(row => row.id === fnId)?.['structured-input'];
+  if (view?.status !== 'available') throw new Error('This function’s inputs are unavailable.');
+  return view;
+}
+
+async function submitStructuredCommand(command, version, current = () => true) {
+  const preview = await structuredInputRequest(API.api_structured_input_preview, command);
+  if (!current()) return {ok: false, error: 'Refresh the selected function to change this input.'};
+  const basis = preview['expected-state'];
+  if (!basis) return {ok: false, error: 'The input preview could not be verified.'};
+  const proposal = {...command, 'expected-state': basis};
+  if (command['binding-id']) {
+    if (!version || preview['expected-version'] !== version) {
+      return {ok: false, error: 'This binding changed. Refresh the selected function.'};
+    }
+    proposal['expected-version'] = version;
+  }
+  return applyStructuredInput(proposal);
+}
+
 async function applyStructuredInput(proposal) {
   pendingInputWrites++;
   try {
@@ -25,31 +49,43 @@ async function applyStructuredInput(proposal) {
   }
 }
 
+function structuredEditorField(field) {
+  const edit = {
+    path: field.path, type: field.type, bindingId: field['binding-id'], versionId: field['version-id'],
+    scalarModes: field['scalar-input-modes'],
+  };
+  if (Object.hasOwn(field, 'edit-value')) edit.editValue = field['edit-value'];
+  if (field['edit-value-format']) edit.editValueFormat = field['edit-value-format'];
+  if (field['edit-ref']) edit.editRef = field['edit-ref'];
+  return edit;
+}
+
 function recordStructuredUndo(command, result, field, label) {
   const version = result['version-id'];
-  if (!version || !result.committed || typeof gdUndoRecord !== 'function') return;
-  const inverse = {'fn-id': command['fn-id'], 'binding-id': result['binding-id']};
-  if (command.action === 'bind') {
-    inverse.action = 'remove';
-  } else if (command.action === 'edit') {
-    inverse.action = 'edit';
+  if (!result.committed || typeof gdUndoRecord !== 'function') return;
+  const inverse = {'fn-id': command['fn-id']};
+  if (command.action === 'remove') {
+    inverse.action = 'bind';
+    inverse.path = field.path;
+  } else {
+    if (!version || !result['binding-id']) return;
+    inverse['binding-id'] = result['binding-id'];
+    if (command.action === 'bind') inverse.action = 'remove';
+    else if (command.action === 'edit') inverse.action = 'edit';
+    else return;
+  }
+  if (inverse.action !== 'remove') {
     if (field.editRef?.id) inverse['ref-fn-id'] = field.editRef.id;
     else if (Object.hasOwn(field, 'editValue')) {
       inverse.value = field.editValue;
       if (field.editValueFormat) inverse['value-format'] = field.editValueFormat;
     } else return;
-  } else return;
-
+  }
   gdUndoRecord({
-    label: (command.action === 'bind' ? 'Bound ' : 'Edited ') + label,
+    label: {bind: 'Bound ', edit: 'Edited ', remove: 'Removed '}[command.action] + label,
     async undo() {
-      const preview = await structuredInputRequest(API.api_structured_input_preview, inverse);
-      if (preview['expected-version'] !== version || !preview['expected-state']) {
-        return {ok: false, error: 'This input has changed since your edit.'};
-      }
-      const restored = await applyStructuredInput({...inverse, 'expected-version': version,
-        'expected-state': preview['expected-state']});
-      await loadGraphData();
+      const restored = await submitStructuredCommand(inverse, version);
+      if (restored.ok) await loadGraphData();
       return restored;
     },
   });
@@ -431,16 +467,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
       if (control) control.readOnly = true;
       for (const button of modeButtons) button.disabled = true;
       try {
-        const preview = await structuredInputRequest(previewEndpoint, command);
-        if (!dialog.isConnected || !isCurrent()) return targetError;
-        const basis = preview['expected-state'];
-        if (!basis) return {ok: false, error: 'The input preview could not be verified.'};
-        if (bindingId && preview['expected-version'] !== versionId) {
-          return {ok: false, error: 'This binding changed. Refresh the selected function.'};
-        }
-        const proposal = {...command, 'expected-state': basis};
-        if (bindingId) proposal['expected-version'] = versionId;
-        const result = await applyStructuredInput(proposal);
+        const result = await submitStructuredCommand(command, versionId, () => isCurrent() && dialog.isConnected);
         recordStructuredUndo(command, result, field, label);
         return result;
       } finally {

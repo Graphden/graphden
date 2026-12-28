@@ -558,43 +558,41 @@ async function responseError(r) {
   });
 }
 
-// Slot/binding-aware writer: PUT /api/entities/binding/:id when the
-// slot already has an own binding on this fn, POST a new binding
-// otherwise. `arg` carries `fn-id` + `slot-id` (+ optional `binding-id`)
-// — those come from the synth-arg adapter, populated server-side from
-// the slot/binding rows. Returns `{ok, error?}` — `error` carries the
-// server's rejection reason for the popover to display.
-// `opts.undo === false` skips the binding's own undo entry — for a caller
-// that records a COMBINED inverse of a larger gesture (extend in place:
-// rebind back, then tombstone the child), so one Undo reverts all of it.
-async function writeBindingFields(arg, fields, opts) {
-  if (!arg) return { ok: false, error: 'No target binding.' };
-  const fnId = arg['fn-id'];
-  const slotId = arg['slot-id'];
-  const bindingId = arg['binding-id'];
-  if (!fnId || !slotId) return { ok: false, error: 'No target binding.' };
-  const body = Object.entries(fields)
-    .map(([k, v]) => k + '=' + encodeURIComponent(v == null ? '' : v))
-    .join('&');
-  // The pre-image, read BEFORE the write, is what a 30-second Undo puts
-  // back (editor-undo.js).
-  const prev = (bindingId && lookups?.bindingMap) ? (lookups.bindingMap.get(bindingId) || null) : null;
+// A canvas gesture must identify one visible input on its owning function.
+async function writeBindingFields(arg, fields, opts = {}) {
+  const fnId = arg?.['fn-id'];
+  if (!fnId) return {ok: false, error: 'Select the function that owns this input.'};
   try {
-    const r = bindingId
-      ? await authMutate('PUT',
-                          API.api_entities_type_id('binding', bindingId),
-                          body)
-      : await authMutate('POST', API.api_entities_type('binding'),
-                          'fn-id=' + encodeURIComponent(fnId) +
-                          '&slot-id=' + encodeURIComponent(slotId) +
-                          (body ? '&' + body : ''));
-    if (r?.ok && opts?.undo !== false && typeof gdUndoRecordBindingWrite === 'function') {
-      gdUndoRecordBindingWrite(arg, fields, bindingId ? prev : null);
+    const view = window.gdStructuredInputFor?.(fnId) || await readStructuredOwner(fnId);
+    const id = arg['binding-id'];
+    const bound = id && view.occupied?.find(row => row['binding-id'] === id);
+    const free = !id && view.fields?.find(row => row.name === arg.name);
+    const path = bound?.path || (fields['rename-to'] ? free?.['rename-path'] : free?.['bind-path']);
+    if (!path?.length || bound?.['has-scoped-bindings'] ||
+        (arg['ref-id'] && bound?.['edit-ref']?.id !== arg['ref-id'])) {
+      return {ok: false, error: 'Refresh the function and select an editable input.'};
     }
-    return r?.ok ? { ok: true } : { ok: false, error: await responseError(r) };
-  } catch (err) {
-    console.error('binding save fetch threw', err);
-    return { ok: false, error: 'Save failed — network error.' };
+    const field = bound ? structuredEditorField(bound) : {path, type: free.type};
+    const command = {'fn-id': fnId};
+    if (fields['rename-to']) {
+      Object.assign(command, {action: 'rename', path, 'new-name': fields['rename-to']});
+    } else {
+      if (id) Object.assign(command, {action: opts.remove ? 'remove' : 'edit', 'binding-id': id});
+      else if (!opts.remove) Object.assign(command, {action: 'bind', path});
+      else return {ok: false, error: 'This input is already free.'};
+      if (!opts.remove) {
+        if (fields['type-override-fn-id'] || Object.keys(fields).some(k => !['value', 'ref-fn-id', 'type-override-fn-id'].includes(k))) {
+          return {ok: false, error: 'Edit the input declaration to change its type or constraints.'};
+        }
+        if (fields['ref-fn-id']) command['ref-fn-id'] = fields['ref-fn-id'];
+        else Object.assign(command, structuredJsonCommand(JSON.parse(fields.value), field.type));
+      }
+    }
+    const result = await submitStructuredCommand(command, field.versionId);
+    if (opts.undo !== false) recordStructuredUndo(command, result, field, path.join('.'));
+    return result;
+  } catch (error) {
+    return {ok: false, error: error.message || 'Could not change the input.'};
   }
 }
 
@@ -650,17 +648,10 @@ async function deleteUseSiteBinding(arg) {
   if (!bindingId) return false;
   if (!confirm('Remove this value? The slot will revert to a free-arg '
                + '(default value, or pick a new one).')) return false;
-  const prev = lookups?.bindingMap ? (lookups.bindingMap.get(bindingId) || null) : null;
-  try {
-    const r = await authMutate('DELETE',
-                               API.api_entities_type_id('binding', bindingId));
-    if (r?.ok) {
-      if (prev && typeof gdUndoRecordBindingDeleted === 'function') gdUndoRecordBindingDeleted(prev);
-      if (typeof initGraph === 'function') await initGraph();
-      return true;
-    }
-  } catch (_) {}
-  return false;
+  const result = await writeBindingFields(arg, {}, {remove: true});
+  if (result.ok && typeof initGraph === 'function') await initGraph();
+  if (!result.ok && typeof toast === 'function') toast(result.error, 'error');
+  return result.ok;
 }
 
 async function saveArgRef(arg, refFnId) {

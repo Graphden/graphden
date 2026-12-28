@@ -15,47 +15,20 @@
 // process this one's result), then name the wrapper — this fn lands as
 // a ref in the chosen slot and the editor opens the new caller.
 
-// Slot candidates for the wrapper = the picked parent's whole slot
-// closure (own + inherited), from a scope=subtree fetch kept OFF the
-// global graphData (ensureSubtreeFor would re-root the canvas view).
-// Free slots (unbound anywhere in the closure) sort first — the seam a
-// wrapper normally fills.
+// A parent may be read-only. Its public fields still describe the inputs
+// inherited by the new caller. Only the caller's own preview can authorize a write.
 async function wrapSlotCandidates(parentFn, wrappedFn) {
-  const r = await fetch(API.api_graph_entities
-    + '?scope=subtree&root-id=' + encodeURIComponent(parentFn.id));
-  if (!r.ok) throw new Error('subtree HTTP ' + r.status);
-  const sub = await r.json();
-  const fnById = new Map((sub.fns || []).map((f) => [f.id, f]));
-  const closure = new Set();
-  const queue = [parentFn.id];
-  while (queue.length) {
-    const id = queue.shift();
-    if (closure.has(id)) continue;
-    closure.add(id);
-    for (const pid of (fnById.get(id)?.['parent-ids'] || [])) queue.push(pid);
-  }
-  const slotById = new Map((sub.slots || []).map((sl) => [sl.id, sl]));
-  // A slot the parent closure already VALUED (a literal, a ref, a list
-  // with items) is final — the server refuses a wrapper binding on it
-  // (`value-override`, lesson 07), so it is listed but cannot be taken.
-  // A binding that only renames / seals / describes the slot leaves it
-  // free to bind.
-  const bound = new Set((sub.bindings || [])
-    .filter((b) => closure.has(b['fn-id'])
-                   && (b['value-present'] === true || b['ref-fn-id'] || b['list-append'] === true))
-    .map((b) => b['slot-id']));
-  const seen = new Set();
+  const descriptor = await readStructuredOwner(parentFn.id);
   const out = [];
-  for (const fs of (sub['fn-slots'] || [])) {
-    if (!closure.has(fs['fn-id'])) continue;
-    const slot = slotById.get(fs['slot-id']);
-    if (!slot || seen.has(slot.id)) continue;
-    seen.add(slot.id);
-    const typeName = slot['type-fn-id']
-      ? fnById.get(slot['type-fn-id'])?.name : null;
-    out.push({ id: slot.id, name: slot.name, free: !bound.has(slot.id),
-               typeName, compatible: null });
+  function collect(fields, prefix) {
+    for (const field of fields || []) {
+      if (field.kind === 'reference-inputs' || !field.name) continue;
+      const path = [...prefix, field.name];
+      out.push({path, name: path.join('.'), typeName: field.type, compatible: null});
+      if (field.fields) collect(field.fields, path);
+    }
   }
+  collect(descriptor.fields, []);
   // Which slots can legally TAKE the wrapped fn's result? Same checker
   // the picker's Compatible split uses, asked ONCE for every typed slot
   // (POST /api/types/compatible-many) — best-effort: an unanswered check
@@ -78,8 +51,7 @@ async function wrapSlotCandidates(parentFn, wrappedFn) {
       }
     } catch (_) { /* unmarked */ }
   }
-  // Compatible free slots first, then free, then the rest.
-  const rank = (sl) => (sl.free && sl.compatible ? 0 : sl.free ? 1 : 2);
+  const rank = sl => sl.compatible === true ? 0 : sl.compatible === false ? 2 : 1;
   out.sort((a, b) => (rank(a) - rank(b))
     || String(a.name).localeCompare(String(b.name)));
   return out;
@@ -169,13 +141,10 @@ function promptWrapDetails(fn, parent, anchorEl) {
         slotSelect.replaceChildren();
         for (const sl of slots) {
           const opt = document.createElement('option');
-          opt.value = sl.id;
+          opt.value = JSON.stringify(sl.path);
           opt.textContent = ':' + sl.name
             + (sl.compatible === true ? ' ✓' : '')
-            + (sl.compatible === false ? ' (type mismatch)' : '')
-            + (sl.free ? '' : ' (bound in the parent — final)');
-          // Offering it would end in the server's refusal; say why instead.
-          if (!sl.free) opt.disabled = true;
+            + (sl.compatible === false ? ' (type mismatch)' : '');
           slotSelect.appendChild(opt);
         }
         if (!slots.length) {
@@ -199,8 +168,8 @@ function promptWrapDetails(fn, parent, anchorEl) {
       const newName = takeOver ? fn.name : (input.value || '').trim();
       if (!newName) return false;
       await slotsReady;
-      const slotId = slotSelect ? slotSelect.value : '';
-      if (!slotId) return { ok: false, error: 'The parent exposes no slot to receive this fn.' };
+      const selectedPath = slotSelect?.value;
+      if (!selectedPath) return { ok: false, error: 'The parent exposes no slot to receive this fn.' };
       const opKey = 'wrap:' + fn.id + ':' + newName;
       if (typeof isOpInflight === 'function' && isOpInflight(opKey)) return false;
       pendingName = newName;
@@ -245,9 +214,9 @@ function promptWrapDetails(fn, parent, anchorEl) {
             return { ok: false, error: 'Created ' + newName
               + ', but could not find it to bind — reload and bind by hand.' };
           }
-          const b = await authMutate('POST', API.api_entities_type('binding'),
-                                     { 'fn-id': newId, 'slot-id': slotId,
-                                       'ref-fn-id': fn.id });
+          const b = await submitStructuredCommand({
+            action: 'bind', 'fn-id': newId, path: JSON.parse(selectedPath), 'ref-fn-id': fn.id,
+          });
           if (b?.ok) {
             if (typeof gdRememberLastNs === 'function') gdRememberLastNs(nsId || null);
             // Undo = drop the wrapper; a take-over also gives the original
@@ -257,9 +226,12 @@ function promptWrapDetails(fn, parent, anchorEl) {
               gdUndoRecord({
                 label: 'Wrapped ' + originalName + ' in ' + newName,
                 undo: async () => {
-                  const id = await gdUndoFindFnId(newName, nsId || null);
-                  if (!id) return { ok: false, error: 'the wrapper is already gone' };
-                  const d = await authMutate('DELETE', API.api_entities_type_id('fn', id));
+                  const current = await readStructuredOwner(newId);
+                  const own = current.occupied?.find(row => row['binding-id'] === b['binding-id']);
+                  if (!b['version-id'] || own?.['version-id'] !== b['version-id']) {
+                    return {ok: false, error: 'The wrapper input has changed.'};
+                  }
+                  const d = await authMutate('DELETE', API.api_entities_type_id('fn', newId));
                   if (!(d && d.status >= 200 && d.status < 300)) {
                     let error = 'the server refused';
                     try { error = await extractResponseError(d); } catch (_) { /* generic */ }
@@ -279,7 +251,9 @@ function promptWrapDetails(fn, parent, anchorEl) {
             }
             return true;
           }
-        } catch (_) {}
+        } catch (error) {
+          return {ok: false, error: error.message || 'Could not save this wrapper.'};
+        }
         return false;
       };
       return (typeof withBusy === 'function')

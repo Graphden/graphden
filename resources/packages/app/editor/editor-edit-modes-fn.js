@@ -231,7 +231,7 @@ function enterExtendEditMode(fn, anchorEl, opts) {
               + siteSlot + ': ' + (rebound.error || 'the server refused') };
           }
           if (typeof gdUndoRecordExtendInPlace === 'function') {
-            gdUndoRecordExtendInPlace(newName, nsId || null, useSiteArg, fn.id);
+            gdUndoRecordExtendInPlace(newName, child.id, useSiteArg, fn.id, rebound);
           }
           return true;
         } catch (_) {}

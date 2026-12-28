@@ -49,9 +49,8 @@
 // editor-edit-modes-fn.js (extend / wrap / rename / namespace move),
 // editor-create.js (new graph / new namespace, the Explorer's rename and
 // delete of a namespace or a graph), editor-row-actions-handlers.js
-// (⋯ → Delete, undone through the revive endpoint), editor-edit-modes.js (bind /
-// change / unbind a slot) and editor-edit-modes-seq.js (append / remove /
-// edit / move a list item) call the `gdUndoRecord*` builders below.
+// (⋯ → Delete, undone through the revive endpoint) and editor-edit-structured-input.js
+// (bind, edit or remove a value or reference) register their inverses here.
 
 const GD_UNDO_WINDOW_MS = 30000;
 // The toast shows for a fraction of the window: a dark bar sitting on the
@@ -285,25 +284,22 @@ async function _gdUndoLeaveDeleted(backTo) {
 // the parent first (the server refuses to tombstone a referenced fn), then
 // tombstone the child. The canvas stays where it is: the gesture never
 // left it.
-function gdUndoRecordExtendInPlace(name, nsId, arg, parentId) {
-  if (!name || !arg || !parentId) return;
-  const slot = arg['slot-id'] ? _gdUndoSlotLabel(arg['slot-id']) : 'the slot';
+function gdUndoRecordExtendInPlace(name, childId, arg, parentId, written) {
+  if (!childId || !parentId || !written?.['version-id']) return;
+  const command = {action: 'edit', 'fn-id': arg['fn-id'],
+    'binding-id': written['binding-id'], 'ref-fn-id': parentId};
+  let restored = false;
   gdUndoRecord({
-    label: 'Extended in place: ' + name + ' into ' + slot,
+    label: 'Extended in place: ' + name + ' into ' + arg.name,
     undo: async () => {
-      const id = await gdUndoFindFnId(name, nsId);
-      if (!id) return { ok: false, error: 'the fn is already gone' };
-        const b = await _gdUndoBindingOf(arg['fn-id'], arg['slot-id']);
-        if (!b?.id) return { ok: false, error: 'the binding is already gone' };
-        if (b['ref-fn-id'] !== id) return { ok: false, error: 'the slot was rebound since' };
-        const back = await authMutate('PUT', API.api_entities_type_id('binding', b.id),
-                                'ref-fn-id=' + encodeURIComponent(parentId));
-      const u = await _gdUndoResult(back);
-      if (!u.ok) return u;
-      const r = await authMutate('DELETE', API.api_entities_type_id('fn', id));
-      const res = await _gdUndoResult(r);
-      await _gdUndoReloadBindings();
-      return res;
+      if (!restored) {
+        const back = await submitStructuredCommand(command, written['version-id']);
+        if (!back.ok) return back;
+        restored = true;
+      }
+      const result = await _gdUndoResult(await authMutate('DELETE', API.api_entities_type_id('fn', childId)));
+      await loadGraphData();
+      return result;
     },
   });
 }
@@ -440,108 +436,6 @@ function gdUndoRecordNsMove(fnId, fnName, oldNsId, newNsId) {
   });
 }
 
-// --- bindings and sequence items --------------------------------------------
-//
-// The write sites (editor-edit-modes.js `writeBindingFields` /
-// `deleteUseSiteBinding`, editor-edit-modes-seq.js) call these with the
-// PRE-IMAGE they read from `lookups` before writing. A binding's wire form
-// is what the value form sends: `value=<JSON>`, `ref-fn-id=<uuid>`; an empty
-// value clears the column (the same spelling the namespace move uses).
-
-function _gdUndoSlotLabel(slotId) {
-  const s = (typeof lookups !== 'undefined' && lookups?.slotMap) ? lookups.slotMap.get(slotId) : null;
-  return s?.name ? ':' + s.name : 'the slot';
-}
-
-// Bindings and items change rows below the fn, not its structure — the
-// lighter `loadGraphData` (index + subtree + rich-types) reflects them.
-async function _gdUndoReloadBindings() {
-  if (typeof loadGraphData === 'function') await loadGraphData();
-  else if (typeof initGraph === 'function') await initGraph();
-}
-
-function _gdUndoWireValue(v) {
-  return (v === undefined || v === null) ? '' : JSON.stringify(v);
-}
-
-// The current binding of `(fnId, slotId)` — read fresh, falling back to a
-// subtree fetch when the lexical cache does not hold the fn.
-async function _gdUndoBindingOf(fnId, slotId) {
-  const cached = (typeof lookups !== 'undefined' && lookups?.bindingByFnSlot)
-    ? lookups.bindingByFnSlot.get(fnId + '|' + slotId) : null;
-  if (cached) return cached;
-  try {
-    const r = await authFetch(API.api_graph_entities
-      + '?scope=subtree&root-id=' + encodeURIComponent(fnId));
-    const payload = await r.json();
-    return (payload.bindings || []).find((b) => b['fn-id'] === fnId && b['slot-id'] === slotId) || null;
-  } catch (_) { return null; }
-}
-
-// A binding write: POST (no `prev`) → undo deletes the row; PUT → undo
-// writes the pre-image of every column the write touched, plus value /
-// ref (switching a literal to a ref clears the other column, so both are
-// restored together).
-function gdUndoRecordBindingWrite(arg, fields, prev) {
-  const fnId = arg?.['fn-id'];
-  const slotId = arg?.['slot-id'];
-  if (!fnId || !slotId || !fields) return;
-  const slot = _gdUndoSlotLabel(slotId);
-  if (!prev) {
-    gdUndoRecord({
-      label: 'Bound ' + slot,
-      undo: async () => {
-        const b = await _gdUndoBindingOf(fnId, slotId);
-        if (!b?.id) return { ok: false, error: 'the binding is already gone' };
-        const r = await authMutate('DELETE', API.api_entities_type_id('binding', b.id));
-        const res = await _gdUndoResult(r);
-        if (res.ok) await _gdUndoReloadBindings();
-        return res;
-      },
-    });
-    return;
-  }
-  const keys = new Set(Object.keys(fields));
-  if (keys.has('value') || keys.has('ref-fn-id')) { keys.add('value'); keys.add('ref-fn-id'); }
-  const body = [...keys].map((k) => k + '=' + encodeURIComponent(
-    k === 'value' ? _gdUndoWireValue(prev.value) : (prev[k] ?? ''))).join('&');
-  gdUndoRecord({
-    label: 'Changed ' + slot,
-    verify: async () => {
-      const cur = await _gdUndoBindingOf(fnId, slotId);
-      if (!cur || cur.id !== prev.id) return 'the binding was replaced since';
-      if ('value' in fields && _gdUndoWireValue(cur.value) !== String(fields.value)) return 'the value changed again since';
-      if ('ref-fn-id' in fields && (cur['ref-fn-id'] || '') !== String(fields['ref-fn-id'] || '')) return 'the reference changed again since';
-      return null;
-    },
-    undo: async () => {
-      const r = await authMutate('PUT', API.api_entities_type_id('binding', prev.id), body);
-      const res = await _gdUndoResult(r);
-      if (res.ok) await _gdUndoReloadBindings();
-      return res;
-    },
-  });
-}
-
-// A removed binding: undo re-creates it with its value / ref.
-function gdUndoRecordBindingDeleted(prev) {
-  if (!prev?.['fn-id'] || !prev['slot-id']) return;
-  const slot = _gdUndoSlotLabel(prev['slot-id']);
-  gdUndoRecord({
-    label: 'Unbound ' + slot,
-    undo: async () => {
-      const parts = ['fn-id=' + encodeURIComponent(prev['fn-id']),
-                     'slot-id=' + encodeURIComponent(prev['slot-id'])];
-      if (prev['ref-fn-id']) parts.push('ref-fn-id=' + encodeURIComponent(prev['ref-fn-id']));
-      else if (prev.value !== undefined && prev.value !== null) parts.push('value=' + encodeURIComponent(_gdUndoWireValue(prev.value)));
-      const r = await authMutate('POST', API.api_entities_type('binding'), parts.join('&'));
-      const res = await _gdUndoResult(r);
-      if (res.ok) await _gdUndoReloadBindings();
-      return res;
-    },
-  });
-}
-
 // --- keyboard ---------------------------------------------------------------
 
 if (typeof registerShortcut === 'function') {
@@ -573,5 +467,3 @@ window.gdUndoRecordNsRenamed = gdUndoRecordNsRenamed;
 window.gdUndoRecordDeletedNs = gdUndoRecordDeletedNs;
 window.gdUndoRecordRename = gdUndoRecordRename;
 window.gdUndoRecordNsMove = gdUndoRecordNsMove;
-window.gdUndoRecordBindingWrite = gdUndoRecordBindingWrite;
-window.gdUndoRecordBindingDeleted = gdUndoRecordBindingDeleted;

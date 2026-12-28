@@ -62,10 +62,15 @@
                               [(fd "a" :x :parent :get :args {:key {:value :k}} :lambda-params [:m])
                                (fd "b" :x :parent :get :args {:key {:value :k}})]))))
 
+  (testing "an authored prefix does not suppress duplicate findings"
+    (is (seq (findings-for :duplicate-definition
+                           [(fd "a" :_anon-1 :parent :assoc :bind {:map [:value {:id 1}] :key [:value :k] :value [:value 1]})
+                            (fd "b" :_anon-2 :parent :assoc :bind {:map [:value {:id 1}] :key [:value :k] :value [:value 1]})]))))
+
   (testing "generated anonymous rows and type-rows are never subjects"
     (is (empty? (findings-for :duplicate-definition
-                              [(fd "a" :_anon-1 :parent :get :args {:key {:value :k} :coll :a/m})
-                               (fd "b" :_anon-2 :parent :get :args {:key {:value :k} :coll :a/m})
+                              [(fd "a" :first-helper ::lint/generated true :parent :get :args {:key {:value :k} :coll :a/m})
+                               (fd "b" :second-helper ::lint/generated true :parent :get :args {:key {:value :k} :coll :a/m})
                                (fd "a" :m :type {:k :text})
                                (fd "a" :shape :type {:k :text})
                                (fd "b" :shape :type {:k :text})])))))

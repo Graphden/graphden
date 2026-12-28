@@ -88,11 +88,10 @@
   (boolean (and n (str/starts-with? (name n) "_"))))
 
 
-(defn anon-name?
-  "Generated identity (`_anon-<hash>` or no name at all) — never a
-   lint subject: anonymous rows are per-use-site by design."
-  [n]
-  (or (nil? n) (str/starts-with? (name n) "_anon-")))
+(defn generated?
+  "Only declaration provenance distinguishes an internal row from an authored name."
+  [fd]
+  (or (nil? (:name fd)) (true? (::generated fd)) (true? (:graphden.packages/private (meta fd)))))
 
 
 (defn build-index
@@ -443,7 +442,7 @@
   "Named, non-generated composed fn-defs are the duplicate rules'
    subjects."
   [fd]
-  (and (composed? fd) (not (anon-name? (:name fd)))))
+  (and (composed? fd) (not (generated? fd))))
 
 
 (defn- label
@@ -529,7 +528,7 @@
    union / variant / fn-type) — not a composed fn-def, not a base-fn."
   [fd]
   (and (not (composed? fd))
-       (not (anon-name? (:name fd)))
+       (not (generated? fd))
        (boolean (some #(contains? fd %) type-row-fields))))
 
 

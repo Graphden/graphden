@@ -194,7 +194,7 @@
    reason, never grouped by a truncated signature."
   [fn-defs {:keys [base-fn-names]}]
   (let [idx (lint/build-index fn-defs base-fn-names)
-        subjects (filter #(and (lint/composed? %) (not (lint/anon-name? (:name %)))) fn-defs)
+        subjects (filter #(and (lint/composed? %) (not (lint/generated? %))) fn-defs)
         analyzed (mapv (fn [fd] (assoc (template idx fd) :fn (lint/fn-key fd))) subjects)
         skipped (->> analyzed (filter :skipped)
                      (map #(select-keys % [:fn :skipped]))

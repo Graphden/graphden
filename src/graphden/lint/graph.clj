@@ -50,9 +50,7 @@
 
 
 (defn- fn-name-kw
-  "The row's name as the engine sees it — nameless rows get a
-   generated `_anon-<id>` label (the engine skips `_anon-` subjects,
-   expands them at their ref sites)."
+  "Keep nameless rows addressable when expanding their callers."
   [row]
   (keyword (or (:name row) (str "_anon-" (:id row)))))
 
@@ -123,6 +121,7 @@
            :name (fn-name-kw row)
            :namespace (or (ns-path (:namespace-id row)) "")
            :parents (into [] (keep ref) (:parent-ids row))}
+    (or (nil? (:name row)) (some? (:anonymous-hash row))) (assoc ::lint/generated true)
     (get input-shapes (:id row))
     (assoc ::lint/stored-input (get input-shapes (:id row)))
     (get input-targets (:id row))

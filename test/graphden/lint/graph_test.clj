@@ -94,9 +94,10 @@
           [fd] (:fn-defs (lg/graph->fn-defs (update g :input-bindings into inputs) ns-rows))]
       (is (= 5 (count (::lint/stored-input fd))))
       (is (not (str/includes? (pr-str fd) "private")))))
-  (testing "a nameless row gets an _anon- label the engine treats as generated"
+  (testing "a nameless row records its provenance independently from its label"
     (let [g (-> (base-rows) (update :fns conj {:id (uid 50) :name nil :parent-ids [assoc-id]}))
           [fd] (:fn-defs (lg/graph->fn-defs g ns-rows))]
+      (is (lint/generated? fd))
       (is (= (keyword (str "_anon-" (uid 50))) (:name fd))))))
 
 

@@ -426,7 +426,7 @@
       compile-time-value?   (assoc :compile-time-value? true)
       ;; `:tags` — declarative capability / shape markers; consumed by
       ;; policy callers (e.g. admin-only-vault gate) via
-      ;; `registry/fn-names-with-tag`. See `record-rich-types!`.
+      ;; `registry/fn-ids-with-tag`. See `record-rich-types!`.
       (seq (:tags fn-def))  (assoc :tags (set (:tags fn-def)))
       ;; `:branch-local?` — identity-level monotonic flag. Pass
       ;; through so `records-parser/attach-fn-meta` can stamp it onto
@@ -674,7 +674,7 @@
       (throw (ex-info "Invalid package declarations" {:type :package-error/invalid-module :path path})))
     (validate-source-format! source path)
     (validate-fn-def-keys! (concat definitions helpers) path)
-    (mapv #(assoc % :namespace (:namespace source)) (concat definitions helpers))))
+    (mapv #(assoc % :namespace (:namespace source)) (concat definitions (map #(vary-meta % assoc :graphden.packages/private true) helpers)))))
 
 
 (defn read-declarations

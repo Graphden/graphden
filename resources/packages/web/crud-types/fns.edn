@@ -1570,7 +1570,7 @@
 
   {:name :_update-record-type-fn-identities
    :parent :storage-query-identities
-   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. \"fn\" or \"input-binding\".", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
    :bind {:where [:ref :web.crud/_update-record-type-where], :entity-type [:value "fn"]}
    :public-names {[:where :value :default] :default, [:where :value :parsed] :parsed}}
 
@@ -1609,7 +1609,7 @@
   {:name :_update-record-type-pkg-reason
    :description "Package-guard reason for rewriting the target fn row — nil when it is not package-synced."
    :parent :pkg-write-guard-reason
-   :input {:entity-type {:type :text, :description "Entity-type name (\"fn\", \"binding\", \"binding-list-item\", \"fn-slot\", \"slot\").", :required true}, :row {:type [:union :null [:map :keyword :any]], :description "The row being written (entity-data for a create, the pre-image for an update); nil short-circuits to nil.", :required true}}
+   :input {:entity-type {:type :text, :description "Entity-type name (\"fn\", \"input-binding\", \"fn-slot\", \"slot\").", :required true}, :row {:type [:union :null [:map :keyword :any]], :description "The row being written (entity-data for a create, the pre-image for an update); nil short-circuits to nil.", :required true}}
    :bind {:row [:ref :web.crud/_update-record-type-fn-row], :entity-type [:value "fn"]}
    :configure {[:row] {:type :core.refinements/nullable-keyword-map}}
    :public-names {[:row :coll :identities :where :value :default] :default, [:row :coll :identities :where :value :parsed] :parsed}}

@@ -107,8 +107,8 @@
   ;; ---------------------------------------------------------------------
   ;; :storage-query-identities — base-storage `query-entities` (versioning bypass).
   ;;
-  ;; For VERSIONED entities (`:fn` / `:fn-slot` / `:binding` /
-  ;; `:binding-list-item`) the wrapping VersionedStorage intercepts
+  ;; For VERSIONED entities (`:fn` / `:fn-slot` /
+  ;; `:input-binding`) the wrapping VersionedStorage intercepts
   ;; `query-entities` and routes it through `resolve-all-entities`,
   ;; merging identity + version rows on the current branch. That's
   ;; what `:list-entities` does today. To express versioned reads as
@@ -127,7 +127,7 @@
   {:name :storage-query-identities
    :description "Query identity rows of an entity DIRECTLY against base storage (bypassing VersionedStorage). Returns codec-decoded rows with `:ref-many` fields populated from junction tables. Use as the identity-load input to `:resolve-versioned-rows`."
    :input {:entity-type {:type :text
-                         :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`."}
+                         :description "Entity table name, e.g. \"fn\" or \"input-binding\"."}
            :where {:type :nullable-keyword-map
                    :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan."}}
    :return-type [:list :keyword-map]
@@ -155,15 +155,15 @@
   ;; :invalidate-after-write — entity-type-aware cache invalidation.
   ;;
   ;; Derives the affected-fn-id seeds from `entity-type` + `entity-data`
-  ;; (`:fn` writes seed themselves, `:fn-slot` / `:binding` seed their
-  ;; owner fn-id, `:binding-list-item` reads the parent binding,
+  ;; (`:fn` writes seed themselves, `:fn-slot` / `:input-binding` seed their
+  ;; owner fn-id,
   ;; other types fall through to a full clear) and invalidates.
   ;; Use in write-site graph composition to keep the seed-shape case-
   ;; dispatch in one place.
   ;; ---------------------------------------------------------------------
   {:name :invalidate-after-write
    :description "Cache-invalidate after a write: derive affected-fn-ids from entity-type + entity-data, then invalidate. Use in write-site graph composition as the post-write effect step."
-   :input {:entity-type {:type :text :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`."}
+   :input {:entity-type {:type :text :description "Entity table name, e.g. \"fn\" or \"input-binding\"."}
            :entity-data {:type :nullable-keyword-map
                          :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation)."}}
    :return-type :null

@@ -1840,14 +1840,14 @@
 
   {:name :_list-services-fn-identities
    :parent :storage-query-identities
-   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. \"fn\" or \"input-binding\".", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
    :bind {:entity-type [:value "fn"], :where [:ref :app.execution/_anon-5bdd511f70e6e2f3]}
    :public-names {[:where :value :coll :coll :coll :storage-query] :storage-query}}
 
   {:name :_list-services-fn-versions
    :description "Decoded versions for service functions on the current branch chain. Uses the same storage boundary as the identity query; unrelated function versions never enter the resolver."
    :parent :storage-query-identities
-   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. \"fn\" or \"input-binding\".", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
    :bind {:where [:ref :app.execution/_anon-cab23222f8f3db6c], :entity-type [:value "fn-version"]}}
 
   ;; --- {fn-id → namespace-id} twin index. Same `:_list-services-fn-rows`

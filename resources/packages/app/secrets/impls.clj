@@ -24,7 +24,10 @@
                               :let [field (authoring/secret-field ctx id)]
                               :when (and field (:input-type-fn-id (sp/read-entity storage :fn id)))]
                           {:id id :field field})]
-    (when (empty? others) leaf)))
+    (when (or (nil? leaf) (seq others))
+      (throw (ex-info "A unique installed Vault leaf is required"
+                      {:type :vault/unavailable})))
+    leaf))
 
 
 (defbase _secret-leaf-fn-id

@@ -621,7 +621,7 @@
 
   {:name :_create-apply-do-invalidate
    :parent :invalidate-after-write
-   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation).", :required true}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. \"fn\" or \"input-binding\".", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation).", :required true}}
    :bind {:entity-data [:ref :web.crud/_create-apply-success-payload], :entity-type [:ref :web.crud/_apply-entity-type-str]}}
 
   {:name :_create-apply-do-notify
@@ -832,7 +832,7 @@
   ;; pre-update FKs and any updated FKs — one computation, two readers.
   {:name :_update-apply-do-invalidate
    :parent :invalidate-after-write
-   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation).", :required true}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. \"fn\" or \"input-binding\".", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation).", :required true}}
    :bind {:entity-data [:ref :web.crud/_update-merged-data], :entity-type [:ref :web.crud/_apply-entity-type-str]}}
 
   {:name :_update-apply-do-notify

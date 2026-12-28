@@ -419,7 +419,7 @@
    :public-names {[:value :branch-chain] :branch-chain}}
 
   ;; `[:in :branch-id <chain>]` — the branch-visibility filter every
-  ;; version-table read shares (fn / binding / binding-list-item).
+  ;; version-table read shares (fn / fn-slot / input-binding).
   {:name :_version-rows-branch-where
    :parent :vec
    :input {:branch-chain {:type :any, :description nil, :required false}, :coll {:type [:list a], :description "Sequence / collection to coerce.", :required true}}

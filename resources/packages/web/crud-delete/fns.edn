@@ -209,7 +209,7 @@
 
   {:name :_delete-secret-leaf-identities
    :parent :storage-query-identities
-   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. \"fn\" or \"input-binding\".", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
    :bind {:entity-type [:value "fn"], :where [:ref :web.crud/_delete-secret-leaf-where]}}
 
   {:name :_delete-secret-leaf-filtered
@@ -777,7 +777,7 @@
   ;; builder both consume it.
   {:name :_delete-pkg-guard-reason
    :parent :pkg-delete-guard-reason
-   :input {:entity-type {:type :text, :description "Entity-type name (\"fn\", \"binding\", \"binding-list-item\", \"fn-slot\").", :required true}, :row {:type [:union :null [:map :keyword :any]], :description "The row about to be deleted (pre-read snapshot); nil short-circuits to nil.", :required true}}
+   :input {:entity-type {:type :text, :description "Entity-type name (\"fn\", \"input-binding\", \"fn-slot\").", :required true}, :row {:type [:union :null [:map :keyword :any]], :description "The row about to be deleted (pre-read snapshot); nil short-circuits to nil.", :required true}}
    :bind {:row [:ref :web.crud/_delete-apply-existing], :entity-type [:ref :web.crud/_delete-apply-entity-type-str]}
    :configure {[:entity-type] {:type :text}}}
 

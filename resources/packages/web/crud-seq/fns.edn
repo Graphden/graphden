@@ -30,7 +30,7 @@
  [{:name :pkg-delete-guard-reason
    :description "Reason string when deleting `row` of `entity-type` would damage a PACKAGE-SYNCED fn — the fn row itself, or a binding-family row it owns. nil when the delete is fine. Package fns are declaratively re-synced on boot, so an API delete against one silently mutates every descendant until the next restart (the :add poisoning class). Shared by the generic entity-delete flow and sequence-remove."
    :input {:entity-type {:type :text
-                         :description "Entity-type name (\"fn\", \"binding\", \"binding-list-item\", \"fn-slot\")."}
+                         :description "Entity-type name (\"fn\", \"input-binding\", \"fn-slot\")."}
            :row {:type :nullable-keyword-map
                  :description "The row about to be deleted (pre-read snapshot); nil short-circuits to nil."}}
    :return-type :nullable-text
@@ -39,7 +39,7 @@
   {:name :pkg-write-guard-reason
    :description "Reason string when a create/update of `row` of `entity-type` targets a PACKAGE-SYNCED fn — the fn row itself (rename / re-describe / re-shape), or a binding-family row it owns. nil when the write is fine. The write twin of `:pkg-delete-guard-reason`; the entity-write cores apply the same guard in Clojure, compound endpoints (record-type update) consult it from the graph."
    :input {:entity-type {:type :text
-                         :description "Entity-type name (\"fn\", \"binding\", \"binding-list-item\", \"fn-slot\", \"slot\")."}
+                         :description "Entity-type name (\"fn\", \"input-binding\", \"fn-slot\", \"slot\")."}
            :row {:type :nullable-keyword-map
                  :description "The row being written (entity-data for a create, the pre-image for an update); nil short-circuits to nil."}}
    :return-type :nullable-text
@@ -204,7 +204,7 @@
 
   {:name :_tighten-apply-do-invalidate
    :parent :invalidate-after-write
-   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation).", :required true}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. \"fn\" or \"input-binding\".", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation).", :required true}}
    :bind {:entity-data [:ref :web.crud/_tighten-apply-success-result], :entity-type [:value "input-binding"]}
    :public-names {[:entity-data :result] :result}}
 

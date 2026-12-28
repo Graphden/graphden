@@ -410,7 +410,7 @@
 
   {:name :_history-restore-commit-invalidate
    :parent :invalidate-after-write
-   :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation).", :required true}}
+   :input {:entity-type {:type :text, :description "Entity table name, e.g. \"fn\" or \"input-binding\".", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation).", :required true}}
    :bind {:entity-data [:ref :app.editor/_history-restore-commit-payload], :entity-type [:value "fn"]}
    :public-names {[:entity-data :value :string :test :value :default] :default, [:entity-data :value :string :then :key :nums :item-0 :request] [:project [:entity-data :value :string :test :value :request]], [:entity-data :value :string :then :coll :coll :coll :string :coll :request] [:project [:entity-data :value :string :test :value :request]], [:entity-data :value :string :then :coll :coll :coll :limit] [:project [:entity-data :value :string :test :value :limit]], [:entity-data :value :string :test :value :request] :request, [:entity-data :value :string :test :value :limit] :limit, [:entity-data :value :string :then :key :nums :item-0 :limit] [:project [:entity-data :value :string :test :value :limit]]}}
 

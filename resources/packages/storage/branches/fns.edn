@@ -1,7 +1,7 @@
 ;; Branch-chain walk as pure graph composition — Block 1 Phase 1.
 ;;
-;; Versioned reads (`:fn` / `:fn-slot` / `:binding` /
-;; `:binding-list-item`) need to know the parent-chain of the current
+;; Versioned reads (`:fn` / `:fn-slot` /
+;; `:input-binding`) need to know the parent-chain of the current
 ;; branch in order to resolve "what's the latest version of this row
 ;; that lives anywhere along the chain from current up to root."
 ;;

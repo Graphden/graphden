@@ -1394,7 +1394,7 @@
   {:name :_diff-entry-order-rank
    :parent :case
    :input {:value {:type :any, :description "Value to look up in the clauses map.", :required true}, :clauses {:type :jsonb, :description "Map of `{match-value result}` — the dispatch table. Pass either a literal map or a fn-ref that returns one.", :required true}, :default {:type :any, :description "Fallback returned when `value` isn't a key in `:clauses`. Same type as the clause results. Defaults to nil.", :required false}}
-   :bind {:default [:value 9], :clauses [:value {:fn 0, :binding 2, :fn-slot 1, :binding-list-item 3, :resource-override 4}], :value [:ref :app.branches/_diff-entry-order-kind]}
+   :bind {:default [:value 9], :clauses [:value {:fn 0, :fn-slot 1, :input-binding 2, :resource-override 3}], :value [:ref :app.branches/_diff-entry-order-kind]}
    :public-names {[:value :item] :item}}
 
   {:name :_diff-entry-order-key

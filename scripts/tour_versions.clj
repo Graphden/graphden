@@ -30,7 +30,8 @@
   (:require
     [clojure.edn :as edn]
     [clojure.java.io :as io]
-    [clojure.string :as str])
+    [clojure.string :as str]
+    [clojure.walk :as walk])
   (:import
     (java.security
       MessageDigest)))
@@ -53,10 +54,14 @@
 (defn- lessons
   []
   (let [pkg (edn/read-string (slurp lessons-edn))
-        const (some #(when (= :_tour-lessons (:name %)) %) (:fns pkg))]
+        const (some #(when (= :_tour-lessons (:name %)) %) (:fns pkg))
+        [op payload :as expression] (get-in const [:bind :value])]
+    (when-not (and (= 2 (:input-format pkg)) (vector? expression) (= 2 (count expression))
+                   (= :value op) (vector? (:lessons payload)) (seq (:lessons payload)))
+      (throw (ex-info "Expected a non-empty literal lesson catalogue" {:file lessons-edn})))
     ;; Editions belong to TOURED lessons — a text-only row (no steps) is a
     ;; pointer at its written lesson, nothing a reader finishes or re-reads.
-    (filter :steps (get-in const [:args :value :lessons]))))
+    (filter :steps (:lessons payload))))
 
 
 (defn- sha1
@@ -66,10 +71,15 @@
     (str/join (map #(format "%02x" %) d))))
 
 
-(defn- fingerprint
+(defn fingerprint
+  "Ignore EDN map order, including nested checks. Step order remains significant."
   [lesson]
-  (sha1 (pr-str (mapv #(select-keys % [:title :body :target :targets :check :creates])
-                      (:steps lesson)))))
+  (let [steps (mapv #(select-keys % [:title :body :target :targets :check :creates]) (:steps lesson))
+        ordered (fn [form]
+                  (if (map? form)
+                    (into (sorted-map-by #(compare (pr-str %1) (pr-str %2))) form)
+                    form))]
+    (sha1 (pr-str (walk/postwalk ordered steps)))))
 
 
 (defn- lesson-key

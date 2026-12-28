@@ -21,6 +21,15 @@
   (vec (tv/problems ls recorded)))
 
 
+(deftest lesson-fingerprint-preserves-step-order-and-ignores-map-order
+  (let [step {:title "Open" :check {:field :name :value false}}
+        other {:title "Save"}
+        digest #(tv/fingerprint {:steps %})]
+    (is (= (digest [step other]) (digest [{:check {:value false :field :name} :title "Open"} other])))
+    (is (not= (digest [step other]) (digest [other step])))
+    (is (not= (digest [step other]) (digest [(assoc-in step [:check :value] nil) other])))))
+
+
 (deftest recorded-at-current-version-and-steps-passes
   (is (empty? (problems [(lesson "a" 2 "fp")] {"a" {:version 2 :steps "fp"}}))))
 

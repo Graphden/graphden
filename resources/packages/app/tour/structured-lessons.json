@@ -1,0 +1,50 @@
+{
+  "43": {
+    "template": "lessons.structured-input/lesson-profile",
+    "child": "tutorial-structured-profile",
+    "fields": {
+      "profile": {"fields": {"id": {"type": "text"}, "name": {"type": "text", "bind": true}, "email": {"type": "text"}}}
+    }
+  },
+  "44": {
+    "template": "lesson-contact.structured-input/lesson-contact-route",
+    "child": "tutorial-contact-route",
+    "fields": {
+      "sender": {"fields": {"name": {"type": "text"}, "address": {"fields": {"city": {"type": "text", "bind": true}}}}},
+      "recipient": {"fields": {"name": {"type": "text"}, "address": {"fields": {"city": {"type": "text", "bind": true}}}}}
+    }
+  },
+  "45": {
+    "template": "optionalinput.structured/optional-label",
+    "child": "tutorial-optional-label",
+    "fields": {
+      "label": {"type": ["union", "null", "text"], "required": false, "required-now?": false, "bind": true}
+    }
+  },
+  "46": {
+    "template": "lessons.structured-input/lesson-profile",
+    "child": "tutorial-whole-profile",
+    "fields": {
+      "profile": {"bind": true, "fields": {"id": {"type": "text"}, "name": {"type": "text", "bind": true}, "email": {"type": "text"}}}
+    }
+  },
+  "47": {
+    "template": "lesson-compute.structured/lesson-computed-greeting",
+    "child": "tutorial-computed-greeting",
+    "references": {
+      "builder": "lesson-compute.builder/build-greeting-profile",
+      "callback": "lesson-compute.callback/decorate-greeting-input"
+    },
+    "fields": {
+      "profile": {
+        "bind": true,
+        "fields": {"name": {"type": "text"}},
+        "reference": {"profile": {"fields": {"name": {"type": "text"}}}}
+      },
+      "style": {"fields": {
+        "suffix": {"type": "text"},
+        "callback": {"bind": true, "callable": true, "reference": {"mark": {"type": "text", "required": true}}}
+      }}
+    }
+  }
+}

@@ -7,10 +7,12 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname,
   '../../resources/packages/app/editor/editor-tour-structured-input.js'), 'utf8');
+const samples = require('../../resources/packages/app/tour/structured-lessons.json');
+for (const sample of Object.values(samples)) sample['reference-roles'] = Object.keys(sample.references || {});
 const template = 'profile-template';
 const lesson = {id: '43', 'template-id': template};
 const legacy = {id: '15'};
-const payload = {lessons: [legacy, lesson], 'structured-templates': {'43': template}};
+const payload = {'structured-samples': samples, lessons: [legacy, lesson], 'structured-templates': {'43': template}};
 const field = name => ({name, kind: 'input-field', type: 'text'});
 const available = fields => ({status: 'available', 'run-available': true,
   fields: [{name: 'profile', fields}]});
@@ -55,6 +57,15 @@ async function run() {
   assert.strictEqual(await scope(), payload);
   assert.equal(t.ctx._tourStructuredLessonProved(lesson), true);
   assert.equal(t.reads.at(-1), '/api/graph/entities?scope=subtree&root-id=' + template);
+
+  const fresh = {id: '98', 'template-id': template};
+  const alternate = {lessons: [fresh], 'structured-templates': {'98': template},
+    'structured-samples': {'98': {child: 'exercise', fields: {title: {type: 'text', bind: true}}}}};
+  t.setResponse({id: template, 'structured-input': {...templateInput, fields: [field('title')]}});
+  assert.strictEqual(await t.ctx._tourScopeStructuredLesson(alternate, () => true), alternate);
+  assert.equal(t.ctx._tourStructuredLessonProved(fresh), true);
+  assert.deepEqual(Array.from((await t.ctx._tourScopeStructuredLesson({...alternate, 'structured-samples': {}},
+    () => true)).lessons), []);
 
   const missingNamespace = {...templateInput};
   delete missingNamespace['extend-namespace-id'];
@@ -105,7 +116,7 @@ async function run() {
   t.ctx._tourState = null;
   t.setBranch('main');
   t.setResponse({id: contactTemplate, 'structured-input': contactInput});
-  const pairedPayload = {lessons: [legacy, contactLesson, lesson],
+  const pairedPayload = {'structured-samples': samples, lessons: [legacy, contactLesson, lesson],
     'structured-templates': {'43': template, '44': contactTemplate}};
   assert.deepEqual(Array.from((await t.ctx._tourScopeStructuredLesson(pairedPayload, () => true)).lessons),
     [legacy, contactLesson], 'one template offer cannot authorize the other lesson');
@@ -116,14 +127,14 @@ async function run() {
   const occupied = side => ({type: 'text', path: [side, 'address', 'city'], 'binding-id': side, 'version-id': side});
   const boundContacts = {...contactInput, fields: contactFields.map(({name}) => ({name, fields: [field('name')]})),
     occupied: ['sender', 'recipient'].map(occupied)};
-  assert.equal(t.ctx._tourStructuredContacts(boundContacts, true), true);
-  assert.equal(t.ctx._tourStructuredContacts({...boundContacts, occupied: [occupied('sender')]}, true), false);
+  assert.equal(t.ctx._tourStructuredMatches(samples['44'], boundContacts, true), true);
+  assert.equal(t.ctx._tourStructuredMatches(samples['44'], {...boundContacts, occupied: [occupied('sender')]}, true), false);
   const optionalTemplate = 'optional-template';
   const optionalLesson = {id: '45', 'template-id': optionalTemplate};
   const optionalLabel = {...field('label'), type: ['union', 'null', 'text'],
     required: false, 'required-now?': false};
   const optionalInput = {...templateInput, fields: [optionalLabel]};
-  const optionalPayload = {lessons: [contactLesson, optionalLesson], 'structured-templates': {'45': optionalTemplate}};
+  const optionalPayload = {'structured-samples': samples, lessons: [contactLesson, optionalLesson], 'structured-templates': {'45': optionalTemplate}};
   const scopeOptional = data => t.ctx._tourScopeStructuredLesson(data, () => true);
   t.setResponse({id: optionalTemplate, 'structured-input': optionalInput});
   assert.deepEqual(Array.from((await scopeOptional(optionalPayload)).lessons), [optionalLesson]);
@@ -131,15 +142,15 @@ async function run() {
   assert.deepEqual(Array.from((await scopeOptional({lessons: optionalPayload.lessons})).lessons), []);
   assert.deepEqual(Array.from((await scopeOptional({...optionalPayload, 'structured-templates': {'45': contactTemplate}})).lessons), []);
   assert.equal(t.reads.length, reads, 'missing and mismatched catalogue proofs fail before a subtree read');
-  assert.equal(t.ctx._tourStructuredOptional({...optionalInput, fields: [{...optionalLabel, required: true}]}, false), false);
-  assert.equal(t.ctx._tourStructuredOptional(optionalInput, true), false, 'free label must retain its Bind offer');
+  assert.equal(t.ctx._tourStructuredMatches(samples['45'], {...optionalInput, fields: [{...optionalLabel, required: true}]}, false), false);
+  assert.equal(t.ctx._tourStructuredMatches(samples['45'], optionalInput, true), false, 'free label must retain its Bind offer');
   const childLabel = {...optionalLabel, 'bind-path': ['label']};
-  assert.equal(t.ctx._tourStructuredOptional({...optionalInput, fields: [childLabel]}, true), true);
+  assert.equal(t.ctx._tourStructuredMatches(samples['45'], {...optionalInput, fields: [childLabel]}, true), true);
   const boundLabel = {...optionalInput, fields: [], occupied: [
     {type: optionalLabel.type, path: ['label'], 'binding-id': 'binding', 'version-id': 'version'},
   ]};
-  assert.equal(t.ctx._tourStructuredOptional(boundLabel, true), true, 'saved nil has an occupied field and can resume');
-  assert.equal(t.ctx._tourStructuredOptional(boundLabel, false), false, 'the source template cannot start with a bound label');
+  assert.equal(t.ctx._tourStructuredMatches(samples['45'], boundLabel, true), true, 'saved nil has an occupied field and can resume');
+  assert.equal(t.ctx._tourStructuredMatches(samples['45'], boundLabel, false), false, 'the source template cannot start with a bound label');
   const optionalBranch = {...sandbox, name: 'tutorial-45-test'};
   const optionalChild = {...childReceipt, id: 'optional-child', name: 'tutorial-optional-label',
     'parent-id': optionalTemplate};
@@ -155,7 +166,7 @@ async function run() {
   assert.equal(t.ctx._tourStructuredChild(t.ctx._tourState, optionalTemplate), undefined);
   assert.deepEqual(Array.from((await scopeOptional(optionalPayload)).lessons), []);
   const wholeLesson = {id: '46', 'template-id': template};
-  const wholePayload = {lessons: [lesson, wholeLesson], 'structured-templates': {'43': template, '46': template}};
+  const wholePayload = {'structured-samples': samples, lessons: [lesson, wholeLesson], 'structured-templates': {'43': template, '46': template}};
   const boundWhole = {status: 'available', 'run-available': true, fields: [], occupied: [
     {type: {id: 'text', name: 'text', email: 'text'}, path: ['profile'], 'binding-id': 'whole', 'version-id': 'version'},
   ]};
@@ -167,15 +178,15 @@ async function run() {
   t.setResponse({id: wholeChild.id, 'parent-ids': [template], 'structured-input': boundWhole});
   assert.deepEqual(Array.from((await t.ctx._tourScopeStructuredLesson(wholePayload, () => true)).lessons), [wholeLesson]);
   assert.equal(t.ctx._tourStructuredChild(t.ctx._tourState, template), wholeChild, 'a shared template still requires the exact lesson receipt');
-  assert.equal(t.ctx._tourStructuredWholeProfile(boundWhole, false), false, 'a new lesson cannot start from a prebound template');
-  assert.equal(t.ctx._tourStructuredWholeProfile({...childInput, fields: [
+  assert.equal(t.ctx._tourStructuredMatches(samples['46'], boundWhole, false), false, 'a new lesson cannot start from a prebound template');
+  assert.equal(t.ctx._tourStructuredMatches(samples['46'], {...childInput, fields: [
     {...childInput.fields[0], 'bind-path': ['profile']},
   ]}, true), true);
-  assert.equal(t.ctx._tourStructuredWholeProfile(childInput, true), false, 'a free whole record needs its checked Bind offer');
-  assert.equal(t.ctx._tourStructuredWholeProfile(boundInput, true), true, 'the lesson can resume with only the name bound');
+  assert.equal(t.ctx._tourStructuredMatches(samples['46'], childInput, true), false, 'a free whole record needs its checked Bind offer');
+  assert.equal(t.ctx._tourStructuredMatches(samples['46'], boundInput, true), true, 'the lesson can resume with only the name bound');
   const computedTemplate = 'computed-template';
   const computedLesson = {id: '47', 'template-id': computedTemplate};
-  const computedPayload = {lessons: [computedLesson], 'structured-templates': {'47': computedTemplate},
+  const computedPayload = {'structured-samples': samples, lessons: [computedLesson], 'structured-templates': {'47': computedTemplate},
     'structured-template-refs': {'47': {builder: 'builder', callback: 'callback'}}};
   const style = {name: 'style', fields: [field('suffix'),
     {...field('callback'), type: ['fn', {string: 'text'}, 'text', []], 'bind-path': ['style', 'callback']} ]};
@@ -197,13 +208,13 @@ async function run() {
     {path: ['style', 'callback'], 'binding-id': 'callback-binding', 'version-id': 'callback-version'},
   ]};
   const callbackBound = {...computed, fields: [profile, computed.fields[1]], occupied: [computed.occupied[1]]};
-  assert.equal(t.ctx._tourStructuredComputedGreeting(callbackBound, true), true,
+  assert.equal(t.ctx._tourStructuredMatches(samples['47'], callbackBound, true), true,
     'the callback opens Run while the plain profile can still receive its builder');
-  assert.equal(t.ctx._tourStructuredComputedGreeting(computed, true), true);
-  assert.equal(t.ctx._tourStructuredComputedGreeting({...computed, fields: [
+  assert.equal(t.ctx._tourStructuredMatches(samples['47'], computed, true), true);
+  assert.equal(t.ctx._tourStructuredMatches(samples['47'], {...computed, fields: [
     computed.fields[0], {...style, fields: [field('suffix')]},
   ]}, true), false, 'an occupied callback must expose the expected mark');
-  assert.equal(t.ctx._tourStructuredComputedGreeting({...computed, 'run-available': false}, true), false);
+  assert.equal(t.ctx._tourStructuredMatches(samples['47'], {...computed, 'run-available': false}, true), false);
   console.log('✓ structured tutorials: exact templates, sandbox ownership, independent and optional fields, and resume');
 }
 

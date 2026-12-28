@@ -7,6 +7,8 @@
    key per distinct name. So the validation is the security boundary,
    not a nicety: a caller must not be able to name a counter."
   (:require
+    [clojure.edn :as edn]
+    [clojure.java.io :as io]
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.test-infra.impls :as impls]
@@ -86,3 +88,19 @@
         (is (nil? (count-step! "01" bogus))
             (str "step " (pr-str bogus) " must not count")))
       (is (empty? (tour-delta before))))))
+
+
+(deftest only-offered-templates-carry-exercise-contracts
+  (let [source (edn/read-string (slurp (io/resource "packages/app/tour/fns.edn")))
+        lesson-data (some #(when (= :_tour-lessons (:name %)) (get-in % [:bind :value 1])) (:fns source))
+        offered (filterv :template-id (:lessons lesson-data))
+        publish #((impls/impl-of :_attach-structured-lesson-templates) {:payload {:lessons %}} {})
+        result (publish offered)]
+    (is (seq offered))
+    (is (= (into {} (map (juxt :id :template-id)) offered) (:structured-templates result)))
+    (doseq [{:keys [id]} offered]
+      (let [sample (get-in result [:structured-samples id])]
+        (is (seq (get sample "fields")))
+        (is (string? (get sample "child")))
+        (is (= (set (get sample "reference-roles")) (set (keys (get-in result [:structured-template-refs id])))))))
+    (is (nil? (:structured-samples (publish [(assoc (first offered) :template-id (str (random-uuid)))]))))))

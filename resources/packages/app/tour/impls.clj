@@ -29,6 +29,8 @@
    what makes the key space finite no matter who calls — the one case
    where a base-fn legitimately holds policy."
   (:require
+    [cheshire.core :as json]
+    [clojure.java.io :as io]
     [graphden.crud.request :as request]
     [graphden.crud.structured-input :as input]
     [graphden.executor.compile-runtime :as cr]
@@ -41,26 +43,29 @@
     [graphden.versioning.storage.core :as vs]))
 
 
-(def ^:private structured-lesson-templates
-  {"43" (ids/fn-id "lessons.structured-input" :lesson-profile)
-   "44" (ids/fn-id "lesson-contact.structured-input" :lesson-contact-route)
-   "45" (ids/fn-id "optionalinput.structured" :optional-label)
-   "46" (ids/fn-id "lessons.structured-input" :lesson-profile)
-   "47" (ids/fn-id "lesson-compute.structured" :lesson-computed-greeting)})
+(defn- template-id
+  [reference]
+  (let [n (keyword reference)]
+    (when-not (qualified-keyword? n)
+      (throw (ex-info "Lesson templates need a qualified function reference" {})))
+    (ids/fn-id (namespace n) n)))
 
 
-(def ^:private computed-greeting-refs
-  {:builder (ids/fn-id "lesson-compute.builder" :build-greeting-profile)
-   :callback (ids/fn-id "lesson-compute.callback" :decorate-greeting-input)})
+(def ^:private structured-lessons
+  (let [catalog (json/parse-string (slurp (io/resource "packages/app/tour/structured-lessons.json")))]
+    (update-vals catalog
+                 (fn [sample]
+                   {:template (template-id (get sample "template"))
+                    :references (update-vals (get sample "references" {}) template-id)
+                    :sample (assoc (select-keys sample ["child" "fields"])
+                                   "reference-roles" (vec (keys (get sample "references"))))}))))
 
 
 (defn- structured-lesson-ready?
-  [ctx storage lesson-id {:keys [run-available]}]
-  (if (= "47" lesson-id)
-    ;; Raw callable arguments cannot run over HTTP. Each known function the
-    ;; lesson binds must itself compile from visible, trusted package source.
+  [ctx storage references {:keys [run-available]}]
+  (if (seq references)
     (every? #(and (owned/owned-fn-id? %) (true? (:run-available (input/read-input storage % false ctx))))
-            (vals computed-greeting-refs))
+            (vals references))
     (true? run-available)))
 
 
@@ -68,7 +73,7 @@
   "Check the current viewer's branch creation, template Extend and Run offers."
   [lesson-id]
   (boolean
-    (when-let [template (get structured-lesson-templates lesson-id)]
+    (when-let [{:keys [template references]} (get structured-lessons lesson-id)]
       (when (and (:authenticated? (principal/current))
                  (get (:graphden.packages.owned/primitive-input-types (meta (:base-fns ctx))) template))
         (cr/record-effect! :db)
@@ -80,7 +85,7 @@
                   (input/read-input storage template true ctx)]
               (and (= :available status) (true? extend-available)
                    (contains? view :extend-namespace-id) (nil? (:extend-namespace-id view))
-                   (structured-lesson-ready? ctx storage lesson-id view)))
+                   (structured-lesson-ready? ctx storage references view)))
             (catch clojure.lang.ExceptionInfo error
               (case (:type (ex-data error))
                 (:authz/forbidden :authz/branch-protected :branch/merge-required) false
@@ -90,16 +95,18 @@
 (defbase attach-structured-lesson-templates
   "Publish identities for offered lessons matching the registered templates."
   [payload]
-  (let [templates (into {}
-                        (keep (fn [{:keys [id template-id]}]
-                                (when-some [expected (get structured-lesson-templates id)]
-                                  (when (= template-id (str expected))
-                                    [id template-id]))))
-                        (:lessons payload))]
+  (let [offered (into {}
+                      (keep (fn [{:keys [id template-id]}]
+                              (when-let [sample (get structured-lessons id)]
+                                (when (= template-id (str (:template sample)))
+                                  [id sample]))))
+                      (:lessons payload))
+        refs (into {} (keep (fn [[id {:keys [references]}]]
+                              (when (seq references) [id (update-vals references str)]))) offered)]
     (cond-> payload
-      (seq templates) (assoc :structured-templates templates)
-      (contains? templates "47") (assoc :structured-template-refs
-                                        {"47" (update-vals computed-greeting-refs str)}))))
+      (seq offered) (assoc :structured-templates (update-vals offered (comp str :template))
+                           :structured-samples (update-vals offered :sample))
+      (seq refs) (assoc :structured-template-refs refs))))
 
 
 (def ^:private events

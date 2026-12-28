@@ -3193,7 +3193,7 @@
    :description "The atomic merge core: `vs/switch-branch` → `:forbid-invalid?` policy check → `vs/merge-branch!` (the three share one switched-to-target storage OBJECT — a runtime value no graph slot can carry). Throws ex-info `{:type :merge-conflict :conflicts [...]}` when resolutions don't cover every conflict, or `{:type :merge-protection-violation :invalid-fn-names [...]}` when the target branch's `:forbid-invalid?` policy refuses recorded type diagnostics (error-tolerance Phase 5); other failures surface as plain Exception. Post-commit invalidation and the :skipped audit are graph steps (`:_merge-apply-record`)."
    :input {:source-branch-id {:type :uuid :description "Source branch id."}
            :target-branch-id {:type :uuid :description "Target branch id."}
-           :resolutions {:type :nullable-keyword-map :required false :description "Per-conflict resolution map; absent for first-attempt merges."}}
+           :resolutions {:type [:union :null [:map [:tuple :keyword :uuid] :keyword]] :required false :description "Per-conflict resolution map; absent for first-attempt merges."}}
    :return-type :keyword-map
    :effects #{:db}}
 
@@ -3258,7 +3258,7 @@
   {:name :_merge-record-committed
    :description "Stage 1 — the atomic switch+policy+merge. Throws on :merge-conflict / :merge-protection-violation; the `:try` outside catches, so nothing later in the sequence runs on a rejected merge."
    :parent :merge-branch!
-   :input {:source-branch-id {:type :uuid, :description "Source branch id.", :required true}, :target-branch-id {:type :uuid, :description "Target branch id.", :required true}, :resolutions {:type [:union :null [:map :keyword :any]], :description "Per-conflict resolution map; absent for first-attempt merges.", :required false}}
+   :input {:source-branch-id {:type :uuid, :description "Source branch id.", :required true}, :target-branch-id {:type :uuid, :description "Target branch id.", :required true}, :resolutions {:type [:union :null [:map [:tuple :keyword :uuid] :keyword]], :description "Per-conflict resolution map; absent for first-attempt merges.", :required false}}
    :bind {:source-branch-id [:ref :app.branches/_merge-source-id], :target-branch-id [:ref :app.branches/_merge-target-id], :resolutions [:ref :app.branches/_anon-21c5b07afa220e2e]}
    :public-names {[:target-branch-id :value :target] :target, [:source-branch-id :value :source] :source, [:resolutions :parsed] :parsed}}
 

@@ -772,6 +772,26 @@
       (is (some? (:archived-at (row feat)))))))
 
 
+(deftest merge-branch-resolves-a-conflict-by-entity-and-id
+  (let [label (uniq "conflicting")
+        id (mk-fn! label)
+        target (mk-branch! (uniq "target"))
+        source (mk-branch! (uniq "source") (:name target))
+        on-branch #(vs/switch-branch *storage* (parse-uuid (:id %)))
+        merge! (fn [choices]
+                 (json-body
+                   (gh/dispatch :api-branch-merge "/branches/:ref/merge" :merge-branch-handler
+                                (json-req (str "/api/branches/" (:name target) "/merge")
+                                          {:source (:name source) :conflict-resolutions choices}))))]
+    (doseq [[branch value] [[source "from source"] [target "from target"]]]
+      (sp/update-entity (on-branch branch) :fn id {:name label :description value}))
+    (is (false? (:ok (merge! []))))
+    (let [result (merge! [{:entity-name "fn" :entity-id (str id) :choice "source"}])]
+      (is (true? (:ok result)) (pr-str result))
+      (is (string? (get-in result [:merge :id])))
+      (is (= "from source" (:description (sp/read-entity (on-branch target) :fn id)))))))
+
+
 (deftest merge-branch-bad-resolutions-silently-dropped
   ;; Unknown choice / non-UUID id / unknown entity-name are silently
   ;; skipped (mirrors merge.clj's `case` matcher). The merge still

@@ -214,3 +214,18 @@
              (try (check invalid)
                   (catch clojure.lang.ExceptionInfo e (get-in (ex-data e) [:errors 0 :path]))))))
     (is (nil? (get-in (check (assoc-in rows [0 :label] nil)) [0 :label])))))
+
+
+(deftest tuple-keys-check-each-position-and-exact-length
+  (let [id (random-uuid)
+        shape [:map [:tuple :keyword :uuid] :keyword]
+        check (validator/build shape)
+        entries {[:entity id] :source}]
+    (is (= shape (validator/checked-type shape)))
+    (is (identical? entries (check entries)))
+    (doseq [key [[id :entity] [:entity] [:entity id nil] :entity]]
+      (is (thrown? clojure.lang.ExceptionInfo (check {key :source}))))
+    (is (thrown? clojure.lang.ExceptionInfo (check {[:entity id] "source"})))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! [:tuple :int] (repeat 1))))
+    (is (= [] (validator/validate! [:tuple] [])))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/build [:tuple :fn])))))

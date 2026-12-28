@@ -119,6 +119,17 @@
                (vals t))))
 
 
+(defn- compile-tuple
+  [t path seen]
+  (let [checks (mapv #(compile-type %2 (conj path %1) seen) (range) (types/tuple-elems t))
+        size (count checks)]
+    (fn [value p]
+      (if (and (sequential? value) (= size (bounded-count (inc size) value)))
+        (into [] (mapcat (fn [[index item]] ((checks index) item (conj p index))))
+              (map-indexed vector value))
+        (error p :type-mismatch)))))
+
+
 (defn- compile-elements
   [t path seen]
   (let [element (second t)
@@ -221,6 +232,7 @@
       (types/marker-type? t) (compile-type (types/marker-inner t) path seen)
       (types/refine-type? t) (compile-refinement t path seen)
       (types/record-type? t) (compile-record t path seen)
+      (types/tuple-type? t) (compile-tuple t path seen)
       (types/element-collection? t) (compile-elements t path seen)
       (types/map-type? t) (compile-map t path seen)
       (types/union-type? t) (compile-union t path seen)
@@ -243,6 +255,7 @@
       (canonical-type (types/desugar-variant t) path seen)
       (types/record-type? t)
       (into {} (map (fn [[k v]] [k (canonical-type v (conj path k) seen)])) t)
+      (types/tuple-type? t) (into [:tuple] (map-indexed #(canonical-type %2 (conj path %1) seen)) (types/tuple-elems t))
       (types/element-collection? t) [(first t) (canonical-type (second t) (conj path :element) seen)]
       (types/map-type? t) [:map (canonical-type (types/map-key t) (conj path :key) seen)
                            (canonical-type (types/map-val t) (conj path :value) seen)]

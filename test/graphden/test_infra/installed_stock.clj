@@ -170,7 +170,7 @@
 (defn execute-branch-local
   "A branch-local primitive must use the caller's live policy, outside shared Ring preparation."
   [ctx root args]
-  (let [prepared (if (:stock-source ctx)
+  (let [prepared (if (source/installed-catalog ctx)
                    (source/with-context-snapshot ctx (:storage ctx) (partial prepare-root ctx root))
                    ctx)]
     (exec/execute-with-named-args prepared root args)))

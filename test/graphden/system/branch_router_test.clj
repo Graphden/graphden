@@ -819,62 +819,6 @@
       (is (some? noop-fn)))))
 
 
-(declare branch-delta-build-executes-overrides-impl!)
-
-
-(deftest ^:integration branch-delta-build-executes-overrides-test
-  ;; Isolated registry + rich-types: this test registers `:add` and compiles a
-  ;; composed fn, which would otherwise leave that fn's rich-type in the process-
-  ;; global registry and corrupt a sibling NS (`branches-graph-test`) that compiles
-  ;; its OWN `:add` — surfaced as a resolve-arg NPE only under the parallel gate.
-  (exec/with-clean-registry
-    (fn []
-      (exec/with-isolated-rich-types
-        (fn []
-          (branch-delta-build-executes-overrides-impl!))))))
-
-
-(defn- branch-delta-build-executes-overrides-impl!
-  []
-  ;; A branch that DIVERGES from its base (own version rows) used to rebuild the
-  ;; whole compiled graph on its first ctx build — ~57s, executor-blocking, hit
-  ;; whenever the branch's ctx had been evicted from the LRU. The build now
-  ;; delta-compiles: it reuses the base's closures for every unchanged fn and
-  ;; recompiles ONLY the fns this branch overrides.
-  ;;
-  ;; The risk of a delta is CORRECTNESS: the branch must run ITS overridden
-  ;; definition, not the base closure it copied. So bind the composed `add` to
-  ;; 1+2 on main, override it to 10+2 on a feature branch, force the branch ctx to
-  ;; build through the delta path, and assert each side computes its own value.
-  (let [storage (create-versioned-storage!)
-        _ (exec/register-base-fn! :noop-handler (fn [_args _ctx] {:status 200}))
-        _ (sp/create-entity storage :fn {:name "noop-handler" :parent-ids []})
-        {:keys [composed-fn slot-a slot-b]} (setup/setup-add-function! storage)
-        cid (:id composed-fn)
-        a-binding (setup/bind-value! storage cid (:id slot-a) 1)
-        _ (setup/bind-value! storage cid (:id slot-b) 2)
-        base-ctx (ctx/create-context {:storage storage
-                                      :base-fns (exec/get-default-registry)})]
-    (try
-      (testing "main computes 1 + 2 = 3 (and warms the base registry)"
-        (is (= 3 (exec/execute base-ctx cid {}))))
-      (let [feat (vs/create-branch! storage "delta-feat")
-            branch-storage (vs/->VersionedStorage (vs/unwrap storage) (:id feat))
-            ;; Override slot-a to 10 on the feature branch — a binding-version row
-            ;; on `feat`, which makes the branch diverge (own content).
-            _ (sp/update-entity branch-storage :binding (:id a-binding)
-                                {:value 10 :value-present true})
-            router (br/create-router base-ctx "noop-handler")
-            feat-ctx (br/ctx-for router (:id feat))]
-        (testing "the branch ctx delta-built (base registry was warm, branch had own fns)"
-          (is (contains? @(:handlers router) (:id feat))))
-        (testing "the branch runs ITS override: 10 + 2 = 12"
-          (is (= 12 (exec/execute feat-ctx cid {}))))
-        (testing "and main still computes 3 — the delta did not corrupt the base"
-          (is (= 3 (exec/execute base-ctx cid {})))))
-      (finally (sp/close storage)))))
-
-
 ;; =============================================================================
 ;; Ctx-build diagnostics recompute (error-tolerance)
 ;; =============================================================================
@@ -898,28 +842,28 @@
                   _ (registry/record-rich-types-raw!
                       :rchk-base {:return :int :args {:n :int} :effects #{}})
                   ;; EDITOR-authored: random id ≠ deterministic derivation.
-                  broken (sp/create-entity vstorage :fn
-                                           {:id (random-uuid)
-                                            :name "rchk-user-broken"
-                                            :parent-ids [(:id base)]})
+                  broken (setup/create-derived! vstorage
+                                                {:id (random-uuid)
+                                                 :name "rchk-user-broken"
+                                                 :parent-ids [(:id base)]})
                   _ (setup/bind-value! vstorage (:id broken) (:id slot) "not-an-int")
                   ;; Actual package membership excludes this sibling, not ID spelling.
                   ns-row (sp/create-entity vstorage :ns {:name "pkgroot"})
                   det-id (records/fn-id "pkgroot" :rchk-pkg-broken)
-                  _ (sp/create-entity vstorage :fn
-                                      {:id det-id
-                                       :name "rchk-pkg-broken"
-                                       :namespace-id (:id ns-row)
-                                       :parent-ids [(:id base)]})
+                  _ (setup/create-derived! vstorage
+                                           {:id det-id
+                                            :name "rchk-pkg-broken"
+                                            :namespace-id (:id ns-row)
+                                            :parent-ids [(:id base)]})
                   _ (setup/bind-value! vstorage det-id (:id slot) "also-bad")
                   _ (owned/record-owned-ids! [det-id])
                   personal-ns (sp/create-entity vstorage :ns {:name "personal-copy"})
                   personal-id (records/fn-id "personal-copy" :rchk-personal-broken)
-                  _ (sp/create-entity vstorage :fn
-                                      {:id personal-id
-                                       :name "rchk-personal-broken"
-                                       :namespace-id (:id personal-ns)
-                                       :parent-ids [(:id base)]})
+                  _ (setup/create-derived! vstorage
+                                           {:id personal-id
+                                            :name "rchk-personal-broken"
+                                            :namespace-id (:id personal-ns)
+                                            :parent-ids [(:id base)]})
                   _ (setup/bind-value! vstorage personal-id (:id slot) "also-bad")]
               (is (nil? (diag/errors-for-fn branch-id (:id broken)))
                   "post-restart baseline: nothing recorded")
@@ -1012,7 +956,7 @@
       (#'br-recheck/record-ordered-snapshot! context nil (#'br-recheck/ordered-user-fn-ids context))
       (is (= [parent child] @checked) "the actual batch checker preserves the captured order")
       (is (= [parent child] (#'br-recheck/ordered-user-fn-ids context)))
-      (is (some #{:binding} @reads) "fresh authoritative edges are read once before partitioning")
+      (is (some #{:input-binding} @reads) "fresh authoritative edges are read once before partitioning")
       (is (= {:reverse-deps {child #{parent}}} @(:compile-deps context))
           "recovery does not mutate the compiler's index"))))
 

@@ -11,13 +11,11 @@
     [graphden.crud.type-check :as type-check]
     [graphden.crud.value-form :as vform]
     [graphden.crud.value-repr :as vrepr]
-    [graphden.executor.interface :as exec]
-    [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.exec-harness :as harness]
+    [graphden.test-infra.golden-app :as golden]
     [graphden.types.check :as check]
-    [graphden.types.check.provenance :as provenance]
     [graphden.types.core :as types]))
 
 
@@ -27,7 +25,11 @@
 ;; page tests do — and states that precondition itself.
 (use-fixtures :once
   setup/ensure-build-hashes-fixture
-  (harness/exec-fixture (str (ns-name *ns*))))
+  (golden/fixture (ns-name *ns*))
+  (fn [run]
+    (binding [harness/*context* (:ctx golden/*bootstrap*)
+              harness/*storage* (:storage golden/*bootstrap*)]
+      (run))))
 
 
 (defn- in-tree?
@@ -71,21 +73,13 @@
 
 
 (deftest component-preview-test
-  (harness/sync! [{:name :vr-comp
-                   :parent :const
-                   :return-type :hiccup-node
-                   :args {:value ["div" {"class" "c"} "hello-comp"]}}
-                  {:name :vr-scalar
-                   :parent :const
-                   :return-type :int
-                   :args {:value 42}}])
   (testing "the declared return type is recorded and readable"
     (let [rt (harness/execute-stock "fn-return-type"
-                                    {:fn-id (str (harness/fn-id "vr-comp"))})]
-      (is (some? rt) (str "fn-return-type for vr-comp: " (pr-str rt)))))
+                                    {:fn-id (str (harness/fn-id "html-page"))})]
+      (is (some? rt) (str "fn-return-type for html-page: " (pr-str rt)))))
   (testing "a declared :hiccup-node return renders the sandboxed component preview"
     (let [f (succeeded-body ["div" {"class" "c"} "hello-comp"]
-                            (harness/fn-id "vr-comp"))
+                            (harness/fn-id "html-page"))
           attrs (first (filter #(and (map? %) (contains? % :srcdoc))
                                (tree-seq coll? seq f)))]
       (is (in-tree? f :iframe))
@@ -100,7 +94,7 @@
       (is (not (in-tree? f :iframe)))))
 
   (testing "a scalar-returning fn never lands in an iframe (union-membership trap)"
-    (let [f (succeeded-body 42 (harness/fn-id "vr-scalar"))]
+    (let [f (succeeded-body 42 (harness/fn-id "count"))]
       (is (not (in-tree? f :iframe)))
       (is (in-tree? f "execute-result-scalar")))))
 
@@ -121,21 +115,11 @@
 
 
 (deftest repr-safety-test
-  (let [installed? (:stock-source harness/*context*)
-        effectful (if installed? "current-time-ms" "_vr-effectful-repr")
-        identity-target (if installed? "const" "_vr-identity-repr")]
-    (if installed?
-      (is (= :effectful-presentation
-             (try (vform/execute-presentation harness/*context* effectful {})
-                  (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))
-      (harness/sync! [{:name :_vr-effectful-repr
-                       :parent :coalesce
-                       :args {:value {:parent :env
-                                      :args {:name {:value "GRAPHDEN_VR_TEST_UNSET"}}}
-                              :default {:as :value}}}
-                      {:name :_vr-identity-repr
-                       :parent :coalesce
-                       :args {:default {:value "n/a"}}}]))
+  (let [effectful "current-time-ms"
+        identity-target "const"]
+    (is (= :effectful-presentation
+           (try (vform/execute-presentation harness/*context* effectful {})
+                (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))
     (testing "an effectful repr target is refused (runtime effect gate)"
       (let [f (with-repr-target effectful #(succeeded-body [1 2 3]))]
         (is (not (tree-string-containing f "execute-result-repr")))
@@ -221,29 +205,6 @@
 
 
 (deftest asset-tag-repr-test
-  ;; The golden bootstrap seeds rich-types WITHOUT the fn-def sweep,
-  ;; so the shipped `:wrap-script` return declaration is not recorded
-  ;; in a fresh clone and the harness checker cannot re-derive it for
-  ;; descendants (platform composed ancestors carry no recorded free
-  ;; args here). The children below therefore declare their return
-  ;; types explicitly — same pattern as `component-preview-test`'s
-  ;; `:vr-comp`. The PRODUCTION inheritance path (boot sweep records
-  ;; `:wrap-script`'s declared return; editor-created descendants
-  ;; inherit the computed form) is covered end-to-end by the tour
-  ;; e2e's lesson-15 Run step, whose check requires this repr.
-  (harness/sync! [{:name :vr-script
-                   :parent :wrap-custom-script
-                   :return-type :script-tag
-                   :args {:body {:value "document.title = 'Graphden';"}}}
-                  {:name :vr-style
-                   :parent :wrap-custom-style
-                   :return-type :style-tag
-                   :args {:body {:value ".x { color: red; }"}}}
-                  {:name :vr-src-script
-                   :parent :const
-                   :return-type :script-tag
-                   :args {:value ["script" {"src" "/assets/x.js"}]}}])
-
   (testing "the narrowed return types hold the intended subtype shape"
     (let [script (types/resolve-alias :script-tag)
           style  (types/resolve-alias :style-tag)
@@ -254,10 +215,8 @@
       (is (not (types/subtype? style script)))))
 
   (testing "running a wrap-custom-script child shows the source repr, not a blank iframe"
-    (let [result (if (:stock-source harness/*context*)
-                   (harness/execute-stock "wrap-custom-script" {:content "document.title = 'Graphden';"})
-                   (exec/execute-by-name harness/*context* "vr-script" {}))
-          f (succeeded-body result (harness/fn-id "vr-script"))]
+    (let [result (harness/execute-stock "wrap-custom-script" {:content "document.title = 'Graphden';"})
+          f (succeeded-body (update result 0 name) (harness/fn-id "wrap-script"))]
       (is (= "document.title = 'Graphden';" (last result)) "sanity: the composition builds the tag")
       (is (tree-string-containing f "repr-source-wrap"))
       (is (tree-string-containing f "‹script› tag"))
@@ -267,44 +226,33 @@
 
   (testing "the wire form (string tag, post JSON/JSONB round-trip) renders identically"
     (let [f (succeeded-body ["script" {} "document.title = 'Graphden';"]
-                            (harness/fn-id "vr-script"))]
+                            (harness/fn-id "wrap-script"))]
       (is (tree-string-containing f "‹script› tag"))
       (is (tree-string-containing f "document.title = 'Graphden';"))))
 
   (testing "a style tag captions as ‹style›"
-    (let [f (succeeded-body (if (:stock-source harness/*context*)
-                              (harness/execute-stock "wrap-custom-style" {:content ".x { color: red; }"})
-                              (exec/execute-by-name harness/*context* "vr-style" {}))
-                            (harness/fn-id "vr-style"))]
+    (let [f (succeeded-body (harness/execute-stock "wrap-custom-style" {:content ".x { color: red; }"})
+                            (harness/fn-id "wrap-style"))]
       (is (tree-string-containing f "‹style› tag"))
       (is (tree-string-containing f ".x { color: red; }"))))
 
   (testing "a body-less bundle-loading tag falls back to its src"
     (let [f (succeeded-body ["script" {:src "/assets/x.js"}]
-                            (harness/fn-id "vr-src-script"))]
+                            (harness/fn-id "wrap-script"))]
       (is (tree-string-containing f "‹script› tag"))
       (is (tree-string-containing f "src: /assets/x.js"))))
 
   (testing "a plain :hiccup-node component still component-previews (no regression)"
-    (harness/sync! [{:name :vr-plain-comp
-                     :parent :const
-                     :return-type :hiccup-node
-                     :args {:value ["div" {"class" "c"} "still-a-component"]}}])
     (let [f (succeeded-body ["div" {"class" "c"} "still-a-component"]
-                            (harness/fn-id "vr-plain-comp"))]
+                            (harness/fn-id "html-page"))]
       (is (in-tree? f :iframe))
       (is (in-tree? f "Component preview")))))
 
 
 (deftest source-text-repr-test
-  ;; As in asset-tag-repr-test, declare the return explicitly.
-  (harness/sync! [{:name :vr-js-const
-                   :parent :const
-                   :return-type :js-source
-                   :args {:value "console.log(1);\nconsole.log(2);"}}])
   (testing "a declared :js-source return renders the formatted source repr"
     (let [f (succeeded-body "console.log(1);\nconsole.log(2);"
-                            (harness/fn-id "vr-js-const"))]
+                            (harness/fn-id "custom-script"))]
       (is (tree-string-containing f "repr-source-wrap"))
       (is (tree-string-containing f "console.log(1);\nconsole.log(2);"))
       (is (not (in-tree? f "execute-result-scalar")))))
@@ -316,13 +264,11 @@
 
 (defn- attach-literal-reprs
   [elements graph]
-  (harness/execute-stock
-    "_layout-literal-reprs-apply"
-    (if (:stock-source harness/*context*)
-      (let [model {:elements elements :graph (merge {:args [] :fn-slots [] :list-items []} graph)}]
-        {:elements elements :test {:a {:elements elements}}
-         :else {:elements elements :value {:coll {:coll model}}}})
-      {:elements elements :graph graph})))
+  (let [model {:elements elements :graph (merge {:args [] :fn-slots [] :list-items []} graph)}]
+    (harness/execute-stock
+      "_layout-literal-reprs-apply"
+      {:elements elements :test {:a {:elements elements}}
+       :else {:elements elements :value {:coll {:coll model}}}})))
 
 
 (deftest compact-literal-representations
@@ -405,19 +351,11 @@
   (let [source (->> (edn/read-string (slurp "resources/packages/core/refinements/fns.edn"))
                     :fns (filter #(= :color-const (:name %))) first
                     (#(assoc % :namespace "core.refinements")))
-        id (harness/fn-id "color-const")]
-    (if (:stock-source harness/*context*)
-      (let [run (harness/prepare-stock "color-const")]
-        (is (= {[:value] {:type :core.refinements/color}} (:configure source)))
-        (is (= "#abc" (run {:value "#abc"})))
-        (is (= :execution-error/type-mismatch
-               (try (run {:value "wrong"}) (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))
-      (let [_ (check/check-fn-def! source)
-            stored (type-check/reconstruct-fn-def harness/*storage* id)]
-        (is (= {:value {:type :core.refinements/color}} (:args stored)))
-        (is (provenance/matches? (registry/rich-type-of-id id)
-                                 (check/checker-view stored))
-            "the browser backend accepts the exact stored specialization it checked")))))
+        run (harness/prepare-stock "color-const")]
+    (is (= {[:value] {:type :core.refinements/color}} (:configure source)))
+    (is (= "#abc" (run {:value "#abc"})))
+    (is (= :execution-error/type-mismatch
+           (try (run {:value "wrong"}) (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))
 
 
 (deftest typed-same-name-rename-checker-view

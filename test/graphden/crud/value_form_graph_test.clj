@@ -11,11 +11,8 @@
     [graphden.test-infra.installed-stock :as installed]))
 
 
-(use-fixtures :once (harness/exec-fixture (str (ns-name *ns*))))
-
-
-(defn- graph-call
-  [name args]
+(defn- prepare-form
+  [name]
   (let [counts (case name
                  "_render-leaf" {:input 4}
                  "_render-exact" {:input 5}
@@ -25,9 +22,23 @@
                  "_form-value-fits?" {:type-expr 6 :value 9}
                  "_descriptor-step" {:input 16 :self 3}
                  nil)]
-    (if (and counts (:stock-source harness/*context*))
-      (installed/execute-repeated harness/*context* (harness/fn-id name) counts args)
-      (harness/execute-stock name args))))
+    (if counts
+      (installed/prepare-repeated harness/*context* (harness/fn-id name) counts)
+      (harness/prepare-stock name))))
+
+
+(def ^:dynamic *forms* nil)
+
+
+(use-fixtures :once (harness/exec-fixture (str (ns-name *ns*)))
+  (fn [run]
+    (binding [*forms* (memoize prepare-form)]
+      (run))))
+
+
+(defn- graph-call
+  [name args]
+  ((*forms* name) args))
 
 
 (defn- resolve-form
@@ -51,9 +62,7 @@
 (defn- build-enum-control
   [path id {:keys [base members]}]
   (let [t [:refine base [:in members]]]
-    (if (:stock-source harness/*context*)
-      (render-leaf t path id)
-      (graph-call "_control-enum-view" {:type-expr t :form-path path :id id}))))
+    (render-leaf t path id)))
 
 
 (defn- type-label
@@ -63,9 +72,7 @@
 
 (defn- build-leaf-form
   [_ctx t path id]
-  (if (:stock-source harness/*context*)
-    (render-leaf t path id)
-    (graph-call "_form-build-leaf" {:type-expr t :form-path path :id id})))
+  (render-leaf t path id))
 
 
 (defn- in-tree?
@@ -107,7 +114,7 @@
         (is (= "textarea" (first f)))
         ;; The const's attr keys keywordize on the JSONB round trip
         ;; (they re-stringify in the JSON response the editor reads).
-        (is (= "edn" (get (second f) (if (:stock-source harness/*context*) "data-field-kind" :data-field-kind)))
+        (is (= "edn" (get (second f) "data-field-kind"))
             "hiccup-node dispatches to the EDN textarea")
         (is (not (in-tree? f "value-form-union"))
             "no branch selector for a registered composite")))
@@ -125,15 +132,10 @@
 (defn- value-form!
   "POST `body` to `:value-form-handler`; the decoded JSON envelope."
   [body]
-  (let [graph {:ctx harness/*context*
-               :all-name->id {:value-form-handler (harness/fn-id "value-form-handler")
-                              :pg-query (harness/fn-id "pg-query")}}
-        request {:uri "/api/value-form" :request-method :post
+  (let [request {:uri "/api/value-form" :request-method :post
                  :headers {"content-type" "application/json"}
                  :body (cheshire/generate-string body)}
-        resp (if (:stock-source harness/*context*)
-               ((get-in (second (graph-call "api-value-form" {})) ["post" "handler"]) request)
-               (setup/via-graph graph :value-form-handler request))]
+        resp ((get-in (second (graph-call "api-value-form" {})) ["post" "handler"]) (installed/ring-request request))]
     (cheshire/parse-string (str (:body resp)) true)))
 
 
@@ -143,6 +145,7 @@
   (let [storage harness/*storage*
         slot (setup/create-slot! storage "n" :int)
         owner (setup/create-base-fn! storage (str "vfh-owner-" (random-uuid)))]
+    (setup/attach-slot! storage (:id owner) (:id slot) 0)
     (setup/bind-value! storage (:id owner) (:id slot) 5)))
 
 
@@ -199,6 +202,7 @@
   (let [storage harness/*storage*
         slot (setup/create-slot! storage "theme" (harness/fn-id "_account-menu-theme"))
         owner (setup/create-base-fn! storage (str "vfh-theme-" (random-uuid)))]
+    (setup/attach-slot! storage (:id owner) (:id slot) 0)
     (setup/bind-value! storage (:id owner) (:id slot)
                        {:accent "#7c3aed" :canvas-background "#f5f3ff"})))
 
@@ -227,9 +231,9 @@
         handler (get-in (second route) ["post" "handler"])]
     (is (= "/value-form" (first route)))
     (is (ifn? handler))
-    (let [response (handler {:uri "/api/value-form" :request-method :post
-                             :headers {"content-type" "application/json"}
-                             :body (cheshire/generate-string {:binding-id (str (:id binding))})})
+    (let [response (handler (installed/ring-request {:uri "/api/value-form" :request-method :post
+                                                     :headers {"content-type" "application/json"}
+                                                     :body (cheshire/generate-string {:binding-id (str (:id binding))})}))
           result (cheshire/parse-string (str (:body response)) true)]
       (is (true? (:ok result)))
       (is (= #{"accent" "canvas-background"}
@@ -332,10 +336,8 @@
     (is (= "union" (type-label [:union :int :text])))
     (is (= "map" (type-label [:map :keyword :int]))))
   (testing "the installed type expression contract rejects a bare number"
-    (if (:stock-source harness/*context*)
-      (is (= :execution-error/type-mismatch
-             (try (type-label 5) (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
-      (is (= "5" (type-label 5))))))
+    (is (= :execution-error/type-mismatch
+           (try (type-label 5) (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))
 
 
 (deftest build-leaf-form-test
@@ -372,26 +374,17 @@
                   ["missing" ["input"] ["input" {"id" "new" "data-form-type" "\"int\""}]]
                   ["child" ["span" "txt"] ["span" {"id" "new" "data-form-type" "\"int\""} "txt"]]
                   ["scalar" "x" "x"]]]
-    (if (:stock-source harness/*context*)
-      (doseq [[suffix control expected] controls]
-        (let [target (str "form-test-" suffix)]
-          (with-redefs [value-form/registry-pairs (fn [_] [[:int target]])
-                        value-form/execute-presentation (fn [_ selected args]
-                                                          (is (= [target {}] [selected args]))
-                                                          control)]
-            (is (= (if (= "attrs" suffix)
-                     ["input" {"type" "text" "id" "new" "data-form-type" "\"int\""}]
-                     expected)
-                   (graph-call "_render-exact"
-                               {:input {:form {:type :int :kind :record} :path "" :id "new"}}))))))
-      (do
-        (harness/sync! (mapv (fn [[suffix control _]]
-                               {:name (keyword (str "form-test-" suffix)) :parent :const
-                                :args {:value {:value control}}}) controls))
-        (doseq [[suffix _ expected] controls]
-          (is (= expected (graph-call "_control-merged"
-                                      {:target (str "form-test-" suffix)
-                                       :type-expr :int :form-path "" :id "new"}))))))))
+    (doseq [[suffix control expected] controls]
+      (let [target (str "form-test-" suffix)]
+        (with-redefs [value-form/registry-pairs (fn [_] [[:int target]])
+                      value-form/execute-presentation (fn [_ selected args]
+                                                        (is (= [target {}] [selected args]))
+                                                        control)]
+          (is (= (if (= "attrs" suffix)
+                   ["input" {"type" "text" "id" "new" "data-form-type" "\"int\""}]
+                   expected)
+                 (graph-call "_render-exact"
+                             {:input {:form {:type :int :kind :record} :path "" :id "new"}}))))))))
 
 
 (deftest selected-form-target-preserves-effect-denial
@@ -400,9 +393,7 @@
                     (harness/execute-stock "_form-run-target" {:target "current-time-ms"}))
                   nil
                   (catch clojure.lang.ExceptionInfo e e))]
-    (is (if (:stock-source harness/*context*)
-          (= :effectful-presentation (:code (ex-data failure)))
-          (= :execution/forbidden-effect (:type (ex-data failure))))
+    (is (= :effectful-presentation (:code (ex-data failure)))
         "Selecting a form must not grant the target additional effects")))
 
 
@@ -551,11 +542,9 @@
   (testing "non-range constraints contribute nothing"
     (is (= {} (collect-bounds [:= 5] true)))
     (is (= {} (collect-bounds [:in [1 2 3]] true)))
-    (if (:stock-source harness/*context*)
-      (is (= :execution-error/type-mismatch
-             (try (collect-bounds :not-a-vector true)
-                  (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
-      (is (= {} (collect-bounds :not-a-vector true))))))
+    (is (= :execution-error/type-mismatch
+           (try (collect-bounds :not-a-vector true)
+                (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))
 
 
 (deftest numeric-bounds-test
@@ -623,19 +612,13 @@
                    (swap! calls conj input)
                    {:min (second (:constraint input))})
         state {:int? true :recur recur-fn}]
-    (if (:stock-source harness/*context*)
-      (testing "a host callable cannot be smuggled inside an ordinary state value"
-        (doseq [[target args] [["_bounds-self" {:bounds-state state}]
-                               ["_bounds-child" {:bounds-state state :item [:>= 1]}]]]
-          (is (= :opaque-input-key-required
-                 (try (graph-call target args)
-                      (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))
-        (is (empty? @calls)))
-      (do
-        (is (identical? recur-fn (graph-call "_bounds-self" {:bounds-state state})))
-        (is (= {:min 1} (graph-call "_bounds-child"
-                                    {:bounds-state state :item [:>= 1]})))
-        (is (= [{:constraint [:>= 1] :int? true}] @calls))))
+    (testing "a host callable cannot be smuggled inside an ordinary state value"
+      (doseq [[target args] [["_bounds-self" {:bounds-state state}]
+                             ["_bounds-child" {:bounds-state state :item [:>= 1]}]]]
+        (is (= :opaque-input-key-required
+               (try (graph-call target args)
+                    (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))
+      (is (empty? @calls)))
     (reset! calls [])
     (is (= {:min 2} (graph-call "_bounds-step"
                                 {:input {:constraint [:and [:>= 1] [:>= 2]] :int? true}

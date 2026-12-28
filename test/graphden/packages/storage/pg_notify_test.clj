@@ -4,9 +4,9 @@
    is delivered unchanged."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
-    [graphden.test-infra.exec-harness :as eh :refer [*context* *storage*]]))
+    [graphden.test-infra.exec-harness :as eh :refer [*context* *storage*]]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (use-fixtures :once
@@ -29,13 +29,13 @@
         *context* *storage*
         [{:name :_notify-test-event
           :parent :const
-          :args {:value {:value {:kind :fn :op :invalidate :id "abc-123"}}}}
+          :bind {:value [:value {:kind :fn :op :invalidate :id "abc-123"}]}}
 
          {:name :notify-test-emit
           :parent :pg-notify
-          :args {:event :_notify-test-event}}])
+          :bind {:event [:ref :_notify-test-event]}}])
 
-      (let [r (exec/execute probe-ctx (eh/fn-id "notify-test-emit") {})]
+      (let [r (installed/execute-branch-local probe-ctx (eh/fn-id "notify-test-emit") {})]
         (testing ":pg-notify returns nil"
           (is (nil? r) "impl returns nil (matches declared :return-type :null)"))
 
@@ -51,11 +51,11 @@
         *context* *storage*
         [{:name :_notify-test-event-2
           :parent :const
-          :args {:value {:value {:kind :service :op :write :id "xyz-789"}}}}
+          :bind {:value [:value {:kind :service :op :write :id "xyz-789"}]}}
 
          {:name :notify-test-emit-2
           :parent :pg-notify
-          :args {:event :_notify-test-event-2}}])
+          :bind {:event [:ref :_notify-test-event-2]}}])
 
       (testing "doesn't throw — falls through to nil"
-        (is (nil? (exec/execute probe-ctx (eh/fn-id "notify-test-emit-2") {})))))))
+        (is (nil? (installed/execute-branch-local probe-ctx (eh/fn-id "notify-test-emit-2") {})))))))

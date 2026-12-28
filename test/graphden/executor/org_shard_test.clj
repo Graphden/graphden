@@ -1,15 +1,5 @@
 (ns graphden.executor.org-shard-test
-  "Org-sharded compiled registry.
-
-   A shared cloud pod today compiles EVERY tenant's fns into one
-   registry — `compile-storage` reads the graph org-agnostically. That
-   is the wall the cloud hits: registry size grows with tenant count,
-   not with what the pod actually serves.
-
-   `:executor-orgs` on the ctx restricts the compile to one shard.
-   Soundness rests on an invariant verified separately: a fn's ref
-   closure never leaves `own-org ∪ un-owned platform rows`, so a shard
-   that keeps the platform rows can always resolve what it compiled."
+  "Executor shard membership governs graph snapshots and access to installed roots."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.compile-runtime :as cr]
@@ -23,7 +13,10 @@
     [graphden.schema.traits.schema :as vts]
     [graphden.storage.postgres.core :as pg]
     [graphden.storage.protocol.core :as sp]
-    [graphden.storage.protocol.postgres-test-helpers :as pth]))
+    [graphden.storage.protocol.postgres-test-helpers :as pth]
+    [graphden.tenancy.context :as tenancy]
+    [graphden.test-infra.exec-harness :as harness]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (use-fixtures :once (setup/create-container-fixture) exec/with-clean-registry)
@@ -44,11 +37,11 @@
   "A composed fn stamped with `org` (nil ⇒ an un-owned platform row),
    inheriting the platform's `echo-x` base-fn and binding it to `v`."
   [storage org base-id slot-id nm v]
-  (let [f (sp/create-entity storage :fn (cond-> {:name nm :parent-ids [base-id]}
-                                          org (assoc :org-id org)))]
-    (sp/create-entity storage :binding (cond-> {:fn-id (:id f) :slot-id slot-id
-                                                :value v :value-present true}
-                                         org (assoc :org-id org)))
+  (let [f (setup/create-derived! storage (cond-> {:id (random-uuid) :name nm :parent-ids [base-id]}
+                                           org (assoc :org-id org)))]
+    (setup/create-input! storage (:id f) [slot-id]
+                         (cond-> {:expression-kind "value" :value v :value-present true}
+                           org (assoc :org-id org)))
     f))
 
 
@@ -68,7 +61,7 @@
     (is (not (cr/org-in-shard? #(= "acme" %) "beta")))))
 
 
-(deftest registry-holds-only-this-shards-orgs-test
+(deftest graph-cache-holds-only-this-shards-orgs-test
   (let [s (storage!)]
     (exec/register-base-fn! :echo-x (fn [args _ctx] (get args :x)))
     (let [base (setup/create-base-fn! s "echo-x" :any)
@@ -78,48 +71,28 @@
           acme (owned-fn! s "acme" (:id base) (:id slot) "acme-fn" 1)
           beta (owned-fn! s "beta" (:id base) (:id slot) "beta-fn" 2)]
       (try
-        (testing "no :executor-orgs ⇒ whole graph compiles (self-hosted default, unchanged)"
-          (let [ctx (ectx/create-context {:storage s :base-fns (exec/get-default-registry)})
-                reg (cr/rebuild! ctx)]
-            (is (contains? reg (:id platform)))
-            (is (contains? reg (:id acme)))
-            (is (contains? reg (:id beta)))))
-
-        (testing "a shard serving only acme compiles acme + the un-owned platform rows"
-          (let [ctx (ectx/create-context {:storage s
-                                          :base-fns (exec/get-default-registry)
-                                          :executor-orgs #{"acme"}})
-                reg (cr/rebuild! ctx)]
-            (is (contains? reg (:id platform)) "platform graph is shared by every pod")
-            (is (contains? reg (:id acme)))
-            (is (not (contains? reg (:id beta))) "another tenant's fn is not this pod's business")))
-
-        (testing "the shard still EXECUTES what it compiled"
-          (let [ctx (ectx/create-context {:storage s
-                                          :base-fns (exec/get-default-registry)
-                                          :executor-orgs #{"acme"}})]
+        (doseq [[orgs expected] [[nil [platform acme beta]]
+                                 [#{"acme"} [platform acme]]
+                                 [#(= "beta" %) [platform beta]]
+                                 [#{"acme" "beta"} [platform acme beta]]]]
+          (let [cache (atom nil)
+                ctx (assoc (ectx/create-context {:storage s :base-fns (exec/get-default-registry)
+                                                 :executor-orgs orgs}) :graph-cache cache)]
             (cr/rebuild! ctx)
-            (is (= 1 (cr/execute ctx (:id acme) {})))
-            (is (zero? (cr/execute ctx (:id platform) {})))))
-
-        (testing "a hash-sharded fleet passes a predicate, not an enumeration"
-          ;; A cloud pod shouldn't have to list its tenants at boot — it
-          ;; only has to answer "is this org mine?". A set already IS that
-          ;; predicate, so the ctx accepts either.
-          (let [mine? (fn [org] (contains? #{"beta"} org))
-                ctx (ectx/create-context {:storage s
-                                          :base-fns (exec/get-default-registry)
-                                          :executor-orgs mine?})
-                reg (cr/rebuild! ctx)]
-            (is (contains? reg (:id platform)))
-            (is (contains? reg (:id beta)))
-            (is (not (contains? reg (:id acme))))))
-
-        (testing "a two-org shard holds both"
-          (let [ctx (ectx/create-context {:storage s
-                                          :base-fns (exec/get-default-registry)
-                                          :executor-orgs #{"acme" "beta"}})
-                reg (cr/rebuild! ctx)]
-            (is (contains? reg (:id acme)))
-            (is (contains? reg (:id beta)))))
+            (let [visible (set (map :id (:fns @cache)))]
+              (doseq [row [platform acme beta]]
+                (is (= (boolean (some #{row} expected)) (contains? visible (:id row))))
+                (is (= (boolean (some #{row} expected)) (contains? visible (:input-type-fn-id row))))))))
         (finally (sp/close s))))))
+
+
+(deftest shard-executes-only-authorized-installed-roots
+  ((harness/exec-fixture "shard-platform" ["core"])
+   (fn []
+     (let [root (harness/fn-id "str-trim")
+           invoke (fn [orgs]
+                    (installed/execute-with-named-args
+                      (assoc harness/*context* :executor-orgs orgs) root {:string " result "}))]
+       (is (= "result" (invoke #{tenancy/public-org "acme"})))
+       (is (= :authz/forbidden (try (invoke #{"acme"})
+                                    (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))))

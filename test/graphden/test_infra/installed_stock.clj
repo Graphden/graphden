@@ -157,14 +157,21 @@
     (reduce #(assoc-in %1 %2 (get args (peek %2))) (apply dissoc args (keys counts)) paths)))
 
 
+(defn prepare-repeated
+  "Prepare a runner for repeated inputs under one fixed source policy."
+  [ctx root counts]
+  (let [prepared (if (:stock-source ctx)
+                   (source/with-context-snapshot ctx (:storage ctx) (partial prepare-root ctx root))
+                   ctx)]
+    (fn [args]
+      (exec/execute prepared root (if (:stock-source ctx) (repeated-input prepared counts args) args)))))
+
+
 (defn execute-repeated
   "Run an isolated composition under the caller's policy with a fixed set
    of repeated test inputs. Each distinct route is still checked at runtime."
   [ctx root counts args]
-  (let [prepared (if (:stock-source ctx)
-                   (source/with-context-snapshot ctx (:storage ctx) (partial prepare-root ctx root))
-                   ctx)]
-    (exec/execute prepared root (if (:stock-source ctx) (repeated-input prepared counts args) args))))
+  ((prepare-repeated ctx root counts) args))
 
 
 (defn prepare-branch-local

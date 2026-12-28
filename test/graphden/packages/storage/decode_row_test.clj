@@ -11,10 +11,10 @@
    `:decode-row` compositions."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
-    [graphden.test-infra.exec-harness :as eh :refer [*context* *storage*]]))
+    [graphden.test-infra.exec-harness :as eh :refer [*context* *storage*]]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (use-fixtures :once
@@ -50,20 +50,20 @@
       *context* *storage*
       [{:name :_decode-test-raw
         :parent :pg-query
-        :args {:hsql {:value {:select [:*]
+        :bind {:hsql [:value {:select [:*]
                               :from :service
-                              :limit 1}}}}
+                              :limit 1}]}}
 
        {:name :_decode-test-first
         :parent :first
-        :args {:coll :_decode-test-raw}}
+        :bind {:coll [:ref :_decode-test-raw]}}
 
        {:name :decode-test-via-graph
         :parent :decode-row
-        :args {:row :_decode-test-first
-               :entity-type {:value "service"}}}])
+        :bind {:row [:ref :_decode-test-first]
+               :entity-type [:value "service"]}}])
 
-    (let [via-graph (exec/execute *context* (eh/fn-id "decode-test-via-graph") {})]
+    (let [via-graph (installed/execute-branch-local *context* (eh/fn-id "decode-test-via-graph") {})]
       (testing "key shape is kebab-case kw (not raw snake_case)"
         (is (contains? via-graph :fn-id)
             ":fn-id (kebab) present, not :fn_id (snake)")

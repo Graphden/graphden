@@ -53,7 +53,9 @@
                 (sb/ensure-swept-rich-types! package-names))
         (binding [*bootstrap* (setup/bootstrap-crud-graph-from-golden!* ns-ident package-names)
                   *post-handlers* (atom {})]
-          (f)))])))
+          (try
+            (f)
+            (finally (setup/close-graph! *bootstrap*)))))])))
 
 
 (defn fn-id

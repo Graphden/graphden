@@ -13,10 +13,10 @@
    pure-graph `:resolve-versioned-rows` does the version merge."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.exec-harness :as eh :refer [*context* *storage*]]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.versioning.storage.core :as vs]))
 
 
@@ -31,10 +31,10 @@
       *context* *storage*
       [{:name :sqi-test-rows
         :parent :storage-query-identities
-        :args {:entity-type {:value "fn"}
-               :where {:value {}}}}])
+        :bind {:entity-type [:value "fn"]
+               :where [:value {}]}}])
 
-    (let [via-graph (exec/execute *context* (eh/fn-id "sqi-test-rows") {})
+    (let [via-graph (installed/execute-branch-local *context* (eh/fn-id "sqi-test-rows") {})
           via-base  (sp/query-entities (vs/unwrap *storage*) :fn {})
           composed-rows (filter #(seq (:parent-ids %)) via-graph)]
 
@@ -63,10 +63,10 @@
       *context* *storage*
       [{:name :sqi-where-rows
         :parent :storage-query-identities
-        :args {:entity-type {:value "fn"}
-               :where {:value {:name "add"}}}}])
+        :bind {:entity-type [:value "fn"]
+               :where [:value {:name "add"}]}}])
 
-    (let [rows (exec/execute *context* (eh/fn-id "sqi-where-rows") {})]
+    (let [rows (installed/execute-branch-local *context* (eh/fn-id "sqi-where-rows") {})]
       (testing "exactly one row returned for the base-fn `:add`"
         (is (= 1 (count rows)))
         (is (= "add" (:name (first rows))))))))

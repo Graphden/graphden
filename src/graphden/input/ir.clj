@@ -146,6 +146,21 @@
       expected)))
 
 
+(defn- merge-argument?
+  ([analysis [[_ scope] path]]
+   (let [{:keys [root-entry argument-paths] :as source} (get-in analysis [:scopes scope :signature-source])
+         {:keys [fn-id args map-merge-arg]} root-entry]
+     (and (simple-keyword? map-merge-arg) (= [map-merge-arg] (keys args))
+          (lists/dictionary-list? (get args map-merge-arg))
+          (= path (get argument-paths map-merge-arg))
+          (list-domain/native-source? source fn-id args [:map :any :any] #{}))))
+  ([analysis scopes [scope :as address]]
+   (let [fields [:base-fn-id :argument-paths :root-entry]]
+     (and (merge-argument? analysis address)
+          (= (select-keys (get scopes scope) fields)
+             (select-keys (get-in analysis [:scopes (second scope) :signature-source]) fields))))))
+
+
 (defn- merge-in-map-read-type
   [analysis expressions scopes closures address expected]
   (when (= [:union :null [:map :keyword :any]] expected)
@@ -154,14 +169,9 @@
                    :read (get-in expressions [address :source])
                    :supplied address
                    nil)
-          merge-id (ids/fn-id "core.collections" :merge)
-          update-id (ids/fn-id "core.collections" :update-in)
-          wrapper (ids/fn-id "core.collections" :_merge-in-fn)]
+          update-id (ids/fn-id "core.collections" :update-in)]
       (when (and (= :supplied (get-in expressions [source :op]))
-                 (= field [(ids/slot-id merge-id :maps)])
-                 (= wrapper (get-in analysis [:scopes (second merger) :fn-id]))
-                 (list-domain/native? analysis scopes merger merge-id
-                                      '{:maps [:list [:union :null [:map a :any]]]} [:map :any :any] #{}))
+                 (merge-argument? analysis scopes [merger field]))
         (when (some (fn [[[caller path] {:keys [scope parameters call-sites]}]]
                       (and (= merger scope) (= [:existing] parameters)
                            (= path [(ids/slot-id update-id :f)])
@@ -170,7 +180,7 @@
                                                 '{:m [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]]
                                                   :f [:fn {:existing a} b :any :unknown]} :any #{})))
                     closures)
-          ;; The archived update callback accepts the existing dictionary.
+          ;; The update callback accepts the existing dictionary.
           ;; A sibling defaults map cannot fix the existing map's key domain.
           [:union :null [:map :any :any]])))))
 
@@ -209,7 +219,7 @@
   (when (#{:invoke :read} op)
     (let [outer-list? (types/list-type? expected)
           arms (set (types/union-members (if outer-list? (types/list-elem expected) expected)))
-          merge? (and outer-list? (native-argument? analysis address "core.collections" :merge :maps))
+          merge? (and outer-list? (merge-argument? analysis address))
           maps (filter #(or (open-key-map? %) (and merge? (open-key-union-map? analysis %))) arms)]
       (when (= 1 (count maps))
         (cond
@@ -254,11 +264,7 @@
                    (and (= :invoke op) (= :value (get-in binding [:reference :mode]))
                         (or gradual? (every? map-arm? (or (types/union-members actual) [actual])))))
                (when-let [from (generated-list-source analysis address (if tail? :tail :operand))]
-                 (and (native-argument? analysis from "core.collections" :merge :maps)
-                      (= '{:maps [:list [:union :null [:map a :any]]]}
-                         (get-in analysis [:scopes (second (first from)) :signature-source :root-entry :args]))
-                      (= [:map :any :any]
-                         (get-in analysis [:scopes (second (first from)) :signature-source :root-entry :return])))))
+                 (merge-argument? analysis from)))
       (let [key-type (if record-keys? [:union :keyword :text] :any)
             element [:union :null [:map key-type :any]]]
         (if tail? [:list element] element)))))
@@ -341,7 +347,6 @@
   (when (= :invoke (get-in expressions [address :op]))
     (let [binding (get-in analysis [:scopes (second scope) :bindings address])
           actual (get-in binding [:reference :actual-type])
-          merge-id (ids/fn-id "core.collections" :merge)
           optional-list (nullable-list-domain expected)
           optional-element (some-> optional-list types/list-elem)
           source (list-domain/value-scope analysis expressions address)]
@@ -413,9 +418,7 @@
           (and (= expected (:expected-type binding)) (types/list-type? actual) (types/list-type? expected)
                (validator/shallow-type? (types/list-elem expected)) (validatable-type? expected)
                (types/subtype? actual expected)
-               (= path [(ids/slot-id merge-id :maps)])
-               (list-domain/native? analysis scopes scope merge-id '{:maps [:list [:union :null [:map a :any]]]}
-                                    [:map :any :any] #{}))
+               (merge-argument? analysis scopes [scope path]))
           (mapped-records/->ComputedElements (types/list-elem expected)))))))
 
 
@@ -1056,10 +1059,10 @@
                  (contains? #{[:list [:union :null [:map :any :any]]]
                               [:list [:union :null [:map :keyword :any]]]} expected)
                  (when-let [source (generated-list-source analysis address :tail)]
-                   (native-argument? analysis source "core.collections" :merge :maps)))
+                   (merge-argument? analysis source)))
             (and (= :read op) (= [:union :null [:map :any :any]] expected)
                  (when-let [source (generated-list-source analysis address :operand)]
-                   (native-argument? analysis source "core.collections" :merge :maps)))) expected
+                   (merge-argument? analysis source)))) expected
         (and (types/list-type? expected) (#{:invoke :read} op))
         (let [actual (get-in analysis [:scopes scope :bindings address :reference :actual-type])]
           (when (or (= [:list [:map :keyword :any]] expected actual)

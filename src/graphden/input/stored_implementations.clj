@@ -155,7 +155,7 @@
     ctx
     (fn []
       (let [owners (implementation-owners ctx owner)
-            resolve-base (memoize #(or (constructor/implementation ctx %) (lists/implementation ctx %) (implementation ctx trusted %)))]
+            resolve-base (memoize #(or (constructor/implementation ctx %) (lists/implementation ctx % trusted) (implementation ctx trusted %)))]
         (into {} (map (fn [id]
                         [id (native-inputs/implementation ctx id (inheritance/declaration-order ctx id)
                                                           (resolve-base (root-id ctx id)))])) owners)))))

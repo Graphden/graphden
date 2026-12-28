@@ -20,16 +20,23 @@
   (ids/uuid-v5 binding-id "list-builder"))
 
 
-(def merge-maps-slot (ids/slot-id (ids/fn-id "core.collections" :merge) :maps))
-(def merge-constructor-type [:list [:union :null [:map :any :any]]])
+(def open-dictionaries [:list [:union :null [:map :any :any]]])
+
+
+(defn dictionary-list?
+  "A list whose entries are nullable dictionaries with unconstrained keys and values."
+  [domain]
+  (let [key-type (get-in domain [1 2 1])]
+    (and (or (= :any key-type) (types/type-var? key-type))
+         (= domain [:list [:union :null [:map key-type :any]]]))))
 
 
 (defn operand-type
-  "Assign the type checked when the generated constructor reads one operand."
-  [target-id list-type position]
+  "Each independent open dictionary can carry its own key type."
+  [list-type position]
   (let [element (types/list-elem list-type)]
     (cond
-      (and (= merge-maps-slot target-id) (= merge-constructor-type list-type))
+      (= open-dictionaries list-type)
       [:union :null [:map (symbol (str "operand-key-" position)) :any]]
 
       (types/type-var? element) (symbol (str "operand-" position))

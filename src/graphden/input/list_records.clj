@@ -21,13 +21,12 @@
 
 
 (defn constructor-field
-  "Recover the ordered constructor type at the consumer's original field.
-   Native merge reads individual dictionaries whose keys can have different types."
-  [{:keys [id type type-id] :as field} names]
-  (if (and (= builder/merge-maps-slot id)
-           (= '[:list [:union :null [:map a :any]]] type)
+  "Build a list independently of its consumer. The receiving signature
+   checks the complete result, including relationships to other arguments."
+  [{:keys [type type-id] :as field} names]
+  (if (and (builder/dictionary-list? type)
            (= type-id (ids/primitive-fn-id :sequence)))
-    (assoc field :type builder/merge-constructor-type)
+    (assoc field :type builder/open-dictionaries)
     (if-let [branch (and (shapes/union-type? type) (shapes/vector-binding-type type))]
       (do
         (when-not (= type-id (types/resolve-type-ref type names))

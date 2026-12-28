@@ -1059,7 +1059,7 @@
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :vals {:impl vals-fn :return-type-rule vals-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :merge {:constructor-kind :lists :impl merge-fn :return-type-rule merge-return-rule
+   :merge {:map-merge-arg :maps :constructor-kind :lists :impl merge-fn :return-type-rule merge-return-rule
            :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :into {:impl into-fn :return-type-rule into-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}

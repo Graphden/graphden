@@ -23,7 +23,7 @@
   [module labels forms]
   (let [{module-name :namespace :keys [fns]} (packages/module-source "core" module)
         base-forms (filterv #(labels (:name %)) fns)
-        natives (into {} (for [label labels] [label (get-in @implementations [label :impl])]))
+        natives (select-keys @implementations labels)
         {:keys [source stored]} (fixtures/fixture module-name (into base-forms forms) :entry natives)]
     [source stored]))
 
@@ -94,3 +94,24 @@
                             [{:name :entry :parent :floor :bind {:number [:value 8.75]}}])]
     (is (= {:value 8} (fixtures/observe program {})))
     (is (= :unknown-input-field (:code (fixtures/observe program {:number 42}))))))
+
+
+(deftest independent-fallback-types-survive-storage
+  (doseq [[value fallback expected type] [[42 "fallback" 42 [:union :int :text]]
+                                          [nil false false :bool]
+                                          [false "fallback" "fallback" [:union :bool :text]]
+                                          [nil nil nil :null]]
+          program (programs "logic" #{:coalesce}
+                            [{:name :entry :parent :coalesce
+                              :bind {:value [:value value] :default [:value fallback]}}])]
+    (is (= type (get-in program [:analysis :scopes [] :signature :return])))
+    (is (= {:value expected} (fixtures/observe program {})))))
+
+
+(deftest dictionary-operands-keep-independent-keys-and-order
+  (doseq [program (programs "collections" #{:merge}
+                            [{:name :entry :parent :merge
+                              :bind {:maps [:list-builder {:tail :closed
+                                                           :items [[:value {:flag true}] [:value nil]
+                                                                   [:value {"text" 42}] [:value {:flag false}]]}]}}])]
+    (is (= {:value {:flag false "text" 42}} (fixtures/observe program {})))))

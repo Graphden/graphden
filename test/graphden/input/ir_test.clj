@@ -275,13 +275,15 @@
   (let [[owner edge] (repeatedly 2 random-uuid)
         scope [owner []]
         child [owner [edge]]
-        merge-id (ids/fn-id "core.collections" :merge)
-        path [(ids/slot-id merge-id :maps)]
+        merge-id (ids/fn-id "demo" :combine)
+        path [(ids/slot-id merge-id :inputs)]
         address [scope path]
         analysis {:dependencies [{:from address :to child :mode :value}]
                   :scopes {[] {:signature-source {:base-fn-id merge-id
-                                                  :root-entry {:fn-id merge-id :namespace "core.collections" :name :merge}
-                                                  :argument-paths {:maps path}}}
+                                                  :root-entry {:fn-id merge-id :namespace "demo" :name :combine :effects #{} :map-merge-arg :inputs
+                                                               :args '{:inputs [:list [:union :null [:map k :any]]]}
+                                                               :return [:map :any :any]}
+                                                  :argument-paths {:inputs path}}}
                            [edge] {:signature-source {:generated-list {:owner-id owner}}}}}
         type '[:list [:union :null [:map a :any]]]
         checked [:list [:union :null [:map :any :any]]]
@@ -2083,12 +2085,12 @@
 
 (deftest generated-merge-operands-require-the-private-map-key-contract
   (let [owner (random-uuid) binding (random-uuid)
-        merge-id (ids/fn-id "core.collections" :merge)
-        input [(ids/slot-id merge-id :maps)] item [(random-uuid)]
+        merge-id (ids/fn-id "demo" :combine)
+        input [(ids/slot-id merge-id :inputs)] item [(random-uuid)]
         scope [owner [binding]] operand [scope item]
-        args '{:maps [:list [:union :null [:map a :any]]]}
-        contract {:fn-id merge-id :namespace "core.collections" :name :merge :args args :return [:map :any :any]}
-        graph {:scopes {[] {:signature-source {:base-fn-id merge-id :root-entry contract :argument-paths {:maps input}}}
+        args '{:inputs [:list [:union :null [:map a :any]]]}
+        contract {:fn-id merge-id :namespace "demo" :name :combine :effects #{} :map-merge-arg :inputs :args args :return [:map :any :any]}
+        graph {:scopes {[] {:signature-source {:base-fn-id merge-id :root-entry contract :argument-paths {:inputs input}}}
                         [binding] {:signature-source {:generated-list {:operands [:item-0]} :argument-paths {:item-0 item}}
                                    :bindings {operand {:reference {:mode :value :actual-type [:union :empty-map {:name :text}]}}}}}
                :dependencies [{:from [[owner []] input] :to scope :mode :value}]}
@@ -2097,6 +2099,7 @@
     (is (= [:union :null [:map :any :any]]
            (validator (assoc-in graph [:scopes [binding] :bindings operand :reference :actual-type] :jsonb))))
     (is (nil? (validator (assoc-in graph [:scopes [] :signature-source :root-entry :return] '[:map a :any]))))
+    (is (nil? (validator (update-in graph [:scopes [] :signature-source :root-entry] dissoc :map-merge-arg))))
     (is (nil? (validator (assoc graph :dependencies []))))
     (is (nil? (validator (assoc-in graph [:scopes [binding] :bindings operand :reference :actual-type] :text))))))
 
@@ -2465,17 +2468,17 @@
 
 (deftest generated-merge-reads-an-opaque-map-without-narrowing-its-keys
   (let [[root usage item] (repeatedly 3 random-uuid)
-        native (ids/fn-id "core.collections" :merge)
+        native (ids/fn-id "demo" :combine)
         parent [root []]
         builder [root [usage]]
-        maps [(ids/slot-id native :maps)]
+        maps [(ids/slot-id native :inputs)]
         address [builder [item]]
         expected [:union :null [:map :keyword :any]]
-        native-entry {:fn-id native :namespace "core.collections" :name :merge
-                      :args '{:maps [:list [:union :null [:map a :any]]]}
+        native-entry {:fn-id native :namespace "demo" :name :combine :effects #{} :map-merge-arg :inputs
+                      :args '{:inputs [:list [:union :null [:map a :any]]]}
                       :return [:map :any :any]}
         analysis {:dependencies [{:from [parent maps] :to builder :mode :value}]
-                  :scopes {[] {:signature-source {:base-fn-id native :root-entry native-entry :argument-paths {:maps maps}}}
+                  :scopes {[] {:signature-source {:base-fn-id native :root-entry native-entry :argument-paths {:inputs maps}}}
                            [usage] {:signature-source {:generated-list {:operands [:item]} :argument-paths {:item [item]}}
                                     :bindings {address {:reference {:mode :value :actual-type :any}}}}}}]
     (is (= [:union :null [:map :any :any]] (#'ir/field-read-type analysis address expected :invoke)))

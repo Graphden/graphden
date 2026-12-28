@@ -201,10 +201,15 @@
 
 
 (deftest native-list-inference-respects-receiver-and-tail
-  (let [base (ids/fn-id "core.collections" :list)
-        field (ids/slot-id base :items)
+  (let [base (ids/fn-id "example" :assemble)
+        field (ids/slot-id base :parts)
         owner {:parent-ids [base]}
-        infer? #'constructor/infer-items?]
+        signature {:fn-id base :effects #{} :constructor-kind :lists :forwards-arg :parts
+                   :args {:parts [:list :any]} :return [:list :any]}
+        infer? (partial #'constructor/infer-items? {base {:signature signature}})]
+    (doseq [changed [(dissoc signature :constructor-kind) (dissoc signature :forwards-arg)
+                     (assoc signature :effects #{:db}) (assoc signature :return :any)]]
+      (is (false? (#'constructor/infer-items? {base {:signature changed}} owner field true :any))))
     (is (infer? owner field true :any))
     (is (not (infer? owner field false :any)))
     (is (not (infer? owner (random-uuid) true :any)))

@@ -22,14 +22,16 @@
 
 
 (defn- infer-items?
-  "The native list accepts heterogeneous values. Its append-only builder
-   still knows the type of every item. Other receivers keep their own ABI."
-  [owner target append-only? element]
-  (let [base (ids/fn-id "core.collections" :list)]
-    (or (types/type-var? element)
-        (and append-only? (= :any element)
-             (= [base] (:parent-ids owner))
-             (= target (ids/slot-id base :items))))))
+  "Only a pure list constructor that forwards this exact input preserves
+   the heterogeneous operand types of an append-only list."
+  [trusted owner target append-only? element]
+  (or (types/type-var? element)
+      (and append-only? (= :any element) (= 1 (count (:parent-ids owner)))
+           (let [base (first (:parent-ids owner))
+                 {:keys [fn-id effects constructor-kind forwards-arg args return]} (get-in trusted [base :signature])]
+             (and (= base fn-id) (= #{} effects) (= :lists constructor-kind)
+                  (simple-keyword? forwards-arg) (= {forwards-arg [:list :any]} args)
+                  (= [:list :any] return) (= target (ids/slot-id base forwards-arg)))))))
 
 
 (defn- compatible-result?
@@ -44,7 +46,7 @@
 
 
 (defn implementation
-  [ctx base]
+  [ctx base trusted]
   (when-let [{:keys [builder-id owner-id target-id binding-id element-id return-id required list-type nominal-element? append-only?]}
              (receipt/parsed-origin ctx (get-in ctx [:fns base :constraint]))]
     (let [{:keys [parent-ids input-type-fn-id return-type-fn-id]} (get-in ctx [:fns base])
@@ -80,9 +82,9 @@
         (context/reject! :invalid-list-constructor {:fn-id base}))
       (let [return-type (types/resolve-alias list-type)
             element (types/list-elem return-type)
-            infer? (infer-items? (get-in ctx [:fns owner-id]) target-id append-only? element)
+            infer? (infer-items? trusted (get-in ctx [:fns owner-id]) target-id append-only? element)
             args (into {:tail return-type}
-                       (map-indexed (fn [position name] [name (builder/operand-type target-id return-type position)]))
+                       (map-indexed (fn [position name] [name (builder/operand-type return-type position)]))
                        operands)]
         {:base-fn-id base
          :root-entry (cond-> {:fn-id base :args args :return return-type :effects #{}
@@ -114,7 +116,7 @@
                (= [field] (:target-path row))
                (= [owner builder (:id row) field]
                   ((juxt :owner-id :builder-id :binding-id :target-id) origin)))
-      (let [{:keys [argument-paths generated-list]} (implementation ctx builder)
+      (let [{:keys [argument-paths generated-list]} (implementation ctx builder {})
             items (mapv argument-paths (:operands generated-list))
             tail (:tail argument-paths)
             all-rows (mapv rows/normalize (by-owner builder))

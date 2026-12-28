@@ -519,6 +519,7 @@
                    (:constructor-kind fn-def) (assoc :constructor-kind (:constructor-kind fn-def))
                    (:lookup-mode fn-def) (assoc :lookup-mode (:lookup-mode fn-def))
                    (:map-key-arg fn-def) (assoc :map-key-arg (:map-key-arg fn-def))
+                   (:map-merge-arg fn-def) (assoc :map-merge-arg (:map-merge-arg fn-def))
                    (:forwards-arg fn-def) (assoc :forwards-arg (:forwards-arg fn-def))
                    (true? (:once-per-input? fn-def)) (assoc :once-per-input? true)
                    (true? (:request-body-reader? fn-def)) (assoc :request-body-reader? true)

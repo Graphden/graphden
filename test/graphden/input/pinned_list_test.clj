@@ -21,4 +21,4 @@
     (doseq [[id {:keys [owner]}] generated]
       (is (= owner (get-in ctx [:fns id])))
       (is (= list-type-id (:return-type-fn-id owner)))
-      (is (= [:list :text] (get-in (constructor/implementation ctx id) [:root-entry :return]))))))
+      (is (= [:list :text] (get-in (constructor/implementation ctx id {}) [:root-entry :return]))))))

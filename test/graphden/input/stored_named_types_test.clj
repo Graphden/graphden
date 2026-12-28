@@ -41,12 +41,15 @@
         owner (names name)
         base-forms (filterv (complement :parent) forms)
         _ (sync/register-type-aliases! (mapv #(assoc % :namespace module-name) base-forms))
-        _ (doseq [{:keys [name input] :as base} base-forms :when (natives name)]
-            (registry/record-rich-types! (names name) name
-                                         (merge (assoc base :namespace module-name :args input :impl (natives name))
-                                                (select-keys (meta (natives name)) [:lazy-seq-args]))))
+        definitions (into {} (for [{:keys [name input] :as base} base-forms
+                                   :let [native (natives name)] :when native]
+                               [name (if (map? native)
+                                       native
+                                       (merge (assoc base :namespace module-name :args input :impl native)
+                                              (select-keys (meta native) [:lazy-seq-args])))]))
+        _ (doseq [[name definition] definitions] (registry/record-rich-types! (names name) name definition))
         signatures (:by-id @registry/*rich-types-override*)
-        trusted (into {} (for [[label impl] natives :let [id (names label)]]
+        trusted (into {} (for [[label {:keys [impl]}] definitions :let [id (names label)]]
                            [id {:signature (get signatures id) :impl impl}]))
         originals (stored-rows/parse-module {:input-format 2 :namespace module-name :fns base-forms})
         records (reduce #(append-derived %1 {:namespace module-name :names names} %2)

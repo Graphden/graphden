@@ -6,6 +6,8 @@
    so they're independently verified at unit speed."
   (:require
     [clojure.test :refer [deftest is testing]]
+    [graphden.storage.protocol.core :as sp]
+    [graphden.tenancy.context :as tc]
     [graphden.versioning.branch-local :as bl]
     [graphden.versioning.storage.resolution :as res]))
 
@@ -118,3 +120,35 @@
                        :input-bindings-by-fn {owner inputs}})]
     (is (= #{owner resolver ref-id override} (set (keys (:fns graph)))))
     (is (= inputs (:input-bindings graph)))))
+
+
+(deftest branch-chain-cache-requires-visible-root
+  (let [child (random-uuid)
+        root (random-uuid)
+        visible? (atom false)
+        unexpected #(throw (AssertionError. "Expected only branch reads"))
+        storage (reify sp/StorageCRUD
+                  (read-entity
+                    [_ _ id]
+                    (when (and (= "tenant" (tc/current-org)) @visible?)
+                      (if (= id child) {:id child :base-branch-id root} {:id root})))
+
+                  (create-entity [_ _ _] (unexpected))
+
+                  (update-entity [_ _ _ _] (unexpected))
+
+                  (delete-entity [_ _ _] (unexpected))
+
+                  (query-entities [_ _ _] (unexpected))
+
+                  (query-entities [_ _ _ _] (unexpected))
+
+                  (query-latest-per-group [_ _ _ _] (unexpected)))
+        chain #(res/collect-branch-chain storage child)]
+    (binding [res/*branch-chain-cache* (atom {})]
+      (is (= [child] (chain)))
+      (binding [tc/*current-org* "tenant"]
+        (is (= [child] (chain)))
+        (reset! visible? true)
+        (is (= [child root] (chain))))
+      (is (= [child] (chain))))))

@@ -50,7 +50,7 @@
 ;; CRUD paths simply omit the binding and hit the global cache.
 
 (defonce ^:private global-chain-cache
-  ;; {branch-id -> [branch-id, ..., root-id]}. Cleared on branch
+  ;; {[org branch-id] -> [branch-id, ..., root-id]}. Cleared on branch
   ;; delete + on the test harness's database-wipe.
   (atom {}))
 
@@ -468,15 +468,15 @@
 ;; we load all versions in a single query and resolve in memory.
 
 (defn- collect-branch-chain-impl
-  "Internal: fetches branch chain from storage."
+  "Return the visible chain and whether the walk reached an actual root."
   [base-storage branch-id]
   (loop [chain [branch-id]
          current-id branch-id]
     (if-let [branch (sp/read-entity base-storage :branch current-id)]
       (if-let [parent-id (:base-branch-id branch)]
         (recur (conj chain parent-id) parent-id)
-        chain)
-      chain)))
+        [chain true])
+      [chain false])))
 
 
 (def ^:dynamic *collect-branch-chain-override*
@@ -512,11 +512,14 @@
   [base-storage branch-id]
   (if-let [f *collect-branch-chain-override*]
     (f base-storage branch-id)
-    (let [cache (or *branch-chain-cache* global-chain-cache)]
-      (if-let [cached (get @cache branch-id)]
+    (let [cache (or *branch-chain-cache* global-chain-cache)
+          k [(tc/current-org) branch-id]]
+      (if-let [cached (get @cache k)]
         cached
-        (let [chain (collect-branch-chain-impl base-storage branch-id)]
-          (swap! cache assoc branch-id chain)
+        (let [[chain complete?] (collect-branch-chain-impl base-storage branch-id)]
+          ;; A missing row can be hidden by tenant visibility or the current
+          ;; transaction. It is not evidence that the branch has no parent.
+          (when complete? (swap! cache assoc k chain))
           chain)))))
 
 

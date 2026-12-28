@@ -1059,7 +1059,7 @@
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :vals {:impl vals-fn :return-type-rule vals-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :merge {:impl merge-fn :return-type-rule merge-return-rule
+   :merge {:constructor-kind :lists :impl merge-fn :return-type-rule merge-return-rule
            :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :into {:impl into-fn :return-type-rule into-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
@@ -1079,7 +1079,7 @@
    :distinct {:impl distinct-fn :taint-propagate? true}
    :select-keys {:impl select-keys-fn :return-type-rule select-keys-return-rule
                  :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :zipmap {:impl zipmap-fn :return-type-rule zipmap-return-rule
+   :zipmap {:constructor-kind :lists :impl zipmap-fn :return-type-rule zipmap-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :update-vals {:impl update-vals-fn :return-type-rule update-vals-return-rule
                  :local-type-rules #{:return-type-rule} :taint-propagate? true}
@@ -1091,7 +1091,7 @@
                :return-type-rule update-in-return-rule :taint-propagate? true
                :slot-types-rule update-in-slot-rule
                :nav-types-rule update-in-nav-rule}
-   :list {:impl list-fn :forwards-arg :items :return-type-rule list-return-rule
+   :list {:constructor-kind :lists :impl list-fn :forwards-arg :items :return-type-rule list-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :vec {:impl vec-fn :taint-propagate? true}
    :pairs->map {:impl pairs->map-fn :return-type-rule pairs->map-return-rule

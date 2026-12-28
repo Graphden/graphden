@@ -522,7 +522,7 @@
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :coalesce {:impl coalesce :return-type-rule coalesce-return-rule
               :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :const {:impl const :taint-propagate? true}
+   :const {:constructor-kind :reference :impl const :taint-propagate? true}
    :equal? {:impl equal?-fn :taint-propagate? true}
    :constant-time-equal? {:impl constant-time-equal?-fn
                           :taint-propagate? true}

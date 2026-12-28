@@ -17,51 +17,47 @@
                   {:type :browser-plan/unsupported :reason :type-source-mismatch})))
 
 
-(def ^:private const-id (ids/fn-id "core.logic" :const))
-(def ^:private value-id (ids/slot-id const-id :value))
+(defn- signatures
+  [implementations]
+  (for [[parent {:keys [args effects physical-abi] :as signature}] (::owned/native-signatures (meta implementations))
+        :let [fields (:arguments physical-abi)]
+        :when (and (uuid? parent) (= #{} effects) (seq args)
+                   (= (set (keys args)) (set (keys fields)))
+                   (every? (fn [[label {:keys [field-id]}]]
+                             (= field-id (ids/slot-id parent label))) fields))]
+    [parent signature fields]))
 
 
-(def ^:private parameters
-  (into {const-id #{value-id}}
-        (for [[name labels] {:zipmap [:keys :vals] :list [:items] :merge [:maps]}
-              :let [id (ids/fn-id "core.collections" name)]]
-          [id (set (map #(ids/slot-id id %) labels))])))
+(defn- list-field?
+  [type field]
+  (and (= (ids/primitive-fn-id :sequence) (:type-id field))
+       (vector? type) (= :list (first type)) (= 2 (count type))))
 
 
-(def ^:private hiccup-id (ids/fn-id "web.html" :hiccup))
-(def ^:private node-id (ids/fn-id "web.html" :hiccup-node))
-
-
-(def ^:private declared-fields
-  (into (dissoc parameters const-id)
-        (for [[ns-name label field] [["web.html" :hiccup :children]
-                                     ["core.collections" :concat :colls]
-                                     ["core.strings" :str :parts]
-                                     ["core.arithmetic" :add :nums]
-                                     ["core.arithmetic" :lte :nums]]
-              :let [id (ids/fn-id ns-name label)]]
-          [id #{(ids/slot-id id field)}])))
+(defn native-constructors
+  "Only trusted pure implementations can opt into complete editor applications."
+  [implementations]
+  (into {}
+        (for [[parent {:keys [constructor-kind args return]} fields] (signatures implementations)
+              :when (case constructor-kind
+                      :lists (every? (fn [[label field]] (list-field? (args label) field)) fields)
+                      :reference (and (= 1 (count args)) (symbol? return) (= return (first (vals args))))
+                      false)]
+          [parent {:kind constructor-kind :fields (set (map :field-id (vals fields)))}])))
 
 
 (defn native-list-fields
-  "Derive constructor types from this boot's trusted native signatures.
-   The physical field receipt and installed ownership must agree separately."
+  "Index list fields by their physical slot, preserving nominal recursive element types."
   [implementations]
-  (let [signatures (::owned/native-signatures (meta implementations))
-        sequence-id (ids/primitive-fn-id :sequence)]
+  (let [primitive-ids (set (vals (ids/primitive-fn-ids)))]
     (into {}
-          (for [[parent fields] declared-fields
-                :let [{:keys [args return physical-abi]} (get signatures parent)]
-                [label {:keys [field-id type-id]}] (:arguments physical-abi)
-                :let [type (get args label)]
-                :when (and (contains? fields field-id)
-                           (= field-id (ids/slot-id parent label))
-                           (= sequence-id type-id)
-                           (or (not= parent hiccup-id)
-                               (and (= node-id (:return-type-id physical-abi))
-                                    (= type [:list return])))
-                           (vector? type) (= :list (first type)) (= 2 (count type)))]
-            [field-id {:parent parent :type (if (= parent hiccup-id) [:list :hiccup-node] type) :type-id type-id}]))))
+          (for [[parent {:keys [args return physical-abi]} fields] (signatures implementations)
+                [label {:keys [field-id type-id] :as field}] fields
+                :let [type (args label) result (:return-type-id physical-abi)]
+                :when (list-field? type field)]
+            [field-id (cond-> {:parent parent :type type :type-id type-id}
+                        (and (= type [:list return]) (uuid? result) (not (primitive-ids result)))
+                        (assoc :element-id result))]))))
 
 
 (defn- field!
@@ -69,23 +65,25 @@
   (let [field (get-in installed [:native-list-fields field-id])
         [direct] (:parent-ids owner)
         parent (:parent field)
+        constructor (get-in installed [:native-constructors parent])
+        element (:element-id field)
+        nominal (get-in installed [:fns element])
         input (get-in installed [:fns parent :input-type-fn-id])
         declared? (= (:input-type-fn-id owner) (migration/derived-id :input-type (:id owner)))
         wrapper (or (get-in installed [:fns direct]) (get-in installed [::parents direct]))]
     (when-not (and field (uuid? input) (= [direct] (:parent-ids owner))
                    (or (= direct parent)
                        (and declared? (= direct (:id wrapper)) (= [parent] (:parent-ids wrapper))
-                            (= parent (ids/fn-id "core.collections" :zipmap))))
-                   (or (and (parameters parent) (= (:input-type-fn-id owner) input))
+                            (= :lists (:kind constructor))))
+                   (or (and (= :lists (:kind constructor)) (= (:input-type-fn-id owner) input))
                        (and declared? (not (contains? (:fns installed) (:id owner)))
                             (not (contains? (:fns installed) (:input-type-fn-id owner)))))
-                   (or (not= parent hiccup-id)
-                       (and declared? (= [:list :hiccup-node] (:type field))
-                            (= node-id (get-in installed [:fns node-id :id]))))
+                   (or (nil? element)
+                       (and declared? (= element (:id nominal)) (seq (:name nominal))))
                    (= (:type-id field) (get-in installed [:slots field-id :type-fn-id]))
                    (some #(= field-id (:slot-id %)) (get-in installed [:members input])))
       (reject!))
-    field))
+    (cond-> field element (assoc :type [:list (keyword (:name nominal))]))))
 
 
 (defn- scoped
@@ -129,7 +127,7 @@
                            (:items fragment)))
       (reject!))
     (mapv (partial scoped owner)
-          (records/materialize-chain [(dissoc fragment :resolved-identity?)] field (if (= hiccup-id (:parent field)) {:hiccup-node node-id} {})))))
+          (records/materialize-chain [(dissoc fragment :resolved-identity?)] field (if-let [element (:element-id field)] {(second (:type field)) element} {})))))
 
 
 (defn- comparable
@@ -229,28 +227,35 @@
             edges))))
 
 
+(defn- constructor
+  [installed owner]
+  (get-in installed [:native-constructors (first (:parent-ids owner))]))
+
+
 (defn native?
   "Recognize complete applications of the native template primitives only."
   [installed {:keys [parent-ids return-type-fn-id]}]
   (let [[parent] parent-ids
-        expected (parameters parent)
+        {:keys [kind fields]} (get-in installed [:native-constructors parent])
         native (get-in installed [:fns parent])
         members (get-in installed [:members (:input-type-fn-id native)])]
-    (and expected (= [parent] parent-ids)
+    (and (seq fields) (= [parent] parent-ids)
          (= parent (:id native)) (empty? (:parent-ids native))
-         (if (= parent const-id)
+         (if (= kind :reference)
            (= ids/fn-ref-type-id return-type-fn-id)
            (or (nil? return-type-fn-id)
                (contains? (:fns installed) return-type-fn-id)))
-         (= (count expected) (count members))
-         (= expected (set (map :slot-id members))))))
+         (= (count fields) (count members))
+         (= fields (set (map :slot-id members))))))
 
 
 (defn- identity-link
-  [owner {:keys [fn-id id slot-id ref-fn-id] :as edge}]
-  (let [operation {:kind :binding :id id :slot-id value-id :fn-id fn-id :value-present false
+  [installed owner {:keys [fn-id id slot-id ref-fn-id] :as edge}]
+  (let [{:keys [kind fields]} (constructor installed owner)
+        value-id (first fields)
+        operation {:kind :binding :id id :slot-id value-id :fn-id fn-id :value-present false
                    :type-override-fn-id ids/fn-ref-type-id :ref-fn-id ref-fn-id}]
-    (when-not (and (= [const-id] (:parent-ids owner)) (= fn-id (:id owner))
+    (when-not (and (= :reference kind) (= fn-id (:id owner))
                    (= slot-id value-id) (= id (ids/binding-id fn-id value-id))
                    (uuid? ref-fn-id))
       (reject!))
@@ -260,9 +265,10 @@
 
 
 (defn- complete!
-  [owners operations]
+  [installed owners operations]
+  (when-not (every? (partial native? installed) (vals owners)) (reject!))
   (let [expected (set (for [[id row] owners
-                            field (parameters (first (:parent-ids row)))]
+                            field (:fields (constructor installed row))]
                         (ids/binding-id id field)))]
     (when-not (and (= (count expected) (count operations))
                    (= expected (set (map :id operations))))
@@ -273,7 +279,7 @@
   "Lower a complete set of prepared applications. Check that every item
    belongs to precisely one of the emitted lists."
   [installed owners operations items]
-  (complete! owners operations)
+  (complete! installed owners operations)
   (let [groups (group-by :binding-id items)
         lists (set (map :id (filter :list-append operations)))]
     (when-not (every? lists (keys groups)) (reject!))
@@ -282,19 +288,19 @@
                     (let [owner (owners fn-id)]
                       (if (:list-append edge)
                         (materialize installed owner edge (groups id))
-                        [(identity-link owner edge)]))))
+                        [(identity-link installed owner edge)]))))
           operations)))
 
 
 (defn applications
   "Recover complete applications including references to function identities."
   [installed owners inputs authorize! read! query!]
-  (complete! owners inputs)
-  (let [{identities true lists false} (group-by #(= [value-id] (:target-path %)) inputs)]
+  (complete! installed owners inputs)
+  (let [{identities true lists false} (group-by #(= :reference (:kind (constructor installed (owners (:fn-id %))))) inputs)]
     (into (mapv (fn [{:keys [id fn-id ref-fn-id] :as edge}]
-                  (let [operation {:kind :binding :id id :slot-id value-id :fn-id fn-id :value-present false
+                  (let [operation {:kind :binding :id id :slot-id (first (:target-path edge)) :fn-id fn-id :value-present false
                                    :type-override-fn-id ids/fn-ref-type-id :ref-fn-id ref-fn-id}]
-                    (verify! [(identity-link (owners fn-id) operation)] [(assoc edge :kind :input-binding)])
+                    (verify! [(identity-link installed (owners fn-id) operation)] [(assoc edge :kind :input-binding)])
                     [operation []]))
                 identities)
           (collect installed owners lists authorize! read! query!))))

@@ -64,7 +64,8 @@
   [storage catalog {:keys [template-modules base-fns]}]
   (assoc (bind-catalog storage catalog)
          :template-modules template-modules
-         :native-list-fields (constructors/native-list-fields base-fns)))
+         :native-list-fields (constructors/native-list-fields base-fns)
+         :native-constructors (constructors/native-constructors base-fns)))
 
 
 (defn- public-rows?

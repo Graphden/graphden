@@ -10,27 +10,42 @@
     [graphden.editor.root-migration-parse :as root]
     [graphden.executor.browser-input :as browser-input]
     [graphden.executor.browser-source :as source]
+    [graphden.executor.registry.core :as registry]
     [graphden.input.access :as access]
     [graphden.input.editor-captures :as captures]
     [graphden.input.editor-constructors :as constructors]
     [graphden.input.editor-projections :as projections]
     [graphden.input.editor-types :as editor-types]
     [graphden.packages.owned :as owned]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.test-infra.native-packages :as packages]
+    [graphden.types.core :as types]))
 
 
-(defn- signed-fields
+(defn- fixture-implementations
   [type-id]
   (let [signatures (into {}
                          (for [[label args] {:list {:items [:list :any]}
                                              :zipmap {:keys '[:list k] :vals '[:list v]}
                                              :merge {:maps '[:list [:union :null [:map a :any]]]}}
                                :let [parent (ids/fn-id "core.collections" label)]]
-                           [parent {:args args
+                           [parent {:args args :effects #{} :constructor-kind :lists
                                     :physical-abi {:arguments (into {} (for [key (keys args)]
                                                                          [key {:field-id (ids/slot-id parent key)
-                                                                               :type-id type-id}]))}}]))]
-    (constructors/native-list-fields (with-meta {} {::owned/native-signatures signatures}))))
+                                                                               :type-id type-id}]))}}]))
+        id (ids/fn-id "core.logic" :const)
+        signature {:args {:value 'a} :return 'a :effects #{} :constructor-kind :reference
+                   :physical-abi {:arguments {:value {:field-id (ids/slot-id id :value) :type-id type-id}}}}]
+    (with-meta {} {::owned/native-signatures (assoc signatures id signature)})))
+
+
+(defn- signed-fields
+  [type-id]
+  (constructors/native-list-fields (fixture-implementations type-id)))
+
+
+(def ^:private native-constructors
+  (constructors/native-constructors (fixture-implementations (ids/primitive-fn-id :sequence))))
 
 
 (def ^:private list-fields (signed-fields (ids/primitive-fn-id :sequence)))
@@ -50,7 +65,7 @@
       (let [input (random-uuid)
             owner (assoc (owners fn-id) :namespace-id (random-uuid) :input-type-fn-id input)
             parent (first (:parent-ids owner))
-            installed {:native-list-fields list-fields :fns {parent {:input-type-fn-id input}}
+            installed {:native-constructors native-constructors :native-list-fields list-fields :fns {parent {:input-type-fn-id input}}
                        :slots {slot-id {:type-fn-id (ids/primitive-fn-id :sequence)}}
                        :members {input [{:slot-id slot-id}]}}
             [link & declarations] (constructors/materialize installed owner edge (reverse (items id)))
@@ -93,7 +108,7 @@
                                   (assoc-in [:members input-type-fn-id] fields)
                                   (update :slots (fnil into {}) (for [{:keys [slot-id]} fields]
                                                                   [slot-id {:type-fn-id (ids/primitive-fn-id :sequence)}])))))
-                          {:native-list-fields list-fields} owners)
+                          {:native-constructors native-constructors :native-list-fields list-fields} owners)
         physical (constructors/storage-rows installed owners (:binding groups) (:binding-list-item groups))
         rows (group-by :kind physical)
         select (fn [k kind ids] (filter #((set ids) (k %)) (rows kind)))
@@ -189,7 +204,7 @@
         children (ids/slot-id parent :children)
         sequence-id (ids/primitive-fn-id :sequence)
         domain [:union :text :int [:list :any]]
-        receipt {:args {:children [:list domain]} :return domain
+        receipt {:effects #{} :args {:children [:list domain]} :return domain
                  :physical-abi {:return-type-id node :arguments {:children {:field-id children :type-id sequence-id}}}}
         signatures (into {parent receipt}
                          (for [[ns-name label field type] [["core.strings" :str :parts :any]
@@ -197,7 +212,7 @@
                                                            ["core.arithmetic" :add :nums :numeric]
                                                            ["core.arithmetic" :lte :nums :numeric]]
                                :let [id (ids/fn-id ns-name label)]]
-                           [id {:args {field [:list type]}
+                           [id {:effects #{} :args {field [:list type]}
                                 :physical-abi {:arguments {field {:field-id (ids/slot-id id field)
                                                                   :type-id sequence-id}}}}]))
         fields (merge list-fields (constructors/native-list-fields (with-meta {} {::owned/native-signatures signatures})))
@@ -207,8 +222,8 @@
                                      (assoc-in [:fns parent] {:id parent :input-type-fn-id input})
                                      (assoc-in [:slots field] {:type-fn-id sequence-id})
                                      (update-in [:members input] (fnil conj []) {:slot-id field}))))
-                             {:native-list-fields fields
-                              :fns {node {:id node}
+                             {:native-constructors native-constructors :native-list-fields fields
+                              :fns {node {:id node :name "hiccup-node"}
                                     (ids/fn-id "app.ui-canvas" :canvas-view-fields)
                                     {:id (ids/fn-id "app.ui-canvas" :canvas-view-fields)
                                      :parent-ids [(ids/fn-id "core.collections" :zipmap)]}}
@@ -269,3 +284,27 @@
     (is (thrown? clojure.lang.ExceptionInfo (resolve-edge installed [(assoc argument :id (random-uuid)) value])))
     (is (thrown? clojure.lang.ExceptionInfo
           (resolve-edge installed [argument value (assoc value :fn-id caller :slot-id receiver)])))))
+
+
+(deftest constructors-require-pure-consistent-native-evidence
+  (let [parent (random-uuid)
+        field (ids/slot-id parent :payload)
+        signature {:constructor-kind :reference :effects #{} :args {:payload 't} :return 't
+                   :physical-abi {:arguments {:payload {:field-id field :type-id (random-uuid)}}}}
+        catalog #(constructors/native-constructors (with-meta {} {::owned/native-signatures {parent %}}))]
+    (is (= {parent {:kind :reference :fields #{field}}} (catalog signature)))
+    (doseq [invalid [(assoc signature :effects #{:io}) (dissoc signature :effects)
+                     (assoc signature :return 'other) (dissoc signature :constructor-kind)
+                     (assoc-in signature [:physical-abi :arguments :payload :field-id] (random-uuid))]]
+      (is (empty? (catalog invalid))))))
+
+
+(deftest native-constructor-properties-reach-the-installed-catalog
+  (binding [registry/*rich-types-override* (atom {})
+            types/*type-aliases-override* (atom {})]
+    (let [defs (select-keys (:base-fn-defs (packages/load-native ["core"])) [:const :merge :zipmap :list])
+          {:keys [native-signatures]} (registry/prepare-native-declarations! defs {} nil)
+          implementations (with-meta {} {::owned/native-signatures native-signatures})
+          catalog (constructors/native-constructors implementations)]
+      (is (= {:reference 1 :lists 3} (frequencies (map :kind (vals catalog)))))
+      (is (= 4 (count (constructors/native-list-fields implementations)))))))

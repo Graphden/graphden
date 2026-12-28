@@ -17,6 +17,7 @@
     [graphden.input.access :as access]
     [graphden.input.route-mounts :as mounts]
     [graphden.packages.loader :as loader]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records :as records]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.postgres.core :as pg]
@@ -287,6 +288,24 @@
                                #(sp/create-entity storage :input-binding
                                                   (merge {:id id :fn-id owner :scope-path [] :target-path path}
                                                          expression)))))
+
+
+(defn ring-implementation!
+  "Declare a request record so streams and channels keep invocation-local identities."
+  [storage base effects impl]
+  (let [shape {:request-method :keyword :uri :text :query-string :any
+               :body :any :headers :any :async-channel :any}
+        request (:id (sp/create-entity storage :fn {:parent-ids []}))
+        id (:id base)
+        label (keyword (:name base))]
+    (doseq [[position [field kind]] (map-indexed vector shape)]
+      (attach-slot! storage request (:id (create-slot! storage (name field) kind)) position))
+    (attach-slot! storage id (:id (create-slot! storage "request" request)) 0)
+    (owned/record-owned-impls! {id impl})
+    (with-meta {label impl}
+      {::owned/native-signatures
+       {id {:fn-id id :name label :args {:request shape} :return :any
+            :effects effects :execution #{:jvm-server}}}})))
 
 
 (defn bind-value!

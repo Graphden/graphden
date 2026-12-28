@@ -40,8 +40,9 @@
         raw (pg/create-storage (pth/get-container-config container))]
     (sp/initialize raw (-> (mds/create-builder) (gds/extend-builder)
                            (vts/extend-builder) (vds/extend-builder) (ds/build)))
-    (sp/upsert-entities raw :fn (mapv #(dissoc % :kind) (records/boot-primitive-records)))
-    (vs/wrap-with-versioning raw "main")))
+    (let [storage (vs/wrap-with-versioning raw "main")]
+      (sp/upsert-entities storage :fn (mapv #(dissoc % :kind) (records/boot-primitive-records)))
+      storage)))
 
 
 (defn- hide-named
@@ -75,6 +76,7 @@
   (let [storage (hub-storage!)]
     (exec/register-base-fn! :byo-conceal-echo (fn [_args _ctx] {:status 200 :body "own"}))
     (let [base (setup/create-base-fn! storage "byo-conceal-echo" :any)
+          natives (setup/ring-implementation! storage base #{} (exec/get-base-fn :byo-conceal-echo))
           own (setup/create-composed-fn! storage "byo-own-handler" (:id base))
           hidden (setup/create-composed-fn! storage "byo-shared-fn" (:id base))
           on-hidden (setup/create-composed-fn! storage "byo-built-on-shared" (:id hidden))]
@@ -89,16 +91,16 @@
               handle (byo/start-byo! {:hub-url (str "http://localhost:" (:local-port (meta hub)))
                                       :token "t" :org "acme" :handler-fn "byo-own-handler"
                                       :port 0 :packages []
-                                      :extra-base-fns {:byo-conceal-echo
-                                                       (exec/get-base-fn :byo-conceal-echo)}})
-              ctx (:ctx handle)]
+                                      :extra-base-fns natives})
+              ctx ((:handler-context handle))]
           (try
             (testing "the org's own fn still runs"
               (let [resp @(http/get (str "http://localhost:" (:local-port (meta (:server handle))) "/")
                                     {:as :text :timeout 5000})]
                 (is (= 200 (:status resp)))
                 (is (= "own" (:body resp))))
-              (is (= {:status 200 :body "own"} (cr/execute ctx (:id own) {}))))
+              (is (= {:status 200 :body "own"} (cr/execute ctx (:id own) {:request {:request-method :get :uri "/" :headers {}
+                                                                                    :body nil :query-string nil :async-channel nil}}))))
             (testing "running the concealed fn is a canonical refusal, not a crash"
               (is (= {:type :execution-error/fn-concealed
                       :fn-id (:id hidden) :concealed-fn-id (:id hidden)}
@@ -125,7 +127,7 @@
         secret (reference hidden private-helper)
         graph {:fns [{:id visible :name "visible"} {:id hidden :name "hidden"}
                      {:id shared :parent-ids [visible]} {:id private-helper}]
-               :slots [] :fn-slots [] :bindings [] :list-items []
+               :slots [] :fn-slots []
                :input-bindings [public-link secret {:id (random-uuid) :fn-id private-helper :value "secret"}]}
         previous @entities/view-impl-filter]
     (try

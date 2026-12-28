@@ -26,7 +26,6 @@
     [graphden.executor.browser-contracts :as contracts]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.context :as ectx]
-    [graphden.executor.interface :as exec]
     [graphden.input.ambient-method :as ambient]
     [graphden.input.compile :as input]
     [graphden.input.read-view :as view]
@@ -67,9 +66,7 @@
             prepared (linked/prepare! loaded)]
         (pkg-sync/register-linked-types! loaded)
         (:base-fns prepared)))
-    (do
-      (doseq [[name impl] extra] (exec/register-base-fn! name impl))
-      (or extra {}))))
+    (or extra {})))
 
 
 (defn- prepare-handler
@@ -133,10 +130,8 @@
                                      #(when (Thread/.isInterrupted (Thread/currentThread))
                                         (throw (InterruptedException. "app handler cancelled")))]
                              (let [ctx (current-context)
-                                   payload (if (::cr/named-root ctx)
-                                             (merge {:body nil :query-string nil :async-channel nil}
-                                                    (select-keys request ambient/request-keys))
-                                             request)]
+                                   payload (merge {:body nil :query-string nil :async-channel nil}
+                                                  (select-keys request ambient/request-keys))]
                                (cr/execute (assoc ctx :execute-guard nil)
                                            handler-fn-id
                                            {:request payload}))))))]
@@ -220,7 +215,7 @@
    - `:port`         HTTP port to serve on
    - `:packages`     package set to load impls from (default `default-packages`)
    - `:structured-directory`, `:structured-sha256` pinned local release
-   - `:extra-base-fns` explicit implementations for a package-free embedding
+   - `:extra-base-fns` locally registered implementations with their native signatures for a package-free embedding
 
    The hub-side prep: create the org, mint this token, point the org at its
    handler, and flip it byo (`POST /api/orgs/execution-mode`)."
@@ -248,9 +243,7 @@
                                   :byo-executor? true})
         _ (cr/rebuild! ctx)
         handler-fn-id (resolve-handler-fn-id storage handler-fn)
-        current-context (if (or (seq packages) (:input-type-fn-id (sp/read-entity storage :fn handler-fn-id)))
-                          (handler-context ctx handler-fn-id)
-                          (constantly ctx))
+        current-context (handler-context ctx handler-fn-id)
         _ (tc/with-org org (current-context))
         server (hk/run-server (app-handler current-context org handler-fn-id) {:port port})
         ;; Stay fresh WITHOUT blocking the SSE reader thread. Each fn-invalidate
@@ -290,6 +283,7 @@
         poller (when (nil? sse-url) (start-poll-fallback! refresh-poll-ms submit-refresh!))]
     (log/info "BYO executor serving" {:org org :handler handler-fn :port port})
     {:server server :source source :ctx ctx :storage storage
+     :handler-context #(tc/with-org org (current-context))
      :refresh-exec refresh-exec :poller poller}))
 
 

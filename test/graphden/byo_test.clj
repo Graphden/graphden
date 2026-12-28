@@ -44,8 +44,9 @@
         raw (pg/create-storage (pth/get-container-config container))]
     (sp/initialize raw (-> (mds/create-builder) (gds/extend-builder)
                            (vts/extend-builder) (vds/extend-builder) (ds/build)))
-    (sp/upsert-entities raw :fn (mapv #(dissoc % :kind) (records/boot-primitive-records)))
-    (vs/wrap-with-versioning raw "main")))
+    (let [storage (vs/wrap-with-versioning raw "main")]
+      (sp/upsert-entities storage :fn (mapv #(dissoc % :kind) (records/boot-primitive-records)))
+      storage)))
 
 
 (defn- graph-rows-server
@@ -69,6 +70,7 @@
                                         {:status 200 :body @served-body
                                          :headers {:x-probe "keyword" "X-Plain" "string"}}))
     (let [base (setup/create-base-fn! storage "byo-echo" :any)
+          natives (setup/ring-implementation! storage base #{} (exec/get-base-fn :byo-echo))
           handler (setup/create-composed-fn! storage "byo-handler" (:id base))
           hub (graph-rows-server storage)
           hub-url (str "http://localhost:" (:local-port (meta hub)))
@@ -78,7 +80,7 @@
           handle (byo/start-byo! {:hub-url hub-url :sse-url sse-url :token token
                                   :org "acme" :handler-fn "byo-handler"
                                   :port 0 :packages []
-                                  :extra-base-fns {:byo-echo (exec/get-base-fn :byo-echo)}})
+                                  :extra-base-fns natives})
           byo-port (:local-port (meta (:server handle)))
           GET (fn [] @(http/get (str "http://localhost:" byo-port "/") {:as :text :timeout 5000}))]
       (try
@@ -117,12 +119,13 @@
                               (cr/record-effect! :network)
                               {:status 200 :body "net-ok"}))
     (let [base (setup/create-base-fn! storage "byo-net" :any)
+          natives (setup/ring-implementation! storage base #{:network} (exec/get-base-fn :byo-net))
           _ (setup/create-composed-fn! storage "byo-net-handler" (:id base))
           hub (graph-rows-server storage)
           hub-url (str "http://localhost:" (:local-port (meta hub)))
           handle (byo/start-byo! {:hub-url hub-url :token token :org "acme"
                                   :handler-fn "byo-net-handler" :port 0 :packages []
-                                  :extra-base-fns {:byo-net (exec/get-base-fn :byo-net)}})
+                                  :extra-base-fns natives})
           byo-port (:local-port (meta (:server handle)))]
       (try
         (let [resp @(http/get (str "http://localhost:" byo-port "/") {:as :text :timeout 5000})]
@@ -141,13 +144,14 @@
         served-body (atom "p1")]
     (exec/register-base-fn! :byo-poll-echo (fn [_args _ctx] {:status 200 :body @served-body}))
     (let [base (setup/create-base-fn! storage "byo-poll-echo" :any)
+          natives (setup/ring-implementation! storage base #{} (exec/get-base-fn :byo-poll-echo))
           _ (setup/create-composed-fn! storage "byo-poll-handler" (:id base))
           hub (graph-rows-server storage)
           hub-url (str "http://localhost:" (:local-port (meta hub)))
           handle (byo/start-byo! {:hub-url hub-url :token token :org "acme"
                                   :handler-fn "byo-poll-handler" :port 0 :packages []
                                   :refresh-poll-ms 200
-                                  :extra-base-fns {:byo-poll-echo (exec/get-base-fn :byo-poll-echo)}})
+                                  :extra-base-fns natives})
           byo-port (:local-port (meta (:server handle)))
           GET (fn [] @(http/get (str "http://localhost:" byo-port "/") {:as :text :timeout 5000}))]
       (try

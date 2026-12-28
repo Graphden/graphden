@@ -16,10 +16,12 @@
    `^:serial`: `with-redefs` on a plain var is process-wide."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.auth.provider :as auth]
     [graphden.crud.entities :as entities]
     [graphden.crud.types-api :as types-api]
     [graphden.executor.context :as exec-ctx]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.authoring-principal :as principal]
     [graphden.storage.protocol.core :as sp]))
 
 
@@ -31,9 +33,13 @@
   (fn [f]
     (let [graph (setup/bootstrap-crud-graph-from-golden!*
                   "graphden.crud.graph-cache-race-graph-test"
-                  ["core"])]
-      (binding [*graph* graph]
-        (try (f) (finally (sp/close (:storage graph))))))))
+                  ["core"])
+          token (str (random-uuid))
+          context (assoc (:ctx graph) :auth-provider (auth/single-token-provider token))]
+      (binding [*graph* (assoc graph :ctx context)]
+        (try
+          (principal/with-standalone-request context {:headers {"authorization" (str "Bearer " token)}} f)
+          (finally (setup/close-graph! graph)))))))
 
 
 (defn- fn-ids-of
@@ -43,7 +49,7 @@
 
 (deftest load-on-miss-never-publishes-a-snapshot-a-write-outran-test
   (let [{:keys [ctx storage]} *graph*
-        const-id (:id (first (sp/query-entities storage :fn {:name "const"})))
+        parent-id (:id (first (sp/query-entities storage :fn {:name "str-upper"})))
         original types-api/load-graph-entities-uncached
         probe (atom nil)
         stale (atom nil)]
@@ -58,7 +64,7 @@
                       (when-not @probe
                         (reset! stale snapshot)
                         (reset! probe (:id (entities/create-entity
-                                             "fn" {:name "race-probe" :parent-ids [const-id]} ctx))))
+                                             "fn" {:name "race-probe" :parent-ids [parent-id]} ctx))))
                       snapshot))]
       (let [served (types-api/cached-or-load-graph ctx)]
         (testing "the reader is served a snapshot that contains the interposed write"
@@ -76,7 +82,7 @@
   (let [{:keys [ctx]} *graph*]
     (reset! (:graph-cache ctx) nil)
     (let [epoch (exec-ctx/invalidation-epoch ctx)
-          stale {:fns [] :slots [] :fn-slots [] :bindings [] :list-items []}]
+          stale {:fns [] :slots [] :fn-slots [] :input-bindings []}]
       ;; A full invalidation moves the epoch (and, on a live ctx, leaves the
       ;; cache to the next reader); the older snapshot must not land.
       (exec-ctx/invalidate-graph-cache! ctx)

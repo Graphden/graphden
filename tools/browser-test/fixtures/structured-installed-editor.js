@@ -42,7 +42,12 @@ async function change(page, dialog, button) {
   const postTo = path => item => new URL(item.url()).pathname === path && item.request().method() === 'POST';
   const applied = page.waitForResponse(postTo('/api/structured-input/apply')).catch(error => error);
   const [preview] = await Promise.all([
-    page.waitForResponse(postTo('/api/structured-input/preview')),
+    Promise.race([
+      page.waitForResponse(postTo('/api/structured-input/preview')),
+      dialog.getByRole('alert').waitFor({state: 'visible'}).then(() => {
+        throw new Error('The input dialog rejected ' + button + ' before preview');
+      }),
+    ]),
     dialog.getByRole('button', {name: button, exact: true}).click(),
   ]);
   assert.ok(preview.ok(), `Preview returned HTTP ${preview.status()}`);
@@ -381,6 +386,10 @@ async function main() {
       hash: location.hash, api: window.API?.api_graph_layout, selected: typeof selectedFnId === 'undefined' ? null : selectedFnId,
       input: window.gdStructuredInputFor?.(id)?.status, occupied: window.gdStructuredInputFor?.(id)?.occupied?.length,
       overlays: document.querySelectorAll('.node-overlay').length,
+      graphReady: window.gdGraphEditsReady?.(),
+      dialogOpen: !!document.querySelector('.arg-value-edit-buttons'),
+      refreshRequired: [...document.querySelectorAll('.arg-value-edit-error.visible')]
+        .some(node => node.textContent.includes('Refresh the selected function')),
     }), owner);
     console.error(JSON.stringify({successful: [...successful], problems, failedRequests, pageErrors, consoleErrors, selection}));
     throw error;

@@ -345,7 +345,8 @@ window.gdSyncProgressiveGraphFence = syncProgressiveGraphFence;
 let _graphRefreshDepth = 0;
 let _graphRefreshLocked = [];
 function beginGraphRefresh() {
-  if (++_graphRefreshDepth === 1 && _graphRefreshLocked.length === 0) {
+  if (++_graphRefreshDepth === 1 && typeof gdUndoGraphRefresh === 'function') gdUndoGraphRefresh(true);
+  if (_graphRefreshDepth === 1 && _graphRefreshLocked.length === 0) {
     _graphRefreshLocked = ['graph-container', 'gd-inspector', 'entity-list']
       .map((id) => document.getElementById(id))
       .filter(Boolean)
@@ -365,6 +366,7 @@ function beginGraphRefresh() {
     if (ended) return;
     ended = true;
     if (--_graphRefreshDepth !== 0) return;
+    if (typeof gdUndoGraphRefresh === 'function') gdUndoGraphRefresh(false);
     if (!gdGraphEditsReady()) { syncProgressiveGraphFence(); return; }
     for (const {el, inert, busy} of _graphRefreshLocked) {
       el.inert = inert;

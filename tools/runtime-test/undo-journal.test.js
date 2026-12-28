@@ -98,6 +98,20 @@ function load(opts = {}) {
 }
 
 (async () => {
+  await test('undo counts only interactive time across a long graph refresh', () => {
+    const {ctx, clock} = load();
+    ctx.gdUndoRecord({label: 'Edited nums', undo: async () => ({ok: true})});
+    clock.now += 5000;
+    ctx.gdUndoGraphRefresh(true);
+    clock.now += 45000;
+    assert(ctx.gdUndoAvailable(), 'the in-flight refresh does not expire the gesture');
+    ctx.gdUndoGraphRefresh(false);
+    clock.now += 24999;
+    assert(ctx.gdUndoAvailable(), 'the unused portion of the window remains');
+    clock.now += 2;
+    assert(!ctx.gdUndoAvailable(), 'the total interactive window is still 30 seconds');
+  });
+
   await test('record → available, label, toast shown; the leader key is declared', () => {
     const t = load();
     assert(t.ctx.gdUndoAvailable() === false, 'empty journal → nothing to undo');

@@ -70,9 +70,27 @@ let _gdUndoToastLeft = 0;      // ms of display still owed when paused
 let _gdUndoToastShownAt = 0;
 let _gdUndoBusy = false;
 
-function _gdUndoNow() {
+// The user gets the full undo window even when a graph refresh locks the
+// editor for longer than the window. Nested refreshes share one pause.
+let _gdUndoPausedAt = null;
+let _gdUndoPausedMs = 0;
+
+function _gdUndoClock() {
   return (typeof performance !== 'undefined' && performance.now)
     ? performance.now() : Date.now();
+}
+
+function gdUndoGraphRefresh(active) {
+  if (active) {
+    if (_gdUndoPausedAt === null) _gdUndoPausedAt = _gdUndoClock();
+  } else if (_gdUndoPausedAt !== null) {
+    _gdUndoPausedMs += _gdUndoClock() - _gdUndoPausedAt;
+    _gdUndoPausedAt = null;
+  }
+}
+
+function _gdUndoNow() {
+  return (_gdUndoPausedAt ?? _gdUndoClock()) - _gdUndoPausedMs;
 }
 
 // Drop entries past the window — from the front, since they are ordered.

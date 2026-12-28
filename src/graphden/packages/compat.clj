@@ -111,12 +111,12 @@
   "The consumer-facing contract of one exported fn-def map."
   [d]
   (cond
-    (or (:parent d) (seq (:parents d)) (:installed-parent d) (contains? d :input))
+    (or (:parent d) (seq (:parents d)) (:installed-parent d))
     (composed-signature d)
 
-    (contains? d :return-type)
+    (or (contains? d :input) (contains? d :return-type))
     {:role :base-fn
-     :slots (declared-slots (:args d))
+     :slots (declared-slots (:input d))
      :return (:return-type d)
      :effects (effects-contract d)}
 

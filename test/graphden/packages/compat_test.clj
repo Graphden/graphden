@@ -14,7 +14,7 @@
 
 
 (def ^:private base
-  [{:name :greet :namespace "pkg" :args {:who :text :loud {:type :bool :required false}} :return-type :text}
+  [{:name :greet :namespace "pkg" :input {:who :text :loud {:type :bool :required false}} :return-type :text}
    {:name :user :namespace "pkg" :type {:id :uuid :nick :text}}
    {:name :hello :namespace "pkg" :parent :greet :bind {:who [:value "world"]} :configure {[:loud] {:public-name "shout"}}}
    {:name :_helper :namespace "pkg" :parent :greet :bind {:who [:value "x"]}}])
@@ -24,8 +24,8 @@
   (is (= [] (compat/breaking-changes base base)))
   (testing "a new fn-def, a new optional slot, a filled-in free arg, a wider arg, a narrower return"
     (let [new [{:name :greet :namespace "pkg"
-                :args {:who [:union :text :keyword] :loud {:type :bool :required false}
-                       :suffix {:type :text :required false}}
+                :input {:who [:union :text :keyword] :loud {:type :bool :required false}
+                        :suffix {:type :text :required false}}
                 :return-type [:refine :text [:matches "\\S"]]}
                {:name :user :namespace "pkg" :type {:id :uuid :nick :text :bio {:type :text :required false}}}
                {:name :hello :namespace "pkg" :parent :greet
@@ -45,8 +45,8 @@
             [:arg-narrowed :greet :who]
             [:arg-required-added :greet :tone]
             [:return-widened :greet nil]]
-           (kinds [{:name :greet :namespace "pkg" :args {:who :int :loud :bool} :return-type :text}]
-                  [{:name :greet :namespace "pkg" :args {:who [:refine :int [:> 0]] :tone :keyword} :return-type :any}]))))
+           (kinds [{:name :greet :namespace "pkg" :input {:who :int :loud :bool} :return-type :text}]
+                  [{:name :greet :namespace "pkg" :input {:who [:refine :int [:> 0]] :tone :keyword} :return-type :any}]))))
   (testing "a record field removed / required field added"
     (is (= [[:arg-removed :user :nick] [:arg-required-added :user :email]]
            (kinds [{:name :user :namespace "pkg" :type {:id :uuid :nick :text}}]
@@ -80,7 +80,7 @@
   (testing "role flip"
     (is (= [[:role-changed :hello nil]]
            (kinds [{:name :hello :namespace "pkg" :parent :greet :bind {}}]
-                  [{:name :hello :namespace "pkg" :args {:x :int} :return-type :int}])))))
+                  [{:name :hello :namespace "pkg" :input {:x :int} :return-type :int}])))))
 
 
 (deftest removing-a-structured-literal-reopens-a-nested-input
@@ -93,8 +93,8 @@
 
 (deftest change-records-carry-old-and-new
   (let [[c] (compat/breaking-changes
-              [{:name :greet :namespace "pkg" :args {:who :text} :return-type :text}]
-              [{:name :greet :namespace "pkg" :args {:who :keyword} :return-type :text}])]
+              [{:name :greet :namespace "pkg" :input {:who :text} :return-type :text}]
+              [{:name :greet :namespace "pkg" :input {:who :keyword} :return-type :text}])]
     (is (= {:kind :arg-narrowed :fn :greet :arg :who :old :text :new :keyword} c))))
 
 
@@ -103,11 +103,11 @@
     ;; `:expects-effects` is the key the exporter writes — the rule used to
     ;; read `:effects`, which no exported bundle carries, so it never fired.
     (is (= [[:effect-added :fetch nil]]
-           (kinds [{:name :fetch :namespace "pkg" :args {:u :text} :return-type :text :expects-effects [:network]}]
-                  [{:name :fetch :namespace "pkg" :args {:u :text} :return-type :text :expects-effects [:network :db]}])))
+           (kinds [{:name :fetch :namespace "pkg" :input {:u :text} :return-type :text :expects-effects [:network]}]
+                  [{:name :fetch :namespace "pkg" :input {:u :text} :return-type :text :expects-effects [:network :db]}])))
     (is (= [] (compat/breaking-changes
-                [{:name :fetch :namespace "pkg" :args {:u :text} :return-type :text :expects-effects [:network :db]}]
-                [{:name :fetch :namespace "pkg" :args {:u :text} :return-type :text :expects-effects [:network]}]))))
+                [{:name :fetch :namespace "pkg" :input {:u :text} :return-type :text :expects-effects [:network :db]}]
+                [{:name :fetch :namespace "pkg" :input {:u :text} :return-type :text :expects-effects [:network]}]))))
   (testing "a composed fn-def's contract grows, or is dropped altogether"
     (is (= [[:effect-added :hello nil]]
            (kinds [{:name :hello :namespace "pkg" :parent :greet :bind {} :expects-effects []}]
@@ -120,8 +120,8 @@
                 [{:name :hello :namespace "pkg" :parent :greet :bind {} :expects-effects [:network]}]))
         "no contract before → nothing was promised"))
   (testing "effect-added works on a real export round trip"
-    (let [old [{:name :fetch :namespace "pkg" :args {:u :text} :return-type :text :expects-effects [:network]}]
-          new [{:name :fetch :namespace "pkg" :args {:u :text} :return-type :text :expects-effects [:network :db]}]
+    (let [old [{:name :fetch :namespace "pkg" :input {:u :text} :return-type :text :expects-effects [:network]}]
+          new [{:name :fetch :namespace "pkg" :input {:u :text} :return-type :text :expects-effects [:network :db]}]
           rt #(export/records->fn-defs (parse/parse-module %))]
       (is (= [[:effect-added :fetch nil]] (kinds (rt old) (rt new))))))
   (testing "a package dependency outside its previous caret range"

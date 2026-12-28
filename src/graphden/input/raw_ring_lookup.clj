@@ -163,7 +163,7 @@
     (and (some #(= path [(ids/slot-id % :request)]) (:declaration-order node))
          (empty? (reads address))
          (not-any? #{path} (vals (get-in scopes [scope :argument-paths])))
-         (native? analysis scopes scope (ids/fn-id "core.logic" :coalesce)))))
+         (domain/nil-fallback? analysis scopes scope))))
 
 
 (defn- unused-request-relay?

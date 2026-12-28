@@ -267,18 +267,16 @@
 (defn coalesced-list-input
   "Keep the element check at the native consumer of a lookup with an empty list fallback."
   [analysis expressions scopes [scope :as address] expected]
-  (let [defaulting (ids/fn-id "core.logic" :coalesce)
-        bound (get-in analysis [:scopes (second scope) :bindings address])]
+  (let [bound (get-in analysis [:scopes (second scope) :bindings address])]
     (when (and (types/list-type? expected)
                (domain/shallow-element-type? (types/list-elem expected))
                (= :any (get-in bound [:reference :actual-type]))
                (domain/native-input? analysis expressions scopes address expected))
       (when-let [producer (domain/value-scope analysis expressions address)]
-        (when (and (domain/native? analysis scopes producer defaulting
-                                   '{:value [:union :null a] :default b} '[:union a b] #{})
+        (when (and (domain/nil-fallback? analysis scopes producer)
                    (= {:op :literal :value []}
-                      (select-keys (get expressions [producer [(ids/slot-id defaulting :default)]]) [:op :value])))
-          (when-let [getter (domain/value-scope analysis expressions [producer [(ids/slot-id defaulting :value)]])]
+                      (select-keys (get expressions [producer (get-in scopes [producer :argument-paths :default])]) [:op :value])))
+          (when-let [getter (domain/value-scope analysis expressions [producer (get-in scopes [producer :argument-paths :value])])]
             (let [paths (get-in scopes [getter :argument-paths])
                   operand #(select-keys (get expressions [getter (paths %)]) [:op :value])]
               (when (and (lookup-abi/native-lookup? analysis scopes getter :key)

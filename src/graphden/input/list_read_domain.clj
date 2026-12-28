@@ -70,6 +70,26 @@
             (select-keys (get scopes scope) [:root-entry :base-fn-id :argument-paths])))))
 
 
+(defn nil-fallback-entry?
+  "Check the trusted implementation and the two independent nullable operands."
+  [{:keys [fn-id name nil-fallback? args return effects] module :namespace}]
+  (and (true? nil-fallback?) (uuid? fn-id) (string? module) (simple-keyword? name)
+       (= fn-id (ids/fn-id module name))
+       (= [args return effects] ['{:value [:union :null a] :default b} '[:union a b] #{}])))
+
+
+(defn nil-fallback?
+  "Check the physical operand paths before using fallback semantics."
+  ([{:keys [root-entry] :as source}]
+   (and (nil-fallback-entry? root-entry)
+        (native-source? source (:fn-id root-entry) (:args root-entry) (:return root-entry) #{})))
+  ([analysis scopes scope]
+   (let [source (get-in analysis [:scopes (second scope) :signature-source])]
+     (and (nil-fallback? source)
+          (= (select-keys source [:root-entry :base-fn-id :argument-paths])
+             (select-keys (get scopes scope) [:root-entry :base-fn-id :argument-paths]))))))
+
+
 (defn materialized-output?
   "Check the registered implementation and the exact domain it materializes."
   [analysis scopes child expected]

@@ -444,7 +444,6 @@
             (types/map-type? collection) (types/map-key collection)))))
 
 
-(def ^:private coalesce-id (ids/fn-id "core.logic" :coalesce))
 (def ^:private keys-id (ids/fn-id "core.collections" :keys))
 
 
@@ -452,9 +451,9 @@
   "The record rule for assoc names a literal text key with a keyword.
    At a dictionary boundary the runtime map still has the original key.
    Follow both projections to the producer before dropping record names."
-  [graph [owner via :as scope] implementation result]
+  [graph [owner via :as scope] argument-paths result]
   (let [node (get-in graph [:scopes via])
-        binding #(get-in node [:bindings [scope [(ids/slot-id coalesce-id %)]]])
+        binding #(get-in node [:bindings [scope (get argument-paths %)]])
         value (binding :value)
         [local path :as source] (get-in value [:reference :source])
         relay (get-in node [:bindings source])
@@ -465,9 +464,7 @@
         key-address [[owner (conj parent step)] (get-in producer [:signature-source :argument-paths :key])]
         literal (get-in producer [:bindings key-address :expression])
         record (get-in producer [:signature :return])]
-    (and (= ["core.logic" :coalesce #{} '{:value [:union :null a] :default b} '[:union a b]]
-            ((juxt :namespace :name :effects :args :return) (:root-entry implementation)))
-         (= {:kind :value :value {}} (:expression (binding :default)))
+    (and (= {:kind :value :value {}} (:expression (binding :default)))
          (= scope local) (= 1 (count path)) (= root owner)
          (= :jsonb (:expected-type value) (:expected-type relay))
          (= :projection (get-in value [:reference :mode]) (get-in relay [:reference :mode]))
@@ -482,12 +479,11 @@
          (= (set [:empty-map record]) (set (types/union-members result))))))
 
 
-(defn- projected-coalesce-type
-  [node scope facts argument]
-  (let [address [scope [(ids/slot-id coalesce-id argument)]]
-        {:keys [expression reference expected-type]} (get-in node [:bindings address])
+(defn- projected-primary-type
+  [node [scope :as address] facts]
+  (let [{:keys [expression reference expected-type]} (get-in node [:bindings address])
         [from path :as source] (:source reference)]
-    (when (and (= address (get-in facts [:bindings-info argument :address]))
+    (when (and (= address (get-in facts [:bindings-info :value :address]))
                (= :projection (:kind expression) (:mode reference))
                (= scope from) (= source ((juxt :scope :path) expression))
                (= expected-type (:actual-type reference)
@@ -495,20 +491,16 @@
       expected-type)))
 
 
-(defn- projected-coalesce-signature
-  [implementation root-entry node scope implementation-scope renaming facts]
+(defn- projected-fallback-signature
+  [root-entry node address implementation-scope renaming facts]
   (let [value-var (variables/type-in-scope implementation-scope 'a)
         value (types/resolve renaming value-var)
         fallback (types/resolve renaming (variables/type-in-scope implementation-scope 'b))
-        domain (projected-coalesce-type node scope facts :value)
-        arm (types/strip-null domain)
-        address [scope [(ids/slot-id coalesce-id :value)]]]
+        domain (projected-primary-type node address facts)
+        arm (types/strip-null domain)]
     ;; A TYPE pin can already have instantiated the native value binder.
     ;; The return rule uses the same checked projection in either case.
-    (when (and (= coalesce-id (:fn-id root-entry))
-               (= ["core.logic" :coalesce #{} '{:value [:union :null a] :default b} '[:union a b]]
-                  ((juxt :namespace :name :effects :args :return) (:root-entry implementation)))
-               (= {:value (types/make-union [:null value]) :default fallback} (:args root-entry))
+    (when (and (= {:value (types/make-union [:null value]) :default fallback} (:args root-entry))
                (= (types/make-union [value fallback]) (:return root-entry))
                (not= value fallback) (or (= value value-var) (= value arm))
                (some #{:null} (types/union-members domain)) (not (types/type-any? types/type-var? domain))
@@ -696,8 +688,9 @@
         facts (reduce-kv (fn [facts argument {:keys [type]}]
                            (assoc-in facts [:bindings-info argument :type] type))
                          facts operand-reads)
-        projected (when (= coalesce-id base-fn-id)
-                    (projected-coalesce-signature implementation root-entry node scope implementation-scope renaming facts))
+        primary (when (domain/nil-fallback? implementation) [scope (:value argument-paths)])
+        projected (when primary
+                    (projected-fallback-signature root-entry node primary implementation-scope renaming facts))
         inferred-entry (or projected (projected-lookup-signature root-entry graph node scope implementation-scope renaming facts))
         inferred-entry (if (::conditional/vector-assoc? node)
                          (-> inferred-entry (assoc-in [:args :map] [:list :any])
@@ -714,14 +707,13 @@
                          inferred-entry)
         nullable-list (nullable-list-substitution inferred-entry (get-in facts [:bindings-info :coll :type]))
         inferred-entry (variables/resolve-signature nullable-list inferred-entry)
-        checked-primary (when projected [scope [(ids/slot-id coalesce-id :value)]])
         static-return (when-let [declared (:return-type declaration)]
                         (or (lazy-list/declared-result-type implementation (:bindings-info facts))
                             (conditional/guarded-refinement graph (second scope) implementation declared facts)))
         _ (check-rule-type! root-entry (:bindings-info facts))
         result (infer-signature
                  (cond-> (assoc facts :fn-id (:fn-id node)
-                                :root-entry inferred-entry :coalesce-primary-read checked-primary
+                                :root-entry inferred-entry :nil-fallback-primary-read (when projected primary)
                                 :signature-view (frozen-view ctx graph base-fn-id root-entry)
                                 :declaration declaration)
                    static-return (assoc :static-return static-return)))
@@ -729,8 +721,8 @@
         optional (or (optional-identity-input graph scope implementation node declaration result)
                      (optional-get/input graph scope implementation node declaration))
         signature (-> result
-                      (cond-> (and (= coalesce-id base-fn-id) (nil? stored-return)
-                                   (projected-text-dictionary? graph scope implementation (:return result)))
+                      (cond-> (and primary (nil? stored-return)
+                                   (projected-text-dictionary? graph scope argument-paths (:return result)))
                         (assoc :return [:map :any :any])
                         precise-list (assoc :return precise-list)
                         optional (assoc ::optional-identity optional)

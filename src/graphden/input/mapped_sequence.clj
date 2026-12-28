@@ -188,7 +188,6 @@
           source (domain/value-scope analysis expressions address)
           native? (fn [s module k args out] (domain/native? analysis scopes s (ids/fn-id module k) args out #{}))
           first? (fn [s] (native? s "core.collections" :first '{:coll [:union :null [:list a]]} '[:union :null a]))
-          coalesce? (fn [s] (native? s "core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b]))
           inner (types/strip-null expected)
           record (if (types/list-type? inner) (types/list-elem inner) inner)]
       (when (and source (types/record-type? record) (record-value? record)
@@ -204,8 +203,10 @@
           (->ElementCheck record)
 
           (and (= expected actual) (= inner record)
-               (or (and (coalesce? scope) (some #{path} (vals (get-in scopes [scope :argument-paths])))
-                        (or (coalesce? source) (first? source)))
+               (or (and (domain/nil-fallback? analysis scopes scope)
+                        (some #{path} (vals (get-in scopes [scope :argument-paths])))
+                        (or (domain/nil-fallback? analysis scopes source) (first? source)))
                    (and (native? scope "core.logic" :some? '{:value a} :bool)
-                        (= path (get-in scopes [scope :argument-paths :value])) (coalesce? source))))
+                        (= path (get-in scopes [scope :argument-paths :value]))
+                        (domain/nil-fallback? analysis scopes source))))
           expected)))))

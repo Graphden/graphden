@@ -391,8 +391,7 @@
                       :expression {:kind :projection :scope s :path path}})
         record {:counters :jsonb}
         result [:union :empty-map record]
-        native {:root-entry {:namespace "core.logic" :name :coalesce :effects #{}
-                             :args '{:value [:union :null a] :default b} :return '[:union a b]}}
+        paths {:value (second primary) :default (second fallback)}
         dictionary {:base-fn-id builder
                     :argument-paths (into {} (for [k [:map :key :value]] [k [(ids/slot-id builder k)]]))
                     :root-entry {:fn-id builder :namespace "core.collections" :name :assoc :map-key-arg :key :effects #{}
@@ -403,7 +402,7 @@
                                             fallback {:expression {:kind :value :value {}}}}}
                         [step] {:fn-id target :signature-source dictionary :signature {:return record}
                                 :bindings {keyed {:expression {:kind :value :value "counters"}}}}}}
-        check #(#'signatures/projected-text-dictionary? % scope native result)]
+        check #(#'signatures/projected-text-dictionary? % scope paths result)]
     (is (check graph))
     (doseq [[at path value] [[[local] [:bindings fallback :expression :value] {:a 1}]
                              [[local] [:bindings primary :expected-type] :any]

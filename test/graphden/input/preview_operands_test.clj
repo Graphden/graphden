@@ -50,7 +50,7 @@
   (let [result [:union :keyword :text [:list :any] [:map :keyword :any]]
         candidate (conj result :null)
         host (native "sample" :accepts? {:domain candidate :expected result} :bool #{})
-        choose (native "core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b] #{})
+        choose (assoc-in (native "core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b] #{}) [:root-entry :nil-fallback?] true)
         run #(check host :domain choose result {:default {:op :literal :value %}})]
     (is (= candidate (run :any)))
     (is (nil? (run :text)))))

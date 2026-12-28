@@ -8,7 +8,6 @@
     [graphden.types.validator :as validator]))
 
 
-(def ^:private coalesce-id (ids/fn-id "core.logic" :coalesce))
 (def ^:private zip-id (ids/fn-id "core.collections" :zipmap))
 
 
@@ -28,9 +27,9 @@
 (defn- text-operand?
   [analysis expressions scopes address record projected]
   (when-let [scope (domain/value-scope analysis expressions address)]
-    (when (and (domain/native? analysis scopes scope coalesce-id '{:value [:union :null a] :default b} '[:union a b] #{})
-               (= [:literal {}] ((juxt :op :value) (expressions [scope [(ids/slot-id coalesce-id :default)]]))))
-      (when-let [source (projected [scope [(ids/slot-id coalesce-id :value)]])]
+    (when (and (domain/nil-fallback? analysis scopes scope)
+               (= [:literal {}] ((juxt :op :value) (expressions [scope (get-in scopes [scope :argument-paths :default])]))))
+      (when-let [source (projected [scope (get-in scopes [scope :argument-paths :value])])]
         (text-fields? analysis expressions scopes source record)))))
 
 

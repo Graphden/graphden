@@ -10,7 +10,6 @@
 
 
 (def ^:private branch (ids/fn-id "core.logic" :if))
-(def ^:private coalesce (ids/fn-id "core.logic" :coalesce))
 
 
 (defn- argument
@@ -79,7 +78,7 @@
     (and (= :read (:op cell)) (= nullable (:type cell))
          (or (= address value) (= address (:source cell)))
          (= [:projection (:source cell)] ((juxt :mode :source) (:reference binding)))
-         (domain/native? analysis scopes scope coalesce '{:value [:union :null a] :default b} '[:union a b] #{})
+         (domain/nil-fallback? analysis scopes scope)
          (literal? expressions (argument scopes scope :default) []))))
 
 

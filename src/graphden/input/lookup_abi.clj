@@ -387,8 +387,7 @@
         lookup-arm? (fn [s kind]
                       (let [choice (get-in analysis [:scopes (second s)])]
                         (and s (empty? (:metadata-proofs choice)) (= :any (get-in choice [:signature :return]))
-                             (domain/native? analysis scopes s (ids/fn-id "core.logic" :coalesce)
-                                             '{:value [:union :null a] :default b} '[:union a b] #{})
+                             (domain/nil-fallback? analysis scopes s)
                              (nil-default-lookup? analysis expressions scopes (child s :value) kind))))
         first-choice (domain/value-scope analysis expressions address)]
     (and (= :text (:expected-type input) (:type (get expressions address)))

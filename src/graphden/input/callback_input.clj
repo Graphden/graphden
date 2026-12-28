@@ -135,9 +135,6 @@
             (recur (concat (next todo) (get-in index [:parents at])) (conj seen at)))))))
 
 
-(def ^:private coalesce-id (ids/fn-id "core.logic" :coalesce))
-
-
 (defn- exclusive?
   [index address readers]
   (and (= readers (get-in index [:reads address] #{}))
@@ -225,8 +222,8 @@
   [analysis expressions scopes closures]
   (let [index (delay (indexes expressions scopes closures))]
     (reduce-kv
-      (fn [result scope {:keys [base-fn-id argument-paths]}]
-        (if (= coalesce-id base-fn-id)
+      (fn [result scope {:keys [argument-paths]}]
+        (if (domain/nil-fallback? analysis scopes scope)
           (let [primary [scope (:value argument-paths)]
                 fallback [scope (:default argument-paths)]
                 node (get-in analysis [:scopes (second scope)])
@@ -243,7 +240,6 @@
                      (or (= list-type producer-type) (and (not= primary origin) (= :any producer-type)))
                      (= {:op :literal :value []} (select-keys (expressions fallback) [:op :value]))
                      (= {:kind :value :value []} (get-in node [:bindings fallback :expression]))
-                     (domain/native? analysis scopes scope coalesce-id '{:value [:union :null a] :default b} '[:union a b] #{})
                      (every? #(= scope (domain/value-scope analysis expressions %)) sinks))
               (let [entries (mapv #(filter-entry-cell analysis expressions scopes closures @index % element producer-type) sinks)
                     start (if (= type (get-in expressions [primary :type])) primary origin)

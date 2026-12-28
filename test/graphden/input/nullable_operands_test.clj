@@ -6,8 +6,14 @@
 
 
 (deftest retain-a-proved-wider-nullable-operand-for-the-exact-shared-slots
-  (let [owner (ids/fn-id "core.logic" :coalesce)
+  (let [owner (ids/fn-id "fixture.defaults" :otherwise)
         root [(random-uuid) []]
+        implementation {:base-fn-id owner
+                        :argument-paths (into {} (for [k [:value :default]] [k [(ids/slot-id owner k)]]))
+                        :root-entry {:fn-id owner :namespace "fixture.defaults" :name :otherwise
+                                     :nil-fallback? true :effects #{}
+                                     :args '{:value [:union :null a] :default b} :return '[:union a b]}}
+        graph {:fn-id (first root) :scopes {[] {:signature-source implementation}}}
         scalar [:list :int]
         broad [:list [:union :int :null]]
         entry (fn [slot mode actual]
@@ -16,14 +22,15 @@
         literal (entry :default :literal scalar)
         value (entry :value :value [:union :null broad])
         initial {'a scalar}]
-    (is (= {'a broad} (operands/reconcile initial [literal value])))
+    (is (= initial (operands/reconcile initial [literal value])))
+    (is (= {'a broad} (operands/reconcile initial [literal value] graph)))
     (doseq [other [(assoc-in value [:address 1] [(random-uuid)])
                    (assoc-in value [:address 0] [(random-uuid) []])
                    (assoc-in value [:reference :actual-type] '[:union :null [:list b]])
                    (assoc-in value [:reference :actual-type] [:union :null :keyword])
                    (assoc-in value [:reference :actual-type] [:union :null [:list :any]])
                    (assoc value :expected-type '[:union :null b])]]
-      (is (= initial (operands/reconcile initial [literal other]))))))
+      (is (= initial (operands/reconcile initial [literal other] graph))))))
 
 
 (deftest any-is-an-exact-instance-only-of-the-naked-nullable-variable
@@ -55,16 +62,17 @@
 
 
 (deftest coalesce-evaluates-its-independent-nullable-primary-as-a-value
-  (let [native (ids/fn-id "core.logic" :coalesce)
+  (let [native (ids/fn-id "fixture.defaults" :otherwise)
         paths (into {} (for [field [:value :default]] [field [(ids/slot-id native field)]]))
         implementation {:base-fn-id native :argument-paths paths
-                        :root-entry {:fn-id native :namespace "core.logic" :name :coalesce :effects #{}
+                        :root-entry {:fn-id native :namespace "fixture.defaults" :name :otherwise :nil-fallback? true :effects #{}
                                      :args '{:value [:union :null a] :default b} :return '[:union a b]}}]
     (is (operands/evaluates-reference? implementation (:value paths) '[:union :null a]))
     (is (operands/evaluates-reference? implementation (:default paths) 'b))
     (is (not (operands/evaluates-reference? implementation (:value paths) 'a)))
     (is (not (operands/evaluates-reference? implementation (:default paths) '[:list b])))
-    (doseq [altered [(assoc-in implementation [:root-entry :effects] #{:io})
+    (doseq [altered [(update implementation :root-entry dissoc :nil-fallback?)
+                     (assoc-in implementation [:root-entry :effects] #{:io})
                      (assoc-in implementation [:root-entry :return] 'a)
                      (assoc-in implementation [:root-entry :args :default] '[:union :null a])
                      (assoc implementation :base-fn-id (random-uuid))]]
@@ -73,12 +81,12 @@
 
 
 (deftest empty-string-default-requires-the-native-nullable-text-rename
-  (let [native (ids/fn-id "core.logic" :coalesce)
+  (let [native (ids/fn-id "fixture.defaults" :otherwise)
         parent (ids/fn-id "fixture" :optional-string)
         target (ids/slot-id native :value)
         fallback (ids/slot-id native :default)
         type-id (ids/fn-id "core.refinements" :nullable-text)
-        roots {native {:fn-id native :namespace "core.logic" :name :coalesce :effects #{}
+        roots {native {:fn-id native :namespace "fixture.defaults" :name :otherwise :nil-fallback? true :effects #{}
                        :args '{:value [:union :null a] :default b} :return '[:union a b]}}
         entry {:owner {:id parent :parent-ids [native]}
                :source {:input {:query {:type :nullable-text :required false}}

@@ -1,5 +1,5 @@
 (ns graphden.input.nullable-operands
-  "Reference dispatch for native nullable operands and joint coalesce checks."
+  "Reference dispatch for native nullable operands and joint fallback checks."
   (:require
     [graphden.input.descriptor :as descriptor]
     [graphden.input.list-read-domain :as domain]
@@ -7,10 +7,6 @@
     [graphden.types.core :as types]))
 
 
-(def ^:private coalesce-id (ids/fn-id "core.logic" :coalesce))
-(def ^:private arguments [:value :default])
-(def ^:private paths (into {} (map #(vector % [(ids/slot-id coalesce-id %)])) arguments))
-(def ^:private fields (set (vals paths)))
 (def ^:private assert-some-id (ids/fn-id "core.logic" :assert-some))
 (def ^:private assert-id (ids/fn-id "core.logic" :assert))
 (def ^:private assert-path {:value [(ids/slot-id assert-id :value)]})
@@ -67,21 +63,21 @@
 (defn evaluates-reference?
   "With these exact native ABIs, a generic nullable operand always
    evaluates its reference as a value. Its type still uses the stock checker."
-  [{:keys [base-fn-id root-entry argument-paths]} path expected]
-  (and (or (nullable-variable expected)
-           (and (= coalesce-id base-fn-id) (= (:default paths) path) (types/type-var? expected)))
-       (= base-fn-id (:fn-id root-entry))
-       (= "core.logic" (:namespace root-entry))
-       (case (:name root-entry)
-         :coalesce (and (= coalesce-id base-fn-id) (fields path) (= paths argument-paths)
-                        (= '{:value [:union :null a] :default b} (:args root-entry))
-                        (= '[:union a b] (:return root-entry)) (= #{} (:effects root-entry)))
-         :assert-some (and (= 'a (:return root-entry)) (= assert-some-id base-fn-id) (= (:value assertion-path) path)
-                           (= assertion-path argument-paths) (= '{:value [:union :null a]} (:args root-entry)))
-         :assert (and (= 'a (:return root-entry)) (= assert-id base-fn-id) (= (:value assert-path) path)
-                      (= assert-path argument-paths) (= #{} (:effects root-entry))
-                      (= '{:value [:union :null a]} (:args root-entry)))
-         false)))
+  [{:keys [base-fn-id root-entry argument-paths] :as implementation} path expected]
+  (if (domain/nil-fallback? implementation)
+    (or (and (= path (:value argument-paths)) (boolean (nullable-variable expected)))
+        (and (= path (:default argument-paths))
+             (or (types/type-var? expected) (boolean (nullable-variable expected)))))
+    (and (nullable-variable expected)
+         (= base-fn-id (:fn-id root-entry))
+         (= "core.logic" (:namespace root-entry))
+         (= 'a (:return root-entry))
+         (= '{:value [:union :null a]} (:args root-entry))
+         (= path (:value argument-paths))
+         (case (:name root-entry)
+           :assert-some (and (= assert-some-id base-fn-id) (= assertion-path argument-paths))
+           :assert (and (= assert-id base-fn-id) (= assert-path argument-paths) (= #{} (:effects root-entry)))
+           false))))
 
 
 (defn assertion-read-type
@@ -95,36 +91,44 @@
 
 
 (defn empty-text-fallback?
-  "Recognize the native coalesce of an optional nullable-text alias and a
-   literal empty string. An omitted alias supplies nil to the native operand."
+  "An optional nullable-text alias supplies nil to the primary operand.
+   Resolve both physical slots from the single verified native parent."
   [roots {:keys [owner source bindings]} target-id type-override-fn-id slot]
-  (when (= [target-id] (:value paths))
-    (let [native (get roots coalesce-id)
-          alias-name (keyword (:name slot))
-          type-id (ids/fn-id "core.refinements" :nullable-text)
-          fallback-id (ids/binding-id (:id owner) (first (:default paths)))
-          fallback (some #(when (= fallback-id (:id %)) %) bindings)]
-      (and (= [coalesce-id] (:parent-ids owner))
-           (= coalesce-id (:fn-id native)) (= ["core.logic" :coalesce #{}] ((juxt :namespace :name :effects) native))
-           (= '{:value [:union :null a] :default b} (:args native)) (= '[:union a b] (:return native))
-           (= type-id type-override-fn-id (:type-fn-id slot))
-           (= {:type :nullable-text :required false} (get-in source [:input alias-name]))
-           (= {[:value] {:type :nullable-text}} (:configure source))
-           (= {:value [:project [alias-name]] :default [:value ""]} (:bind source))
-           (= [(:id owner) [] (:default paths) "value" true ""]
-              ((juxt :fn-id :scope-path :target-path :expression-kind :value-present :value) fallback))))))
+  (let [[parent & others] (:parent-ids owner)
+        native (get roots parent)]
+    (when (and (empty? others) (domain/nil-fallback-entry? native)
+               (= parent (:fn-id native)) (= target-id (ids/slot-id parent :value)))
+      (let [alias-name (keyword (:name slot))
+            type-id (ids/fn-id "core.refinements" :nullable-text)
+            default-id (ids/slot-id parent :default)
+            fallback-id (ids/binding-id (:id owner) default-id)
+            fallback (some #(when (= fallback-id (:id %)) %) bindings)]
+        (and (= type-id type-override-fn-id (:type-fn-id slot))
+             (= {:type :nullable-text :required false} (get-in source [:input alias-name]))
+             (= {[:value] {:type :nullable-text}} (:configure source))
+             (= {:value [:project [alias-name]] :default [:value ""]} (:bind source))
+             (= [(:id owner) [] [default-id] "value" true ""]
+                ((juxt :fn-id :scope-path :target-path :expression-kind :value-present :value) fallback)))))))
+
+
+(defn- fallback-operand?
+  [graph {:keys [address expected-type]}]
+  (let [[[owner via] path] address
+        paths (get-in graph [:scopes via :signature-source :argument-paths])]
+    (and (= owner (:fn-id graph)) path
+         (or (= path (:value paths)) (= path (:default paths)))
+         (nullable-variable expected-type))))
 
 
 (defn- operand-solution
-  [graph solution pair]
-  (when (and (= 2 (count pair)) (= fields (set (map (comp second :address) pair))))
+  [abi solution pair]
+  (when (and (= 2 (count pair)) (domain/nil-fallback? abi)
+             (= (set (vals (:argument-paths abi))) (set (map (comp second :address) pair))))
     (let [by-mode (into {} (map (juxt (comp :mode :reference) identity)) pair)
           actual #(some->> (get-in by-mode [% :reference :actual-type]) (types/resolve solution))
           variable (nullable-variable (:expected-type (first pair)))
           literal (actual :literal)
           reference (actual :value)
-          scope-path (get-in (first pair) [:address 0 1])
-          abi (get-in graph [:scopes scope-path :signature-source])
           gradual (map (fn [{:keys [reference]}] (types/resolve solution (:actual-type reference))) pair)
           non-null (if (types/union-type? reference)
                      (types/make-union (remove #{:null} (types/union-members reference)))
@@ -133,11 +137,8 @@
         (or (and (not (contains? solution variable))
                  (every? #(= {:mode :value :actual-type :any} (select-keys (:reference %) [:mode :actual-type])) pair)
                  (= :any (types/resolve {variable :any} (:expected-type (first pair)))))
-            (and (= #{} (get-in abi [:root-entry :effects])) (some #{:any} gradual)
-                 (every? some? gradual)
-                 (every? (fn [{:keys [address expected-type reference]}]
-                           (and (= :value (:mode reference))
-                                (evaluates-reference? abi (second address) expected-type))) pair)
+            (and (some #{:any} gradual) (every? some? gradual)
+                 (every? #(= :value (get-in % [:reference :mode])) pair)
                  (not-any? #(types/type-any? types/type-var? %) gradual)))
         [variable :any]
 
@@ -150,12 +151,13 @@
 
 (defn reconcile
   "Retain the wider result of an operand when a narrower fallback fixes
-   the shared variable. For native coalesce, an evaluated :any operand can
+   the shared variable. For a trusted fallback, an evaluated :any operand can
    determine the result. Recheck both bindings against the resulting solution."
   ([initial entries] (reconcile initial entries nil))
   ([initial entries graph]
    (let [pairs (group-by (juxt (comp first :address) :expected-type)
-                         (filter #(and (fields (second (:address %))) (nullable-variable (:expected-type %))) entries))]
-     (reduce (fn [solution pair]
-               (if-let [binding (operand-solution graph solution pair)] (conj solution binding) solution))
-             initial (vals pairs)))))
+                         (filter #(fallback-operand? graph %) entries))]
+     (reduce-kv (fn [solution [[_ via] _] pair]
+                  (let [abi (get-in graph [:scopes via :signature-source])]
+                    (if-let [binding (operand-solution abi solution pair)] (conj solution binding) solution)))
+                initial pairs))))

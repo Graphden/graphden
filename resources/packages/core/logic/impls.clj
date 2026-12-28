@@ -520,7 +520,7 @@
           :lazy-seq-args #{:clauses}}
    :case {:impl case-fn :return-type-rule case-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :coalesce {:impl coalesce :return-type-rule coalesce-return-rule
+   :coalesce {:impl coalesce :nil-fallback? true :return-type-rule coalesce-return-rule
               :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :const {:constructor-kind :reference :impl const :taint-propagate? true}
    :equal? {:impl equal?-fn :taint-propagate? true}

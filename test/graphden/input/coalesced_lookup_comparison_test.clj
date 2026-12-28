@@ -49,7 +49,7 @@
         child (fn [[owner path]] [owner (conj path (random-uuid))])
         first-choice (child root) second-choice (child first-choice)
         by-path (child first-choice) by-key (child second-choice) fallback (child second-choice)
-        choice (native "core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b])
+        choice (assoc-in (native "core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b]) [:root-entry :nil-fallback?] true)
         optional [:union :null :text]
         scopes {root (native "core.logic" :equal? '{:a a :b a} :bool)
                 first-choice choice second-choice choice

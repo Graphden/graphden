@@ -619,16 +619,16 @@
   "Keep each branch's own validator when coalesce selects between
    a nullable record and a fallback of that exact record type."
   [analysis expressions scopes [scope :as address] expected]
-  (let [id (ids/fn-id "core.logic" :coalesce)
-        value [scope [(ids/slot-id id :value)]]
-        fallback [scope [(ids/slot-id id :default)]]
+  (let [paths (get-in scopes [scope :argument-paths])
+        value [scope (:value paths)]
+        fallback [scope (:default paths)]
         domain (get-in expressions [fallback :type])]
     (when (and (or (= address value) (= address fallback))
                (= expected (get-in expressions [address :type]))
                (validatable-record? domain)
                (= domain (nullable-record-member (get-in expressions [value :type])))
                (validatable-type? expected)
-               (list-domain/native? analysis scopes scope id '{:value [:union :null a] :default b} '[:union a b] #{})
+               (list-domain/nil-fallback? analysis scopes scope)
                (every? (fn [at]
                          (when-let [source (list-domain/value-scope analysis expressions at)]
                            (let [binding (get-in analysis [:scopes (second scope) :bindings at])]
@@ -1532,11 +1532,10 @@
   "Keep element validation lazy when coalesce consumes a projected list."
   [analysis expressions scopes [scope path :as address] expected]
   (let [row [:map :keyword :any]
-        coalesce (ids/fn-id "core.logic" :coalesce)
         actual (get-in analysis [:scopes (second scope) :bindings address :reference :actual-type])]
     (when (and (contains? #{[:list row] [:list :jsonb]} (nullable-list-domain expected))
-               (= [(ids/slot-id coalesce :value)] path)
-               (list-domain/native? analysis scopes scope coalesce '{:value [:union :null a] :default b} '[:union a b] #{})
+               (= path (get-in scopes [scope :argument-paths :value]))
+               (list-domain/nil-fallback? analysis scopes scope)
                (= [:read expected] ((juxt :op :type) (expressions address))))
       (when-let [source (checked-projection-source analysis expressions address expected #{})]
         (when-let [producer (list-domain/value-scope analysis expressions source)]
@@ -1734,13 +1733,12 @@
 (defn- selected-coalesce-keywords
   "Validate a nullable selector result as its keys are consumed."
   [analysis expressions scopes [scope path :as address] expected]
-  (let [coalesce (ids/fn-id "core.logic" :coalesce)
-        binding (get-in analysis [:scopes (second scope) :bindings address])]
+  (let [binding (get-in analysis [:scopes (second scope) :bindings address])]
     (when (and (= [:union :null [:list :keyword]] expected (:expected-type binding))
                (= [:invoke expected] ((juxt :op :type) (expressions address)))
                (:callback-selector? binding)
-               (= [(ids/slot-id coalesce :value)] path)
-               (list-domain/native? analysis scopes scope coalesce '{:value [:union :null a] :default b} '[:union a b] #{})
+               (= path (get-in scopes [scope :argument-paths :value]))
+               (list-domain/nil-fallback? analysis scopes scope)
                (list-domain/native? analysis scopes (list-domain/value-scope analysis expressions address)
                                     callback-map/selector-id {:envelope :any :preferred :any :secondary :any :fallback :any} :any #{}))
       (assoc (mapped-records/->ComputedElements :keyword) :nullable? true))))
@@ -2042,7 +2040,7 @@
                       (when (and (= :invoke op) (empty? additional-types))
                         (list-domain/nullable-map-sequence analysis expressions scopes address expected-type))
                       (when (and (= :invoke op) (empty? additional-types)
-                                 (= :coalesce (get-in scopes [(first address) :root-entry :name])))
+                                 (list-domain/nil-fallback-entry? (get-in scopes [(first address) :root-entry])))
                         (coalesced-record-read analysis expressions scopes address expected-type))
                       (field-read-type analysis address expected-type op)
                       (declared-data-read-type analysis address expected-type op)

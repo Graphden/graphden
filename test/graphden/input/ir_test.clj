@@ -847,7 +847,7 @@
               (let [id (ids/fn-id module name)]
                 {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :args args :return returned :effects #{}}
                  :argument-paths (into {} (map (fn [arg] [arg [(ids/slot-id id arg)]])) (keys args))}))
-        consumer (abi "core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b])
+        consumer (assoc-in (abi "core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b]) [:root-entry :nil-fallback?] true)
         prefix (abi "core.collections" :take '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a])
         target (:base-fn-id prefix)
         reader [scope (get-in consumer [:argument-paths :value])]
@@ -3363,7 +3363,7 @@
         id (ids/fn-id "core.logic" :coalesce)
         paths {:value [(ids/slot-id id :value)] :default [(ids/slot-id id :default)]}
         abi {:base-fn-id id :argument-paths paths
-             :root-entry {:fn-id id :namespace "core.logic" :name :coalesce
+             :root-entry {:fn-id id :namespace "core.logic" :name :coalesce :nil-fallback? true
                           :args '{:value [:union :null a] :default b} :return '[:union a b] :effects #{}}}
         value [root (:value paths)]
         default [root (:default paths)]

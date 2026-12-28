@@ -2642,7 +2642,7 @@
    complete for this use and has no process-global or tenant fallback. This
    function computes evidence only and never publishes a registry entry."
   [{:keys [fn-id root-entry bindings-info argument-effects free-arguments
-           signature-view declaration static-return coalesce-primary-read]}]
+           signature-view declaration static-return nil-fallback-primary-read]}]
   (when-not (and (map? root-entry) (map? bindings-info)
                  (map? argument-effects) (map? (:by-id signature-view))
                  (map? (:by-name signature-view)))
@@ -2656,9 +2656,9 @@
           ;; projection can inform the return rule only after the raw argument
           ;; has independently produced the matching deferred read obligation.
           primary (:value proofs)
-          return-facts (if (and coalesce-primary-read
-                                (= ["core.logic" :coalesce] ((juxt :namespace :name) root-entry))
-                                (= coalesce-primary-read (:address primary) (get-in bindings-info [:value :address]))
+          return-facts (if (and nil-fallback-primary-read
+                                (true? (:nil-fallback? root-entry))
+                                (= nil-fallback-primary-read (:address primary) (get-in bindings-info [:value :address]))
                                 (= [:deferred :runtime-type-obligation] ((juxt :status :reason) primary))
                                 (= :any (get-in bindings-info [:value :type]))
                                 (= (:expected-type primary) (get-in root-entry [:args :value])))

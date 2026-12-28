@@ -14,6 +14,7 @@
     [graphden.input.list-records :as lists]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
+    [graphden.test-infra.exec-harness :as harness]
     [graphden.types.core :as types]))
 
 
@@ -292,54 +293,26 @@
 ;; against a minimal in-storage forms package.
 ;; ============================================================================
 
-(defn- forms-ctx
-  "Read registry values through the executor and the stored V2 literal."
-  ([storage]
-   (forms-ctx storage
-              [["text" "_form-text"] ["int" "_form-number"]
-               ["numeric" "_form-number"] ["any" "_form-json"]]))
-  ([storage registry-value]
-   (let [owner (setup/create-base-fn! storage "_value-form-registry")
-         slot (setup/create-slot! storage "value" :any)
-         row (literal! storage (:id owner) (:id slot) registry-value)
-         read! (fn [_ _] (vf/current-value storage {:binding-id (:id row)}))]
-     (assoc (exec/create-context {:storage storage}) :compiled-registry (atom {(:id owner) read!})))))
-
-
 (deftest registry-pairs-test
-  (testing "reads :_value-form-registry into [[type-kw fn-name] …] pairs"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (is (= [[:text "_form-text"] [:int "_form-number"]
-                [:numeric "_form-number"] [:any "_form-json"]]
-               (registry-pairs (forms-ctx storage))))
-        (finally (sp/close storage))))))
-
-
-(deftest registry-pairs-vector-type-keys-parse-test
-  ;; The graph registry rows are JSONB-round-tripped strings; a VECTOR
-  ;; first element becomes a structural keyword vector. Seeded as a
-  ;; REAL registry const row and read back through the executor — the
-  ;; parse sees the genuine post-roundtrip shape, no stubbing.
-  (testing "a vector type-name parses to a structural keyword vector"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [ctx (forms-ctx storage
-                             [["text" "_form-text"]
-                              [["secret" "any"] "_form-secret-binding"]])]
-          (is (= [[:text "_form-text"]
-                  [[:secret :any] "_form-secret-binding"]]
-                 (registry-pairs ctx))))
-        (finally (sp/close storage))))))
-
-
-(deftest registry-pairs-missing-registry-test
-  (testing "a ctx with no registry fn yields [] — the resolver degrades
-            to the _form-json fallback rather than throwing"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (is (= [] (registry-pairs (exec/create-context {:storage storage}))))
-        (finally (sp/close storage))))))
+  ((harness/exec-fixture (str (ns-name *ns*)) ["core"])
+   (fn []
+     (let [ctx harness/*context*
+           rows [["text" "_form-text"] ["int" "_form-number"]
+                 ["numeric" "_form-number"] ["any" "_form-json"]]
+           structural [["text" "_form-text"] [["secret" "any"] "_form-secret-binding"]]]
+       (testing "a missing registry leaves the default form available"
+         (is (= [] (registry-pairs ctx))))
+       (setup/sync-and-invalidate!
+         ctx harness/*storage*
+         [{:name :_value-form-registry :parent :const :bind {:value [:value rows]}}
+          {:name :other-forms :parent :const :bind {:value [:value structural]}}])
+       (testing "stored declarations resolve type names through the presentation executor"
+         (is (= [[:text "_form-text"] [:int "_form-number"]
+                 [:numeric "_form-number"] [:any "_form-json"]]
+                (registry-pairs ctx))))
+       (testing "structural keys survive a JSONB round trip in a separately named registry"
+         (is (= [[:text "_form-text"] [[:secret :any] "_form-secret-binding"]]
+                (registry-pairs ctx "other-forms"))))))))
 
 
 (deftest resolve-slot-effective-type-degraded-marker-test

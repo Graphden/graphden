@@ -428,7 +428,7 @@
       :description nil,
       :required true}},
     :bind [[:value [:ref :starter.hello-api/_hello-name]] [:default [:value "world"]] [[:value :request] [:project [:request]]]],
-    :alias-sources {:request {:path [:value :request], :shared true}},
+    :alias-sources {:request {:path [:value :request], :type :web.ring-adapter/ring-request-shape}},
     :input-format 2,
     :description "The `name` query parameter, `world` when absent."}
    {:name :_hello-body,

@@ -343,6 +343,32 @@
     {:impl impl-entry}))
 
 
+(defn- native-capabilities
+  "Only implementation metadata can opt into executor and compiler behavior."
+  [{:keys [share-read? once-per-input? eager-callbacks constructor-kind lookup-mode map-key-arg
+           map-merge-arg lazy-list-mode forwards-arg control-op collection-op nil-fallback? boot-access
+           request-body-reader? decodes-type? materialized-result?]}]
+  (cond-> {}
+    ;; Only native implementations can opt into sharing a read across
+    ;; identical uses in the same invocation. The :db effect covers writes too.
+    (true? share-read?) (assoc :share-read? true)
+    (seq eager-callbacks) (assoc :eager-callbacks eager-callbacks)
+    (#{:lists :reference} constructor-kind) (assoc :constructor-kind constructor-kind)
+    (#{:key :path} lookup-mode) (assoc :lookup-mode lookup-mode)
+    (simple-keyword? map-key-arg) (assoc :map-key-arg map-key-arg)
+    (#{:pairs :sequence} lazy-list-mode) (assoc :lazy-list-mode lazy-list-mode)
+    (simple-keyword? map-merge-arg) (assoc :map-merge-arg map-merge-arg)
+    (simple-keyword? forwards-arg) (assoc :forwards-arg forwards-arg)
+    (true? once-per-input?) (assoc :once-per-input? true)
+    (some? control-op) (assoc :control-op control-op)
+    (some? collection-op) (assoc :collection-op collection-op)
+    (true? nil-fallback?) (assoc :nil-fallback? true)
+    (#{:listener :settings} boot-access) (assoc :boot-access boot-access)
+    (true? request-body-reader?) (assoc :request-body-reader? true)
+    (true? decodes-type?) (assoc :decodes-type? true)
+    materialized-result?  (assoc :materialized-result? true)))
+
+
 (defn- fn-def->base-fn-def
   "Converts a fns.edn entry + impl entry to registry format.
 
@@ -365,11 +391,11 @@
    loader simply hands impl-fn through."
   [fn-def impl-entry]
   (let [{:keys [impl return-type-rule slot-types-rule nav-types-rule local-type-rules local-type-rule-aliases
-                taint-propagate? lazy-seq-args compile-time-value? materialized-result? share-read? once-per-input? eager-callbacks constructor-kind lookup-mode map-key-arg map-merge-arg lazy-list-mode forwards-arg control-op collection-op nil-fallback? boot-access request-body-reader? decodes-type?]}
+                taint-propagate? lazy-seq-args compile-time-value?] :as parts}
         (impl-entry->parts impl-entry)]
-    (cond-> {:args (normalize-args (native/abi-fields fn-def))
-             :return-type (:return-type fn-def)
-             :impl impl}
+    (cond-> (assoc (native-capabilities parts) :args (normalize-args (native/abi-fields fn-def))
+                   :return-type (:return-type fn-def)
+                   :impl impl)
       (:description fn-def) (assoc :description (:description fn-def))
       ;; Forward `:effects` (set of category tags). Every effectful
       ;; base-fn names its specific category
@@ -398,24 +424,6 @@
       ;; time and bake `(constantly result)` into the closure (see
       ;; compile_eager). Used by `:cell` for a registry-persistent atom.
       compile-time-value?   (assoc :compile-time-value? true)
-      ;; Only native implementations can opt into sharing a read across
-      ;; identical uses in the same invocation. The :db effect covers writes too.
-      (true? share-read?) (assoc :share-read? true)
-      (seq eager-callbacks) (assoc :eager-callbacks eager-callbacks)
-      (#{:lists :reference} constructor-kind) (assoc :constructor-kind constructor-kind)
-      (#{:key :path} lookup-mode) (assoc :lookup-mode lookup-mode)
-      (simple-keyword? map-key-arg) (assoc :map-key-arg map-key-arg)
-      (#{:pairs :sequence} lazy-list-mode) (assoc :lazy-list-mode lazy-list-mode)
-      (simple-keyword? map-merge-arg) (assoc :map-merge-arg map-merge-arg)
-      (simple-keyword? forwards-arg) (assoc :forwards-arg forwards-arg)
-      (true? once-per-input?) (assoc :once-per-input? true)
-      (some? control-op) (assoc :control-op control-op)
-      (some? collection-op) (assoc :collection-op collection-op)
-      (true? nil-fallback?) (assoc :nil-fallback? true)
-      (#{:listener :settings} boot-access) (assoc :boot-access boot-access)
-      (true? request-body-reader?) (assoc :request-body-reader? true)
-      (true? decodes-type?) (assoc :decodes-type? true)
-      materialized-result?  (assoc :materialized-result? true)
       ;; `:tags` — declarative capability / shape markers; consumed by
       ;; policy callers (e.g. admin-only-vault gate) via
       ;; `registry/fn-names-with-tag`. See `record-rich-types!`.

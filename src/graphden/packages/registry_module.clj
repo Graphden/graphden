@@ -89,17 +89,19 @@
 
 (defn- read-module
   [ctx storage {path :namespace :keys [entries]} ns-id]
-  (let [parents (into {} (map (fn [{:keys [parent]}] [parent (ids/fn-id (namespace parent) parent)])) entries)
+  (let [aliases (mapcat (comp vals :alias-sources) entries)
+        references (concat (map :parent entries) (filter qualified-keyword? (map :type aliases)))
+        dependencies (into {} (map (fn [ref] [ref (ids/fn-id (namespace ref) ref)])) references)
         catalog (or (:stock-source ctx) (:stock-application-source ctx))
-        base (update (view/collect-roots storage (vals parents) (tenancy/browser-source-policy storage)) :bindings #(update-vals % rows/normalize))
+        base (update (view/collect-roots storage (vals dependencies) (tenancy/browser-source-policy storage)) :bindings #(update-vals % rows/normalize))
         _ (stock/verify-authorized! catalog base)
-        _ (doseq [id (vals parents)]
+        _ (doseq [id (vals dependencies)]
             (when-not (owned/owned-fn-id? id) (reject! :unknown-parent))
             (when-let [guard (:execute-guard ctx)] (guard ctx id)))
         data {:namespace path :input-format 2 :fns entries}
         text (pr-str (wire/encode-unreadable-kws data))
         pin {:namespace path :namespace-id ns-id :sha256 (ids/digest-hex "SHA-256" text)}
-        parsed (module/parse-derived base parents (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8) pin)
+        parsed (module/parse-derived base dependencies (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8) pin)
         groups (group-by :kind (:records parsed))
         functions (mapv :id (:fn groups))]
     (when-not (and (every? #{:fn :fn-slot :slot :input-binding} (keys groups))

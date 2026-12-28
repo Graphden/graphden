@@ -54,6 +54,9 @@
         entries (mapv #(dissoc % :namespace) definitions)
         names (into {} (filter (comp uuid? val)) (:name->id (#'composition/existing-state storage)))
         base (dependencies storage entries names)
+        names (if path
+                (into names (map (fn [{label :name}] [(keyword path (name label)) (ids/fn-id path label)])) entries)
+                names)
         definitions (inherited-declarations base names entries)
         source {:namespace module-ns :input-format 2 :fns definitions}
         {:keys [contexts graph]} (#'structured/derived-contexts base ns-id names module-ns definitions)

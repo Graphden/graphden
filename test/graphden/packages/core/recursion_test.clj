@@ -7,89 +7,48 @@
    Factorial is the canonical demo; a separate test exercises the
    `*max-recursion-depth*` guard.
 
-   Setup mirrors `refinements-test`: the full integrant `:dev` system
-   runs against the test container so the executor sees a
-   VersionedStorage-wrapped backend — same shape production runs
-   under, and the only shape under which `binding-list-item` reads
-   return their `:value` / `:ref-fn-id` payload (those columns live
-   in the version tables; raw-postgres reads return nil-valued
-   rows)."
+   Exercise the executable declarations from the shipped example."
   (:require
+    [clojure.edn :as edn]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.config :as config]
-    [graphden.test-infra.exec-harness :as eh :refer [*context* *storage*]]))
+    [graphden.test-infra.exec-harness :as eh]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (use-fixtures :once
   (setup/create-container-fixture)
-  (eh/exec-fixture (str (ns-name *ns*))))
-
-
-(defn- sync!
-  [fn-defs]
-  ;; Delta-invalidate on just the synced fns (setup helper) rather than a full
-  ;; 1-arity clear — a full clear recompiled the whole golden [core web app]
-  ;; registry (~30s) on the next execute and dominated this test's runtime.
-  (setup/sync-and-invalidate! *context* *storage* fn-defs))
-
-
-(defn- sync-factorial!
-  "Sync the factorial fn-graph against the test storage. Mirrors
-   `examples/recursion/fns.edn` so the example file + this test stay
-   in lock-step on the canonical `:fix` shape."
-  []
-  (eh/sync!
-    [{:name :ex-factorial
-      :parent :fix
-      :args {:step :_ex-fact-step
-             :input {:as :n}}}
-
-     {:name :_ex-fact-step
-      :parent :if
-      :args {:test :_ex-fact-base-case?
-             :then {:value 1}
-             :else :_ex-fact-recurse}}
-
-     {:name :_ex-fact-base-case?
-      :parent :equal?
-      :args {:a {:as :input} :b {:value 0}}}
-
-     {:name :_ex-fact-recurse
-      :parent :mul
-      :args {:nums [{:as :input} :_ex-fact-self-call]}}
-
-     {:name :_ex-fact-self-call
-      :parent :invoke
-      :args {:func {:as :self}
-             :arg :_ex-fact-n-minus-1}}
-
-     {:name :_ex-fact-n-minus-1
-      :parent :sub
-      :args {:nums [{:as :input} {:value 1}]}}]))
+  (eh/exec-fixture (str (ns-name *ns*)) ["core"])
+  (fn [run]
+    (let [{path :namespace :keys [fns]}
+          (edn/read-string (slurp "external-packages/examples/resources/packages/examples/recursion/fns.edn"))]
+      ;; Public path labels belong to the editor layout, outside the executable declaration.
+      (eh/sync! (mapv #(assoc (dissoc % :public-names) :namespace path) fns))
+      (run))))
 
 
 (deftest factorial-via-fix-end-to-end
   (testing ":fix-based factorial returns n! for representative inputs"
-    (sync-factorial!)
-    (let [id (eh/fn-id "ex-factorial")]
-      (is (= 1   (exec/execute *context* id {:n 0})) "0! = 1 (base case)")
-      (is (= 1   (exec/execute *context* id {:n 1})) "1! = 1")
-      (is (= 2   (exec/execute *context* id {:n 2})) "2! = 2 (1 recursion)")
-      (is (= 120 (exec/execute *context* id {:n 5})) "5! = 120 (5 recursions)")
-      (is (= 3628800 (exec/execute *context* id {:n 10})) "10! = 3628800"))))
+    (let [id (eh/fn-id "ex-factorial")
+          ctx (installed/prepare-branch-local eh/*context* id)]
+      (is (= 1   (exec/execute-with-named-args ctx id {:n 0})) "0! = 1 (base case)")
+      (is (= 1   (exec/execute-with-named-args ctx id {:n 1})) "1! = 1")
+      (is (= 2   (exec/execute-with-named-args ctx id {:n 2})) "2! = 2 (1 recursion)")
+      (is (= 120 (exec/execute-with-named-args ctx id {:n 5})) "5! = 120 (5 recursions)")
+      (is (= 3628800 (exec/execute-with-named-args ctx id {:n 10})) "10! = 3628800"))))
 
 
 (deftest fix-depth-bound-throws-recursion-error
   (testing "*max-recursion-depth* trips on runaway recursion instead of stack overflow"
-    (sync-factorial!)
-    (let [id (eh/fn-id "ex-factorial")]
+    (let [id (eh/fn-id "ex-factorial")
+          ctx (installed/prepare-branch-local eh/*context* id)]
       ;; Drive recursion past *max-recursion-depth* with negative input
       ;; (the base case is :input == 0; negatives never reach it).
       (binding [config/*max-recursion-depth* 50]
         (let [thrown (try
-                       (exec/execute *context* id {:n -1})
+                       (exec/execute-with-named-args ctx id {:n -1})
                        ::no-throw
                        (catch clojure.lang.ExceptionInfo e
                          (ex-data e)))]

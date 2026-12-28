@@ -8,7 +8,6 @@
     [graphden.crud.entities.list :as entity-list]
     [graphden.crud.structured-run :as structured]
     [graphden.crud.type-check :as tc]
-    [graphden.executor.interface :as executor]
     [graphden.executor.registry.core :as registry]
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.rows :as rows]
@@ -498,9 +497,7 @@
 (defn execute-presentation
   "Evaluate the graph-defined registry or its selected representation."
   [ctx fn-name args]
-  (if (or (:stock-source ctx) (:stock-application-source ctx))
-    (structured/execute-presentation ctx fn-name args)
-    (executor/execute-by-name ctx fn-name args)))
+  (structured/execute-presentation ctx fn-name args))
 
 
 (defn registry-pairs

@@ -25,13 +25,6 @@
   (conj cr/default-cloud-allowed-effects :network))
 
 
-(def ^:private fn-defs
-  [{:name :vtr-own :namespace "vtrtest" :parent :secret-leaf
-    :args {:in {:resolver :vault-get :value "org/acme/db/password"}}}
-   {:name :vtr-foreign :namespace "vtrtest" :parent :secret-leaf
-    :args {:in {:resolver :vault-get :value "org/other/db/password"}}}])
-
-
 (defn- root-type
   "The `:type` of the innermost ExceptionInfo in `e`'s cause chain."
   [e]
@@ -57,19 +50,19 @@
 
 
 (deftest tenant-reads-its-own-bound-secret-in-a-restricted-execution
-  (let [{:keys [ctx storage]} (setup/bootstrap-crud-graph-from-golden!
-                                "graphden.packages.web.vault-tenant-read-test")]
-    (if (:stock-source ctx)
-      (doseq [{:keys [name args]} fn-defs]
-        (fixture/create! storage (keyword "vtrtest" (clojure.core/name name))
-                         (records/fn-id "web.vault" :secret-leaf) :in
-                         (records/fn-id "web.vault" :vault-get) (get-in args [:in :value])))
-      (setup/sync-and-invalidate! ctx storage fn-defs))
-    (testing "a binding under the tenant's own prefix resolves"
-      (is (= "value@org/acme/db/password" (run ctx "acme" paid-tier-effects :vtr-own))))
-    (testing "a binding under another org's prefix is refused by the client (403)"
-      (is (= :vault/path-forbidden (run ctx "acme" paid-tier-effects :vtr-foreign))))
-    (testing "a restricted execution on the platform tier stays operator-only"
-      (is (= :vault/operator-only (run ctx nil paid-tier-effects :vtr-own))))
-    (testing "an unrestricted (operator) execution reads any path, as before"
-      (is (= "value@org/other/db/password" (run ctx nil nil :vtr-foreign))))))
+  (let [{:keys [ctx storage] :as graph} (setup/bootstrap-crud-graph-from-golden!
+                                          "graphden.packages.web.vault-tenant-read-test" ["core" "web"])]
+    (try
+      (doseq [[owner path] [[:vtrtest/vtr-own "org/acme/db/password"]
+                            [:vtrtest/vtr-foreign "org/other/db/password"]]]
+        (fixture/create! storage owner (records/fn-id "web.vault" :secret-leaf) :in
+                         (records/fn-id "web.vault" :vault-get) path))
+      (testing "a binding under the tenant's own prefix resolves"
+        (is (= "value@org/acme/db/password" (run ctx "acme" paid-tier-effects :vtr-own))))
+      (testing "a binding under another org's prefix is refused by the client (403)"
+        (is (= :vault/path-forbidden (run ctx "acme" paid-tier-effects :vtr-foreign))))
+      (testing "a restricted execution on the platform tier stays operator-only"
+        (is (= :vault/operator-only (run ctx nil paid-tier-effects :vtr-own))))
+      (testing "an unrestricted (operator) execution reads any path, as before"
+        (is (= "value@org/other/db/password" (run ctx nil nil :vtr-foreign))))
+      (finally (setup/close-graph! graph)))))

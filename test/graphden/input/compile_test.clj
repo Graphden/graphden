@@ -12,6 +12,7 @@
     [graphden.input.browser :as browser]
     [graphden.input.compile :as compile]
     [graphden.input.compiler-fixture :as fixture]
+    [graphden.input.frame :as frame]
     [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
     [graphden.input.memo :as memo]
@@ -493,6 +494,16 @@
             :missing-required-input :missing-required-input :missing-required-input
             :record-input-required :record-input-required]
            (invoke closure)))))
+
+
+(deftest only-omitted-captures-allow-an-independent-callback
+  (let [address [(random-uuid) [(random-uuid)]]
+        omitted? #(#'frame/omitted-captures? % #{address})]
+    (is (omitted? {:present {address false}}))
+    (is (not (omitted? {:present {address true}})))
+    (is (not (omitted? {:supplied {address nil}})))
+    (is (not (omitted? {:supplied {address false}})))
+    (is (not (omitted? {:input-sources {address (delay nil)}})))))
 
 
 (deftest callback-map-presence-and-lifetime-remain-explicit

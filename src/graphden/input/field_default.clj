@@ -17,8 +17,9 @@
   [required type value]
   (and (false? required)
        (or (and (= nullable-text type) (or (nil? value) (string? value)))
-           (and (nil? value) (types/subtype? :null type)
-                (try (validator/validate! type nil) true
+           (and (or (and (nil? value) (types/subtype? :null type))
+                    (and (integer? value) (types/subtype? type :int)))
+                (try (validator/validate! type value) true
                      (catch clojure.lang.ExceptionInfo _ false))))))
 
 
@@ -37,7 +38,7 @@
                  (or (empty-filter? field type (:value envelope))
                      (and (if (= nullable-text-id (:type-fn-id field))
                             (= nullable-text type)
-                            (nil? (:value envelope)))
+                            (or (nil? (:value envelope)) (integer? (:value envelope))))
                           (supported? (:required field) type (:value envelope)))))
     (context/reject! :invalid-field-default {:field-id (:id field)}))
   (:value envelope))

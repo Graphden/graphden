@@ -79,6 +79,15 @@
     (is (= source (resolve-call graph)))
     (is (nil? (resolve-call (update-in graph [:scopes [] :signature-source :root-entry] dissoc :control-op))))
     (is (nil? (resolve-call (assoc-in graph [:scopes [] :signature-source :root-entry :control-op] :invoke-one))))
+    (let [extra {:trace-id [:union :null :uuid] :parent-execution-id [:union :null :uuid]}
+          traced (-> signature
+                     (update :argument-paths into (map #(vector % [(ids/slot-id id %)]) (keys extra)))
+                     (update :root-entry assoc :control-op :apply-traced :effects #{:db})
+                     (update-in [:root-entry :args] merge extra))
+          check #(resolve-call (assoc-in graph [:scopes [] :signature-source] %))]
+      (is (= source (check traced)))
+      (is (nil? (check (assoc-in traced [:root-entry :effects] #{}))))
+      (is (nil? (check (assoc-in traced [:root-entry :args :trace-id] :text)))))
     (is (= source (hof/projected-call graph address inferred declared)))
     (is (nil? (hof/projected-call graph address declared (assoc inferred 2 :text))))
     (is (nil? (hof/projected-call graph address declared (assoc inferred 1 {:a :text :b :text}))))

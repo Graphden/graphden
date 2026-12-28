@@ -2154,6 +2154,22 @@
          (list-domain/native? analysis scopes producer fn-id args return effects))))
 
 
+(defn- shallow-invocation-record?
+  "Check the returned record when the invocation is consumed. An untyped
+   map field only needs a map shape check, never iteration over its values."
+  [analysis expressions {:keys [address trigger expected-type additional-types]}]
+  (when (and (= :container-materialization trigger) (empty? additional-types)
+             (types/record-type? expected-type)
+             (list-domain/value-scope analysis expressions address)
+             (= expected-type (get-in expressions [address :type])
+                (get-in analysis [:scopes (second (first address)) :bindings address :expected-type])))
+    (and (every? (fn [t]
+                   (or (= :any t) (validator/shallow-type? t)
+                       (and (types/refine-type? t) (= :int (types/refine-base t)))))
+                 (vals expected-type))
+         (validatable-record? expected-type))))
+
+
 (defn- computed-native-record?
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
   (when (and (= :container-materialization trigger) (empty? additional-types)
@@ -3026,7 +3042,10 @@
                 (assoc-in plan [:value-obligations address] (into [expected-type] additional-types))
 
                 (and (= :container-type kind)
-                     (or (computed-native-record? analysis expressions scopes entry)
+                     (or (shallow-invocation-record? analysis expressions entry)
+                         (when-let [source (materialized-record-source analysis expressions address expected-type)]
+                           (shallow-invocation-record? analysis expressions (assoc entry :address source)))
+                         (computed-native-record? analysis expressions scopes entry)
                          (lookup-native-record? analysis expressions scopes entry)
                          (projected-closed-record-argument? analysis expressions scopes entry)
                          (forwarded-record-argument? analysis expressions scopes entry)
@@ -3745,7 +3764,7 @@
 
       control-op
       (case control-op
-        :apply-one (control-argument? analysis [scope path] :apply-one :func)
+        (:apply-one :apply-traced) (control-argument? analysis [scope path] control-op :func)
         :catch-error (or (control-argument? analysis [scope path] :catch-error :body)
                          (control-argument? analysis [scope path] :catch-error :on-throw))
         false)
@@ -4376,6 +4395,17 @@
                                               (component-lookup-default? analysis expressions
                                                                          (update @reads (first external) (partial remove #(contains? shared %)))
                                                                          address scope external))
+                         ;; Omitted optional leaves own no cells in the caller.
+                         ;; Recheck their absence when constructing the closure.
+                         absent-only? (and detachable-frame? (seq external) (empty? retained)
+                                           (= (set external) (set (map :target external-captures)))
+                                           (every? (fn [[[_ via] path :as at]]
+                                                     (let [field (descriptor/find-node
+                                                                   (get-in analysis [:scopes via :configured-contract]) path)
+                                                           entry (expressions at)]
+                                                       (and (false? (:required field)) (= :supplied (:op entry))
+                                                            (not-any? #(contains? entry %) [:default :default-source]))))
+                                                   external))
                          detachable? (and detachable-frame?
                                           (or (empty? external-captures)
                                               (and (or original-unary? (nullary-callback? analysis scope parameters call-sites)
@@ -4386,7 +4416,7 @@
                          worker (when (and detached-closures? (not recursive?) (empty? parameters)
                                            (empty? captures) (empty? external-captures))
                                   (worker-inputs analysis expressions scopes address scope))
-                         literals (when detachable? (get-in lifetimes [:literal-addresses scope]))
+                         literals (when (or detachable? absent-only?) (get-in lifetimes [:literal-addresses scope]))
                          opaque-arguments (opaque-walk-arguments analysis scopes address callable-type parameters call-sites)]
                      (doseq [[at path :as target] omitted]
                        (let [local (if (= scope at) contract (get-in analysis [:scopes (second at) :configured-contract]))
@@ -4420,6 +4450,7 @@
                                 (assoc :invocation-local-memo? true)
                                 raw-method? (assoc :raw-ring-method? true)
                                 returned-method? (assoc :returned-route-method? true)
+                                (and absent-only? (not detachable?)) (assoc :detach-if-absent? true)
                                 detachable? (assoc :detachable? true))]))))
           plans)))
 

@@ -16,7 +16,7 @@
         actual (assoc narrow 2 :keyword 3 #{:db} 4 #{:jvm-server})
         scheme '[:fn {} a :any :unknown]
         signature {:base-fn-id id :argument-paths paths
-                   :root-entry {:fn-id id :namespace "core.system" :name :call-with :effects #{}
+                   :root-entry {:fn-id id :namespace "core.system" :name :call-with :control-op :apply-named :effects #{}
                                 :args {:func scheme :args [:map :keyword :any]} :return 'a}}
         projection {:expected-type narrow
                     :reference {:mode :projection :source source :actual-type narrow}
@@ -33,6 +33,9 @@
       (is (= narrow (check supplied)))
       (is (not (check (assoc-in supplied [:scopes [] :configured-contract :fields 0 :type] :any)))))
     (is (not (check (assoc-in graph [:scopes [] :signature-source :root-entry :name] :call-noargs))))
+    (let [reordered (assoc narrow 1 (array-map :error [:union :null :text] :id :uuid))]
+      (is (= reordered (#'obligations/named-call-check? graph address reordered scheme))))
+    (is (not (check (update-in graph [:scopes [] :signature-source :root-entry] dissoc :control-op))))
     (is (not (check (assoc-in graph [:closures source :parameters] [:error :id]))))
     (is (not (check (assoc-in graph [:scopes [] :bindings source :reference :capture-resolved?] false))))
     (is (not (check (assoc-in graph [:scopes [] :bindings address :expression :path] [(random-uuid)]))))

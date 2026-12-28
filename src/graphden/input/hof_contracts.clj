@@ -16,7 +16,8 @@
                (= 1 (count (types/fn-args left)) (count (types/fn-args right)))
                (contains? #{left right} declared)
                (= path (get-in signature [:argument-paths :func]))
-               (domain/control-op? signature :apply-one))
+               (or (domain/control-op? signature :apply-one)
+                   (domain/control-op? signature :apply-traced)))
       (loop [[[root scope] _ :as at] address seen #{}]
         (when-not (seen at)
           (let [{:keys [reference expression expected-type]} (get-in graph [:scopes scope :bindings at])

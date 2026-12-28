@@ -4470,3 +4470,23 @@
     (is (thrown? clojure.lang.ExceptionInfo (check nil)))
     (is (nil? (proof [:list [:map :text :any]])))
     (is (nil? (proof [:list :any])))))
+
+
+(deftest invocation-record-checks-do-not-traverse-collection-payloads
+  (let [root (random-uuid)
+        edge (random-uuid)
+        target (random-uuid)
+        address [[root []] [(random-uuid)]]
+        proof (fn [type expression-id]
+                (#'ir/shallow-invocation-record?
+                 {:scopes {[] {:bindings {address {:binding-id edge :expected-type type
+                                                   :reference {:mode :value}
+                                                   :expression {:kind :ref :fn-id target}}}}
+                           [edge] {:fn-id target}}}
+                 {address {:op :invoke :type type :binding-id expression-id :scope [root [edge]] :target-id target}}
+                 {:address address :trigger :container-materialization :expected-type type}))
+        shape {:code [:refine :int [:> 0]] :metadata [:union :null [:map :any :any]] :payload :any}]
+    (is (proof shape edge))
+    (is (not (proof shape (random-uuid))))
+    (is (not (proof (assoc shape :metadata [:map :any :int]) edge)))
+    (is (not (proof (assoc shape :payload [:list :text]) edge)))))

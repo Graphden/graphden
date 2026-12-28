@@ -8,7 +8,6 @@
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.type-expression-abi :as type-expression]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.reference :as reference]
     [graphden.types.validator :as validator]))
@@ -162,7 +161,10 @@
         (let [{:keys [parameters callable-type]} (get-in graph [:closures at])]
           (and (true? (:capture-resolved? reference))
                (types/fn-type? callable-type) (= callable-type (:callable-type reference))
-               (= parameters (vec (keys (types/fn-args narrow))) (vec (keys (types/fn-args callable-type))))
+               ;; The implementation determines positional order. A caller
+               ;; supplies named arguments whose map may iterate differently.
+               (= parameters (vec (keys (types/fn-args callable-type))))
+               (= (set parameters) (set (keys (types/fn-args narrow))))
                (types/subtype? callable-type narrow)))
         ;; An unbound named input may be supplied directly at the root or
         ;; exposed by an inner call. A nested source must still be available.
@@ -236,8 +238,7 @@
           signature (:signature-source node)
           {:keys [reference expression expected-type]} (get-in node [:bindings address])
           [origin :as source] (:source reference)]
-      (and (list-domain/native-source? signature (ids/fn-id "core.system" :call-with)
-                                       '{:func [:fn {} a :any :unknown] :args [:map :keyword :any]} 'a #{})
+      (and (list-domain/control-op? signature :apply-named)
            (= path (get-in signature [:argument-paths :func]))
            (= scope origin) (= :projection (:mode reference) (:kind expression))
            (= source [(:scope expression) (:path expression)])

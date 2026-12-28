@@ -585,8 +585,8 @@
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :server-call {:impl invoke-fn :taint-propagate? true}
    :call {:control-op :apply-one :impl invoke-fn :taint-propagate? true}
-   :call-with {:impl call-with-fn :taint-propagate? true}
-   :call-traced {:impl call-traced-fn :taint-propagate? true}
+   :call-with {:control-op :apply-named :impl call-with-fn :taint-propagate? true}
+   :call-traced {:control-op :apply-traced :impl call-traced-fn :taint-propagate? true}
    :call-noargs {:impl call-noargs-fn :taint-propagate? true}
    :call-noargs-traced {:impl call-noargs-traced-fn :taint-propagate? true}
    :try {:control-op :catch-error :impl try-fn :taint-propagate? true}

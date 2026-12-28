@@ -154,14 +154,21 @@
             fresh retained)))
 
 
+(defn- omitted-captures?
+  [{:keys [present supplied input-sources]} addresses]
+  (not-any? #(or (get present %) (contains? supplied %) (contains? input-sources %)) addresses))
+
+
 (defn- lexical-callable
   [frame address target-id ctx]
   (let [{:keys [scope parameters raw-envelope-parameters detachable? external-addresses literal-addresses
                 original-mapped-callback? invocation-local-memo?] :as plan}
         (get-in frame [:ir :closures address])
+        omitted? (and (:detach-if-absent? plan) (omitted-captures? frame external-addresses))
+        detachable? (or detachable? omitted?)
         ;; Keep only the cells and presence of checked supplied leaves and
         ;; root literals. A detached invocation owns its lifetime and memo.
-        retained (into (or external-addresses #{}) literal-addresses)
+        retained (into (if omitted? #{} (or external-addresses #{})) literal-addresses)
         external (when (and detachable? (seq retained))
                    (assoc (update-vals (select-keys frame [:present :input-sources :supplied])
                                        #(select-keys % retained))

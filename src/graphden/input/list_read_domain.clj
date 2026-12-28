@@ -138,14 +138,17 @@
     :encode-json [{:data :jsonb} :text]
     :catch-error [{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]} [:union a b]]
     :apply-one [{:func [:fn {:arg a} b :any :unknown] :arg a} b]
+    :apply-traced [{:func [:fn {:arg a} b :any :unknown] :arg a
+                    :trace-id [:union :null :uuid] :parent-execution-id [:union :null :uuid]} b #{:db}]
+    :apply-named [{:func [:fn {} a :any :unknown] :args [:map :keyword :any]} a]
     :invoke-one [{:func [:fn {:arg a} b :any :unknown] :arg a} b]})
 
 
 (defn- operation?
   [contracts marker {:keys [root-entry] :as source} op]
-  (let [[args result] (get contracts op)]
+  (let [[args result effects] (get contracts op)]
     (and (some? args) (= op (get root-entry marker))
-         (native-source? source (:fn-id root-entry) args result #{}))))
+         (native-source? source (:fn-id root-entry) args result (or effects #{})))))
 
 
 (defn- checked-operation?

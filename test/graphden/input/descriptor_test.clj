@@ -4,6 +4,7 @@
     [graphden.input.context :as context]
     [graphden.input.core :as input]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.field-default :as field-default]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -159,3 +160,16 @@
   (is (false? (descriptor/stored-source-type? :input-stream (ids/primitive-fn-id :any))))
   (is (descriptor/stored-source-type? [:union :null :input-stream :text :jsonb] (ids/primitive-fn-id :any)))
   (is (false? (descriptor/stored-source-type? [:union :null :unknown-native] (ids/primitive-fn-id :any)))))
+
+
+(deftest integer-defaults-respect-the-declared-domain-and-requiredness
+  (let [field {:id (random-uuid) :required false :type-fn-id (random-uuid)}
+        positive [:refine :int [:> 0]]
+        read-value #(field-default/read-envelope %1 %2 {:value %3})]
+    (is (= 10000 (read-value field positive 10000)))
+    (is (= 0 (read-value field :int 0)))
+    (doseq [[spec t value] [[field positive 0] [field positive -1] [field positive "10"]
+                            [field :text 1] [(assoc field :required true) positive 1]]]
+      (is (= :invalid-field-default
+             (try (read-value spec t value) nil
+                  (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))

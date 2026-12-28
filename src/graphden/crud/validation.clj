@@ -134,13 +134,12 @@
   (let [pids (filterv some? (or parent-ids []))]
     (when (>= (count pids) 2)
       (let [ancestor-fns (collect-ancestor-closure storage pids)
-            ancestor-ids (mapv :id ancestor-fns)
-            ;; fn-slot rows for the ancestor closure — bounded by the
-            ;; closure size, NOT the whole table.
-            fn-slots (if (empty? ancestor-ids)
-                       []
-                       (sp/query-entities storage :fn-slot
-                                          {:fn-id ancestor-ids}))
+            owners (group-by :input-type-fn-id (filter :input-type-fn-id ancestor-fns))
+            members (when (seq owners)
+                      (sp/query-entities storage :fn-slot {:fn-id (vec (keys owners))}))
+            fn-slots (vec (for [member members
+                                owner (owners (:fn-id member))]
+                            (assoc member :fn-id (:id owner))))
             slot-ids (into [] (comp (map :slot-id) (distinct)) fn-slots)
             slots (if (empty? slot-ids)
                     []
@@ -473,15 +472,17 @@
         (some-> (registry/rich-type-of-id (:id resolver)) :return
                 types/contains-hide-result-marker?)
         (let [slot (some->> (target-field data) (sp/read-entity storage :slot))
-              owner-fs (when slot
-                         (first (sp/query-entities storage :fn-slot
-                                                   {:slot-id (:id slot)})))
-              owner-fn (some->> (:fn-id owner-fs)
-                                (sp/read-entity storage :fn))
-              owner-rich (some-> owner-fn :id registry/rich-type-of-id)
-              slot-type (get-in owner-rich [:args (some-> slot :name keyword)])
-              slot-type (or (some-> slot-type :type) slot-type)]
-          (when-not (some-> slot-type types/contains-hide-result-marker?)
+              owners (when (and slot (:fn-id data))
+                       (collect-ancestor-closure storage [(:fn-id data)]))
+              inputs (into #{} (map :fn-id) (when slot
+                                              (sp/query-entities storage :fn-slot {:slot-id (:id slot)})))
+              field (some-> slot :name keyword)
+              types (keep (fn [{:keys [id input-type-fn-id]}]
+                            (when (contains? inputs input-type-fn-id)
+                              (let [t (get-in (registry/rich-type-of-id id) [:args field])]
+                                (or (:type t) t))))
+                          owners)]
+          (when-not (and (seq types) (every? types/contains-hide-result-marker? types))
             {:reason (str "resolver " (pr-str (:name resolver))
                           " returns a hidden-marked value, but the target "
                           "slot's type carries no marker — binding it here "

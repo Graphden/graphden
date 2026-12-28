@@ -5,7 +5,9 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
-    [graphden.storage.protocol.core :as sp]))
+    [graphden.storage.protocol.core :as sp]
+    [graphden.test-infra.exec-harness :as harness]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (use-fixtures :once (setup/create-container-fixture))
@@ -81,21 +83,18 @@
 
 (deftest execute-with-named-args-unknown-arg-throws
   (testing "external callers get `Unknown argument name` on typos"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (exec/register-base-fn! :double (setup/fn-impl [x] (* 2 x)))
-        (let [base-fn (setup/create-base-fn! storage "double" :int)
-              _ (setup/create-arg! storage (:id base-fn)
-                                   {:name "x" :type :int :required true})
-              composed (setup/create-composed-fn! storage "my-double" (:id base-fn))
-              ctx (exec/create-context {:storage storage})]
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                                #"Unknown argument name"
-                (exec/execute-with-named-args ctx (:id composed) {:typo 5})))
-          (is (= 10 (exec/execute-with-named-args ctx (:id composed) {:x 5}))
-              "correct arg name works"))
-        (finally
-          (sp/close storage))))))
+    ((harness/exec-fixture "interface-named" ["core"])
+     (fn []
+       (harness/sync! [{:name :my-trim :parent :str-trim
+                        :input {:x {:type :text :description nil :required false}}
+                        :bind {:string [:project [:x]]}}])
+       (let [root (harness/fn-id "my-trim")
+             ctx (installed/prepare-branch-local harness/*context* root)]
+         (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                               #"Unknown argument name"
+               (exec/execute-with-named-args ctx root {:typo " a "})))
+         (is (= "a" (exec/execute-with-named-args ctx root {:x " a "}))
+             "correct arg name works"))))))
 
 
 (deftest execute-with-named-args-skips-validation-for-callable

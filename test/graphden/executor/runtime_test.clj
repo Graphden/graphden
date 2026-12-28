@@ -1,25 +1,16 @@
 (ns graphden.executor.runtime-test
-  "Unit tests for the runtime arg-resolution helpers plus
-   `make-single-arg-callable`.
-
-   Parallel-safe: no `with-redefs`. The fn-id case drives the REAL
-   `make-single-arg-callable` over a container-backed
-   storage (a registered `double` base-fn + a composed fn with one free
-   arg), asserting the wrap actually executes — instead of stubbing the
-   interface fn, which root-rebound a per-execute hot-path var
-   process-globally and pinned this NS `^:serial` (serial-reduction
-   cluster B). `register-base-fn!` writes go through the plugin's
-   per-NS-thread `*registry-override*` seam, same as
-   `compile-runtime-test`."
+  "Runtime argument resolution and callable wrapping over prepared input surfaces."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.interface :as exec]
     [graphden.executor.runtime :as rt]
     [graphden.executor.test-setup :as setup]
-    [graphden.storage.protocol.core :as sp]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.test-infra.exec-harness :as harness]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
-(use-fixtures :once (setup/create-container-fixture))
+(use-fixtures :once (harness/exec-fixture (str (ns-name *ns*)) ["core"]))
 
 
 (deftest resolve-arg-literal
@@ -106,29 +97,11 @@
       (is (identical? f (exec/make-single-arg-callable nil f))))))
 
 
-(defn- doubler-ctx
-  "Register a `double` base-fn impl, build the base + composed fn rows
-   in `storage`, and return `[ctx composed-fn-id]` — a real graph for
-   the genuine `make-single-arg-callable` to wrap (one free arg `x`, so
-   the wrap yields a single-arg callable)."
-  [storage]
-  (exec/register-base-fn! :double (setup/fn-impl [x] (* 2 x)))
-  (let [base-fn (setup/create-base-fn! storage "double" :int)
-        _ (setup/create-arg! storage (:id base-fn)
-                             {:name "x" :type :int :required true})
-        composed (setup/create-composed-fn! storage "my-double" (:id base-fn))]
-    [(exec/create-context {:storage storage}) (:id composed)]))
-
-
 (deftest make-single-arg-callable-wraps-a-fn-id
-  (testing "raw fn-id → a callable that executes the composed fn"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [[ctx fn-id] (doubler-ctx storage)
-              result (exec/make-single-arg-callable ctx fn-id)]
-          (is (fn? result) "the fn-id took the wrap path — a callable came back")
-          (is (= 10 (result 5))
-              "the callable executes the composed fn (item bound to the free arg)")
-          (is (= fn-id (:graphden.executor/fn-id (meta result)))
-              "the callable carries the wrapped fn's identity"))
-        (finally (sp/close storage))))))
+  (let [ctx harness/*context*
+        fn-id (ids/fn-id nil :runtime-upper)]
+    (setup/sync-and-invalidate! ctx harness/*storage* [{:name :runtime-upper :parent :str-upper}])
+    (let [result (exec/make-single-arg-callable (installed/prepare-branch-local ctx fn-id) fn-id)]
+      (is (fn? result))
+      (is (= "UPPER" (result "upper")))
+      (is (= fn-id (:graphden.executor/fn-id (meta result)))))))

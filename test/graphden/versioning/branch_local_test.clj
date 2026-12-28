@@ -8,6 +8,8 @@
    in `bb coverage` accordingly."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.executor.test-setup :as setup]
+    [graphden.input.access :as access]
     [graphden.schema.graph.schema :as gds]
     [graphden.schema.malli.core :as mds]
     [graphden.schema.protocol.protocol :as ds]
@@ -197,16 +199,18 @@
         main (vs/wrap-with-versioning base)]
     (try
       (bl/invalidate-all!)
-      (let [cfg (create-fn! main {:name "server-cfg" :parents []})
-            slot (sp/create-entity main :slot {:name "port" :type-fn-id (:id cfg)})
-            b (sp/create-entity main :binding {:fn-id (:id cfg) :slot-id (:id slot)
-                                               :value 3000})
+      (let [kind (create-fn! main {:name "port-type" :parents []})
+            cfg (setup/create-derived! main {:id (random-uuid) :name "server-cfg" :parent-ids []})
+            slot (sp/create-entity main :slot {:name "port" :type-fn-id (:id kind)})
+            _ (setup/attach-slot! main (:id cfg) (:id slot) 0)
+            b (setup/bind-value! main (:id cfg) (:id slot) 3000)
             prod (vs/create-branch! main "prod")
             feature (vs/switch-branch main (:id prod))]
         (is (false? (bl/effective-branch-local? base (:id cfg))) "warm the cache")
         (sp/update-entity main :fn (:id cfg) {:branch-local? true})
-        (sp/update-entity feature :binding (:id b) {:value 8080})
+        (access/with-binding-write (:id cfg) (:id b)
+                                   #(sp/update-entity feature :input-binding (:id b) {:value 8080}))
         (vs/merge-branch! main (:id prod))
-        (is (= 3000 (:value (sp/read-entity main :binding (:id b))))
+        (is (= 3000 (:value (sp/read-entity main :input-binding (:id b))))
             "the branch-local fn's binding stays main's own after the merge"))
       (finally (sp/close base) (bl/invalidate-all!)))))

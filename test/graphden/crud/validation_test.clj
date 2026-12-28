@@ -8,6 +8,7 @@
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.crud.validation :as v]
+    [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
     [graphden.packages.records :as records]
     [graphden.storage.protocol.core :as sp]
@@ -482,6 +483,17 @@
                                  {:fn-id (:id owner)
                                   :resolver-fn-id (:id plain)
                                   :value "v" :value-present true}))))
+        (testing "hidden resolver results require a matching field in the caller's ancestry"
+          (let [child (setup/create-composed-fn! storage "rr-child" (:id owner))
+                command {:fn-id (:id child) :target-path [(:id owner-slot)] :scope-path []
+                         :resolver-fn-id (:id plain) :value "path" :value-present true}
+                types {(:id plain) {:return [:secret :text]}
+                       (:id owner) {:args {:x [:secret :text]}}}]
+            (binding [registry/*rich-types-override* (atom {:by-id types})]
+              (is (nil? (v/write-rej storage :input-binding command)))
+              (is (some? (v/write-rej storage :input-binding (assoc command :target-path [(:id plain-slot)])))))
+            (binding [registry/*rich-types-override* (atom {:by-id (assoc types (:id owner) {:args {:x :text}})})]
+              (is (some? (v/write-rej storage :input-binding command))))))
         (testing "resolver without a stored input → rejected (classify-slot
                   would silently treat the slot as free)"
           (is (re-find #"stored input"

@@ -4449,3 +4449,24 @@
     (is (nil? @(local :inner)))
     (is (= [:outer :inner] @created))
     (is (not (identical? (local :inner) ((#'frame/callback-cells #{:inner} parent fresh) :inner))))))
+
+
+(deftest narrower-producer-rows-retain-the-consumers-lazy-element-check
+  (let [[owner edge target field] (repeatedly 4 random-uuid)
+        row [:map :keyword :any]
+        expected [:union :null [:list [:union :null row]]]
+        address [[owner []] [field]]
+        cell {:op :invoke :scope [owner [edge]] :binding-id edge :target-id target :type expected}
+        proof (fn [actual]
+                (let [binding {:binding-id edge :expression {:kind :ref :fn-id target}
+                               :expected-type expected :reference {:mode :value :actual-type actual}}
+                      model {:scopes {[] {:bindings {address binding}}
+                                      [edge] {:fn-id target :signature {:return actual}}}}]
+                  (#'ir/shallow-invocation-read model {address cell} {} address expected)))
+        check (mapped/build-check (proof [:list row]))
+        rows (check (lazy-seq (list {:id 1} {"id" 2})))]
+    (is (= {:id 1} (first rows)))
+    (is (thrown? clojure.lang.ExceptionInfo (second rows)))
+    (is (thrown? clojure.lang.ExceptionInfo (check nil)))
+    (is (nil? (proof [:list [:map :text :any]])))
+    (is (nil? (proof [:list :any])))))

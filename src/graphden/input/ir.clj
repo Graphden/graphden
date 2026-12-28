@@ -389,7 +389,7 @@
           ;; Validate elements as they are demanded. Native keys and vals
           ;; return nil on an empty map despite their declared list result.
           (and (= expected (:expected-type binding)) optional-element
-               (or (= expected actual) (= optional-list actual))
+               (or (= expected actual) (and (types/list-type? actual) (types/subtype? actual optional-list)))
                (or (validator/shallow-type? optional-element) (nontraversing-record? optional-element))
                (validatable-type? expected))
           (cond-> (mapped-records/->ComputedElements optional-element)

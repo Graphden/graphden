@@ -118,6 +118,19 @@ window.gdMountInspectorInputs = (host, fnId) => {
   if (!input) return false;
   const disclosure = structuredInputDisclosure(fnId, input, host);
   host.dataset.inspectorInputs = fnId;
+  // The selected subtree can be replaced while the inspector is inert.
+  // Discard the old event handlers and their version checks together.
+  if (window.gdGraphEditsReady?.() === false) {
+    window.gdWaitForGraphReady?.().then(() => {
+      if (!host.isConnected || host.dataset.inspectorInputs !== fnId) return;
+      if (window.gdStructuredInputFor?.(fnId) === input) return;
+      disposeInlineTypeBodies(host);
+      host.replaceChildren();
+      host.removeAttribute('role');
+      host.removeAttribute('aria-label');
+      if (!window.gdMountInspectorInputs(host, fnId)) host.remove();
+    });
+  }
   host.tabIndex = -1;
   if (disclosure) {
     host.setAttribute('role', 'group');

@@ -53,6 +53,17 @@
                  (when (and target (next uses)) uses))))))
 
 
+(defn- comparison-index
+  "Index the address tables once per plan. Each candidate compares only
+   its subtree, including checks whose addresses have no expression."
+  [plan]
+  (into {}
+        (keep (fn [table]
+                (when-let [entries (seq (get plan table))]
+                  [table (group-by (comp first key) entries)])))
+        [:closures :value-obligations :container-obligations :whole-record-inputs :host-input-domains]))
+
+
 (defn- program-index
   [plan roots]
   (let [by-scope (group-by (comp first key) (:expressions plan))
@@ -62,7 +73,7 @@
         children (reduce (fn [m scope]
                            (reduce #(update %1 %2 (fnil conj []) scope) m (filter roots (scope-chain scope))))
                          {} (keys (:scopes plan)))]
-    {:by-scope by-scope :creators creators :children children}))
+    {:by-scope by-scope :creators creators :children children :tables (comparison-index plan)}))
 
 
 (defn- frame-ports
@@ -134,13 +145,21 @@
               (recur source (conj seen address))))))))
 
 
+(defn- local-tables
+  [plan tables local]
+  (reduce-kv (fn [result table scopes]
+               (assoc result table (into {} (mapcat scopes) local)))
+             plan tables))
+
+
 (defn- comparison-plan
-  [plan nodes]
+  [plan nodes tables local]
   (let [constants (into #{} (keep (fn [[address expr]]
                                     (when (and (#{:read :literal} (:op expr)) (= :any (:type expr))
                                                (forwarded-nil? plan address))
                                       address))) nodes)]
-    (cond-> (assoc plan :expressions nodes)
+    ;; The nil proof above still sees the complete graph, including external reads.
+    (cond-> (assoc (local-tables plan tables local) :expressions nodes)
       (seq constants)
       (-> (update :expressions merge (zipmap constants (repeat {:op :literal :type :any :value nil})))
           (update :value-obligations #(apply dissoc % constants))))))
@@ -160,12 +179,12 @@
 
 
 (defn- checked
-  [analysis plan {:keys [children by-scope creators]} inputs root]
+  [analysis plan {:keys [children by-scope creators tables]} inputs root]
   (let [local (children root)
         scopes (select-keys (:scopes plan) local)
         once? (once-per-input? (scopes root))]
     (when (every? shareable? (vals (if once? (dissoc scopes root) scopes)))
-      (let [comparison (comparison-plan plan (into {} (mapcat by-scope) local))
+      (let [comparison (comparison-plan plan (into {} (mapcat by-scope) local) tables local)
             nodes (canonical-inputs analysis plan (:expressions comparison) scopes)
             closed (into #{} (comp (keep (:closures plan {})) (mapcat :call-sites) (map :address)) (keys nodes))
             supplied (into [] (comp (filter #(= :supplied (:op (val %)))) (map key) (remove closed)) nodes)
@@ -221,7 +240,7 @@
 
 
 (defn- guard-program
-  [analysis plan {:keys [children by-scope creators]} root]
+  [analysis plan {:keys [children by-scope creators tables]} root]
   (let [local (children root)
         scopes (select-keys (:scopes plan) local)
         nodes (canonical-inputs analysis plan (into {} (mapcat by-scope) local) scopes)
@@ -231,7 +250,7 @@
                (not-any? #(or (= :supplied (:op %)) (:resolver-call? %)) (vals nodes)))
       (let [relative (update-vals nodes #(if (selector-input? analysis plan external %)
                                            (dissoc % :lexical-value-owner) %))]
-        (when-let [program (scoped/program analysis (assoc plan :scopes scopes :expressions relative)
+        (when-let [program (scoped/program analysis (assoc (local-tables plan tables local) :scopes scopes :expressions relative)
                                            root external creators (constantly true))]
           [(:target-id (scopes root)) external program])))))
 

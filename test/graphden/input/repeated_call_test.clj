@@ -74,6 +74,17 @@
                   (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))
 
 
+(deftest guard-comparison-keeps-all-local-checks-even-without-expression-rows
+  (let [{:keys [left right anchor plan analysis]} (scenario)
+        guarded #(repeated/guarded-groups % analysis {anchor [left right]})
+        field [(random-uuid)]]
+    (doseq [table [:value-obligations :container-obligations :whole-record-inputs :host-input-domains]]
+      (let [one (assoc-in plan [table [left field]] [:text])
+            both (assoc-in one [table [right field]] [:text])]
+        (is (thrown? clojure.lang.ExceptionInfo (guarded one)))
+        (is (seq (guarded both)))))))
+
+
 (deftest independently-supplied-command-inputs-do-not-share-a-memo
   (let [{:keys [left right optional plan analysis]} (scenario)
         calls [left right]

@@ -605,10 +605,16 @@
                    :root-entry {:fn-id id :namespace "sample.store" :name :list-colors :share-read? true
                                 :args {} :effects #{:db} :return [:list :text]}}
         entry (assoc signature :target-id id)
-        check (fn [node]
-                (#'memo/constant-reads {:scopes {scope node}}
-                                       {:scopes {(second scope) {:signature-source signature}}}))]
+        analyzed {:fn-id id :bindings {} :signature-source signature}
+        reads (fn [node source]
+                (#'memo/constant-reads {:scopes {scope node}} {:scopes {(second scope) source}}))
+        check #(reads % analyzed)
+        alias-id (random-uuid)
+        derived (assoc entry :target-id alias-id)
+        inherited (assoc analyzed :fn-id alias-id)]
     (is (= #{scope} (check entry)))
+    (is (= #{scope} (reads derived inherited)))
+    (is (empty? (reads derived (assoc inherited :bindings {:query {}}))))
     (doseq [changed [(assoc entry :target-id (random-uuid))
                      (assoc-in entry [:root-entry :effects] #{:time})
                      (assoc-in entry [:root-entry :args] {:query :text})

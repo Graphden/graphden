@@ -91,8 +91,9 @@
   (into #{}
         (keep (fn [[scope {:keys [target-id root-entry]}]]
                 (when (and (true? (:share-read? root-entry)) (= {} (:args root-entry))
-                           (= target-id (:fn-id root-entry))
-                           (list-domain/native? analysis scopes scope target-id {} (:return root-entry) #{:db}))
+                           (= target-id (get-in analysis [:scopes (second scope) :fn-id]))
+                           (empty? (get-in analysis [:scopes (second scope) :bindings]))
+                           (list-domain/native? analysis scopes scope (:fn-id root-entry) {} (:return root-entry) #{:db}))
                   scope)))
         scopes))
 

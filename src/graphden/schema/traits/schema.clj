@@ -53,7 +53,7 @@
 
       (ds/add-entity :binding-trait binding-trait-entity-uuid
                      {:binding-id {:uuid binding-trait-binding-id-field-uuid
-                                   :type :ref :ref-entity :binding}
+                                   :type :ref :ref-entity :input-binding}
                       :trait-id {:uuid binding-trait-trait-id-field-uuid
                                  :type :ref :ref-entity :trait}})
       (ds/add-constraint :binding-trait {:type :unique :fields [:binding-id :trait-id]})))

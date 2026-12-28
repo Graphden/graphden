@@ -416,7 +416,11 @@
           {}
           conflicts)]
     (doseq [[version-entity records] by-version-entity]
-      (sp/create-entities base-storage version-entity records))))
+      (if (= :input-binding-version version-entity)
+        (doseq [{:keys [fn-id input-binding-id] :as record} records]
+          (input-access/with-binding-write fn-id input-binding-id
+                                           #(sp/create-entities base-storage version-entity [record])))
+        (sp/create-entities base-storage version-entity records)))))
 
 
 (defn- branch-ancestor-ids
@@ -842,8 +846,11 @@
                (try
                  (let [merge-record (create-merge-record! storage source-branch-id
                                                           target-branch-id merge-ts structured-context conflict-resolutions)]
-                   (apply-resolutions! storage conflicts conflict-resolutions
-                                       target-branch-id merge-ts)
+                   (apply-resolutions! storage
+                                       (if (:input-versions-materialized? merge-record)
+                                         (remove #(= :input-binding (:entity-name %)) conflicts)
+                                         conflicts)
+                                       conflict-resolutions target-branch-id merge-ts)
                    ;; The merge may introduce a resolved-view name or list
                    ;; position collision between distinct identities.
                    (assert-merge-preserves-uniqueness! storage source-branch-id

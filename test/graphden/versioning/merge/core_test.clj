@@ -17,6 +17,7 @@
    `^:serial` pin on this NS."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.input.access :as access]
     [graphden.schema.graph.schema :as gds]
     [graphden.schema.malli.core :as mds]
     [graphden.schema.protocol.protocol :as ds]
@@ -63,6 +64,10 @@
         s (sp/create-entity versioned :slot
                             {:name "x"
                              :type-fn-id (:id f)})]
+    (let [input (:id (sp/create-entity versioned :fn {:name "contract"}))]
+      (sp/create-entity versioned :fn-slot {:fn-id input :slot-id (:id s) :position 0})
+      (binding [access/*package-input-types* {(:id f) input}]
+        (sp/update-entity versioned :fn (:id f) {:input-type-fn-id input})))
     {:storage versioned :base base :fn-id (:id f) :slot-id (:id s)}))
 
 
@@ -70,15 +75,24 @@
   "The binding's `:value` as `storage`'s current branch resolves it —
    nil while the branch cannot see a version of it."
   [storage binding-id]
-  (:value (sp/read-entity storage :binding binding-id)))
+  (:value (sp/read-entity storage :input-binding binding-id)))
 
 
 (defn- create-binding-on-current!
   "Helper: write a binding via the versioned wrapper so a version
    row lands on the storage's current branch."
   [versioned fn-id slot-id value]
-  (sp/create-entity versioned :binding
-                    {:fn-id fn-id :slot-id slot-id :value value}))
+  (let [id (random-uuid)]
+    (access/with-binding-write fn-id id
+                               #(sp/create-entity versioned :input-binding
+                                                  {:id id :fn-id fn-id :target-path [slot-id] :scope-path []
+                                                   :expression-kind "value" :value-present true :value value}))))
+
+
+(defn- set-input!
+  [storage row value]
+  (access/with-binding-write (:fn-id row) (:id row)
+                             #(sp/update-entity storage :input-binding (:id row) {:value value})))
 
 
 ;; === Trait CRUD ===
@@ -158,7 +172,7 @@
         (is (true? blocked?))
         (is (= 1 (count protected-transfers)))
         (is (= (:id b) (:binding-id (first protected-transfers))))
-        (is (= :binding (:entity-type (first protected-transfers)))))
+        (is (= :input-binding (:entity-type (first protected-transfers)))))
       (sp/close storage))))
 
 
@@ -172,7 +186,7 @@
             feature-storage (vs/switch-branch storage (:id source))]
         ;; Write a new version on feature — binding-id IS on target,
         ;; so it's an overwrite-not-transfer.
-        (sp/update-entity feature-storage :binding (:id b) {:value "feature-secret"})
+        (set-input! feature-storage b "feature-secret")
         (let [{:keys [blocked?]}
               (mp/detect-protected-transfers storage (:id source))]
           (is (false? blocked?)
@@ -342,10 +356,10 @@
           source (vs/create-branch! storage "feature")
           feature (vs/switch-branch storage (:id source))]
       ;; feature: binding value=20
-      (sp/update-entity feature :binding (:id b) {:value 20})
+      (set-input! feature b 20)
       ;; main: binding value=11 (creates conflict — both branches modified
       ;; after fork point).
-      (sp/update-entity storage :binding (:id b) {:value 11})
+      (set-input! storage b 11)
       (let [{:keys [conflicts]} (vs/detect-conflicts storage (:id source))]
         (is (seq conflicts) "expected a conflict on the binding"))
       ;; Merge with explicit :source resolution — apply-resolutions!
@@ -355,13 +369,13 @@
                 {:authenticated? true :user-id "reviewer-7"
                  :user {:display-name "Reviewer"}}]
         (vs/merge-branch! storage (:id source)
-                          {:conflict-resolutions {[:binding (:id b)] :source}}))
+                          {:conflict-resolutions {[:input-binding (:id b)] :source}}))
       ;; Main should now resolve to feature's value (20).
-      (let [resolved (sp/read-entity storage :binding (:id b))]
+      (let [resolved (sp/read-entity storage :input-binding (:id b))]
         (is (= 20 (:value resolved))
             "main now sees feature's value after :source resolution"))
-      (let [versions (sp/query-entities storage :binding-version
-                                        {:binding-id (:id b)})
+      (let [versions (sp/query-entities storage :input-binding-version
+                                        {:input-binding-id (:id b)})
             resolution (last (sort-by :created-at versions))]
         (is (= "reviewer-7" (:author-id resolution)))
         (is (= "Reviewer" (:author-label resolution))))
@@ -378,8 +392,8 @@
           b (create-binding-on-current! storage fn-id slot-id 10)
           source (vs/create-branch! storage "feature")
           feature (vs/switch-branch storage (:id source))]
-      (sp/update-entity feature :binding (:id b) {:value 20})
-      (sp/update-entity storage :binding (:id b) {:value 11})
+      (set-input! feature b 20)
+      (set-input! storage b 11)
       (is (seq (:conflicts (vs/detect-conflicts storage (:id source))))
           "expected a conflict on the binding")
       ;; Inject a failure into the resolution write only. `create-merge-record!`
@@ -396,12 +410,12 @@
         (binding [pg-crud/*create-entities-override*
                   (fn [& _] (throw (ex-info "boom" {:injected true})))]
           (try (vs/merge-branch! storage (:id source)
-                                 {:conflict-resolutions {[:binding (:id b)] :source}})
+                                 {:conflict-resolutions {[:input-binding (:id b)] :source}})
                (catch clojure.lang.ExceptionInfo _ (reset! threw? true))))
         (is @threw? "merge propagates the injected resolution-write failure"))
       (is (empty? (sp/query-entities base :branch-merge {:source-branch-id (:id source)}))
           "branch-merge record rolled back with the failed resolution write")
-      (is (= 11 (:value (sp/read-entity storage :binding (:id b))))
+      (is (= 11 (:value (sp/read-entity storage :input-binding (:id b))))
           "main unchanged — the merge did not partially apply")
       (sp/close storage))))
 
@@ -419,12 +433,16 @@
                                       :branch-local? true})
           slot (sp/create-entity storage :slot
                                  {:name "port" :type-fn-id (:id local-fn)})
+          input (:id (sp/create-entity storage :fn {:name "runtime-input"}))
+          _ (sp/create-entity storage :fn-slot {:fn-id input :slot-id (:id slot) :position 0})
+          _ (binding [access/*package-input-types* {(:id local-fn) input}]
+              (sp/update-entity storage :fn (:id local-fn) {:input-type-fn-id input}))
           b (create-binding-on-current! storage (:id local-fn) (:id slot) 3000)
           source (vs/create-branch! storage "prod")
           feature (vs/switch-branch storage (:id source))]
       (bl/invalidate! base)
-      (sp/update-entity feature :binding (:id b) {:value 8080})
-      (sp/update-entity storage :binding (:id b) {:value 5000})
+      (set-input! feature b 8080)
+      (set-input! storage b 5000)
       (let [{:keys [conflicts]} (vs/detect-conflicts storage (:id source))]
         (is (empty? (filter #(= (:id b) (:entity-id %)) conflicts))
             "branch-local fn's binding must be skipped, not a conflict"))
@@ -439,8 +457,8 @@
           b (create-binding-on-current! storage fn-id slot-id 10)
           source (vs/create-branch! storage "feature")
           feature (vs/switch-branch storage (:id source))]
-      (sp/update-entity feature :binding (:id b) {:value 20})
-      (sp/update-entity storage :binding (:id b) {:value 11})
+      (set-input! feature b 20)
+      (set-input! storage b 11)
       (try
         (vs/merge-branch! storage (:id source))
         (is false "merge-branch! should have thrown")
@@ -483,7 +501,7 @@
     (testing "a source-branch binding-version surfaces its owner fn-id"
       ;; Edit the binding on the feature branch → binding-version{feature}
       ;; whose denormalised :fn-id is the owner.
-      (sp/update-entity feature :binding (:id b) {:value 20})
+      (set-input! feature b 20)
       (is (= #{fn-id} (mrg/merge-affected-fn-ids base (:id source)))))
     (testing "empty for a source branch with no own version rows"
       (let [empty-source (vs/create-branch! storage "empty-feature")]
@@ -533,7 +551,7 @@
         (is (zero? (mp/count-valid-approvals base src-id target-id #{"nobody"} nil false))
             "no listed reviewer approved"))
       (testing "editing the source advances the stamp → prior approvals go stale → 0"
-        (sp/update-entity src-storage :binding (:id b) {:value "v2"})
+        (set-input! src-storage b "v2")
         (is (not= stamp1 (mp/branch-content-stamp base src-id))
             "content stamp advances after an edit")
         (is (zero? (count* nil false))
@@ -617,10 +635,10 @@
         main (vs/current-branch-id storage)
         r (vs/create-branch! storage "tr-R")
         on-r (vs/switch-branch storage (:id r))
-        _ (sp/update-entity on-r :binding (:id b) {:value "vR"})
+        _ (set-input! on-r b "vR")
         s2 (vs/create-branch! on-r "tr-S")
         gated (atom [])
-        bmain #(:value (sp/read-entity (vs/switch-branch storage main) :binding (:id b)))]
+        bmain #(:value (sp/read-entity (vs/switch-branch storage main) :input-binding (:id b)))]
     (is (= "v0" (bmain)))
     (testing "one call carries R's change; the gate saw R and then S"
       (let [record (mp/merge-transitively! (vs/switch-branch storage main) (:id s2) {}
@@ -631,7 +649,7 @@
         (is (= "vR" (bmain)))))
     (testing "a fork off the target inherits nothing the target lacks — no steps, no gate calls for others"
       (let [f (vs/create-branch! (vs/switch-branch storage main) "tr-F")
-            _ (sp/update-entity (vs/switch-branch storage (:id f)) :binding (:id b) {:value "vF"})
+            _ (set-input! (vs/switch-branch storage (:id f)) b "vF")
             seen (atom [])
             record (mp/merge-transitively! (vs/switch-branch storage main) (:id f) {}
                                            (fn [_ bid] (swap! seen conj bid)))]
@@ -640,7 +658,7 @@
         (is (= "vF" (bmain)))))
     (testing "a step the gate refuses stops the run and names the step"
       (let [r2 (vs/create-branch! (vs/switch-branch storage main) "tr-R2")
-            _ (sp/update-entity (vs/switch-branch storage (:id r2)) :binding (:id b) {:value "vR2"})
+            _ (set-input! (vs/switch-branch storage (:id r2)) b "vR2")
             s3 (vs/create-branch! (vs/switch-branch storage (:id r2)) "tr-S3")
             ex (try (mp/merge-transitively! (vs/switch-branch storage main) (:id s3) {}
                                             (fn [_ bid]

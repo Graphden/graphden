@@ -12,6 +12,7 @@
    - arg-trait: assigns trait to arg"
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.input.access :as access]
     [graphden.schema.graph.schema :as gds]
     [graphden.schema.malli.core :as mds]
     [graphden.schema.protocol.protocol :as ds]
@@ -27,6 +28,15 @@
 
 (use-fixtures :once (th/create-container-fixture #'*container*))
 (use-fixtures :each (th/create-clean-db-fixture #'*container*))
+
+
+(defn- input!
+  [storage owner field value]
+  (let [id (random-uuid)]
+    (access/with-binding-write owner id
+                               #(sp/create-entity storage :input-binding
+                                                  {:id id :fn-id owner :scope-path [] :target-path [field]
+                                                   :expression-kind "value" :value value :value-present true}))))
 
 
 (defn- create-test-storage
@@ -82,10 +92,7 @@
           slot (sp/create-entity storage :slot
                                  {:name "password"
                                   :type-fn-id (:id base-fn)})
-          b-row (sp/create-entity storage :binding
-                                  {:fn-id (:id base-fn)
-                                   :slot-id (:id slot)
-                                   :value "secret123"})
+          b-row (input! storage (:id base-fn) (:id slot) "secret123")
           trait (sp/create-entity storage :trait
                                   {:name "secret"
                                    :description "Should be hidden"})
@@ -105,10 +112,7 @@
           slot (sp/create-entity storage :slot
                                  {:name "x"
                                   :type-fn-id (:id base-fn)})
-          b-row (sp/create-entity storage :binding
-                                  {:fn-id (:id base-fn)
-                                   :slot-id (:id slot)
-                                   :value "test"})
+          b-row (input! storage (:id base-fn) (:id slot) "test")
           trait (sp/create-entity storage :trait {:name "my-trait"})]
       (sp/create-entity storage :binding-trait
                         {:binding-id (:id b-row)
@@ -129,10 +133,7 @@
           slot (sp/create-entity storage :slot
                                  {:name "val"
                                   :type-fn-id (:id base-fn)})
-          b-row (sp/create-entity storage :binding
-                                  {:fn-id (:id base-fn)
-                                   :slot-id (:id slot)
-                                   :value "myval"})
+          b-row (input! storage (:id base-fn) (:id slot) "myval")
           trait1 (sp/create-entity storage :trait {:name "trait-a"})
           trait2 (sp/create-entity storage :trait {:name "trait-b"})
           _ (sp/create-entity storage :binding-trait

@@ -59,13 +59,13 @@
         source-versions (into []
                               (remove :deleted-at)
                               (sp/query-latest-per-group
-                                base-storage :binding-version
+                                base-storage :input-binding-version
                                 {:branch-id source-branch-id}
-                                [:binding-id :branch-id]))
-        target-versions (sp/query-entities base-storage :binding-version
+                                [:input-binding-id :branch-id]))
+        target-versions (sp/query-entities base-storage :input-binding-version
                                            {:branch-id target-branch-id})
-        target-binding-ids (into #{} (map :binding-id) target-versions)]
-    (vec (remove #(contains? target-binding-ids (:binding-id %)) source-versions))))
+        target-binding-ids (into #{} (map :input-binding-id) target-versions)]
+    (vec (remove #(contains? target-binding-ids (:input-binding-id %)) source-versions))))
 
 
 (defn detect-protected-transfers
@@ -79,10 +79,10 @@
                     (let [transferred (transferred-source-versions
                                         base-storage source-branch-id target-branch-id)]
                       (vec (for [v transferred
-                                 :when (contains? protected-ids (:binding-id v))]
-                             {:binding-id (:binding-id v)
-                              :entity-type :binding
-                              :version v}))))]
+                                 :when (contains? protected-ids (:input-binding-id v))]
+                             {:binding-id (:input-binding-id v)
+                              :entity-type :input-binding
+                              :version (select-keys v [:id :fn-id :branch-id :created-at])}))))]
     {:protected-transfers (or transfers [])
      :blocked? (boolean (seq transfers))}))
 
@@ -135,8 +135,7 @@
 
 
 (def ^:private branch-content-version-entities
-  [:fn-version :fn-slot-version :binding-version
-   :binding-list-item-version :resource-override-version])
+  (mapv :version-entity (vals res/entity-config)))
 
 
 (defn branch-content-stamp

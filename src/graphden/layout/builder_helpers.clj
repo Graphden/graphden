@@ -134,7 +134,8 @@
    can `merge` unconditionally."
   [lookups arg]
   (let [{:keys [fn-map slot-owner]} lookups
-        owner (when (:source-id arg) (get slot-owner (:slot-id arg)))]
+        owner (when-let [source (:source-id arg)]
+                (or (get-in lookups [:arg-map source :fn-id]) (get slot-owner (:slot-id arg))))]
     (if (and owner (not= owner (:fn-id arg)))
       (let [ancestor-fns (loop [acc [], cs (rest (data/get-inheritance-chain* (:fn-id arg) lookups))]
                            (cond

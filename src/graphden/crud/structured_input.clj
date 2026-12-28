@@ -10,6 +10,7 @@
     [graphden.input.analysis :as analysis]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.inheritance :as inheritance]
     [graphden.input.metadata :as metadata]
     [graphden.input.read-view :as read-view]
     [graphden.input.rows :as rows]
@@ -416,7 +417,9 @@
 
 (defn- direct-fields
   [ctx root]
-  (let [declared (descriptor/resolve-contract ctx root)
+  (let [declared (if (seq (get-in ctx [:fns root :parent-ids]))
+                   (:contract (inheritance/declared-view ctx root))
+                   (descriptor/resolve-contract ctx root))
         owned (filter #(= root (:fn-id %)) (vals (:bindings ctx)))
         by-address (rows/state owned)
         aliases (for [row owned :when (and (:public-name row) (empty? (:scope-path row)))]

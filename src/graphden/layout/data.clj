@@ -225,7 +225,8 @@
     (doseq [fid chain
             ;; A repeated rename leaves its historical view rows intact.
             ;; Emit the newest source-chain leaf first so it hides them.
-            fs (compile.lookups/active-fn-slots (get own-fn-slots fid []) slot-by-id)]
+            :let [container (or (get-in fn-by-id [fid :input-type-fn-id]) fid)]
+            fs (compile.lookups/active-fn-slots (get own-fn-slots container []) slot-by-id)]
       (emit fid (:slot-id fs)))
     (doseq [b (get binding-extra-by-fn fn-id [])]
       (emit nil (:slot-id b)))
@@ -423,15 +424,25 @@
   ;; Deep-free/HOF analysis uses the compiler's indices and per-fn caches.
   ;; Keep their construction shared so layout never falls back to rescanning
   ;; the whole graph for every visited binding.
-  (assoc (compile.lookups/build-lookups graph)
-         :arg-map (into {} (map (juxt :id identity)) args)
-         :args-by-fn (reduce (fn [m a]
-                               (if-let [fn-id (:fn-id a)]
-                                 (update m fn-id (fnil conj []) a)
-                                 m))
-                             {} args)
-         :slot-owner (into {} (map (juxt :slot-id :fn-id)) fn-slots)
-         :fns-by-name (group-by #(keyword (:name %)) (filter :name fns))))
+  (let [lookups (compile.lookups/build-lookups graph)
+        members (:fn-slots-by-fn lookups)
+        ;; Reuse declaration order for every callable using a record. The
+        ;; same record can supply fields to several independent callables.
+        declared (reduce (fn [index {:keys [id input-type-fn-id]}]
+                           (if input-type-fn-id
+                             (assoc index id (get members input-type-fn-id []))
+                             index))
+                         members fns)]
+    (assoc lookups
+           :fn-slots-by-fn declared
+           :arg-map (into {} (map (juxt :id identity)) args)
+           :args-by-fn (reduce (fn [m a]
+                                 (if-let [fn-id (:fn-id a)]
+                                   (update m fn-id (fnil conj []) a)
+                                   m))
+                               {} args)
+           :slot-owner (into {} (map (juxt :slot-id :fn-id)) fn-slots)
+           :fns-by-name (group-by #(keyword (:name %)) (filter :name fns)))))
 
 
 (defonce ^:private cached-build-lookups-state (atom []))

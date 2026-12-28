@@ -78,7 +78,7 @@
         checked (atom [])]
     (with-redefs [runtime/ctx-reverse-deps (constantly {a #{b c} b #{c} c #{d}})
                   type-check/type-check-fn-after-mutation!
-                  (fn [_ id] (swap! checked conj id) nil)]
+                  (fn [_ id {:keys [record-structured!]}] (is (fn? record-structured!)) (swap! checked conj id) nil)]
       (is (= #{c d} (type-check/recheck-deleted-fns! {} nil #{a b})))
       (is (= [c d] @checked)))))
 

@@ -93,24 +93,12 @@
         handler (sp/create-entity storage :fn
                                   {:name handler-name
                                    :parent-ids nil})
-        host (sp/create-entity storage :fn
-                               {:name host-name
-                                :parent-ids [(:id parent)]})
+        host (setup/create-composed-fn! storage host-name (:id parent))
         slot (sp/create-entity storage :slot
                                {:name (str host-name "-slot")
                                 :type-fn-id type-fn-id})
-        _ (sp/create-entity storage :fn-slot
-                            {:fn-id (:id host)
-                             :slot-id (:id slot)
-                             :position 0})
-        ;; Skip :override-kind — the test storage's codec roundtrip
-        ;; on enum columns would trip update-entity's read-then-write
-        ;; cycle (see `feedback_codec_field_specs`). The tighten path
-        ;; under test doesn't depend on the override-kind value.
-        the-binding (sp/create-entity storage :binding
-                                      {:fn-id (:id host)
-                                       :slot-id (:id slot)
-                                       :ref-fn-id (:id handler)})]
+        _ (setup/attach-slot! storage (:id host) (:id slot) 0)
+        the-binding (setup/bind-ref! storage (:id host) (:id slot) (:id handler))]
     ;; Record rich-types so the bound-callable effect check can read
     ;; the handler's :effects. Without this, ref-effects defaults to
     ;; #{} and any narrowing is allowed (silent gap). Keyed by the
@@ -143,7 +131,7 @@
                  (get-in result [:result :constraint])))
           ;; Binding row now has :type-override-fn-id pointing at the
           ;; new anon row; storage upsert dedupes on subsequent calls.
-          (let [b (sp/read-entity storage :binding binding-id)]
+          (let [b (sp/read-entity storage :input-binding binding-id)]
             (is (= (get-in result [:result :type-override-fn-id])
                    (:type-override-fn-id b)))))
         (finally (sp/close storage))))))
@@ -159,7 +147,7 @@
           (is (= 400 (:status result)))
           (is (re-find #"produces effects" (:reason result)))
           ;; No write happened — type-override-fn-id stays nil.
-          (let [b (sp/read-entity storage :binding binding-id)]
+          (let [b (sp/read-entity storage :input-binding binding-id)]
             (is (nil? (:type-override-fn-id b)))))
         (finally (sp/close storage))))))
 
@@ -188,18 +176,12 @@
     (let [storage (setup/create-test-storage)]
       (try
         (let [base (setup/create-base-fn! storage "int-host-base")
-              host (sp/create-entity storage :fn
-                                     {:name "int-host"
-                                      :parent-ids [(:id base)]})
+              host (setup/create-composed-fn! storage "int-host" (:id base))
               slot (sp/create-entity storage :slot
                                      {:name "n"
                                       :type-fn-id (records/primitive-fn-id :int)})
-              _ (sp/create-entity storage :fn-slot
-                                  {:fn-id (:id host) :slot-id (:id slot) :position 0})
-              the-binding (sp/create-entity storage :binding
-                                            {:fn-id (:id host)
-                                             :slot-id (:id slot)
-                                             :value 42})
+              _ (setup/attach-slot! storage (:id host) (:id slot) 0)
+              the-binding (setup/bind-value! storage (:id host) (:id slot) 42)
               result (tighten-effects-impl! storage (:id the-binding) ["io"])]
           (is (= 400 (:status result)))
           (is (re-find #"not an fn-type" (:reason result))))
@@ -238,21 +220,15 @@
               ;; Slot type: [:fn {:request :jsonb} :wide-resp]
               type-fn-id (make-fn-type-row! storage {:request :jsonb} :wide-resp nil)
               parent (setup/create-base-fn! storage "parent-of-narrow-host")
-              host (sp/create-entity storage :fn
-                                     {:name "narrow-host"
-                                      :parent-ids [(:id parent)]})
+              host (setup/create-composed-fn! storage "narrow-host" (:id parent))
               handler (sp/create-entity storage :fn
                                         {:name "narrow-handler"
                                          :parent-ids nil})
               slot (sp/create-entity storage :slot
                                      {:name "callback"
                                       :type-fn-id type-fn-id})
-              _ (sp/create-entity storage :fn-slot
-                                  {:fn-id (:id host) :slot-id (:id slot) :position 0})
-              the-binding (sp/create-entity storage :binding
-                                            {:fn-id (:id host)
-                                             :slot-id (:id slot)
-                                             :ref-fn-id (:id handler)})
+              _ (setup/attach-slot! storage (:id host) (:id slot) 0)
+              the-binding (setup/bind-ref! storage (:id host) (:id slot) (:id handler))
               _ ((requiring-resolve 'graphden.executor.registry.core/record-rich-types-raw!)
                  :narrow-handler {:return :null :args {} :effects #{}})
               ;; Narrow ret to :narrow-resp
@@ -279,21 +255,15 @@
               ;; fewer fields → wider). Rejected.
               type-fn-id (make-fn-type-row! storage {} :narrow-resp nil)
               parent (setup/create-base-fn! storage "parent-of-widen-host")
-              host (sp/create-entity storage :fn
-                                     {:name "widen-host"
-                                      :parent-ids [(:id parent)]})
+              host (setup/create-composed-fn! storage "widen-host" (:id parent))
               handler (sp/create-entity storage :fn
                                         {:name "widen-handler"
                                          :parent-ids nil})
               slot (sp/create-entity storage :slot
                                      {:name "callback"
                                       :type-fn-id type-fn-id})
-              _ (sp/create-entity storage :fn-slot
-                                  {:fn-id (:id host) :slot-id (:id slot) :position 0})
-              the-binding (sp/create-entity storage :binding
-                                            {:fn-id (:id host)
-                                             :slot-id (:id slot)
-                                             :ref-fn-id (:id handler)})
+              _ (setup/attach-slot! storage (:id host) (:id slot) 0)
+              the-binding (setup/bind-ref! storage (:id host) (:id slot) (:id handler))
               _ ((requiring-resolve 'graphden.executor.registry.core/record-rich-types-raw!)
                  :widen-handler {:return :null :args {} :effects #{}})
               result (tighten-fn-type-impl! storage (:id the-binding)

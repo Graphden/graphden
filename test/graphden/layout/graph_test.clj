@@ -27,8 +27,9 @@
   "Run the full layout pipeline against the live storage graph."
   ([storage root-id] (layout storage root-id {}))
   ([storage root-id expansions]
-   (lc/compute-layout (lg/load-graph-entities-uncached storage)
-                      root-id expansions)))
+   (let [declarations (dissoc (lg/load-graph-entities-uncached storage) :args)
+         {:keys [graph labels]} (entities/root-input-view {:storage storage} declarations root-id)]
+     (assoc (lc/compute-layout (lg/ensure-synth-args graph) root-id expansions) :labels labels))))
 
 
 (defn- fn-nodes
@@ -47,13 +48,14 @@
             slot (setup/create-slot! storage "a" :int)
             _    (setup/attach-slot! storage (:id base) (:id slot) 0)
             ge   (lg/load-graph-entities-uncached storage)]
-        (testing "load-graph-entities-uncached returns the 5 tables + derived :args"
+        (testing "shared declarations contain no stored input expressions"
           (is (every? #(contains? ge %)
-                      [:fns :slots :fn-slots :bindings :list-items :args])))
+                      [:fns :slots :fn-slots :args]))
+          (is (not (contains? ge :input-bindings))))
 
         (testing "derive-fn-slot-views emits an anchor row per (fn, slot)"
           (let [rows (lg/derive-fn-slot-views ge)
-                a-row (first (filter #(= "a" (:name %)) rows))]
+                a-row (first (filter #(and (= "a" (:name %)) (= (:id base) (:fn-id %))) rows))]
             (is (some? a-row))
             (is (= (:id base) (:fn-id a-row)))))
 
@@ -88,8 +90,9 @@
           (is (some #(= (str (:id c)) (:originalFnId (:data %)))
                     (fn-nodes result))
               "the root fn renders as a node")
-          (is (some #(= "5" (str (:label (:data %)))) (:nodes result))
-              "the value-bound arg renders"))
+          (is (= [{:label "a" :kind "value"}] (:labels result)))
+          (is (not-any? #(= "5" (str (:label (:data %)))) (:nodes result))
+              "a layout discloses the field name without leaking its literal"))
         (finally (sp/close storage))))))
 
 
@@ -256,24 +259,17 @@
 ;; ============================================================================
 
 (deftest layout-sequence-binding-test
-  (testing "a :list-append binding with items renders the sequence chain"
+  (testing "a sequence is one field, with no item values in the shared graph"
     (let [storage (setup/create-test-storage)]
       (try
         (let [base (setup/create-base-fn! storage "lg-seq-base")
               slot (setup/create-slot! storage "items" :sequence)
               _    (setup/attach-slot! storage (:id base) (:id slot) 0)
               c    (setup/create-composed-fn! storage "lg-seq-fn" (:id base))
-              bind (sp/create-entity storage :binding
-                                     {:fn-id (:id c) :slot-id (:id slot)
-                                      :list-append true})
-              _    (sp/create-entity storage :binding-list-item
-                                     {:binding-id (:id bind) :position 0 :value 1})
-              _    (sp/create-entity storage :binding-list-item
-                                     {:binding-id (:id bind) :position 1 :value 2})
+              _ (setup/bind-value! storage (:id c) (:id slot) [10001 10002])
               result (layout storage (:id c))]
-          (is (seq (:nodes result)))
-          (is (some #(= "1" (str (:label (:data %)))) (:nodes result))
-              "the first sequence item renders"))
+          (is (= [{:label "items" :kind "value"}] (:labels result)))
+          (is (not-any? #(#{"10001" "10002"} (str (get-in % [:data :label]))) (:nodes result))))
         (finally (sp/close storage))))))
 
 
@@ -398,10 +394,7 @@
 
 
 (deftest layout-optional-arg-test
-  (testing "an unbound optional slot renders as a uniform placeholder
-            edge flagged :optionalArg (unified-arg-edges —
-            the compact badge strip is gone; provenance is a style
-            gradation on the SAME shape every argument gets)"
+  (testing "an optional field has no synthetic edit edge"
     (let [storage (setup/create-test-storage)]
       (try
         (let [base (setup/create-base-fn! storage "lg-opt-base")
@@ -412,28 +405,10 @@
               _    (setup/attach-slot! storage (:id base) (:id slot) 0)
               c    (setup/create-composed-fn! storage "lg-opt-fn" (:id base))
               root (:id c)
-              graph (lg/load-graph-entities-uncached storage)
-              with-input (update graph :fns (fn [rows]
-                                              (mapv #(cond-> % (= root (:id %)) (assoc :input-type-fn-id root)) rows)))
-              result (lc/compute-layout graph root {})
-              structured (lc/compute-layout with-input root {})
-              edge (some (fn [e]
-                           (let [d (:data e)]
-                             (when (and (:isUnset d) (= "opt" (:argName d))) d)))
-                         (:edges result))
-              node (when edge
-                     (some (fn [n]
-                             (when (= (:target edge) (:id (:data n)))
-                               (:data n)))
-                           (:nodes result)))]
+              result (layout storage root)]
           (is (seq (:nodes result)))
-          (is edge "the optional arg is an unset placeholder edge")
-          (is (:optionalArg edge) "the edge carries the :optionalArg flag")
-          (is (:isPlaceholder node) "its target is a placeholder node")
-          (is (:optionalArg node) "the node carries the flag too (styles the + binder)")
-          (is (seq (:nodes structured)))
-          (is (not-any? (comp :isUnset :data) (:edges structured)))
-          (is (not-any? (comp :isPlaceholder :data) (:nodes structured)))
+          (is (not-any? (comp :isUnset :data) (:edges result)))
+          (is (not-any? (comp :isPlaceholder :data) (:nodes result)))
           (is (no-badge-arrays? result)
               "no node resurrects the retired :optionalArgs/:hofCapturedArgs arrays"))
         (finally (sp/close storage))))))
@@ -462,39 +437,23 @@
 ;; ============================================================================
 
 (deftest layout-inheritance-source-test
-  (testing "an inherited slot's value-arg node carries the ancestor chain"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [base   (setup/create-base-fn! storage "lg-src-base")
-              slot   (setup/create-slot! storage "a" :int)
-              _      (setup/attach-slot! storage (:id base) (:id slot) 0)
-              child  (setup/create-composed-fn! storage "lg-src-child" (:id base))
-              _      (setup/bind-value! storage (:id child) (:id slot) 7)
-              result (layout storage (:id child))
-              arg-node (first (filter #(= "7" (str (:label (:data %))))
-                                      (:nodes result)))]
-          (is (some? arg-node) "the inherited value-arg renders")
-          (is (= [{:fnId (str (:id base)) :fnName "lg-src-base"}]
-                 (:sourceChain (:data arg-node)))
-              "sourceChain walks :source-id to the slot-owning ancestor"))
-        (finally (sp/close storage)))))
-  (testing "a two-level inheritance chain surfaces both ancestors"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [base  (setup/create-base-fn! storage "lg-src2-base")
-              slot  (setup/create-slot! storage "a" :int)
-              _     (setup/attach-slot! storage (:id base) (:id slot) 0)
-              mid   (setup/create-composed-fn! storage "lg-src2-mid" (:id base))
-              child (setup/create-composed-fn! storage "lg-src2-child" (:id mid))
-              _     (setup/bind-value! storage (:id child) (:id slot) 9)
-              result (layout storage (:id child))
-              arg-node (first (filter #(= "9" (str (:label (:data %))))
-                                      (:nodes result)))]
-          (is (= [{:fnId (str (:id mid))  :fnName "lg-src2-mid"}
-                  {:fnId (str (:id base)) :fnName "lg-src2-base"}]
-                 (:sourceChain (:data arg-node)))
-              "chain is leaf→root: immediate parent first, owner last"))
-        (finally (sp/close storage))))))
+  (let [storage (setup/create-test-storage)]
+    (try
+      (let [base (setup/create-base-fn! storage "source-base")
+            slot (setup/create-slot! storage "a" :int)
+            _ (setup/attach-slot! storage (:id base) (:id slot) 0)
+            mid (setup/create-composed-fn! storage "source-mid" (:id base))
+            child (setup/create-composed-fn! storage "source-child" (:id mid))
+            graph (lg/load-graph-entities-uncached storage)
+            lookups (lg/build-lookups graph)
+            chain (fn [owner]
+                    (let [arg (first (get-in lookups [:args-by-fn (:id owner)]))]
+                      (is (= (:id slot) (:slot-id arg)))
+                      (:sourceChain (bh/arg-source-fn-fields lookups arg))))
+            source (fn [row] {:fnId (str (:id row)) :fnName (:name row)})]
+        (is (= [(source base)] (chain mid)))
+        (is (= [(source mid) (source base)] (chain child))))
+      (finally (sp/close storage)))))
 
 
 (deftest edge-type-chain-source-attribution-test
@@ -514,41 +473,6 @@
               {:type "jsonb" :fns ["f2"] :source "slot-declared"}]
              (bh/compute-edge-type-chain lookups a1 #{f1 f2}))))))
 
-
-(deftest layout-anonymous-ref-cycle-depth-bounded-test
-  ;; F3 regression: ANONYMOUS fns (name=nil) auto-expand, and process-fn's
-  ;; call-site-scoped cycle key grows each hop so it never repeats — an
-  ;; anonymous A↔B ref cycle recursed to a StackOverflow (a 500 on the
-  ;; editor read path). Path-local identity tracking must stop at the FIRST
-  ;; repeated identity, independent of JIT frame size or the depth fallback.
-  (testing "an anonymous ref cycle does not StackOverflow — layout returns"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [base (setup/create-base-fn! storage "lg-anon-cycle-base")
-              slot (setup/create-slot! storage "x" :int)
-              _    (setup/attach-slot! storage (:id base) (:id slot) 0)
-              ;; Two ANONYMOUS composed fns (name nil) parented on base,
-              ;; each binding the shared slot to the other.
-              a    (sp/create-entity storage :fn {:name nil :parent-ids [(:id base)]})
-              b    (sp/create-entity storage :fn {:name nil :parent-ids [(:id base)]})
-              _    (setup/bind-ref! storage (:id a) (:id slot) (:id b))
-              _    (setup/bind-ref! storage (:id b) (:id slot) (:id a))
-              result (layout storage (:id a))]
-          (is (= 3 (count (fn-nodes result))) "A -> B -> leaf A, with no repeated unfolding")
-          (is (= 2 (count (:edges result))))
-          (is (= 2 (count (filter #(= (str (:id a)) (get-in % [:data :originalFnId]))
-                                  (fn-nodes result))))))
-        (finally (sp/close storage))))))
-
-
-;; ============================================================================
-;; Pure build-graph-elements tests — literal entity maps, no storage.
-;;
-;; `build-lookups` accepts the same `{:fns :slots :fn-slots :bindings
-;; :list-items}` tables the storage read produces, so the walker's
-;; contracts can be pinned without a database. Each fixture is the
-;; minimal graph that exercises one documented behaviour.
-;; ============================================================================
 
 (defn- pure-lookups
   "Build the lookups bundle from a literal entity map — no storage."
@@ -575,6 +499,20 @@
                 :bindings (mapv (fn [[source target]]
                                   {:id (random-uuid) :fn-id source :slot-id slot :ref-fn-id target})
                                 (partition 2 1 chain))}}))
+
+
+(deftest layout-anonymous-ref-cycle-depth-bounded-test
+  (let [{:keys [chain slot entities]} (anonymous-chain 2)
+        [a b] chain
+        graph (assoc (dissoc entities :bindings)
+                     :fns (mapv #(cond-> % (nil? (:name %)) (assoc :input-type-fn-id (random-uuid))) (:fns entities))
+                     :input-bindings (mapv (fn [[source target]]
+                                             {:fn-id source :target-path [slot] :ref-fn-id target :layout-label "next"})
+                                           [[a b] [b a]]))
+        result (lg/build-graph-elements a {} (pure-lookups graph))]
+    (is (= 3 (count (fn-nodes result))))
+    (is (= 2 (count (:edges result))))
+    (is (= 2 (count (filter #(= (str a) (get-in % [:data :originalFnId])) (fn-nodes result)))))))
 
 
 (deftest long-acyclic-layout-keeps-a-connected-boundary-leaf
@@ -829,139 +767,30 @@
         (is (= 2 (count nodes)))))))
 
 
-(deftest layout-leaf-empty-list-slot-is-the-leaf-own-hole-test
-  (testing "a named leaf bound straight from the root draws its EMPTY list slot as
-            its own `+` (the sequence-anchor sentinel), not as a deep closure
-            capture on the root — so a pipeline built from the outside in binds
-            the inner list on the card that owns it"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [outer (setup/create-base-fn! storage "lg-leaf-outer")
-              coll  (setup/create-slot! storage "coll" :sequence)
-              _     (setup/attach-slot! storage (:id outer) (:id coll) 0)
-              inner (setup/create-base-fn! storage "lg-leaf-inner")
-              items (setup/create-slot! storage "items" :sequence)
-              f     (setup/create-slot! storage "f" :any)
-              _     (setup/attach-slot! storage (:id inner) (:id items) 0)
-              _     (setup/attach-slot! storage (:id inner) (:id f) 1)
-              leaf  (setup/create-composed-fn! storage "lg-leaf-shout" (:id inner))
-              root  (setup/create-composed-fn! storage "lg-leaf-sentence" (:id outer))
-              _     (setup/bind-ref! storage (:id root) (:id coll) (:id leaf))
-              result (layout storage (:id root))
-              leaf-node-id (some (fn [n]
-                                   (when (= (str (:id leaf)) (:originalFnId (:data n)))
-                                     (:id (:data n))))
-                                 (:nodes result))
-              unset-edges (filter #(:isUnset (:data %)) (:edges result))
-              by-name (fn [nm] (filter #(= nm (:argName (:data %))) unset-edges))
-              items-edge (first (by-name "items"))
-              items-node (when items-edge
-                           (some (fn [n] (when (= (:target (:data items-edge)) (:id (:data n))) (:data n)))
-                                 (:nodes result)))]
-          (is leaf-node-id "the leaf is on the canvas (one hop from the root)")
-          (is (= 1 (count (by-name "items"))) "exactly one hole for the leaf's list slot")
-          (is (= leaf-node-id (:source (:data items-edge)))
-              "…hanging off the LEAF's card")
-          (is (not (:deepArg (:data items-edge))) "…and not flagged as the root's deep capture")
-          (is (:isSequenceAnchor items-node) "the node is the list's append/whole-list sentinel")
-          (is (= (str (:id leaf)) (:sequenceFnId items-node))
-              "its `+` writes on the leaf")
-          (is (= leaf-node-id (:source (:data (first (by-name "f")))))
-              "the scalar hole sits on the leaf as before")
-          (testing "once the leaf's list has an item, the closed card folds it away"
-            (let [b (sp/create-entity storage :binding {:fn-id (:id leaf) :slot-id (:id items)
-                                                        :list-append true})
-                  _ (sp/create-entity storage :binding-list-item
-                                      {:binding-id (:id b) :position 0 :value 1})
-                  again (layout storage (:id root))]
-              (is (empty? (filter #(and (:isUnset (:data %)) (= "items" (:argName (:data %))))
-                                  (:edges again)))
-                  "no sentinel for a chain with items on a closed leaf"))))
-        (finally (sp/close storage))))))
-
-
-(deftest layout-root-deep-free-placeholders-test
-  (testing "a template's deeper holes surface as placeholders on the ROOT card:
-            an extension of T (which binds x → F, F leaving svc free) shows
-            svc as a deep placeholder that binds on the extension itself"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [b1   (setup/create-base-fn! storage "lg-deep-b1")
-              x    (setup/create-slot! storage "x" :any)
-              _    (setup/attach-slot! storage (:id b1) (:id x) 0)
-              b2   (setup/create-base-fn! storage "lg-deep-b2")
-              svc  (setup/create-slot! storage "svc" :text)
-              _    (setup/attach-slot! storage (:id b2) (:id svc) 0)
-              f    (setup/create-composed-fn! storage "lg-deep-f" (:id b2))
-              ;; An unrelated fn that binds the same slot — its binding row
-              ;; must NOT leak into the root's placeholder.
-              other (setup/create-composed-fn! storage "lg-deep-other" (:id b2))
-              _    (setup/bind-value! storage (:id other) (:id svc) "theirs")
-              t    (setup/create-composed-fn! storage "lg-deep-t" (:id b1))
-              _    (setup/bind-ref! storage (:id t) (:id x) (:id f))
-              r    (setup/create-composed-fn! storage "lg-deep-r" (:id t))
-              result (layout storage (:id r))
-              root-id (str "fn-" (:id r))
-              edge (some (fn [e]
-                           (let [d (:data e)]
-                             (when (and (:isUnset d) (= "svc" (:argName d))) d)))
-                         (:edges result))
-              node (when edge
-                     (some (fn [n] (when (= (:target edge) (:id (:data n))) (:data n)))
-                           (:nodes result)))]
-          (is edge "svc — F's free arg reached through T's binding — is an unset edge of the root")
-          (is (= root-id (:source edge)) "…from the root card")
-          (is (:deepArg edge) "flagged deep: the hole lives below the visible slot surface")
-          (is (:isPlaceholder node))
-          (is (:deepArg node))
-          (is (= (str (:id r)) (:fnId node))
-              "the + binder writes the binding on the ROOT fn (closure capture)…")
-          (is (= (str (:id svc)) (:slotId node)) "…keyed by the inner slot")
-          (is (nil? (:bindingId node))
-              "…and carries NO binding id: the `+` creates the root's binding, it does not edit another fn's")
-          (testing "once bound on the root, the placeholder is gone"
-            (setup/bind-value! storage (:id r) (:id svc) "orders")
-            (let [again (layout storage (:id r))]
-              (is (not-any? (fn [e] (and (:isUnset (:data e)) (= "svc" (:argName (:data e)))))
-                            (:edges again))))))
-        (finally (sp/close storage)))))
-
-  (testing "a positional rename inside the template (`:parts [{:as :path}]`) is a deep hole too"
-    ;; `service-get`'s `path` lives on `:_service-url-join`'s `:parts` list
-    ;; item — the walker resolves the rename slot through
-    ;; `[fn-id slot-name]`, which the layout lookups must carry.
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [b1   (setup/create-base-fn! storage "lg-ren-b1")
-              x    (setup/create-slot! storage "x" :any)
-              _    (setup/attach-slot! storage (:id b1) (:id x) 0)
-              join (setup/create-base-fn! storage "lg-ren-join")
-              parts (setup/create-slot! storage "parts" :sequence)
-              _    (setup/attach-slot! storage (:id join) (:id parts) 0)
-              f    (setup/create-composed-fn! storage "lg-ren-f" (:id join))
-              ;; f: parts [{:as :path}] — as the parser stores it: an own
-              ;; slot `path` on f (no source) plus the list item naming it.
-              path (sp/create-entity storage :slot {:name "path" :type-fn-id (get setup/primitive-fn-ids :text)})
-              _    (setup/attach-slot! storage (:id f) (:id path) 0)
-              lb   (sp/create-entity storage :binding {:fn-id (:id f) :slot-id (:id parts) :list-append true})
-              _    (sp/create-entity storage :binding-list-item
-                                     {:binding-id (:id lb) :position 0 :value {:as :path}})
-              t    (setup/create-composed-fn! storage "lg-ren-t" (:id b1))
-              _    (setup/bind-ref! storage (:id t) (:id x) (:id f))
-              r    (setup/create-composed-fn! storage "lg-ren-r" (:id t))
-              result (layout storage (:id r))
-              edge (some (fn [e]
-                           (let [d (:data e)]
-                             (when (and (:isUnset d) (= "path" (:argName d))) d)))
-                         (:edges result))
-              node (when edge
-                     (some (fn [n] (when (= (:target edge) (:id (:data n))) (:data n)))
-                           (:nodes result)))]
-          (is edge "path — a positional rename two refs down — is a deep placeholder of the root")
-          (is (:deepArg edge))
-          (is (= (str (:id r)) (:fnId node)))
-          (is (= (str (:id path)) (:slotId node)) "keyed by the rename-view slot"))
-        (finally (sp/close storage))))))
+(deftest editable-fields-stay-with-their-owner
+  (let [storage (setup/create-test-storage)]
+    (try
+      (let [outer (setup/create-base-fn! storage "lg-leaf-outer")
+            coll  (setup/create-slot! storage "coll" :sequence)
+            _     (setup/attach-slot! storage (:id outer) (:id coll) 0)
+            inner (setup/create-base-fn! storage "lg-leaf-inner")
+            items (setup/create-slot! storage "items" :sequence)
+            f     (setup/create-slot! storage "f" :any)
+            _     (setup/attach-slot! storage (:id inner) (:id items) 0)
+            _     (setup/attach-slot! storage (:id inner) (:id f) 1)
+            leaf  (setup/create-composed-fn! storage "lg-leaf-shout" (:id inner))
+            root  (setup/create-composed-fn! storage "lg-leaf-sentence" (:id outer))
+            _     (setup/bind-ref! storage (:id root) (:id coll) (:id leaf))
+            result (layout storage (:id root))
+            _ (setup/bind-value! storage (:id leaf) (:id items) [])
+            leaf-result (layout storage (:id leaf))]
+        (is (some #(= (str (:id leaf)) (get-in % [:data :originalFnId])) (fn-nodes result)))
+        (is (= [{:label "coll" :kind "ref"}] (:labels result)))
+        (is (= [{:label "items" :kind "value"}] (:labels leaf-result)))
+        (doseq [view [result leaf-result]]
+          (is (not-any? (comp :isUnset :data) (:edges view)))
+          (is (not-any? (comp :isPlaceholder :data) (:nodes view)))))
+      (finally (sp/close storage)))))
 
 
 (deftest direct-input-wire-on-inherited-slot

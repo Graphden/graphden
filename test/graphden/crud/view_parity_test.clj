@@ -6,11 +6,10 @@
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.crud.entities :as entities]
     [graphden.crud.entities.views :as read-views]
-    [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.context :as context]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
-    [graphden.packages.records.ids :as ids]
+    [graphden.input.access :as access]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.types.diagnostics :as diagnostics]
@@ -22,11 +21,14 @@
 
 (defn- view-base!
   [storage]
-  (let [base (setup/create-base-fn! storage "explorer-view")
+  (let [input (sp/create-entity storage :fn {:name "filter-fields"})
+        template (random-uuid)
+        base (binding [access/*package-input-types* {template (:id input)}]
+               (sp/create-entity storage :fn {:id template :input-type-fn-id (:id input) :name "view-template"}))
         slots (into {} (map-indexed
                          (fn [position [arg type]]
                            (let [slot (setup/create-slot! storage (name arg) type)]
-                             (setup/attach-slot! storage (:id base) (:id slot) position)
+                             (setup/attach-slot! storage (:id input) (:id slot) position)
                              [arg (:id slot)]))
                          [[:name :text] [:uses :fn-ref] [:also :fn-ref]
                           [:uses-all :sequence] [:also-all :sequence]
@@ -39,55 +41,19 @@
   (into #{} (map :id) (:fns (entities/view-members ctx filters))))
 
 
-(deftest public-and-source-view-axis-bindings-share-one-inherited-clause
-  (let [root-id (random-uuid)
-        parent-id (random-uuid)
-        child-id (random-uuid)
-        target-a (random-uuid)
-        target-b (random-uuid)
-        public-name (random-uuid)
-        source-name (random-uuid)
-        public-also (random-uuid)
-        source-also (random-uuid)
-        public-also-all (random-uuid)
-        source-also-all (random-uuid)
-        parent-list-id (random-uuid)
-        child-list-id (random-uuid)
-        indices (lookups/build-lookups
-                  {:fns [{:id root-id :name "explorer-view" :parent-ids []}
-                         {:id parent-id :name "parent-view" :parent-ids [root-id]}
-                         {:id child-id :name "child-view" :parent-ids [parent-id]}]
-                   :slots [{:id source-name :name "name"}
-                           {:id public-name :name "name" :source-slot-id source-name}
-                           {:id source-also :name "also" :type-fn-id ids/fn-ref-type-id}
-                           {:id public-also :name "also" :type-fn-id ids/fn-ref-type-id
-                            :source-slot-id source-also}
-                           {:id source-also-all :name "also-all"}
-                           {:id public-also-all :name "also-all" :source-slot-id source-also-all}]
-                   :fn-slots [{:fn-id root-id :slot-id public-name :position 0}
-                              {:fn-id root-id :slot-id public-also :position 1}
-                              {:fn-id root-id :slot-id public-also-all :position 2}]
-                   :bindings [{:id (random-uuid) :fn-id parent-id :slot-id public-name
-                               :value "parent" :value-present true}
-                              {:id (random-uuid) :fn-id child-id :slot-id source-name
-                               :value "child" :value-present true}
-                              {:id (random-uuid) :fn-id child-id :slot-id source-also
-                               :ref-fn-id target-b}
-                              {:id parent-list-id :fn-id parent-id :slot-id public-also-all
-                               :list-append true}
-                              {:id child-list-id :fn-id child-id :slot-id source-also-all
-                               :list-append true}]
-                   :list-items [{:id (random-uuid) :binding-id parent-list-id :position 0 :value target-a}
-                                {:id (random-uuid) :binding-id child-list-id :position 0 :value target-b}]})]
-    (is (= {:name "parent" :also [target-a]}
-           (:filters (read-views/decode-view indices parent-id))))
-    (is (= {:name "child" :also [target-b target-a]}
-           (:filters (read-views/decode-view indices child-id))))
-    (let [conflict (assoc-in indices [:binding-by-fn-slot [child-id public-name]]
-                             {:id (random-uuid) :fn-id child-id :slot-id public-name
-                              :value "other" :value-present true})]
-      (is (= [:name] (:unsupported (read-views/decode-view conflict child-id)))
-          "two aliases of one axis on the same view cannot silently override"))))
+(deftest inherited-view-axes-use-the-nearest-definition
+  (let [[root parent child a b label ref-field list-field] (repeatedly 8 random-uuid)
+        literal (fn [id value] {:target-path [id] :expression-kind "value" :value value})
+        bindings {parent [(literal label "parent") (literal list-field [a])]
+                  child [(literal label "child") {:target-path [ref-field] :expression-kind "ref" :ref-fn-id b}]}
+        indices {:template {:id root}
+                 :fn-map {parent {:parent-ids [root]} child {:parent-ids [parent]}}
+                 :axes {label :name ref-field :also list-field :also-all}
+                 :read-inputs bindings}]
+    (is (= {:name "parent" :also [a]} (:filters (read-views/decode-view indices parent))))
+    (is (= {:name "child" :also [b a]} (:filters (read-views/decode-view indices child))))
+    (let [conflict (update-in indices [:read-inputs child] conj (literal label "other"))]
+      (is (= [:name] (:unsupported (read-views/decode-view conflict child)))))))
 
 
 (deftest nested-view-intersection-happens-before-the-result-cap
@@ -101,7 +67,7 @@
             {:keys [id slots]} (view-base! storage)
             view (setup/create-composed-fn! storage "cap-view" id)
             _ (setup/bind-value! storage (:id view) (:namespaces slots) ["cap-probe"])
-            ctx (context/create-context {:storage storage})
+            ctx (assoc (context/create-context {:storage storage}) :view-template-id id)
             initial (entities/view-members ctx {:views [(:id view)]})
             omitted (first (set/difference (set (map :id rows)) (set (map :id (:fns initial)))))
             label (:name (sp/read-entity storage :fn omitted))]
@@ -118,7 +84,7 @@
       (let [{:keys [id]} (view-base! storage)
             empty-view (setup/create-composed-fn! storage "empty-view" id)
             _ (setup/create-base-fn! storage "match-probe")
-            ctx (context/create-context {:storage storage})
+            ctx (assoc (context/create-context {:storage storage}) :view-template-id id)
             missing (random-uuid)]
         (is (= #{} (member-ids ctx {:name "match-probe" :views [(:id empty-view)]})))
         (let [answer (entities/view-members ctx {:name "match-probe" :views [missing]})]
@@ -127,32 +93,18 @@
       (finally (sp/close storage)))))
 
 
-(deftest legacy-and-list-identities-decode-with-inherited-list-append
+(deftest reference-and-inherited-list-identities-decode-without-duplicates
   (let [storage (setup/create-test-storage)]
     (try
       (let [{:keys [id slots]} (view-base! storage)
-            const-row (setup/create-base-fn! storage "const")
-            value-slot (setup/create-slot! storage "value" :any)
-            _ (setup/attach-slot! storage (:id const-row) (:id value-slot) 0)
             a (setup/create-base-fn! storage "view-target-a")
             b (setup/create-base-fn! storage "view-target-b")
-            adapter (setup/create-composed-fn! storage "_view-identity" (:id const-row))
-            _ (sp/create-entity storage :binding
-                                {:fn-id (:id adapter) :slot-id (:id value-slot)
-                                 :ref-fn-id (:id b) :type-override-fn-id (:fn-ref setup/primitive-fn-ids)})
             parent (setup/create-composed-fn! storage "parent-view" id)
             child (setup/create-composed-fn! storage "child-view" (:id parent))
             _ (setup/bind-ref! storage (:id parent) (:uses slots) (:id a))
-            parent-list (sp/create-entity storage :binding
-                                          {:fn-id (:id parent) :slot-id (:uses-all slots) :list-append true})
-            _ (sp/create-entity storage :binding-list-item
-                                {:binding-id (:id parent-list) :position 0 :ref-fn-id (:id adapter)})
-            child-list (sp/create-entity storage :binding
-                                         {:fn-id (:id child) :slot-id (:uses-all slots) :list-append true})
-            _ (sp/create-entity storage :binding-list-item
-                                {:binding-id (:id child-list) :position 0 :value (:id a)})
+            _ (setup/bind-value! storage (:id parent) (:uses-all slots) [(:id b) (:id a)])
             _ (setup/bind-value! storage (:id child) (:problems slots) ["type-errors" "failed"])
-            ctx (context/create-context {:storage storage})
+            ctx (assoc (context/create-context {:storage storage}) :view-template-id id)
             listed (into {} (map (juxt :id identity)) (entities/list-explorer-views ctx))]
         (is (= #{(:id a) (:id b)} (set (get-in listed [(:id child) :filters :uses]))))
         (is (= ["type-errors" "failed"] (get-in listed [(:id child) :filters :problems])))
@@ -206,7 +158,7 @@
             computation (setup/create-base-fn! storage "computed-name")
             view (setup/create-composed-fn! storage "computed-view" id)
             _ (setup/bind-ref! storage (:id view) (:name slots) (:id computation))
-            ctx (context/create-context {:storage storage})
+            ctx (assoc (context/create-context {:storage storage}) :view-template-id id)
             listed (first (filter #(= (:id view) (:id %)) (entities/list-explorer-views ctx)))
             members (entities/view-members ctx {:views [(:id view)] :name "computed"})]
         (is (= [:name] (:unsupported listed)))

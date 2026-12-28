@@ -347,7 +347,10 @@
   (let [chain (data/get-inheritance-chain* original-fn-id lookups)
         tier-of-fn (zipmap chain (range))
         fn-slots-by-fn (:fn-slots-by-fn lookups)
-        slot-owner-fn (:slot-owner lookups)
+        slot-owner-fn (into {}
+                            (mapcat (fn [id]
+                                      (map #(vector (:slot-id %) id) (get fn-slots-by-fn id))))
+                            (reverse chain))
         arg-map* (:arg-map lookups)
         position-of-fn-slot
         (fn [fn-id slot-id]

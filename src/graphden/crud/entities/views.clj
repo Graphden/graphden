@@ -225,7 +225,11 @@
                          :else ::unsupported)]))]
         (if (and (= 1 (count parents)) (some? inputs))
           (recur (first parents) (conj seen current)
-                 (merge (into {} (map value) inputs) values))
+                 (merge (reduce (fn [axes input]
+                                  (let [[axis v] (value input)]
+                                    (assoc axes axis (if (contains? axes axis) ::unsupported v))))
+                                {} inputs)
+                        values))
           (assoc values :composition ::unsupported))))))
 
 

@@ -193,6 +193,15 @@
 (def primitive-fn-ids (records/primitive-fn-ids))
 
 
+(defn create-derived!
+  "Create a callable with its own input record. Inherited fields keep their parent identities."
+  [storage {:keys [id] :as row}]
+  (let [input-id (random-uuid)]
+    (sp/create-entity storage :fn {:id input-id :parent-ids [] :org-id (:org-id row)})
+    (binding [access/*package-input-types* {id input-id}]
+      (sp/create-entity storage :fn (assoc row :input-type-fn-id input-id)))))
+
+
 (defn create-base-fn!
   "Creates a base-fn row (return-type-fn-id set — THE base-fn marker —
    no parent-ids). Defaults the return type to the `:any` primitive
@@ -200,29 +209,27 @@
   ([storage fn-name]
    (create-base-fn! storage fn-name nil))
   ([storage fn-name return-type-keyword]
-   (sp/create-entity storage :fn
-                     ;; Deterministic id (same nil-ns derivation the
-                     ;; registry's name-keyed test writes use) so a
-                     ;; rich-types stub recorded by NAME and this row
-                     ;; agree on the fn's IDENTITY — the id-keyed
-                     ;; registry reads (produces-callable?,
-                     ;; lazy-seq-args, compile-time-value?, redaction)
-                     ;; resolve test fns exactly like synced ones.
-                     {:id (records/fn-id nil fn-name)
-                      :name fn-name
-                      :parent-ids nil
-                      :return-type-fn-id (get primitive-fn-ids
-                                              (or return-type-keyword :any))})))
+   (create-derived! storage
+                    ;; Deterministic id (same nil-ns derivation the
+                    ;; registry's name-keyed test writes use) so a
+                    ;; rich-types stub recorded by NAME and this row
+                    ;; agree on the fn's IDENTITY — the id-keyed
+                    ;; registry reads (produces-callable?,
+                    ;; lazy-seq-args, compile-time-value?, redaction)
+                    ;; resolve test fns exactly like synced ones.
+                    {:id (records/fn-id nil fn-name)
+                     :name fn-name
+                     :parent-ids nil
+                     :return-type-fn-id (get primitive-fn-ids
+                                             (or return-type-keyword :any))})))
 
 
 (defn create-composed-fn!
-  "Creates a composed fn-row inheriting from `parent-id`. Deterministic
-   id — see `create-base-fn!`."
+  "Create a callable that inherits its parent's input fields."
   [storage fn-name parent-id]
-  (sp/create-entity storage :fn
-                    {:id (records/fn-id nil fn-name)
-                     :name fn-name
-                     :parent-ids [parent-id]}))
+  (create-derived! storage {:id (records/fn-id nil fn-name)
+                            :name fn-name
+                            :parent-ids [parent-id]}))
 
 
 (defn- ensure-structural-fn-row!
@@ -268,22 +275,9 @@
   "Inserts a fn-slot junction at the given position."
   [storage fn-id slot-id position]
   (sp/create-entity storage :fn-slot
-                    {:fn-id fn-id
+                    {:fn-id (or (:input-type-fn-id (sp/read-entity storage :fn fn-id)) fn-id)
                      :slot-id slot-id
                      :position position}))
-
-
-(defn bind-value!
-  "Creates a value-binding for `slot-id` on `fn-id`. Mirrors the
-   parser's value-presence contract: `:value-present true` so
-   `compile/bindings/value-binding?` classifies the row as `:value`,
-   even when `value` is `nil`."
-  [storage fn-id slot-id value]
-  (sp/create-entity storage :binding
-                    {:fn-id fn-id
-                     :slot-id slot-id
-                     :value value
-                     :value-present true}))
 
 
 (defn create-input!
@@ -296,14 +290,16 @@
                                                          expression)))))
 
 
+(defn bind-value!
+  "Assign a literal to a top-level input field, including explicit nil."
+  [storage owner field value]
+  (create-input! storage owner [field] {:expression-kind "value" :value value :value-present true}))
+
+
 (defn bind-ref!
-  "Creates a ref-binding for `slot-id` on `fn-id` pointing at
-   `target-fn-id`."
-  [storage fn-id slot-id target-fn-id]
-  (sp/create-entity storage :binding
-                    {:fn-id fn-id
-                     :slot-id slot-id
-                     :ref-fn-id target-fn-id}))
+  "Assign a function reference to a top-level input field."
+  [storage owner field target]
+  (create-input! storage owner [field] {:expression-kind "ref" :ref-fn-id target}))
 
 
 (defn create-arg!

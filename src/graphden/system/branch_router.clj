@@ -1044,8 +1044,14 @@
   ;; The first authorization scope and its merge memo have closed. Build
   ;; with the server's own authority, then authorize the original request
   ;; again before any branch handler runs.
-  (when-let [entry (cached-entry router branch-id)]
-    (prepared/current! (get-in entry [:ctx :prepared-ring])))
+  ;; An epoch heal can evict a cold branch while its routes compile.
+  ;; Prepare the replacement once, before reauthorization and dispatch.
+  ;; Never retry a handler, even if it returns a retryable status.
+  (loop [retry? true]
+    (when-let [{:keys [ctx]} (cached-entry router branch-id)]
+      (prepared/current! (:prepared-ring ctx))
+      (when (and retry? (not (identical? ctx (:ctx (get @(:handlers router) branch-id)))))
+        (recur false))))
   (run-in-request-scope
     (:base-ctx router) request
     (fn []

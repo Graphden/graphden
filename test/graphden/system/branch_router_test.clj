@@ -158,7 +158,7 @@
 
 
 (deftest cold-stock-branch-authorizes-again-after-server-preparation
-  (doseq [[change expected-status] [[:none 200] [:revoke 403] [:retarget 409]]]
+  (doseq [[change expected-status] [[:none 200] [:revoke 403] [:retarget 409] [:evicted 200] [:repeated-eviction 503]]]
     (let [subject {:user-id (random-uuid) :org "test-org"}
           principal (atom subject)
           resolved (atom feature-id)
@@ -190,6 +190,8 @@
                                          (is (nil? tenancy/*current-principal*))
                                          (is (tenancy/current-platform-tier?))
                                          (case change
+                                           :evicted (when (= 1 @builds) (swap! (:handlers router) dissoc id))
+                                           :repeated-eviction (swap! (:handlers router) dissoc id)
                                            :revoke (reset! principal nil)
                                            :retarget (reset! resolved (random-uuid))
                                            nil)
@@ -200,8 +202,9 @@
                                            {:status 200})))
                     {:ctx {:prepared-ring state}}))]
         (is (= expected-status (:status (br/dispatch router request))))
-        (is (= 1 @charges @builds))
-        (is (= (if (= :none change) 1 0) @calls))
+        (is (= 1 @charges))
+        (is (= (if (#{:evicted :repeated-eviction} change) 2 1) @builds))
+        (is (= (if (= 200 expected-status) 1 0) @calls))
         (is (= 2 (count (set @scopes))))
         (is (not-any? #(identical? inherited-memo %) @scopes))))))
 

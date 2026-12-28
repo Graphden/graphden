@@ -4,6 +4,10 @@
     [cheshire.core :as json]
     [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
+    [graphden.executor.test-setup :as setup]
+    [graphden.input.access :as access]
+    [graphden.input.rows :as rows]
+    [graphden.packages.records.ids :as ids]
     [graphden.packages.registry-fixture :as rf :refer [*bootstrap* run-named storage]]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.graph-harness :as graph]
@@ -123,17 +127,17 @@
   []
   (let [raw (vs/unwrap (storage))]
     (into {} (map (fn [entity] [entity (count (sp/query-entities raw entity {}))]))
-          [:branch :fn :fn-version :fn-slot :fn-slot-version :binding :binding-version
+          [:branch :fn :fn-version :fn-slot :fn-slot-version :input-binding :input-binding-version
            :slot :ns :package-install :package-version])))
 
 
 (defn- lifecycle-consumer!
   [view namespace-id reference-id]
   (let [to-str (get (:all-name->id *bootstrap*) :to-str)
-        slot (:slot-id (first (sp/query-entities view :fn-slot {:fn-id to-str})))
-        owner (sp/create-entity view :fn {:name "welcome" :namespace-id namespace-id
-                                          :parent-ids [to-str]})]
-    (sp/create-entity view :binding {:fn-id (:id owner) :slot-id slot :ref-fn-id reference-id})))
+        slot (ids/slot-id to-str :value)
+        owner (setup/create-derived! view {:id (random-uuid) :name "welcome"
+                                           :namespace-id namespace-id :parent-ids [to-str]})]
+    (setup/bind-ref! view (:id owner) slot reference-id)))
 
 
 (defn- release-from-source!
@@ -151,7 +155,9 @@
                             (delete-request {"name" "tutorial-greet"
                                              "expected-id" (str (:id pin))}))]
       (is (= 409 (:status blocked)) "A live graph reference keeps the pin"))
-    (sp/delete-entity (:storage on-consumer) :binding (:id caller-binding))
+    (binding [vs/*tombstone-delete?* true]
+      (access/with-binding-write (:fn-id caller-binding) (:id caller-binding)
+                                 #(sp/delete-entity (:storage on-consumer) :input-binding (:id caller-binding))))
     ;; The ordinary uninstall endpoint returns the refreshed HTMX panel,
     ;; not a JSON envelope. Its decisive outcome is exact pin removal.
     (let [response (request! on-consumer :_uninstall-handler
@@ -174,17 +180,19 @@
                                     (delete-request {"name" "tutorial-greet"
                                                      "version" (:version release)
                                                      "expected-id" (:id release)}))))))
-    (doseq [ns-row (reverse namespaces)]
-      (let [response (request! *bootstrap* :delete-entity-handler
-                               {:uri (str "/api/entities/ns/" (:id ns-row))
-                                :request-method :delete :headers {}})]
-        (is (= 200 (:status response)) (str "Exact empty namespace cleanup: " (:body response)))))))
+    (let [[route path] (routes :delete-entity-handler)
+          remove-empty (binding [graph/*graph* *bootstrap*]
+                         (graph/route-handler route :delete-entity-handler :delete path))]
+      (doseq [ns-row (reverse namespaces)]
+        (let [response (remove-empty {:uri (str "/api/entities/ns/" (:id ns-row))
+                                      :request-method :delete :headers {}})]
+          (is (= 200 (:status response)) (str "Exact empty namespace cleanup: " (:body response))))))))
 
 
 (deftest two-owned-siblings-repeat-install-update-rollback-and-cleanup-without-identity-leaks
   (let [before (raw-lifecycle-counts)
         const-id (get (:all-name->id *bootstrap*) :const)
-        value-slot (:slot-id (first (sp/query-entities (storage) :fn-slot {:fn-id const-id})))]
+        value-slot (ids/slot-id const-id :value)]
     (dotimes [_ 2]
       (let [author (create-sibling! "tutorial-vendor")
             consumer (create-sibling! "tutorial-site")
@@ -193,34 +201,40 @@
             author-view (:storage author-bootstrap)
             consumer-view (:storage consumer-bootstrap)
             source-ns (sp/create-entity author-view :ns {:name "tutorial-greetings"})
-            source (sp/create-entity author-view :fn {:name "greet" :namespace-id (:id source-ns)
-                                                      :parent-ids [const-id]})
-            value (sp/create-entity author-view :binding {:fn-id (:id source) :slot-id value-slot :value 1})
+            source-id (ids/fn-id "tutorial-greetings" :greet)
+            input-id (:input-type-fn-id (sp/read-entity author-view :fn const-id))
+            source (binding [access/*package-input-types* {source-id input-id}]
+                     (sp/create-entity author-view :fn {:id source-id :name "greet" :input-type-fn-id input-id
+                                                        :namespace-id (:id source-ns) :parent-ids [const-id]}))
+            value (setup/bind-value! author-view (:id source) value-slot 1)
             first-release (release-from-source! author-bootstrap "1.0.0")
             installed (rf/execute consumer-bootstrap (get-in consumer-bootstrap [:all-name->id :install-package])
                                   {:pkg-name "tutorial-greet" :pkg-version "1.0.0"})
             first-ns (first (:created-namespaces installed))
-            first-ref (:id (first (sp/query-entities consumer-view :fn {:namespace-id (:id first-ns)})))
+            first-ref (:id (first (sp/query-entities consumer-view :fn {:namespace-id (:id first-ns) :name "greet"})))
             shop (sp/create-entity consumer-view :ns {:name "tutorial-shop"})
             caller (lifecycle-consumer! consumer-view (:id shop) first-ref)]
         (is (true? (:ok first-release)))
         (is (true? (:ok installed)))
         (is (= "tutorial-greetings@1-0-0" (:name first-ns)))
         (is (nil? (sp/read-entity consumer-view :fn (:id source))) "Sibling sees no later author version")
-        (sp/update-entity author-view :binding (:id value) {:value 2})
+        (access/with-binding-write (:id source) (:id value)
+                                   #(sp/update-entity author-view :input-binding (:id value) {:value 2}))
         (let [second-release (release-from-source! author-bootstrap "1.0.1")
               invoke #(rf/execute consumer-bootstrap (get-in consumer-bootstrap [:all-name->id :update-package-version])
                                   {:pkg-name "tutorial-greet" :pkg-version %})
               updated (invoke "1.0.1")
               second-ns (first (:created-namespaces updated))
-              second-ref (:id (first (sp/query-entities consumer-view :fn {:namespace-id (:id second-ns)})))]
-          (is (= second-ref (:ref-fn-id (sp/read-entity consumer-view :binding (:id caller)))))
-          (is (= 2 (:value (first (sp/query-entities consumer-view :binding {:fn-id second-ref})))))
+              second-ref (:id (first (sp/query-entities consumer-view :fn {:namespace-id (:id second-ns) :name "greet"})))]
+          (is (= second-ref (:ref-fn-id (sp/read-entity consumer-view :input-binding (:id caller)))))
+          (let [[binding] (filter #(= [[] [value-slot]] ((juxt :scope-path :target-path) %))
+                                  (map rows/normalize (sp/query-entities consumer-view :input-binding {:fn-id second-ref})))]
+            (is (= ["value" true 2] ((juxt :expression-kind :value-present :value) binding))))
           (is (= 1 (:rewritten-refs updated)))
           (is (empty? (:created-namespaces (invoke "1.0.0"))) "Rollback claims no pre-existing namespace")
-          (is (= first-ref (:ref-fn-id (sp/read-entity consumer-view :binding (:id caller)))))
+          (is (= first-ref (:ref-fn-id (sp/read-entity consumer-view :input-binding (:id caller)))))
           (is (empty? (:created-namespaces (invoke "1.0.1"))))
-          (is (= second-ref (:ref-fn-id (sp/read-entity consumer-view :binding (:id caller)))))
+          (is (= second-ref (:ref-fn-id (sp/read-entity consumer-view :input-binding (:id caller)))))
           (is (= (:id (:pin installed)) (:id (:pin updated))))
           (cleanup-lifecycle! consumer author (:pin updated)
                               [first-release second-release] [source-ns shop first-ns second-ns] caller)

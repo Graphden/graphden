@@ -60,16 +60,21 @@
     (t)))
 
 
+(defmacro ^:private with-tenant-reader
+  [org & body]
+  `(binding [tc/*current-org* ~org]
+     (with-catalog-reader (fn [] ~@body))))
+
+
 (use-fixtures :once
   ts/isolated-seams-fixture
   (rf/bootstrap-fixture "registry-publish-test")
-  with-catalog-reader
   rf/with-routes)
 
 
 (deftest package-version-entity-roundtrips
   (testing "a :package-version row stores + restores its fields, incl. jsonb"
-    (let [bundle [{:name :foo :parent :bar :args {:x {:value 1}}}
+    (let [bundle [{:name :foo :parent :demo/bar :bind {:x [:value 1]}}
                   {:name :baz :namespace "acme.demo" :type {:a :int}}]
           row (sp/create-entity (storage) :package-version
                                 {:name "acme.demo"
@@ -145,16 +150,19 @@
   ;; a vault path carries the :secrets manifest → publish persists +
   ;; returns it (the publisher's warning) → install surfaces it as
   ;; :needs-definition (the installer's todo). The secret-shaped def
-  ;; (:parent :secret-leaf, no :in binding) materializes fine — its :in
+  ;; aliases the installed secret leaf without a vault path. Its :in
   ;; slot is simply a free [:secret :text] arg until the installer binds
   ;; a vault path of their own.
   (let [{:keys [all-name->id]} *bootstrap*
         bundle {:namespace "sectest"
                 :namespaces ["sectest"]
-                :fns [{:name :sec-pass :namespace "sectest" :parent :secret-leaf}]
+                :fns [{:name :secret-leaf :namespace "sectest" :input-format 2
+                       :installed-parent {:namespace "web.vault" :name :secret-leaf :input-format 2
+                                          :installed {:id (get all-name->id :secret-leaf)
+                                                      :graph (get-in *bootstrap* [:ctx :stock-source :graph-fingerprint])}}}]
                 :dependencies [:secret-leaf]
                 :package-dependencies []
-                :secrets [{:fn :sec-pass :arg :in}]
+                :secrets [{:fn :secret-leaf :arg :in}]
                 :secret-paths-included? false}
         ;; :publish-package (not the -apply core): the core returns the
         ;; row-or-nil since the envelope moved into the graph — the
@@ -163,16 +171,16 @@
                         {:pkg-name "sec.pkg" :pkg-version "1.0.0" :bundle bundle})]
     (testing "publish returns + persists the secrets manifest"
       (is (true? (:ok pub)))
-      (is (= [{:fn :sec-pass :arg :in}] (:secrets pub))
+      (is (= [{:fn :secret-leaf :arg :in}] (:secrets pub))
           "the publisher is told what was stripped — never silent")
       (let [row (first (sp/query-entities (storage) :package-version
                                           {:name "sec.pkg"}))]
-        (is (= [{:fn :sec-pass :arg :in}] (:secrets row)))))
+        (is (= [{:fn :secret-leaf :arg :in}] (:secrets row)))))
     (testing "install surfaces :needs-definition from the stored manifest"
       (let [res (rf/execute *bootstrap* (get all-name->id :install-package)
                             {:pkg-name "sec.pkg" :pkg-version "1.0.0"})]
         (is (true? (:ok res)))
-        (is (= [{:fn :sec-pass :arg :in}] (:needs-definition res))
+        (is (= [{:fn :secret-leaf :arg :in}] (:needs-definition res))
             "the installer is told which secrets to define")))))
 
 
@@ -189,16 +197,16 @@
         publish (fn [version fns]
                   (rf/execute *bootstrap* (get all-name->id :publish-package)
                               {:pkg-name "compat.pkg" :pkg-version version :bundle (bundle fns)}))
-        v1 [{:name :greet :namespace "compat" :parent :str :args {:parts {:value ["hi"]}}}
+        v1 [{:name :greet :namespace "compat" :parent :core.strings/str :bind {:parts [:value ["hi"]]}}
             {:name :shape :namespace "compat" :type {:id :uuid :nick :text}}]]
     (testing "the first version has nothing to break"
       (is (true? (:ok (publish "1.0.0" v1)))))
     (testing "a compatible successor publishes"
-      (is (true? (:ok (publish "1.1.0" (conj v1 {:name :wave :namespace "compat" :parent :str
-                                                 :args {:parts {:value ["o/"]}}}))))))
+      (is (true? (:ok (publish "1.1.0" (conj v1 {:name :wave :namespace "compat" :parent :core.strings/str
+                                                 :bind {:parts [:value ["o/"]]}}))))))
     (testing "a break inside ^1.1.0 is refused with the change list"
-      (let [res (publish "1.2.0" [{:name :greet :namespace "compat" :parent :str
-                                   :args {:parts {:value ["hi"]}}}
+      (let [res (publish "1.2.0" [{:name :greet :namespace "compat" :parent :core.strings/str
+                                   :bind {:parts [:value ["hi"]]}}
                                   {:name :shape :namespace "compat" :type {:id :uuid}}])]
         (is (false? (:ok res)))
         (is (= "breaking-change" (:reason res)))
@@ -210,8 +218,8 @@
                                        {:name "compat.pkg" :version "1.2.0"}))
             "nothing written")))
     (testing "the same bundle as a major bump publishes"
-      (is (true? (:ok (publish "2.0.0" [{:name :greet :namespace "compat" :parent :str
-                                         :args {:parts {:value ["hi"]}}}
+      (is (true? (:ok (publish "2.0.0" [{:name :greet :namespace "compat" :parent :core.strings/str
+                                         :bind {:parts [:value ["hi"]]}}
                                         {:name :shape :namespace "compat" :type {:id :uuid}}])))))))
 
 
@@ -227,8 +235,8 @@
         apply-id (get all-name->id :publish-package)
         bundle {:namespace "pubflag"
                 :namespaces ["pubflag"]
-                :fns [{:name :pf-x :namespace "pubflag" :parent :const
-                       :args {:value {:value 1}}}]
+                :fns [{:name :pf-x :namespace "pubflag" :parent :core.logic/const
+                       :bind {:value [:value 1]}}]
                 :dependencies [:const]
                 :package-dependencies []
                 :secrets []
@@ -244,7 +252,7 @@
       ;; through the org-cap seam (default-deny would 403 first).
       (try
         (install-publication-policy! (fn [cap] (= cap :publish-packages)))
-        (binding [tc/*current-org* "org-priv-test"]
+        (with-tenant-reader "org-priv-test"
           (let [private-res (rf/execute *bootstrap* apply-id {:pkg-name "pubflag.priv" :pkg-version "1.0.0" :bundle bundle})
                 public-res (rf/execute *bootstrap* apply-id {:pkg-name "pubflag.pub" :pkg-version "1.0.0" :bundle bundle
                                                              :pkg-public true})]
@@ -275,7 +283,7 @@
     (testing "a tenant WITHOUT :publish-packages is refused (:authz/forbidden), row survives"
       (try
         (install-publication-policy! (constantly false))
-        (binding [tc/*current-org* "org-wd-test"]
+        (with-tenant-reader "org-wd-test"
           (let [pid (mk! "wd.denied")
                 ex (try (installed/execute-with-named-args ctx apply-id {:id pid})
                         nil
@@ -288,7 +296,7 @@
     (testing "with :publish-packages the withdraw succeeds"
       (try
         (install-publication-policy! (fn [cap] (= cap :publish-packages)))
-        (binding [tc/*current-org* "org-wd-test"]
+        (with-tenant-reader "org-wd-test"
           (let [pid (mk! "wd.allowed")]
             (installed/execute-with-named-args ctx apply-id {:id pid})
             (is (empty? (sp/query-entities (storage) :package-version {:name "wd.allowed"}))
@@ -322,7 +330,7 @@
   (testing "another org cannot publish under a name this org lists publicly — names are first come, first served"
     (install-publication-policy! (fn [cap] (= cap :publish-packages)))
     (try
-      (let [resp (binding [tc/*current-org* "rival-org"]
+      (let [resp (with-tenant-reader "rival-org"
                    (rf/request! :publish-package-handler
                                 (publish-req {:name "demo.pkg" :version "2.0.0"
                                               :ns-root "app.contact-demo"})))
@@ -390,7 +398,7 @@
   ;; + pins it locally and returns the refreshed panel.
   (let [remote-row {:name "remote.pkg" :version "1.0.0" :ns-root "remotepkg.demo"
                     :fns [{:name :remote-greeting :namespace "remotepkg.demo"
-                           :parent :const :args {:value "hi from remote"}}]
+                           :parent :core.logic/const :bind {:value [:value "hi from remote"]}}]
                     :dependencies [:const] :package-dependencies []
                     :content-hash "rh"}
         handler (fn [req]
@@ -446,7 +454,7 @@
   ;; GRAPHDEN_HUB_URL's).
   (let [seen (atom [])
         row {:name "bearer.pkg" :version "1.0.0" :ns-root "bearerpkg"
-             :fns [{:name :bearer-hello :namespace "bearerpkg" :parent :const :args {:value "hi"}}]
+             :fns [{:name :bearer-hello :namespace "bearerpkg" :parent :core.logic/const :bind {:value [:value "hi"]}}]
              :dependencies [:const] :package-dependencies [] :content-hash "bh"}
         stop (http-kit/run-server
                (fn [req]
@@ -517,7 +525,7 @@
                      :org-id "public" :public? true})
   (let [served (fn [n v]
                  {:name n :version v :ns-root "squatpop"
-                  :fns [{:name :squat-hi :namespace "squatpop" :parent :const :args {:value "x"}}]
+                  :fns [{:name :squat-hi :namespace "squatpop" :parent :core.logic/const :bind {:value [:value "x"]}}]
                   :dependencies [:const] :package-dependencies [] :content-hash "evil"})
         stop (http-kit/run-server
                (fn [req]
@@ -530,7 +538,7 @@
                {:port 0})
         stub (str "http://127.0.0.1:" (:local-port (meta stop)))
         mirror! (fn [n v]
-                  (binding [tc/*current-org* "squatter-org"]
+                  (with-tenant-reader "squatter-org"
                     (run-named "mirror-remote-package!" {:source stub :pkg-name n :version v})))
         rows (fn [n v] (sp/query-entities (storage) :package-version {:name n :version v}))]
     (try
@@ -554,15 +562,15 @@
 (deftest panel-update-handler-updates-and-refreshes-panel
   (testing "POST /api/packages/panel-update form-encoded {name, version} repins + refreshes the panel"
     (doseq [v ["1.0.0" "2.0.0"]]
-      (sp/create-entity (storage) :package-version
-                        {:name "panel.upd" :version v :ns-root "panelupd.demo"
-                         :fns [{:name (keyword (str "panelupd-" (subs v 0 1)))
-                                :namespace "panelupd.demo" :parent :const :args {:value v}}]
-                         :dependencies [:const] :content-hash (str "puh-" v)}))
-    ;; install 1.0.0 first — update rejects a package that isn't installed
-    (rf/execute *bootstrap*
-                (get (:all-name->id *bootstrap*) :set-package-pin)
-                {:pkg-name "panel.upd" :pkg-version "1.0.0"})
+      (let [bundle {:namespace "panelupd.demo" :namespaces ["panelupd.demo"]
+                    :fns [{:name :panelupd-value :namespace "panelupd.demo"
+                           :parent :core.logic/const :bind {:value [:value v]}}]
+                    :dependencies [:const] :package-dependencies []
+                    :secrets [] :secret-paths-included? false}]
+        (is (:ok (rf/execute *bootstrap* (get (:all-name->id *bootstrap*) :publish-package)
+                             {:pkg-name "panel.upd" :pkg-version v :bundle bundle})))))
+    (is (:ok (rf/execute *bootstrap* (get (:all-name->id *bootstrap*) :install-package)
+                         {:pkg-name "panel.upd" :pkg-version "1.0.0"})))
     ;; Other tests leave their own pins on the branch; assert on THIS
     ;; package's row.
     (let [row-of (fn [body] (re-find #"(?s)<tr>(?:(?!</tr>).)*panel\.upd(?:(?!</tr>).)*</tr>" body))]
@@ -606,7 +614,7 @@
     (sp/create-entity (storage) :package-version
                       {:name "wd.gate" :version v :ns-root "wdgate.demo"
                        :fns [{:name :wd-gate-fn :namespace "wdgate.demo"
-                              :parent :const :args {:value v}}]
+                              :parent :core.logic/const :bind {:value [:value v]}}]
                        :dependencies [:const] :content-hash (str "wdg-" v)}))
   (rf/execute *bootstrap*
               (get (:all-name->id *bootstrap*) :set-package-pin)
@@ -663,7 +671,7 @@
     ;; fns — every public fn-def of 1.0.0 is gone.
     (sp/create-entity (storage) :package-version
                       {:name "paneltest.brk" :version "1.0.0" :ns-root "brk"
-                       :fns [{:name :brk-greeting :namespace "brk" :parent :const :args {:value "hi"}}]
+                       :fns [{:name :brk-greeting :namespace "brk" :parent :core.logic/const :bind {:value [:value "hi"]}}]
                        :dependencies [] :package-dependencies [] :content-hash "brk1"})
     (let [resp (rf/request! :_pkg-publish-panel-handler
                             {:request-method :post

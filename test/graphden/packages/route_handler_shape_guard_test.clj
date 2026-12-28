@@ -108,28 +108,28 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"lambda-params"
             (validate! {:fn-defs [{:name :probe-route
                                    :parent :get-route
-                                   :args {:path {:value "/probe"}
-                                          :handler :probe-handler}}
+                                   :bind {:path [:value "/probe"]
+                                          :handler [:ref :probe-handler]}}
                                   {:name :probe-handler
                                    :parent :const
                                    :lambda-params [:request :limit]
-                                   :args {}}]}))))
+                                   :bind {}}]}))))
 
     (testing "valid + derived shapes pass"
       (is (nil? (validate! {:fn-defs [{:name :probe-route
                                        :parent :get-route
-                                       :args {:handler :probe-handler}}
+                                       :bind {:handler [:ref :probe-handler]}}
                                       {:name :probe-handler
                                        :lambda-params [:request]}]})))
       (is (nil? (validate! {:fn-defs [{:name :probe-route
                                        :parent :post-route
-                                       :args {:handler :probe-handler}}
+                                       :bind {:handler [:ref :probe-handler]}}
                                       {:name :probe-handler}]}))
           "nil lambda-params = derived, out of scope"))
 
     (testing "a foreign namespace's same-named template is not the bare template"
       (is (nil? (validate! {:fn-defs [{:name :probe-route
                                        :parent :other.ns/get-route
-                                       :args {:handler :probe-handler}}
+                                       :bind {:handler [:ref :probe-handler]}}
                                       {:name :probe-handler
                                        :lambda-params [:x :y]}]}))))))

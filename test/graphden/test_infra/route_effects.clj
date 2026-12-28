@@ -45,12 +45,10 @@
 
 
 (defn- route-entry
-  [{:keys [name args bind input] :as declaration}]
-  (when (and name (or (:path args) (:path bind) (:path input)))
-    (let [middleware (get bind [:items :item-1 :map :value :handler])
-          handler (route-shape/handler-ref
-                    (cond-> declaration middleware (assoc-in [:bind :handler] middleware)))]
-      (when (keyword? handler) [name handler]))))
+  [{:keys [name bind input] :as declaration}]
+  (when (and name (or (:path bind) (:path input)))
+    (when-let [handler (route-shape/handler-ref declaration)]
+      [name handler])))
 
 
 (defn handlers

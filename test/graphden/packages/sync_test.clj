@@ -136,7 +136,7 @@
     (let [ex (try (validate-routes!
                     (routes-pkg
                       {:name :bad-route :namespace "a" :parent :get-route
-                       :args {:handler :bad-handler}}
+                       :bind {:handler [:ref :bad-handler]}}
                       {:name :bad-handler :namespace "a"
                        :lambda-params [:request :body]}))
                   nil
@@ -150,18 +150,17 @@
 
 (deftest bare-route-valid-handler-shapes-pass
   (testing "[] and [:request] (incl. the stored string form) and nil
-            (derived params) all pass; the handler may be referenced
-            as a bare keyword or a {:ref …} map"
+            (derived params) all pass; the handler is a reference"
     (is (nil? (validate-routes!
                 (routes-pkg
                   {:name :r1 :namespace "a" :parent :get-route
-                   :args {:handler :h1}}
+                   :bind {:handler [:ref :h1]}}
                   {:name :h1 :namespace "a" :lambda-params []}
                   {:name :r2 :namespace "a" :parent :post-route
-                   :args {:handler {:ref :h2}}}
+                   :bind {:handler [:ref :h2]}}
                   {:name :h2 :namespace "a" :lambda-params ["request"]}
                   {:name :r3 :namespace "a" :parents [:get-route]
-                   :args {:handler :h3}}
+                   :bind {:handler [:ref :h3]}}
                   {:name :h3 :namespace "a"}))))))
 
 
@@ -174,13 +173,13 @@
             (routes-pkg
               {:name :r :namespace "a"
                :parent :app.routes.method/get-route
-               :args {:handler :h}}
+               :bind {:handler [:ref :h]}}
               {:name :h :namespace "a" :lambda-params [:body]}))))
     (is (nil? (validate-routes!
                 (routes-pkg
                   {:name :r :namespace "a"
                    :parent :other.ns/get-route
-                   :args {:handler :h}}
+                   :bind {:handler [:ref :h]}}
                   {:name :h :namespace "a" :lambda-params [:body]}))))))
 
 
@@ -190,7 +189,7 @@
     (is (nil? (validate-routes!
                 (routes-pkg
                   {:name :r :namespace "a" :parent :post
-                   :args {:handler :h}}
+                   :bind {:handler [:ref :h]}}
                   {:name :h :namespace "a"
                    :lambda-params [:request :body]}))))))
 

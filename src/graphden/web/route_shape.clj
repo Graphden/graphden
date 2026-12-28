@@ -73,13 +73,11 @@
    template puts its handler in the value of the first list item. A shared
    handler can be projected from a local binding. Values and bindings
    deeper inside the handler do not designate the callable."
-  [{:keys [bind args] :as route}]
-  (if (contains? route :bind)
-    (projected-ref bind (or (get bind [:items :item-1 :value :handler])
-                            (:handler bind)
-                            (get bind [:handler])))
-    (let [handler (:handler args)]
-      (if (map? handler) (:ref handler) handler))))
+  [{:keys [bind]}]
+  (projected-ref bind (or (get bind [:items :item-1 :value :handler])
+                          (get bind [:items :item-1 :map :value :handler])
+                          (:handler bind)
+                          (get bind [:handler]))))
 
 
 (defn handler-index

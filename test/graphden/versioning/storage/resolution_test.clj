@@ -6,16 +6,17 @@
    so they're independently verified at unit speed."
   (:require
     [clojure.test :refer [deftest is testing]]
-    [graphden.storage.protocol.core :as sp]
+    [graphden.versioning.branch-local :as bl]
     [graphden.versioning.storage.resolution :as res]))
 
 
 (deftest versioned-entity?-test
-  (testing "fn, fn-slot, binding, binding-list-item → true"
+  (testing "function-owned versions"
     (is (true? (res/versioned-entity? :fn)))
     (is (true? (res/versioned-entity? :fn-slot)))
-    (is (true? (res/versioned-entity? :binding)))
-    (is (true? (res/versioned-entity? :binding-list-item))))
+    (is (true? (res/versioned-entity? :input-binding)))
+    (is (false? (res/versioned-entity? :binding)))
+    (is (false? (res/versioned-entity? :binding-list-item))))
 
   (testing "branch, service, execution → false (not versioned)"
     (is (false? (res/versioned-entity? :branch)))
@@ -82,73 +83,38 @@
         (is (false? (:branch-local? stripped)))))
 
     (testing "different version-id-field stays / strips correctly"
-      ;; e.g. :binding rows use :binding-id as the version-id-field;
+      ;; e.g. :input-binding rows use :input-binding-id as the version-id-field;
       ;; calling with the wrong field would leave it in the result.
       (let [binding-row {:id 1 :branch-id 2 :created-at 3
-                         :binding-id #uuid "00000000-0000-0000-0000-000000000004"
+                         :input-binding-id #uuid "00000000-0000-0000-0000-000000000004"
                          :fn-id #uuid "00000000-0000-0000-0000-000000000005"
                          :value 42}
-            stripped (extract-version-data binding-row :binding-id)]
-        (is (not (contains? stripped :binding-id)))
+            stripped (extract-version-data binding-row :input-binding-id)]
+        (is (not (contains? stripped :input-binding-id)))
         (is (contains? stripped :fn-id)
-            ":fn-id is NOT the version-id-field for :binding, must remain")
+            ":fn-id is NOT the version-id-field for :input-binding, must remain")
         (is (= 42 (:value stripped)))))))
 
 
-(deftest owning-fn-id-test
-  (let [owning-fn-id @#'res/owning-fn-id
-        fn-id     #uuid "00000000-0000-0000-0000-000000000010"
-        other-fn  #uuid "00000000-0000-0000-0000-000000000011"
-        bind-id   #uuid "00000000-0000-0000-0000-000000000012"
-        ;; Stub storage — only `:binding-list-item` reaches into it, to
-        ;; chain through the binding IDENTITY row to its owning fn-id.
-        ;; Intentional partial impl: `owning-fn-id` only calls read-entity.
-        stub #_{:clj-kondo/ignore [:missing-protocol-method]}
-        (reify sp/StorageCRUD
-          (read-entity
-            [_ entity-name id]
-            (when (and (= entity-name :binding) (= id bind-id))
-              {:id bind-id :fn-id other-fn})))]
-
-    (testing ":fn → entity-id itself (storage unused)"
-      (is (= fn-id (owning-fn-id nil nil :fn fn-id nil)))
-      (is (= fn-id (owning-fn-id nil nil :fn fn-id {:irrelevant true}))
-          "version-row content doesn't matter for :fn"))
-
-    (testing ":fn-slot → version-row's :fn-id"
-      (is (= other-fn
-             (owning-fn-id nil nil :fn-slot fn-id {:fn-id other-fn}))
-          "owner is the fn-id carried on the version row, NOT entity-id"))
-
-    (testing ":binding → version-row's :fn-id"
-      (is (= other-fn
-             (owning-fn-id nil nil :binding fn-id {:fn-id other-fn}))))
-
-    (testing ":binding-list-item → chains through the binding's :fn-id"
-      (is (= other-fn
-             (owning-fn-id stub nil :binding-list-item fn-id {:binding-id bind-id}))
-          "reads the binding identity row to recover its owning fn")
-      (is (= fn-id
-             (owning-fn-id nil {bind-id fn-id} :binding-list-item fn-id {:binding-id bind-id}))
-          "a binding the merge-aware cache already read answers without a storage read"))
-
-    (testing "unknown entity → nil"
-      (is (nil? (owning-fn-id nil nil :branch fn-id {:fn-id other-fn}))
-          ":branch isn't versioned — case dispatch falls through"))))
+(deftest branch-local-version-uses-owner
+  (let [local? @#'res/branch-local-version?
+        owner (random-uuid)
+        child (random-uuid)]
+    (with-redefs [bl/effective-branch-local? (fn [storage id] (and (= :storage storage) (= owner id)))]
+      (is (local? :storage :fn owner {:fn-id child}))
+      (doseq [kind [:fn-slot :input-binding]]
+        (is (local? :storage kind child {:fn-id owner}))
+        (is (not (local? :storage kind owner {:fn-id child}))))
+      (is (nil? (local? :storage :branch owner {:fn-id owner}))))))
 
 
-(deftest extract-fn-refs-includes-resolver-fn-id
-  ;; A `:resolved-value` binding references its resolver fn ONLY through
-  ;; :resolver-fn-id (its :ref-fn-id is nil). If the closure walk skips it, the
-  ;; resolver's subtree is dropped from the resolved execution graph → the
-  ;; protocol's closure contract is broken (fn-not-found on first force).
-  (let [extract @#'res/extract-fn-refs-from-bindings
-        rid #uuid "00000000-0000-0000-0000-0000000000aa"
-        ref #uuid "00000000-0000-0000-0000-0000000000bb"
-        tov #uuid "00000000-0000-0000-0000-0000000000cc"]
-    (testing ":resolver-fn-id is chased alongside :ref-fn-id and :type-override-fn-id"
-      (is (contains? (extract [{:resolver-fn-id rid :value-present true}]) rid))
-      (is (= #{ref tov rid}
-             (extract [{:ref-fn-id ref} {:type-override-fn-id tov} {:resolver-fn-id rid}]))))
-    (testing "nil resolver-fn-id contributes nothing"
-      (is (empty? (extract [{:resolver-fn-id nil}]))))))
+(deftest execution-graph-chases-only-explicit-references
+  (let [[owner resolver ref-id override literal] (repeatedly 5 random-uuid)
+        inputs [{:resolver-fn-id resolver :value-present true}
+                {:ref-fn-id ref-id :type-override-fn-id override}
+                {:value literal :value-present true}]
+        graph (res/execution-graph-from-index
+                owner {:all-fns (into {} (map (fn [id] [id {:id id}]) [owner resolver ref-id override literal]))
+                       :input-bindings-by-fn {owner inputs}})]
+    (is (= #{owner resolver ref-id override} (set (keys (:fns graph)))))
+    (is (= inputs (:input-bindings graph)))))

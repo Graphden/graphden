@@ -1,15 +1,12 @@
 (ns graphden.editor.component-config-test
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.crud.type-check :as type-check]
     [graphden.editor.component-bundle :as bundle]
     [graphden.editor.component-config :as config]
     [graphden.editor.component-templates :as templates]
     [graphden.executor.structural-projection :as projection]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]
-    [graphden.storage.remote.core :as remote]
-    [graphden.types.check.provenance :as provenance]))
+    [graphden.packages.records.parse :as parse]))
 
 
 (def ^:private slot-names
@@ -198,21 +195,6 @@
            (reason (change #(dissoc % :type-override-fn-id)))))
     (is (= :invalid-configuration
            (reason (change #(assoc % :resolver-fn-id (random-uuid) :value-present true :value "secret")))))))
-
-
-(deftest identity-override-reconstruction-preserves-checker-provenance
-  (let [target (random-uuid)
-        binding {:id (random-uuid) :ref-fn-id target
-                 :type-override-fn-id ids/fn-ref-type-id}
-        storage (remote/from-bundle {:binding-list-item []})
-        rows {target {:id target :name "target"}
-              ids/fn-ref-type-id {:id ids/fn-ref-type-id :name "fn-ref"}}
-        expected {:ref :target :type :fn-ref}
-        actual (type-check/binding-shape-for-edn storage rows {} {} binding)
-        definition {:name :identity :parent :const :args {:value expected}}
-        signature (provenance/stamp {} definition)]
-    (is (= expected actual))
-    (is (provenance/matches? signature (assoc-in definition [:args :value] actual)))))
 
 
 (deftest manifest-projection-bounds-depth-and-refuses-duplicate-components

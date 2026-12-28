@@ -71,6 +71,7 @@
     [graphden.executor.compile.lookups :as compile-lookups]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
+    [graphden.storage.protocol.graph :as graph]
     [graphden.storage.tx :as tx]
     [graphden.types.core :as types]
     [graphden.util.ns-path :as ns-path]
@@ -743,26 +744,14 @@
 
 
 (defn- fn-ref-fn-ids
-  "Every fn-id that fn `F` references — across its own fn row, the slots
-   it exposes, its bindings, and those bindings' list items."
+  "Use the same reference fields as execution, including type overrides."
   [fn-id ctx]
-  (let [fnr (get-in ctx [:fns fn-id])
-        slots (slots-of fn-id ctx)
-        bindings (get-in ctx [:bindings fn-id])
-        item-ids (mapcat (fn [b] (map :ref-fn-id (get-in ctx [:items (:id b)])))
-                         bindings)]
-    (concat (:parent-ids fnr)
-            (keep fnr [:return-type-fn-id :base-fn-id :element-fn-id])
-            (keep :type-fn-id slots)
-            ;; All THREE binding fn-ref fields. A `:resolved-value` binding
-            ;; references its resolver fn ONLY through :resolver-fn-id, so
-            ;; omitting it exported an INCOMPLETE dependency closure — the
-            ;; resolver's subtree missing → fn-not-found on install/materialize.
-            ;; Pinned by `graph-parity-test` against the canonical edge set.
-            (mapcat (fn [b] (keep b [:ref-fn-id :type-override-fn-id :resolver-fn-id]))
-                    bindings)
-            (mapcat #(keep % [:ref-fn-id :resolver-fn-id]) (get-in ctx [:input-bindings fn-id]))
-            (filter some? item-ids))))
+  (let [row (get-in ctx [:fns fn-id])
+        members (:fn-slots ctx)]
+    (graph/execution-references row
+                                (concat (get members fn-id) (get members (:input-type-fn-id row)))
+                                (get-in ctx [:input-bindings fn-id])
+                                (:slots ctx))))
 
 
 (defn- constraint-type-names

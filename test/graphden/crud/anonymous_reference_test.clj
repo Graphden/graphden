@@ -2,38 +2,29 @@
   "Stored anonymous references retain identity through checker reconstruction."
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.crud.type-check :as reconstruct]
     [graphden.executor.registry.core :as registry]
-    [graphden.packages.records.ids :as ids]
-    [graphden.storage.remote.core :as remote]
+    [graphden.input.rows :as rows]
     [graphden.tenancy.context :as tenancy]
     [graphden.types.check :as check]))
 
 
-(deftest stored-bindings-and-list-items-reconstruct-anonymous-identity-references
+(deftest stored-references-retain-anonymous-identity-at-any-depth
   (let [target (random-uuid)
-        scalar-binding {:id (random-uuid) :ref-fn-id target}
-        list-binding {:id (random-uuid) :list-append true}
-        storage (remote/from-bundle
-                  {:binding-list-item [{:id (random-uuid) :binding-id (:id list-binding)
-                                        :position 0 :ref-fn-id target :value nil}]})
-        rows {target {:id target :name nil}}
-        shape #(reconstruct/binding-shape-for-edn storage rows {} {} %)]
-    (is (= {:ref target} (shape scalar-binding)))
-    (is (= [{:ref target}] (shape list-binding)))
-    (is (= {:ref target :type :fn-ref}
-           (shape (assoc scalar-binding :type-override-fn-id ids/fn-ref-type-id))))
-    (is (= :named-target
-           (reconstruct/binding-shape-for-edn storage {target {:id target :name "named-target"}}
-                                              {} {} scalar-binding)))
+        owner (random-uuid)
+        reference (fn [path]
+                    (rows/normalize {:id (random-uuid) :fn-id owner :scope-path [] :target-path path
+                                     :expression-kind "ref" :value-present false :ref-fn-id target}))
+        direct (reference [(random-uuid)])
+        nested (reference [(random-uuid) (random-uuid)])]
+    (is (= target (:ref-fn-id direct) (:ref-fn-id nested)))
     (binding [registry/*rich-types-override* (atom {})
               registry/*per-org-rich-override* (atom {})]
       (tenancy/with-org tenancy/public-org
                         (registry/record-rich-types! :scalar-parent {:args {:value :int} :return-type :int})
                         (registry/record-rich-types! :list-parent {:args {:items [:list :int]} :return-type [:list :int]})
                         (registry/record-rich-types-raw! target nil {:return :int :args {} :namespace "personal.components"})
-                        (doseq [[parent args expected] [[:scalar-parent {:value (shape scalar-binding)} :int]
-                                                        [:list-parent {:items (shape list-binding)} [:list :int]]]]
+                        (doseq [[parent args expected] [[:scalar-parent {:value {:ref (:ref-fn-id direct)}} :int]
+                                                        [:list-parent {:items [{:ref (:ref-fn-id nested)}]} [:list :int]]]]
                           (let [consumer (random-uuid)]
                             (check/check-fn-def! {:fn-id consumer :name :consumer :parent parent :args args})
                             (is (= expected (:return (registry/rich-type-of-id consumer))))))
@@ -41,7 +32,7 @@
                         (is (thrown? clojure.lang.ExceptionInfo
                               (check/check-fn-def! {:fn-id (random-uuid) :name :plain-sink
                                                     :parent :scalar-parent :return-type :int
-                                                    :args {:value (shape scalar-binding)}})))))))
+                                                    :args {:value {:ref (:ref-fn-id direct)}}})))))))
 
 
 (deftest uuid-checker-lookup-preserves-exact-tenant-identity-precedence

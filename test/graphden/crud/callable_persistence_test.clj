@@ -42,12 +42,11 @@
         type-row (first (filter #(= shape (:constraint %)) rows))
         saved (update type-row :constraint persisted-constraint)
         slot (first (filter #(= :slot (:kind %)) rows))
-        binding {:slot-id (:id slot) :type-override-fn-id (:id type-row)}
-        input (tc/binding-shape-for-edn nil {(:id saved) saved} {} {} binding)]
+        input (tc/rich-type-from-row saved {(:id saved) saved})]
     (is (= type-row saved))
     (is (= (:id saved) (:type-fn-id slot)))
-    (is (= {:type shape} input))
-    (is (shapes/fn-type? (:type input)))))
+    (is (= shape input))
+    (is (shapes/fn-type? input))))
 
 
 (deftest damaged-untagged-execution-name-does-not-gain-browser-support
@@ -75,13 +74,11 @@
           exported (export/records->fn-defs saved)
           reimported (parse/parse-module exported)
           type-row (first (filter #(= shape (:constraint %)) saved))
-          slot (first (filter #(= :slot (:kind %)) saved))
-          binding {:slot-id (:id slot) :type-override-fn-id (:id type-row)}
-          decoded (tc/binding-shape-for-edn nil {(:id type-row) type-row} {} {} binding)
-          wire (ta/json->type (json/parse-string (json/generate-string (:type decoded))))]
+          decoded (tc/rich-type-from-row type-row {(:id type-row) type-row})
+          wire (ta/json->type (json/parse-string (json/generate-string decoded)))]
       (is (= rows saved))
       (is (= (set rows) (set reimported)))
       (is (= (set (map :id rows)) (set (map :id reimported))))
-      (is (= {:type shape} decoded))
+      (is (= shape decoded))
       (is (= shape wire))
       (is (= shape (tc/rich-type-from-row type-row {(:id type-row) type-row}))))))

@@ -184,8 +184,8 @@
         ctx {:storage {} :stock-application-source {:fns {parent {:id parent} (:input-type-fn-id row) {}}}}
         calls (atom [])
         status (atom :checked)
-        record! #(#'recheck/record-structured! ctx % (delay {ns-id "test.space"}))]
-    (with-redefs [sp/read-entity (fn [_ _ id] (is (= child id)) row)
+        record! #(type-check/record-input-signature! ctx % (delay {ns-id "test.space"}))]
+    (with-redefs [sp/read-entity (fn [_ _ id] (when (= child id) row))
                   input-view/collect (fn [_ id _] {:fns {id row}})
                   implementations/boot-native-roots (constantly {})
                   input-compile/analyze-stored
@@ -197,8 +197,8 @@
                   registry/record-rich-types-raw! (fn [& args] (swap! calls conj (vec args)))]
       (is (nil? (record! parent)))
       (testing "a local descriptor gets the same checker as a shared installed descriptor"
-        (is (true? (#'recheck/record-structured! (assoc ctx :stock-application-source {:fns {parent {}}})
-                                                 child (delay {ns-id "test.space"}))))
+        (is (true? (type-check/record-input-signature! (assoc ctx :stock-application-source {:fns {parent {}}})
+                                                       child (delay {ns-id "test.space"}))))
         (is (= 1 (count @calls)))
         (reset! calls []))
       (is (true? (record! child)))

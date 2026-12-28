@@ -19,16 +19,16 @@
   (:require
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing]]
+    [graphden.input.references :as references]
     [graphden.packages.export :as export]
     [graphden.storage.postgres.graph :as pg-graph]
     [graphden.storage.protocol.graph :as proto-graph]
     [graphden.versioning.identity-repair :as idrepair]
-    [graphden.versioning.storage.purge :as purge]
-    [graphden.versioning.storage.resolution :as res]))
+    [graphden.versioning.storage.purge :as purge]))
 
 
 (def ^:private canonical
-  "Every fn-reference field a `:binding` (or its `:binding-version` mirror) can
+  "Every fn-reference field a `:input-binding` (or its `:input-binding-version` mirror) can
    carry. THE source of truth for the walkers below."
   #{:ref-fn-id :type-override-fn-id :resolver-fn-id})
 
@@ -51,26 +51,27 @@
 
 (deftest identity-repair-ref-fields-covers-canonical
   (let [rf @#'idrepair/ref-fields]
-    (is (= canonical (set (:binding rf)))
-        "identity-repair/ref-fields :binding drifted from the canonical set")
-    (is (= canonical (set (:binding-version rf)))
-        "identity-repair/ref-fields :binding-version drifted")))
+    (is (= canonical (set (:input-binding rf)))
+        "identity-repair/ref-fields :input-binding drifted from the canonical set")
+    (is (= canonical (set (:input-binding-version rf)))
+        "identity-repair/ref-fields :input-binding-version drifted")))
 
 
 (deftest identity-child-refs-covers-canonical
   (let [fn-refs (set (:fn @#'purge/identity-child-refs))]
     (doseq [f canonical]
-      (is (contains? fn-refs [:binding f])
-          (str "identity-child-refs :fn missing [:binding " f "]"))
-      (is (contains? fn-refs [:binding-version f])
-          (str "identity-child-refs :fn missing [:binding-version " f "]")))))
+      (is (contains? fn-refs [:input-binding f])
+          (str "identity-child-refs :fn missing [:input-binding " f "]"))
+      (is (contains? fn-refs [:input-binding-version f])
+          (str "identity-child-refs :fn missing [:input-binding-version " f "]")))))
 
 
 (deftest closure-resolver-extractors-cover-canonical
   (testing "the generic-BFS extractor chases every binding fn-ref field"
-    (is (= all-targets (@#'proto-graph/extract-fn-refs-from-bindings [full-binding]))))
-  (testing "the versioned-batch extractor chases every binding fn-ref field"
-    (is (= all-targets (@#'res/extract-fn-refs-from-bindings [full-binding])))))
+    (is (= all-targets (proto-graph/execution-references {} [] [full-binding] {}))))
+  (testing "the compiler retains only dependency identities"
+    (is (= [{:fn-id owner-id :targets all-targets}]
+           (references/dependency-edges [full-binding])))))
 
 
 (deftest postgres-cte-sql-mentions-every-edge
@@ -92,8 +93,7 @@
   (let [fn-ref-fn-ids @#'export/fn-ref-fn-ids
         ctx {:fns {owner-id {:id owner-id :parent-ids []}}
              :fn-slots {} :slots {}
-             :bindings {owner-id [full-binding]}
-             :items {}}
+             :input-bindings {owner-id [full-binding]}}
         deps (set (filter some? (fn-ref-fn-ids owner-id ctx)))]
     (is (= all-targets deps)
         "export/fn-ref-fn-ids dropped a binding fn-ref target (incomplete deps)")))

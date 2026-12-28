@@ -270,12 +270,9 @@
 
 
 (defbase start-all-fn
-  "Combine the handles of N already-started triggers into ONE service
-   handle. `:triggers` is `:lazy-seq-args`: each item is a delay whose
-   forcing EXECUTES the trigger fn-def (a `:schedule` / `:interval`
-   derivative spawns its daemon thread and returns its stopper), so
-   forcing them here starts them left-to-right. (Longer than the 20-line
-   ideal because the stopper, `:alive?` and `:exit` are one handle the
+  "Combine a typed list of stopper handles into one service handle.
+   List construction starts the triggers in order. The stopper, liveness
+   check and completion status are the three parts of the handle the
    reconciler reads as a unit.) The combined stopper
    stops every child; the liveness the reconciler reads is the
    children's combined — alive while any child is, `:failed` once any
@@ -396,7 +393,7 @@
    :loop-until-interrupted {:impl loop-until-interrupted-fn :control-op :synchronous-loop}
    :with-heartbeat {:control-op :with-worker :impl with-heartbeat-fn :taint-propagate? true}
    :with-timeout {:impl with-timeout-fn :taint-propagate? true}
-   :start-all {:impl start-all-fn :lazy-seq-args #{:triggers}}
+   :start-all start-all-fn
    :cron-parse cron-parse-fn
    :cron-fire-after {:impl cron-fire-after-fn :taint-propagate? true}
    ;; Cell taint: a secret stored in an atom/cell must stay

@@ -20,7 +20,7 @@
     [graphden.accounts.provider :as provider]
     [graphden.accounts.routes :as routes]
     [graphden.accounts.session-schema :as session-schema]
-    [graphden.executor.interface :as exec]
+    [graphden.crud.structured-run :as structured]
     [graphden.system.route-collection :as rc]
     [integrant.core :as ig]))
 
@@ -47,7 +47,7 @@
   (when ctx
     (fn [page-kw args]
       (when-let [fn-name (page-fn-names page-kw)]
-        (exec/execute-by-name ctx fn-name args)))))
+        (structured/execute-presentation ctx fn-name args)))))
 
 
 (defn- make-email-renderer
@@ -55,7 +55,7 @@
   (when ctx
     (fn [kind base-url token]
       (when-let [fn-name (email-fn-names kind)]
-        (exec/execute-by-name ctx fn-name {:base-url base-url :token token})))))
+        (structured/execute-presentation ctx fn-name {:base-url base-url :token token})))))
 
 
 (defn schema-extension

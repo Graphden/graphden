@@ -79,3 +79,19 @@
     (is (empty? (guarded expressions [contract :any])))
     (is (empty? (guarded (assoc-in expressions [address :nil-when-absent?] true) [contract])))
     (is (empty? (guarded (assoc-in expressions [source :op] :literal) [contract])))))
+
+
+(deftest guarded-callable-lists-preserve-identity-without-running-handles
+  (let [calls (atom 0)
+        f (with-meta (fn [] (swap! calls inc) nil) {:label "first"})
+        guard (host/build-list-check [:list [:fn {} :null]])
+        [a b c] (guard (list f f (fn [] 123)))]
+    (is (zero? @calls))
+    (is (identical? a b))
+    (is (not (identical? a c)))
+    (is (= "first" (:label (meta a))))
+    (is (nil? (a)))
+    (is (= 1 @calls))
+    (is (some? (error-data c)))
+    (is (some? (error-data #(guard [f :not-callable]))))
+    (is (nil? (host/build-list-check [:list [:fn {} :null #{} :unknown]])))))

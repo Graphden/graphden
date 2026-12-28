@@ -56,6 +56,7 @@
                           (text-record/build-check %)
                           (type-expression/build-check %)
                           (host/build-check %)
+                          (host/build-list-check %)
                           (validator/build (or (when (identity-field? analysis address %) :uuid)
                                                (callback-input/every-read-type scopes address %)
                                                (generic/read-type analysis scopes address %)

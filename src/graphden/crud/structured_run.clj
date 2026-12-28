@@ -287,9 +287,10 @@
 
 
 (defn service-blocking-free-args
-  "Structured inputs already separate deferred callback inputs from the root."
+  "Only required launch inputs block a service. Optional configuration and
+   deferred callback fields may remain open when the service starts."
   [ctx root]
-  (public-free-slots ctx root))
+  (project-public-input ctx root #(free-slots (update-in % [:root :fields] (partial filterv :required-now?)))))
 
 
 (defn- prepare-run

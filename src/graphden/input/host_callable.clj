@@ -69,3 +69,24 @@
               (arguments named)
               (returned (apply value actual))))
           (meta value))))))
+
+
+(defn list-read-type
+  [type]
+  (when (and (types/list-type? type) (read-type (types/list-elem type))) type))
+
+
+(defn build-list-check
+  "Check the realized result of an ordered constructor. Repeated references
+   to one callable must still denote the same handle after guarding it."
+  [type]
+  (when-let [guard (and (types/list-type? type) (build-check (types/list-elem type)))]
+    (fn [value]
+      (when-not (sequential? value) (mismatch! :type-mismatch))
+      (let [seen (java.util.IdentityHashMap.)]
+        (mapv (fn [item]
+                (or (.get seen item)
+                    (let [checked (guard item)]
+                      (.put seen item checked)
+                      checked)))
+              value)))))

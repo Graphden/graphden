@@ -4,11 +4,7 @@
     [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.list-builder :as lists]
     [graphden.input.list-read-domain :as domain]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
-
-
-(def ^:private nil-id (ids/fn-id "core.logic" :nil?))
 
 
 (defn- child
@@ -32,9 +28,6 @@
   (let [id-of #(get-in scopes [% :fn-id])
         implementation #(implementations (id-of %))
         port (fn [p key] (get-in scopes [p :bindings [[fn-id p] (get-in (implementation p) [:argument-paths key])]]))
-        native? (fn [p id args returned effects]
-                  (and (= id (first (get-in scopes [p :declaration-order])))
-                       (domain/native-source? (implementation p) id args returned effects)))
         lookup (child graph path binding)
         coll (port lookup :coll)
         used (child graph lookup coll)
@@ -69,7 +62,8 @@
                           (let [test (child graph builder (port builder test-name))
                                 guarded (child graph test (port test :value))]
                             (when (and guarded (= (id-of used) (id-of guarded))
-                                       (native? test nil-id '{:value a} :bool #{})
+                                       (domain/control-op? (implementation test) :test-absence)
+                                       (= (:base-fn-id (implementation test)) (first (get-in scopes [test :declaration-order])))
                                        (= row (get-in (port test :value) [:reference :actual-type])))
                               [[fn-id guarded] [fn-id used]])))
                         (partition 2 before)))))))

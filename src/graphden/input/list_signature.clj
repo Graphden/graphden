@@ -2,6 +2,7 @@
   "Frozen stage-4 signatures for ordinary operands of a verified list builder."
   (:require
     [graphden.input.list-builder :as builder]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.list-records :as records]
     [graphden.input.migration :as migration]
     [graphden.packages.records.ids :as ids]
@@ -147,9 +148,6 @@
          (= from [[root (conj prefix list-binding)] [(ids/slot-id builder-id name)]]))))
 
 
-(def ^:private add-id (ids/fn-id "core.arithmetic" :add))
-
-
 (defn check-index-operand
   "A native two-operand addition demands a number when read. Retain the
    index producer's nullable result and check the authored integer assertion
@@ -158,7 +156,7 @@
   (let [node (get-in graph [:scopes path])
         builder (:fn-id node)
         {:keys [items owner-id target-id binding-id] :as fragment} (get-in ctx [:source-list-fragments builder])]
-    (if (and (seq path) (= target-id (ids/slot-id add-id :nums)) (= 2 (count items))
+    (if (and (seq path) (= 2 (count items))
              (= binding-id (peek path))
              (= (builder/origin owner-id target-id)
                 (select-keys fragment [:owner-id :target-id :binding-id :builder-id :tail-id])))
@@ -173,7 +171,8 @@
             literal (some #(when (= :value (:kind %)) %) items)
             item-binding (operand item)
             proof (get-in node [:metadata-proofs (:id item)])]
-        (if (and (= add-id (first (:declaration-order parent)) (:base-fn-id abi) (get-in abi [:root-entry :fn-id]))
+        (if (and (domain/control-op? abi :sum-numbers)
+                 (= (first (:declaration-order parent)) (:base-fn-id abi))
                  (= {:nums [:list :numeric]} (get-in abi [:root-entry :args]))
                  (= [target-id] (get-in abi [:argument-paths :nums])) (= #{} (get-in abi [:root-entry :effects]))
                  (= binding-id (:binding-id edge)) (= owner-id (:origin-fn-id edge))

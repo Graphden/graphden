@@ -171,7 +171,7 @@
 
 
 (def impls
-  {:pg-query {:impl pg-query :taint-propagate? true}
+  {:pg-query {:impl pg-query :control-op :query-rows :taint-propagate? true}
    :pg-execute {:impl pg-execute :taint-propagate? true}
    ;; the body's own return value is the transaction's — content-passing
    :pg-tx {:impl pg-tx :taint-propagate? true}

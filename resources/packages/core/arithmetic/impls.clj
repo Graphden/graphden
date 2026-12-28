@@ -248,11 +248,11 @@
 ;; content-passing; bool predicates included since `(neq secret 42)`
 ;; tells you what the secret IS.
 (def impls
-  {:add {:impl add :return-type-rule add-return-rule
+  {:add {:control-op :sum-numbers :impl add :return-type-rule add-return-rule
          :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :sub {:impl sub :return-type-rule sub-return-rule
+   :sub {:control-op :fold-numbers :impl sub :return-type-rule sub-return-rule
          :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :mul {:impl mul :return-type-rule mul-return-rule
+   :mul {:control-op :fold-numbers :impl mul :return-type-rule mul-return-rule
          :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :div {:impl div :taint-propagate? true}
    :mod {:impl mod-fn :return-type-rule mod-return-rule

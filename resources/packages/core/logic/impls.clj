@@ -493,7 +493,7 @@
    :or {:impl or-fn :taint-propagate? true}
    :not {:impl not-fn :taint-propagate? true}
    :some? {:control-op :test-presence :impl some?-fn :taint-propagate? true}
-   :nil? {:control-op :test-presence :impl nil?-fn :taint-propagate? true}
+   :nil? {:control-op :test-absence :impl nil?-fn :taint-propagate? true}
    :zero? {:impl zero?-fn :taint-propagate? true}
    :assert-some {:impl assert-some-fn
                  :return-type-rule assert-some-return-rule

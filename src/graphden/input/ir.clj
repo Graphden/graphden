@@ -232,7 +232,7 @@
   [analysis [[_ scope] :as address] expected op]
   (let [{:keys [mode actual-type]} (get-in analysis [:scopes scope :bindings address :reference])]
     (and (= :invoke op) (= :value mode) (= expected actual-type)
-         (control-argument? analysis address :test-presence :value))))
+         (or (control-argument? analysis address :test-presence :value) (control-argument? analysis address :test-absence :value)))))
 
 
 (defn- open-map-read
@@ -443,6 +443,7 @@
   (let [{:keys [fn-id args return effects]} (get-in scopes [scope :root-entry])]
     (and (list-domain/native? analysis scopes scope fn-id args return effects)
          (or (control-argument? analysis scopes [scope path] :test-presence :value)
+             (control-argument? analysis scopes [scope path] :test-absence :value)
              (some (fn [[argument type]]
                      (and (= path [(ids/slot-id fn-id argument)])
                           (= expected (types/resolve-alias type))))
@@ -483,7 +484,7 @@
           reader [scope (:value argument-paths)]
           source (:source (expressions reader))]
       (when (and (contains? arms :null) (seq records) (every? types/record-type? records)
-                 (control-argument? analysis reader :test-presence :value)
+                 (or (control-argument? analysis reader :test-presence :value) (control-argument? analysis reader :test-absence :value))
                  (= ['{:value a} :bool #{}] ((juxt :args :return :effects) root-entry))
                  (contains? #{reader source} address) source
                  (validatable-type? expected))
@@ -3773,7 +3774,7 @@
    map and filter consume their sequences inside the caller's frame."
   [analysis [scope path]]
   (let [native (get-in analysis [:scopes (second scope) :signature-source])
-        {:keys [collection-op control-op name] :as entry} (:root-entry native)]
+        {:keys [collection-op control-op] :as entry} (:root-entry native)]
     (cond
       collection-op
       (when-let [argument ({:transform-items :func :filter-items :pred :fold-items :func} collection-op)]
@@ -3781,13 +3782,12 @@
 
       control-op
       (case control-op
+        :recursive-step (recursion/step? entry [scope path] analysis)
         :synchronous-loop (control-argument? analysis [scope path] control-op :body)
         (:apply-one :apply-traced) (control-argument? analysis [scope path] control-op :func)
         :catch-error (or (control-argument? analysis [scope path] :catch-error :body)
                          (control-argument? analysis [scope path] :catch-error :on-throw))
         false)
-
-      (= :fix name) (recursion/step? entry [scope path] analysis)
 
       :else false)))
 

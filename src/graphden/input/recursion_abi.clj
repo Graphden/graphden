@@ -9,22 +9,20 @@
     [graphden.types.core :as types]))
 
 
-(def fix-id (ids/fn-id "core.recursion" :fix))
 (def parameters [:input :self])
 (def self-type [:fn {:arg :any} :any :any :unknown])
 (def parameter-types {:input :any :self self-type})
-(def ^:private step-type [:fn parameter-types :any :any :unknown])
 (def ^:private state-type [:union :null [:list :any] [:map :any :any]])
-(def ^:private query-id (ids/fn-id "storage.pg" :pg-query))
 
 
 (defn step?
   "The native fix supplies the state and the unary re-entry function."
   [native [[_ scope] path] graph]
-  (and (= [fix-id "core.recursion" :fix {:step step-type :input :any} :any #{}]
-          ((juxt :fn-id :namespace :name :args :return :effects) native))
-       (= path [(ids/slot-id fix-id :step)])
-       (some? (some #{fix-id} (get-in graph [:scopes scope :declaration-order])))))
+  (let [source (get-in graph [:scopes scope :signature-source])]
+    (and (= native (:root-entry source))
+         (domain/control-op? source :recursive-step)
+         (= path (get-in source [:argument-paths :step]))
+         (some? (some #{(:fn-id native)} (get-in graph [:scopes scope :declaration-order]))))))
 
 
 (defn- reads-parameter?
@@ -87,7 +85,6 @@
   [graph [[root via :as scope] path :as address] type]
   (let [node (get-in graph [:scopes via])
         source (:signature-source node)
-        operation (get-in source [:root-entry :name])
         [usage & more] (filter #(= address (:source %)) (:projections graph))
         [consumer field] (:from usage)
         reader (get-in graph [:scopes (second consumer)])
@@ -103,8 +100,8 @@
              (and (= scope consumer) (= field (:a paths))
                   (or (= type :int) (= type (variables/type-in-scope scope 'a)))
                   (= :literal (get-in other [:reference :mode])) (integer? (get-in other [:expression :value]))))
-           (#{:mul :sub} operation)
-           (let [id (ids/fn-id "core.arithmetic" operation)
+           (domain/control-op? source :fold-numbers)
+           (let [id (:base-fn-id source)
                  nums (get-in node [:bindings [scope [(ids/slot-id id :nums)]]])
                  builder (:signature-source reader)]
              (and (= :any type) (domain/native-source? source id {:nums [:list :numeric]} :numeric #{})
@@ -209,7 +206,7 @@
       (and (= :invoke op) (= expected type) (types/list-type? expected)
            (domain/shallow-element-type? (types/list-elem expected))
            (= scope (domain/value-scope graph expressions address)))
-      (let [step-address [scope [(ids/slot-id fix-id :step)]]]
+      (let [step-address [scope (get-in scopes [scope :argument-paths :step])]]
         (when (and (get-in closures [step-address :recursive-parameters?])
                    (step? (get-in scopes [scope :root-entry]) step-address graph))
           expected))
@@ -242,16 +239,16 @@
                 {:parent parent :callback callback :self (into #{} (keep #(when (= :self (:parameter %)) (first (:target %)))) call-sites)})]
     (into #{}
           (keep (fn [{[scope path] :from :keys [to mode]}]
-                  (let [{:keys [base-fn-id root-entry argument-paths] :as source} (get-in graph [:scopes (second scope) :signature-source])
+                  (let [{:keys [argument-paths] :as source} (get-in graph [:scopes (second scope) :signature-source])
                         target (get-in graph [:scopes (second to) :signature-source])]
                     (when (and (= :value mode)
                                (domain/collection-op? target :pair-lists)
                                (some (fn [{:keys [parent callback self]}]
                                        (cond
-                                         (= fix-id base-fn-id) (and (= parent scope) (= path [(ids/slot-id fix-id :input)]))
+                                         (domain/control-op? source :recursive-step) (and (= parent scope) (= path (:input argument-paths)))
                                          (domain/control-op? source :invoke-one) (and (self scope) (= (:arg argument-paths) path))
-                                         (= query-id base-fn-id) (and (= :pg-query (:name root-entry)) (in-callback? callback scope)
-                                                                      (= path [(ids/slot-id query-id :hsql)]))
+                                         (domain/control-op? source :query-rows) (and (in-callback? callback scope)
+                                                                                      (= path (:hsql argument-paths)))
                                          :else false))
                                      sites))
                       (second to)))))

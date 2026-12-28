@@ -3,7 +3,6 @@
   (:require
     [graphden.input.descriptor :as descriptor]
     [graphden.input.list-read-domain :as domain]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator]))
 
@@ -294,19 +293,11 @@
   [declared contract runtime])
 
 
-(def ^:private every-id (ids/fn-id "core.hof" :every?))
-
-
-(def ^:private every-args
-  '{:pred [:union [:fn {:item a} :any #{} :unknown] [:set :any]]
-    :coll [:union :null [:list a] [:set a]]})
-
-
 (defn every-graph-predicate?
   [graph [scope path]]
   (let [source (get-in graph [:scopes (second scope) :signature-source])]
-    (and (= path [(ids/slot-id every-id :pred)])
-         (domain/native-source? source every-id every-args :bool #{}))))
+    (and (= path (get-in source [:argument-paths :pred]))
+         (domain/collection-op? source :every-item))))
 
 
 (defn- collection-element
@@ -352,7 +343,7 @@
             checked-closures (assoc-in closures [callback :type] callable)]
         (if (and element (= #{} (types/fn-effects callable))
                  (or (= :any declared) (= element (collection-element declared)))
-                 (domain/native? analysis scopes scope every-id every-args :bool #{})
+                 (domain/collection-op? analysis scopes scope :every-item)
                  (guarded-callback? analysis expressions checked-closures callback element true))
           (assoc result scope (assoc native ::every-boundary
                                      (->EveryBoundary declared contract (collection-shape declared contract))))

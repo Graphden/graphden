@@ -128,7 +128,7 @@
    :filter-xf  {:impl filter-xf-fn  :taint-propagate? true}
    :reduce     {:collection-op :fold-items :impl reduce-fn     :taint-propagate? true}
    :some       {:impl some-fn       :taint-propagate? true}
-   :every?     {:impl every?-fn     :taint-propagate? true}
+   :every?     {:collection-op :every-item :impl every?-fn     :taint-propagate? true}
    :find-first {:impl find-first    :taint-propagate? true}
    :group-by   {:collection-op :group-items :impl group-by-fn   :taint-propagate? true}
    :partition-by {:impl partition-by-fn :taint-propagate? true}

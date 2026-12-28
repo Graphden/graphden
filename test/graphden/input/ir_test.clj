@@ -2744,13 +2744,15 @@
 
 
 (deftest only-the-native-fix-step-consumes-its-callback-synchronously
-  (let [id (ids/fn-id "core.recursion" :fix)
+  (let [id (ids/fn-id "example.control" :recur-step)
         scope [(random-uuid) []]
         address [scope [(ids/slot-id id :step)]]
         step [:fn {:input :any :self [:fn {:arg :any} :any :any :unknown]} :any :any :unknown]
-        native {:fn-id id :namespace "core.recursion" :name :fix :effects #{}
+        native {:fn-id id :namespace "example.control" :name :recur-step :control-op :recursive-step :effects #{}
                 :args {:step step :input :any} :return :any}
-        graph {:scopes {[] {:signature-source {:root-entry native} :declaration-order [id]}}}]
+        graph {:scopes {[] {:signature-source {:root-entry native :base-fn-id id
+                                               :argument-paths {:step (second address) :input [(ids/slot-id id :input)]}}
+                            :declaration-order [id]}}}]
     (is (#'ir/synchronous-callback-argument? graph address))
     (is (not (#'ir/synchronous-callback-argument? graph [scope [(ids/slot-id id :input)]])))
     (is (not (#'ir/synchronous-callback-argument? (assoc-in graph [:scopes [] :declaration-order] []) address)))

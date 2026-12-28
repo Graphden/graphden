@@ -3,7 +3,9 @@
     [babashka.fs :as fs]
     [babashka.process :as process]
     [clojure.edn :as edn]
+    [clojure.string :as str]
     [clojure.test :refer [deftest is run-tests]]
+    [structured-input-ci :as ci]
     [structured-input-test-releases :as releases]))
 
 
@@ -53,6 +55,30 @@
                            (spit source "{}")
                            (is (thrown? Exception (releases/-main output source)))
                            (is (= 1 (count @calls))))))))
+
+
+(deftest relocated-test-sets
+  (fs/with-temp-dir [root {}]
+                    (let [prod ["core" "storage" "web" "app-base" "app" "registry" "mcp"]
+                          path "resources/packages/core/demo/fns.edn"
+                          pin (apply str (repeat 64 "a"))
+                          entry {:sha256 pin :installation-digest pin :image-fingerprint pin}
+                          env (str (fs/path root "env"))
+                          pins (fs/file root "pins.edn")]
+                      (with-redefs [fs/cwd (constantly root)]
+                        (module! root path "module")
+                        (module! root (str "set-1/modules/" path) "module")
+                        (spit pins (pr-str {prod entry releases/packages (assoc entry :sha256 "bad")}))
+                        (is (thrown? Exception (ci/activate! root env)))
+                        (is (not (fs/exists? env)))
+                        (spit pins (pr-str {releases/packages entry prod entry}))
+                        (ci/activate! root env)
+                        (let [entries (edn/read-string (slurp (fs/file root "releases.edn")))]
+                          (is (= (str (fs/real-path root) "/set-0") (get-in entries [prod :directory])))
+                          (is (= (str (fs/real-path root) "/set-1") (get-in entries [releases/packages :directory])))
+                          (is (= 5 (count (str/split-lines (slurp env))))))
+                        (module! root path "changed")
+                        (is (thrown? Exception (ci/activate! root env)))))))
 
 
 (let [{:keys [fail error]} (run-tests 'structured-input-test-releases-test)]

@@ -28,6 +28,33 @@ bb -cp scripts -m structured-input-test-releases /private/test-sets /private/app
 export GRAPHDEN_TEST_RELEASES=/private/test-sets/releases.edn
 ```
 
+### Portable CI test installations
+
+A release maintainer can package the verified test sets once for the unit,
+integration, fleet, coverage and performance jobs. Use GNU tar with zstd
+and a clean checkout of the matching public package sources.
+
+```sh
+bb -cp scripts -m structured-input-ci pack \
+  /private/test-sets/releases.edn /private/test-sets.tar.zst
+```
+
+The archive contains test images, receipts, layouts, package declarations
+and a relative inventory. The packer excludes the builder's absolute paths.
+Use only fresh public stock releases. Never publish a database backup or
+a release that includes tenant data or private modules.
+
+Publish the approved archive to an immutable public HTTPS location.
+Set the repository variables `GRAPHDEN_TEST_ARCHIVE_URL` and
+`GRAPHDEN_TEST_ARCHIVE_SHA256` to that location and the 64-character
+digest printed by the packer. Keep the digest independent of the download.
+Each runner verifies it before extraction, checks the package sources
+against its checkout, then writes a local manifest and the container
+settings to `GITHUB_ENV`. Refresh the archive when package declarations
+change.
+
+### Application settings
+
 Configure the application with the independent pins for its package set.
 
 | Environment variable | Integrant setting | Value |

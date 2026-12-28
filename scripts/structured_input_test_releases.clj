@@ -6,7 +6,7 @@
     [clojure.edn :as edn]))
 
 
-(def ^:private packages
+(def packages
   ["core" "storage" "web" "app-base" "app" "registry" "mcp" "examples" "mathx"])
 
 
@@ -15,7 +15,7 @@
    ["core" "web" "app" "registry" "mcp"] ["core" "web" "app" "examples"] ["core" "examples"] packages])
 
 
-(defn- module-paths
+(defn module-paths
   [root]
   (set (for [base ["resources" "external-packages/examples/resources" "external-packages/mathx/resources"]
              package packages
@@ -23,7 +23,7 @@
          (str (fs/relativize root file)))))
 
 
-(defn- check-modules!
+(defn check-modules!
   [checkout modules]
   (let [paths (module-paths checkout)]
     (when-not (and (seq paths) (= paths (module-paths modules)))

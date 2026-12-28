@@ -1,0 +1,28 @@
+name: Prepare test installations
+description: Check the approved archive and match package modules to this checkout
+inputs:
+  url:
+    description: HTTPS location of the public test archive
+    required: true
+  sha256:
+    description: Independently configured SHA-256 of the archive
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ARCHIVE_URL: ${{ inputs.url }}
+        ARCHIVE_SHA256: ${{ inputs.sha256 }}
+      run: |
+        set -euo pipefail
+        if [[ "$ARCHIVE_URL" != https://* || ! "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+          echo "::error::Configure GRAPHDEN_TEST_ARCHIVE_URL and GRAPHDEN_TEST_ARCHIVE_SHA256"
+          exit 1
+        fi
+        root=$(mktemp -d "$RUNNER_TEMP/graphden-tests.XXXXXXXX")
+        curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+          --output "$root/archive.tar.zst" "$ARCHIVE_URL"
+        (cd "$root" && printf '%s  archive.tar.zst\n' "$ARCHIVE_SHA256" | sha256sum --check)
+        tar --zstd --no-same-owner -xf "$root/archive.tar.zst" -C "$root"
+        bb -cp scripts -m structured-input-ci activate "$root" "$GITHUB_ENV"

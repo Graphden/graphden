@@ -146,6 +146,11 @@ jobs:
       # the one that genuinely CANNOT run on a hosted runner — it boots
       # `graphden-executor:latest`, which this runner has no way to build
       # cheaply — and stays with the landing gate.
+      - uses: ./.github/actions/test-installations
+        with:
+          url: ${{ vars.GRAPHDEN_TEST_ARCHIVE_URL }}
+          sha256: ${{ vars.GRAPHDEN_TEST_ARCHIVE_SHA256 }}
+
       - name: Run unit tests
         run: bb test-unit
 
@@ -216,6 +221,11 @@ jobs:
           docker pull -q postgres:16.11-alpine
           docker pull -q quay.io/openbao/openbao:2.5.4
 
+      - uses: ./.github/actions/test-installations
+        with:
+          url: ${{ vars.GRAPHDEN_TEST_ARCHIVE_URL }}
+          sha256: ${{ vars.GRAPHDEN_TEST_ARCHIVE_SHA256 }}
+
       - name: Run integration tests
         run: bb test-integration
 
@@ -280,6 +290,11 @@ jobs:
           key: deps-${{ hashFiles('deps.edn') }}
           restore-keys: deps-
 
+      - uses: ./.github/actions/test-installations
+        with:
+          url: ${{ vars.GRAPHDEN_TEST_ARCHIVE_URL }}
+          sha256: ${{ vars.GRAPHDEN_TEST_ARCHIVE_SHA256 }}
+
       - name: Build the executor image the suite boots
         run: |
           set -euo pipefail
@@ -318,6 +333,11 @@ jobs:
             ~/.deps.clj
           key: deps-${{ hashFiles('deps.edn') }}
           restore-keys: deps-
+
+      - uses: ./.github/actions/test-installations
+        with:
+          url: ${{ vars.GRAPHDEN_TEST_ARCHIVE_URL }}
+          sha256: ${{ vars.GRAPHDEN_TEST_ARCHIVE_SHA256 }}
 
       - name: Run coverage
         run: |
@@ -481,6 +501,11 @@ jobs:
           path: ~/.m2
           key: deps-${{ hashFiles('deps.edn') }}
           restore-keys: deps-
+
+      - uses: ./.github/actions/test-installations
+        with:
+          url: ${{ vars.GRAPHDEN_TEST_ARCHIVE_URL }}
+          sha256: ${{ vars.GRAPHDEN_TEST_ARCHIVE_SHA256 }}
 
       - name: Unit suite → perf/runs/unit.edn
         run: bb test-unit

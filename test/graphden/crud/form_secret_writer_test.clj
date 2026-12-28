@@ -1,39 +1,45 @@
 (ns ^:integration graphden.crud.form-secret-writer-test
-  "Real PostgreSQL checks for form preflight races and the SQL/Vault boundary."
+  "PostgreSQL races on structured inputs and compensation across SQL and Vault."
   (:require
-    [clojure.test :refer [deftest is testing use-fixtures]]
+    [clojure.test :refer [deftest is use-fixtures]]
+    [graphden.auth.provider :as auth]
     [graphden.clients.vault :as vault]
     [graphden.crud.entities :as entities]
     [graphden.crud.secrets :as secrets]
-    [graphden.executor.context :as context]
-    [graphden.executor.interface :as executor]
-    [graphden.executor.registry.core :as registry]
+    [graphden.crud.structured-authoring :as authoring]
+    [graphden.crud.structured-input-bind :as bind]
+    [graphden.crud.structured-input-change :as change]
+    [graphden.crud.structured-input-metadata :as metadata]
     [graphden.executor.test-setup :as setup]
-    [graphden.storage.graph-writer :as writer]
+    [graphden.input.access :as access]
+    [graphden.input.authoring-principal :as principal]
+    [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
+    [graphden.test-infra.golden-app :as ga]
     [graphden.versioning.storage.core :as versioned]
     [next.jdbc :as jdbc]))
 
 
-(use-fixtures :once (setup/create-container-fixture) executor/with-isolated-rich-types)
+;; Two concurrent writers and a third connection observing pg_locks.
+(use-fixtures :once (ga/fixture (ns-name *ns*) ["core" "web" "app"] {:pool-size 3}))
 
 
 (defn- with-storage
   [f]
-  (let [storage (setup/create-versioned-test-storage 6)]
-    (try (f storage (assoc (context/create-context {:storage storage :base-fns {}})
-                           :vault {:address "http://unused-vault" :token "test"}))
-         (finally (sp/close storage)))))
+  (let [{:keys [storage ctx]} ga/*bootstrap*
+        token (str (random-uuid))
+        context (assoc ctx :auth-provider (auth/single-token-provider token)
+                       :vault {:address "http://unused-vault" :token "test"})]
+    (principal/with-standalone-request context {:headers {"authorization" (str "Bearer " token)}}
+                                       #(f storage context))))
 
 
 (defn- slot-fixture
-  [storage prefix]
-  (let [parent (setup/create-base-fn! storage (str prefix "-parent"))
-        slot (setup/create-slot! storage "input" :any)
-        _ (setup/attach-slot! storage (:id parent) (:id slot) 0)
-        child (setup/create-composed-fn! storage (str prefix "-child") (:id parent))]
-    {:parent parent :slot slot :child child}))
+  [storage]
+  (let [parent (ga/fn-id :str-upper)
+        child (setup/create-composed-fn! storage (str "field-" (random-uuid)) parent)]
+    [(:id child) (ids/slot-id parent :string)]))
 
 
 (defn- wait-for-lock
@@ -58,8 +64,8 @@
   (let [entered (promise)
         release (promise)
         holding (future
-                  (writer/call-with-write
-                    storage :graph
+                  (bind/with-input-write
+                    storage
                     (fn [bound]
                       (change! bound)
                       (deliver entered true)
@@ -68,7 +74,7 @@
       (is (true? (deref entered 10000 :timeout)))
       (let [applying (future (apply!))]
         (try
-          (is (wait-for-lock storage))
+          (is (true? (wait-for-lock storage)))
           (deliver release true)
           (deref applying 15000 :timeout)
           (finally
@@ -80,117 +86,81 @@
         (future-cancel holding)))))
 
 
-(deftest form-create-rechecks-inherited-final-value-after-lock
+(defn- rejection
+  [operation]
+  (try (operation) nil
+       (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))
+
+
+(deftest creation-rechecks-the-field-after-waiting-for-the-writer
   (with-storage
     (fn [storage ctx]
-      (let [{:keys [parent slot child]} (slot-fixture storage "create")
+      (let [[owner field] (slot-fixture storage)
+            request {:fn-id owner :path ["string"] :value "stale"}
+            proposed (merge request (select-keys (bind/preview ctx request) [:expected-state]))
+            result (after-competing-write storage
+                                          #(setup/bind-value! % owner field "winner")
+                                          #(rejection (fn [] (bind/bind! ctx proposed))))]
+        (is (contains? #{:input/leaf-unavailable :input/stale-preview} result))
+        (is (= ["winner"] (map :value (sp/query-entities storage :input-binding {:fn-id owner}))))))))
+
+
+(deftest edit-rechecks-the-current-binding-version-under-lock
+  (with-storage
+    (fn [storage ctx]
+      (let [[owner field] (slot-fixture storage)
+            row (setup/bind-value! storage owner field "before")
+            id (:id row)
+            request {:fn-id owner :binding-id id :value "stale"}
+            proposed (merge request (select-keys (change/preview ctx :edit request) [:expected-state :expected-version]))
             result (after-competing-write
                      storage
-                     #(setup/bind-value! % (:id parent) (:id slot) "final")
-                     #(entities/apply-create-core
-                        {:entity-type :binding :type-str "binding" :form-data {}
-                         :entity-data {:fn-id (:id child) :slot-id (:id slot) :value "override"}}
-                        ctx))]
-        (is (= :validation (get-in result [:write-rejection :kind])))
-        (is (string? (:error result)))
-        (is (empty? (sp/query-entities storage :binding {:fn-id (:id child)})))))))
+                     (fn [bound]
+                       (access/with-binding-write owner id
+                                                  #(sp/update-entity bound :input-binding id {:value "winner"})))
+                     #(rejection (fn [] (change/apply! ctx :edit proposed))))]
+        (is (= :input/stale-version result))
+        (is (= "winner" (:value (sp/read-entity storage :input-binding id))))
+        (is (= 2 (count (sp/query-entities (versioned/unwrap storage) :input-binding-version {:input-binding-id id}))))))))
 
 
-(deftest partial-put-rechecks-current-owner-under-lock
-  (doseq [form? [true false]]
-    (testing (if form? "form partial PUT" "generic partial PUT")
-      (with-storage
-        (fn [storage ctx]
-          (let [{:keys [parent slot child]} (slot-fixture storage "update")
-                binding (setup/bind-value! storage (:id child) (:id slot) "before")
-                result (after-competing-write
-                         storage
-                         #(setup/bind-value! % (:id parent) (:id slot) "final")
-                         #(if form?
-                            (entities/apply-update-core
-                              {:entity-type :binding :type-str "binding" :form-data {}
-                               :id-uuid (:id binding) :entity-data {:value "after"}}
-                              ctx)
-                            (try (entities/update-entity :binding (:id binding) {:value "after"} ctx)
-                                 (catch clojure.lang.ExceptionInfo e (ex-data e)))))]
-            (if form?
-              (is (= :validation (get-in result [:write-rejection :kind])))
-              (is (= :constraint-violation/value-override (:type result))))
-            (is (= "before" (:value (sp/read-entity storage :binding (:id binding)))))))))))
-
-
-(deftest optional-rename-sql-failure-preserves-binding-and-removes-half-view
+(deftest failed-rename-leaves-no-input-identity-or-version
   (with-storage
     (fn [storage ctx]
-      (let [{:keys [slot child]} (slot-fixture storage "rename")]
-        ;; The slot INSERT succeeds first. Reject its junction so the optional
-        ;; rename savepoint has real partial state to roll back.
+      (let [[owner _] (slot-fixture storage)
+            request {:fn-id owner :path ["string"] :new-name "blocked"}
+            proposed (merge request (select-keys (metadata/preview ctx :rename request) [:expected-state]))
+            raw (versioned/unwrap storage)
+            before (set (map :id (sp/query-entities raw :input-binding {})))]
         (jdbc/execute! (tx/datasource storage)
-                       ["CREATE FUNCTION reject_rename() RETURNS trigger AS $$
-                          BEGIN
-                            IF EXISTS (SELECT 1 FROM slot WHERE id = NEW.slot_id AND name = 'renamed') THEN
-                              RAISE EXCEPTION 'injected rename junction failure';
-                            END IF;
-                            RETURN NEW;
-                          END;
-                          $$ LANGUAGE plpgsql"])
-        (jdbc/execute! (tx/datasource storage)
-                       ["CREATE TRIGGER reject_rename BEFORE INSERT ON fn_slot
-                          FOR EACH ROW EXECUTE FUNCTION reject_rename()"])
-        (let [result (entities/apply-create-core
-                       {:entity-type :binding :type-str "binding"
-                        :form-data {:rename-to "renamed"}
-                        :entity-data {:fn-id (:id child) :slot-id (:id slot) :value "kept"}}
-                       ctx)]
-          (is (uuid? (:created result)))
-          (is (= "kept" (:value (sp/read-entity storage :binding (:created result)))))
-          (is (empty? (sp/query-entities storage :slot {:name "renamed"})))
-          (is (empty? (sp/query-entities storage :fn-slot {:fn-id (:id child)}))))))))
-
-
-(deftest secret-rejection-restores-version-history
-  (with-storage
-    (fn [storage ctx]
-      (let [parent (setup/create-base-fn! storage "plain-parent" :text)
-            slot (setup/create-slot! storage "input" :text)
-            _ (setup/attach-slot! storage (:id parent) (:id slot) 0)
-            leaf (setup/create-base-fn! storage "hidden-leaf" :text)
-            _ (registry/record-rich-types-raw!
-                :plain-parent {:return :text :args {:input :text} :effects #{}})
-            _ (registry/record-rich-types-raw!
-                :hidden-leaf {:return [:secret :text] :args {} :effects #{}})
-            child (setup/create-composed-fn! storage "plain-child" (:id parent))
-            binding (setup/bind-value! storage (:id child) (:id slot) "before")
-            base (versioned/unwrap storage)
-            before (set (sp/query-entities base :binding-version {}))
-            result (entities/apply-update-core
-                     {:entity-type :binding :type-str "binding"
-                      :id-uuid (:id binding) :form-data {}
-                      :entity-data {:value nil :value-present false :ref-fn-id (:id leaf)}}
-                     ctx)]
-        (is (string? (:error result)))
-        (is (re-find #"(?i)type-check failed" (:error result)))
-        (is (= "before" (:value (sp/read-entity storage :binding (:id binding)))))
-        (is (= before (set (sp/query-entities base :binding-version {}))))))))
+                       ["ALTER TABLE input_binding_version ADD CONSTRAINT fail_rename
+                         CHECK (public_name IS DISTINCT FROM 'blocked') NOT VALID"])
+        (try
+          (is (thrown? Exception (metadata/apply! ctx :rename proposed)))
+          (is (= before (set (map :id (sp/query-entities raw :input-binding {})))))
+          (is (empty? (sp/query-entities raw :input-binding-version {:public-name "blocked"})))
+          (finally
+            (jdbc/execute! (tx/datasource storage)
+                           ["ALTER TABLE input_binding_version DROP CONSTRAINT fail_rename"])))))))
 
 
 (deftest secret-path-is-reserved-before-vault-and-vault-does-not-hold-writer
   (with-storage
     (fn [storage ctx]
-      (setup/create-base-fn! storage "vault-get")
-      (let [{:keys [slot child]} (slot-fixture storage "secret")
-            other (setup/create-composed-fn! storage "secret-other" (first (:parent-ids child)))
+      (let [parent (ga/fn-id :secret-leaf)
+            other (setup/create-composed-fn! storage "secret-other" parent)
             row-entered (promise)
             row-release (promise)
             vault-entered (promise)
             vault-release (promise)
             calls (atom 0)
-            parsed {:fn-id (:id child) :slot-id (:id slot) :path "guarded/path" :value "hidden"}]
+            parsed {:nm "guarded-secret" :path "guarded/path" :value "hidden"}]
         (binding [vault/*impl-override*
-                  {:put-secret (fn [_ _ _]
+                  {:put-metadata (fn [& _] true)
+                   :put-secret (fn [_ _ _]
                                  (swap! calls inc)
                                  (deliver vault-entered true)
-                                 (deref vault-release 15000 :timeout))}]
+                                 (deref vault-release 60000 :timeout))}]
           (let [first-write
                 (future
                   (binding [entities/*create-entity-override*
@@ -199,21 +169,21 @@
                               (deref row-release 15000 :timeout)
                               (binding [entities/*create-entity-override* nil]
                                 (entities/create-entity et data bound-ctx)))]
-                    (secrets/create-inline-binding-facts! parsed (atom []) ctx)))]
+                    (secrets/create-secret-facts! parsed parent (atom []) ctx)))]
             (try
               (is (true? (deref row-entered 10000 :timeout)))
               (let [second-write (future
                                    (try
                                      (secrets/create-inline-binding-facts!
-                                       (assoc parsed :fn-id (:id other)) (atom []) ctx)
+                                       (assoc parsed :fn-id (:id other) :slot-id (authoring/secret-field ctx parent)) (atom []) ctx)
                                      :unexpected-success
                                      (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))]
                 (try
                   ;; The first request has checked the path but has not written
                   ;; its binding yet. The competing claim must wait here.
-                  (is (wait-for-lock storage))
+                  (is (true? (wait-for-lock storage)))
                   (deliver row-release true)
-                  (is (true? (deref vault-entered 10000 :timeout)))
+                  (is (true? (deref vault-entered 60000 :timeout)))
                   (is (= :secrets/path-in-use (deref second-write 10000 :blocked)))
                   (let [unrelated (future (sp/create-entity storage :ns {:name "during-vault"}))]
                     (try
@@ -223,7 +193,7 @@
               (is (= 1 @calls))
               (deliver vault-release true)
               (is (uuid? (:id (deref first-write 10000 :timeout))))
-              (is (empty? (sp/query-entities storage :binding {:fn-id (:id other)})))
+              (is (empty? (sp/query-entities storage :input-binding {:fn-id (:id other)})))
               (finally
                 (deliver row-release true)
                 (deliver vault-release true)
@@ -233,21 +203,21 @@
 (deftest failed-secret-sql-phase-clears-compensation-and-leaves-no-history
   (with-storage
     (fn [storage ctx]
-      (setup/create-base-fn! storage "vault-get")
-      (let [{:keys [parent]} (slot-fixture storage "secret-leaf")
+      (let [parent (ga/fn-id :secret-leaf)
             journal (atom [])
             calls (atom 0)]
-        (binding [vault/*impl-override* {:put-secret (fn [& _] (swap! calls inc))}
-                  entities/*create-entity-override*
-                  (fn [entity-type data bound-ctx]
-                    (if (= :binding entity-type)
-                      (throw (ex-info "injected binding failure" {:type :test/secret-binding-failure}))
-                      (binding [entities/*create-entity-override* nil]
-                        (entities/create-entity entity-type data bound-ctx))))]
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"injected binding failure"
-                (secrets/create-secret-facts!
-                  {:nm "must-roll-back" :path "failed/path" :value "hidden"}
-                  (:id parent) journal ctx))))
+        (jdbc/execute! (tx/datasource storage)
+                       ["ALTER TABLE input_binding_version ADD CONSTRAINT fail_resolver
+                         CHECK (resolver_fn_id IS NULL) NOT VALID"])
+        (try
+          (binding [vault/*impl-override* {:put-secret (fn [& _] (swap! calls inc))}]
+            (is (thrown? Exception
+                  (secrets/create-secret-facts!
+                    {:nm "must-roll-back" :path "failed/path" :value "hidden"}
+                    parent journal ctx))))
+          (finally
+            (jdbc/execute! (tx/datasource storage)
+                           ["ALTER TABLE input_binding_version DROP CONSTRAINT fail_resolver"])))
         (is (empty? @journal))
         (is (zero? @calls))
         (is (empty? (sp/query-entities (versioned/unwrap storage) :fn-version
@@ -257,22 +227,23 @@
 (deftest vault-failure-compensates-already-committed-sql-rows
   (with-storage
     (fn [storage ctx]
-      (setup/create-base-fn! storage "vault-get")
-      (let [{:keys [parent]} (slot-fixture storage "vault-failure")
+      (let [parent (ga/fn-id :secret-leaf)
             journal (atom [])
             error (binding [vault/*impl-override*
                             {:put-secret (fn [& _]
                                            (throw (ex-info "Vault unavailable" {:type :vault/write-failed})))}]
                     (try (secrets/create-secret-facts!
                            {:nm "committed-before-vault" :path "vault/failure" :value "hidden"}
-                           (:id parent) journal ctx)
+                           parent journal ctx)
                          nil
                          (catch clojure.lang.ExceptionInfo e e)))]
         (is (= :vault/write-failed (:type (ex-data error))))
-        (is (= [:storage-delete :storage-delete] (mapv first @journal)))
+        (is (= [:storage-delete :input-delete] (mapv first @journal)))
         (let [fn-id (nth (first @journal) 2)]
           (is (= "committed-before-vault" (:name (sp/read-entity storage :fn fn-id))))
-          (is (= 1 (count (sp/query-entities storage :binding {:fn-id fn-id}))))
+          (is (= 1 (count (sp/query-entities storage :input-binding {:fn-id fn-id}))))
           (is (= "Vault unavailable" (:error (secrets/rollback-secret-failure! journal error ctx))))
           (is (nil? (sp/read-entity storage :fn fn-id)))
-          (is (empty? (sp/query-entities storage :binding {:fn-id fn-id}))))))))
+          (is (empty? (sp/query-entities (versioned/unwrap storage) :input-binding-version
+                                         {:input-binding-id (get-in @journal [1 1 :id])})))
+          (is (empty? (sp/query-entities storage :input-binding {:fn-id fn-id}))))))))

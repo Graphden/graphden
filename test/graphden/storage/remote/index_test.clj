@@ -68,27 +68,31 @@
 
 
 (deftest refresh-replaces-rows-and-indexes-together
-  (let [old-row {:id :old :fn-id :owner :org-id "a"}
-        new-row {:id :new :fn-id :owner :org-id "a"}
-        storage (remote/from-bundle {:binding [old-row]})
+  (let [owner (random-uuid)
+        field (random-uuid)
+        expression {:fn-id owner :org-id "a" :scope-path [] :target-path [field]
+                    :expression-kind "value" :value-present true}
+        old-row (assoc expression :id :old :value 1)
+        new-row (assoc expression :id :new :value 2)
+        storage (remote/from-bundle {:input-binding [old-row]})
         checked bounded/check-candidate-count!
         refresh-once (atom true)]
-    (is (= [old-row] (sp/query-entities storage :binding {:fn-id :owner})))
-    (with-redefs [remote/fetch-graph-rows (fn [& _] {:binding [new-row]})
+    (is (= [old-row] (sp/query-entities storage :input-binding {:fn-id owner})))
+    (with-redefs [remote/fetch-graph-rows (fn [& _] {:input-binding [new-row]})
                   bounded/check-candidate-count!
                   (fn [candidates limit]
                     (when (compare-and-set! refresh-once true false)
                       (is (true? (remote/refresh! storage))))
                     (checked candidates limit))]
-      (let [result (sp/query-bounded-entities storage :binding {:fn-id :owner :org-id "a"} 1)]
+      (let [result (sp/query-bounded-entities storage :input-binding {:fn-id owner :org-id "a"} 1)]
         (is (= [old-row] result) "refresh between candidate counting and projection cannot mix generations")
         (is (= 1 (::sp/candidate-count (meta result)))))
-      (is (= [new-row] (sp/query-entities storage :binding {:fn-id :owner})))
-      (is (nil? (sp/read-entity storage :binding :old))))
+      (is (= [new-row] (sp/query-entities storage :input-binding {:fn-id owner})))
+      (is (nil? (sp/read-entity storage :input-binding :old))))
     (testing "a failed refresh preserves the current rows and indexes"
       (with-redefs [remote/fetch-graph-rows (fn [& _] (throw (ex-info "Offline fixture" {})))]
         (is (false? (remote/refresh! storage)))
-        (is (= new-row (sp/read-entity storage :binding :new)))))))
+        (is (= new-row (sp/read-entity storage :input-binding :new)))))))
 
 
 (deftype CountedValue
@@ -134,10 +138,10 @@
   (let [comparisons (atom 0)
         owner (CountedValue. 1 comparisons)
         probe (CountedValue. 1 comparisons)
-        storage (remote/from-bundle {:binding (mapv (fn [i] {:id i :fn-id owner}) (range 4096))})]
-    (sp/query-entities storage :binding {:fn-id probe})
+        storage (remote/from-bundle {:input-binding (mapv (fn [i] {:id i :fn-id owner}) (range 4096))})]
+    (sp/query-entities storage :input-binding {:fn-id probe})
     (reset! comparisons 0)
     (is (= :storage-error/candidate-limit
-           (:type (try (sp/query-bounded-entities storage :binding {:fn-id probe} 1)
+           (:type (try (sp/query-bounded-entities storage :input-binding {:fn-id probe} 1)
                        (catch clojure.lang.ExceptionInfo error (ex-data error))))))
     (is (= 3 @comparisons) "one index lookup plus two candidate matches, then stop")))

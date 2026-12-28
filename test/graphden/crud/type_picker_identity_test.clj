@@ -37,7 +37,7 @@
            {:id tree :name "_tree"} {:id other-tree :name "_tree" :namespace-id b}]
      :slots (mapv #(dissoc % :owner) slots)
      :fn-slots (mapv (fn [s] {:fn-id (:owner s) :slot-id (:id s) :position 0}) slots)
-     :bindings [] :list-items []}))
+     :input-bindings []}))
 
 
 (defn- graph-storage

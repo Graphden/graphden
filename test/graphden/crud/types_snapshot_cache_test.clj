@@ -17,7 +17,7 @@
         graph {:fns [{:id public-id :name "shared"}
                      {:id private-id :name "private" :org-id "acme"}
                      {:id foreign-id :name "foreign" :org-id "other"}]
-               :slots [] :fn-slots [] :bindings [] :list-items []}
+               :slots [] :fn-slots [] :input-bindings []}
         ctx {:graph-cache (atom graph)}
         grants (atom {"alice" #{private-id} "bob" #{}})
         counts (atom {:filters 0 :policy-reads 0 :projected-entries 0})

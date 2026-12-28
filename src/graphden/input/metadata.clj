@@ -3,6 +3,7 @@
   (:require
     [graphden.input.binding-domains :as domains]
     [graphden.input.context :as context]
+    [graphden.input.core :as input]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.inheritance :as inheritance]
     [graphden.input.lookup-abi :as lookup-abi]
@@ -123,8 +124,7 @@
                                 (contains? (lineage (:origin-fn-id row)) (:origin-fn-id seal)))
                            (prefix? row-use seal-use))]
             :when (and later?
-                       (or (prefix? (:target-path seal) (:target-path row))
-                           (prefix? (:target-path row) (:target-path seal))))]
+                       (input/paths-overlap? (:target-path seal) (:target-path row)))]
       (context/reject! :terminal-seal {:binding-id (:id row) :seal-id (:id seal)}))))
 
 

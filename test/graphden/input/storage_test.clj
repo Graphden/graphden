@@ -531,6 +531,18 @@
                                          (assoc (literal ids [user name] "blocked") :fn-id (:id child)))))))))
 
 
+(deftest inherited-leaf-seal-protects-whole-record-writes
+  (with-storage [base (base-storage)]
+    (let [v (vs/wrap-with-versioning base)
+          {:keys [owner input user name email] :as ids} (seed! v)
+          child (sp/create-entity v :fn {:name "child" :parent-ids [owner] :input-type-fn-id input})
+          write! (fn [path value]
+                   (sp/create-entity v :input-binding (assoc (literal ids path value) :fn-id (:id child))))]
+      (sp/create-entity v :input-binding {:fn-id owner :scope-path [] :target-path [user name] :terminal true})
+      (is (= :input/invalid-row (attempt #(write! [user] {:name "blocked" :email "mail"}))))
+      (is (= :ok (attempt #(write! [user email] "allowed")))))))
+
+
 (deftest remote-executor-keeps-branch-input-after-http-export
   (with-storage [base (base-storage)]
     (let [main (vs/wrap-with-versioning base)

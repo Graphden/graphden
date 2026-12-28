@@ -76,10 +76,16 @@
        (= prefix (subvec path 0 (count prefix)))))
 
 
+(defn paths-overlap?
+  "Two field paths intersect if either targets the other or an enclosing record."
+  [left right]
+  (or (prefix? left right) (prefix? right left)))
+
+
 (defn- overlap?
   [[left-scope left-path] [right-scope right-path]]
   (and (= left-scope right-scope)
-       (or (prefix? left-path right-path) (prefix? right-path left-path))))
+       (paths-overlap? left-path right-path)))
 
 
 (defn- validate-expression!

@@ -1,10 +1,11 @@
 (ns graphden.versioning.storage.input
-  "Offline v2 resolved-view invariants. The live v1 writer remains unchanged."
+  "Validate structured input rows in the resolved branch view."
   (:require
     [graphden.input.archived-alias-reads :as archived]
     [graphden.input.authority :as authority]
     [graphden.input.callback-map :as callback-map]
     [graphden.input.callback-storage :as callback-storage]
+    [graphden.input.core :as input]
     [graphden.input.inheritance :as inheritance]
     [graphden.input.native-input-links :as links]
     [graphden.input.rows :as rows]
@@ -218,9 +219,7 @@
         (doseq [seal (filter :terminal inherited)
                 row own
                 :when (and (= (:scope-path seal) (:scope-path row))
-                           (let [a (:target-path seal) b (:target-path row)]
-                             (and (<= (count a) (count b))
-                                  (= a (subvec b 0 (count a))))))]
+                           (input/paths-overlap? (:target-path seal) (:target-path row)))]
           (reject! :terminal-seal))
         (let [effective (callback-map/effective-action-rows view fn-id inherited own)]
           (rows/state (map #(assoc % :fn-id fn-id) (archived/effective-stored-rows view fn-id effective))))))

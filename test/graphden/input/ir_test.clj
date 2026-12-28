@@ -764,14 +764,14 @@
 
 (deftest a-null-predicate-retains-the-check-through-an-enclosing-dependency
   (let [[owner outer inner field] (repeatedly 4 random-uuid)
-        pred (ids/fn-id "core.logic" :nil?)
+        pred (ids/fn-id "fixture.logic" :present)
         predicate-scope [owner [outer inner]]
         reader [predicate-scope [(ids/slot-id pred :value)]]
         local [predicate-scope [field]]
         source [[owner [outer]] [field]]
         expected [:union :null {:name :text} {:synthetic :bool}]
         abi {:base-fn-id pred :argument-paths {:value (second reader)}
-             :root-entry {:fn-id pred :namespace "core.logic" :name :nil?
+             :root-entry {:fn-id pred :namespace "fixture.logic" :name :present :control-op :test-presence
                           :args '{:value a} :return :bool :effects #{}}}
         route {:from local :source source :role :dependency-input :via inner :actual-type expected}
         projection {:expected-type expected
@@ -786,6 +786,8 @@
                      source {:op :invoke :type expected}}
         check #'ir/projected-null-test-type]
     (is (= expected (check analysis expressions reader expected)))
+    (is (nil? (check (update-in analysis [:scopes [outer inner] :signature-source :root-entry] dissoc :control-op)
+                     expressions reader expected)))
     (is (= expected (check analysis expressions local expected)))
     (is (nil? (check (assoc-in analysis [:input-routes 0 :via] (random-uuid)) expressions reader expected)))
     (is (nil? (check (assoc-in analysis [:input-routes 0 :actual-type] :any) expressions reader expected)))

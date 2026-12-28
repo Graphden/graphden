@@ -2,30 +2,23 @@
   "Recognize checked native writes whose result can be validated as a record."
   (:require
     [graphden.input.list-read-domain :as domain]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
-
-
-(def ^:private assoc-in-id (ids/fn-id "core.collections" :assoc-in))
 
 
 (defn- literal-write?
   [analysis expressions scopes producer expected actual]
-  (let [base (get-in scopes [producer :base-fn-id])]
+  (let [paths (get-in scopes [producer :argument-paths])]
     (cond
       (domain/map-write? analysis scopes producer)
-      (let [key-expression (get expressions [producer (get-in scopes [producer :argument-paths :key])])]
+      (let [key-expression (get expressions [producer (:key paths)])]
         (and (= :literal (:op key-expression)) (contains? expected (:value key-expression))))
 
-      (= base assoc-in-id)
-      (let [{:keys [op value]} (get expressions [producer [(ids/slot-id assoc-in-id :path)]])]
+      (domain/collection-op? analysis scopes producer :write-path)
+      (let [{:keys [op value]} (get expressions [producer (:path paths)])]
         (and (= :literal op) (vector? value) (= 2 (count value))
              (keyword? (first value)) (or (string? (second value)) (keyword? (second value)))
              (contains? expected (first value))
-             (= [:map :any :any] (get actual (first value)))
-             (domain/native? analysis scopes producer assoc-in-id
-                             '{:m [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]] :v :any}
-                             :any #{})))
+             (= [:map :any :any] (get actual (first value)))))
       :else nil)))
 
 

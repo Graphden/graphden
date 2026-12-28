@@ -194,17 +194,13 @@
           source (case (get-in expressions [address :op])
                    :read (get-in expressions [address :source])
                    :supplied address
-                   nil)
-          update-id (ids/fn-id "core.collections" :update-in)]
+                   nil)]
       (when (and (= :supplied (get-in expressions [source :op]))
                  (merge-argument? analysis scopes [merger field]))
         (when (some (fn [[[caller path] {:keys [scope parameters call-sites]}]]
                       (and (= merger scope) (= [:existing] parameters)
-                           (= path [(ids/slot-id update-id :f)])
                            (some #(= source (:address %)) call-sites)
-                           (list-domain/native? analysis scopes caller update-id
-                                                '{:m [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]]
-                                                  :f [:fn {:existing a} b :any :unknown]} :any #{})))
+                           (collection-argument? analysis scopes [caller path] :update-path :f)))
                     closures)
           ;; The update callback accepts the existing dictionary.
           ;; A sibling defaults map cannot fix the existing map's key domain.
@@ -236,8 +232,7 @@
   [analysis [[_ scope] :as address] expected op]
   (let [{:keys [mode actual-type]} (get-in analysis [:scopes scope :bindings address :reference])]
     (and (= :invoke op) (= :value mode) (= expected actual-type)
-         (or (native-argument? analysis address "core.logic" :some? :value)
-             (native-argument? analysis address "core.logic" :nil? :value)))))
+         (control-argument? analysis address :test-presence :value))))
 
 
 (defn- open-map-read
@@ -445,11 +440,9 @@
 
 (defn- materialized-record-consumer?
   [analysis scopes [scope path] expected]
-  (let [{:keys [fn-id name args return effects]} (get-in scopes [scope :root-entry])]
+  (let [{:keys [fn-id args return effects]} (get-in scopes [scope :root-entry])]
     (and (list-domain/native? analysis scopes scope fn-id args return effects)
-         (or (and (#{:nil? :some?} name)
-                  (= fn-id (ids/fn-id "core.logic" name))
-                  (= [{:value 'a} :bool #{} [(ids/slot-id fn-id :value)]] [args return effects path]))
+         (or (control-argument? analysis scopes [scope path] :test-presence :value)
              (some (fn [[argument type]]
                      (and (= path [(ids/slot-id fn-id argument)])
                           (= expected (types/resolve-alias type))))
@@ -488,10 +481,9 @@
           node (get-in analysis [:scopes (second scope)])
           {:keys [argument-paths root-entry]} (:signature-source node)
           reader [scope (:value argument-paths)]
-          source (:source (expressions reader))
-          name (:name root-entry)]
+          source (:source (expressions reader))]
       (when (and (contains? arms :null) (seq records) (every? types/record-type? records)
-                 (#{:nil? :some?} name) (native-argument? analysis reader "core.logic" name :value)
+                 (control-argument? analysis reader :test-presence :value)
                  (= ['{:value a} :bool #{}] ((juxt :args :return :effects) root-entry))
                  (contains? #{reader source} address) source
                  (validatable-type? expected))
@@ -1303,15 +1295,12 @@
                        (types/list-type? result) (= result (:actual-type reference))
                        (or (= expected (:type declared))
                            (inferred-list-operand? analysis scopes address producer (:type declared) domain result)))
-              (let [element (types/list-elem domain)
-                    concat-id (ids/fn-id "core.collections" :concat)]
+              (let [element (types/list-elem domain)]
                 ;; The native concat treats nil operands as empty, including
                 ;; the nil returned by keys and vals on an empty map.
                 (mapped-records/->ComputedElements
                   (if (and generated (= [:list [:list :any]] domain)
-                           (= field [(ids/slot-id concat-id :colls)])
-                           (list-domain/native? analysis scopes scope concat-id
-                                                {:colls domain} [:list :any] #{}))
+                           (collection-argument? analysis scopes [scope field] :join-lists :colls))
                     (types/make-union [:null element])
                     element)))))
           :literal
@@ -1540,8 +1529,7 @@
                          (and (= [:list row] actual)
                               (= actual (get-in analysis [:scopes (second (first source)) :bindings source :reference :actual-type]))
                               (= expected (:type (expressions source)))
-                              (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :take)
-                                                   '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a] #{}))))
+                              (list-domain/collection-op? analysis scopes producer :take-items))))
             (assoc (mapped-records/->ComputedElements (types/list-elem (nullable-list-domain expected))) :nullable? true)))))))
 
 
@@ -1787,11 +1775,10 @@
   "Keep a verified heterogeneous tail on a native cons. The element inferred
    from its head must not constrain the tail's explicit stored list domain."
   [analysis expressions scopes [scope path :as address] expected]
-  (let [id (ids/fn-id "core.collections" :cons)
-        broad [:list :any]]
-    (when (and (= path [(ids/slot-id id :coll)]) (types/list-type? expected)
+  (let [broad [:list :any]]
+    (when (and (types/list-type? expected)
                (= broad (:type (expressions address)))
-               (list-domain/native? analysis scopes scope id '{:item a :coll [:list a]} '[:list a] #{}))
+               (collection-argument? analysis scopes [scope path] :prepend-item :coll))
       (let [node (get-in analysis [:scopes (second scope)])
             binding (get-in node [:bindings address])]
         (when (and (= broad (get-in node [:signature :return]) (get-in binding [:reference :actual-type]))
@@ -4210,19 +4197,17 @@
 
 
 (defn- opaque-walk-arguments
-  [analysis scopes [scope path :as address] callable-type parameters call-sites]
+  [analysis scopes address callable-type parameters call-sites]
   (when (and (= #{} (types/fn-effects callable-type))
              (captures/direct-unary-sites? parameters call-sites))
-    (let [walk-id (ids/fn-id "core.collections" :postwalk)]
-      (when (or (collection-argument? analysis scopes address :filter-items :pred)
-                (collection-argument? analysis scopes address :transform-items :func)
-                ;; Registry entries can contain opaque resolved bindings. A pure
-                ;; value projection uses the checked argument cell for each entry.
-                (collection-argument? analysis scopes address :transform-values :f)
-                (and (= 1 (count call-sites)) (= [(ids/slot-id walk-id :f)] path)
-                     (list-domain/native? analysis scopes scope walk-id
-                                          '{:f [:fn {:value v} v :any :unknown] :coll :any} :any #{})))
-        (mapv :target call-sites)))))
+    (when (or (collection-argument? analysis scopes address :filter-items :pred)
+              (collection-argument? analysis scopes address :transform-items :func)
+              ;; Registry entries can contain opaque resolved bindings. A pure
+              ;; value projection uses the checked argument cell for each entry.
+              (collection-argument? analysis scopes address :transform-values :f)
+              (and (= 1 (count call-sites))
+                   (collection-argument? analysis scopes address :walk-values :f)))
+      (mapv :target call-sites))))
 
 
 (defn- local-eager-callback?

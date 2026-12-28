@@ -1040,7 +1040,7 @@
 (def impls
   {:first {:collection-op :first-item :impl first-fn :taint-propagate? true}
    :rest {:collection-op :remaining-items :impl rest-fn :taint-propagate? true}
-   :cons {:impl cons-fn :taint-propagate? true}
+   :cons {:collection-op :prepend-item :impl cons-fn :taint-propagate? true}
    :conj {:collection-op :add-item :impl conj-any-fn :return-type-rule conj-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :get {:impl get-fn :lookup-mode :key :return-type-rule get-return-rule
@@ -1063,7 +1063,7 @@
            :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :into {:impl into-fn :return-type-rule into-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :assoc-in {:impl assoc-in-fn :materialized-result? true :return-type-rule assoc-in-return-rule
+   :assoc-in {:collection-op :write-path :impl assoc-in-fn :materialized-result? true :return-type-rule assoc-in-return-rule
               :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :range {:impl range-fn :taint-propagate? true}
    :repeat {:impl repeat-fn :taint-propagate? true}
@@ -1072,7 +1072,7 @@
    :reverse {:collection-op :reverse-items :impl reverse-fn :taint-propagate? true}
    :sort {:collection-op :natural-order :impl sort-fn :taint-propagate? true}
    :concat-operand {:impl concat-operand-fn :taint-propagate? true}
-   :concat {:impl concat-fn :return-type-rule concat-return-rule
+   :concat {:collection-op :join-lists :impl concat-fn :return-type-rule concat-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :flatten {:impl flatten-fn :return-type-rule flatten-return-rule
              :local-type-rules #{:return-type-rule} :taint-propagate? true}
@@ -1085,8 +1085,8 @@
                  :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :update-keys {:impl update-keys-fn :return-type-rule update-keys-return-rule
                  :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :postwalk {:impl postwalk-fn :taint-propagate? true}
-   :update-in {:impl update-in-fn
+   :postwalk {:collection-op :walk-values :impl postwalk-fn :taint-propagate? true}
+   :update-in {:collection-op :update-path :impl update-in-fn
                :local-type-rules #{:return-type-rule :slot-types-rule :nav-types-rule}
                :return-type-rule update-in-return-rule :taint-propagate? true
                :slot-types-rule update-in-slot-rule

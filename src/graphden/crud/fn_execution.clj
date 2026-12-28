@@ -290,7 +290,7 @@
                 (persist/create-pending-with-args!
                   storage fn-version-id declared-eff
                   (:user-id parsed) (:args parsed) free-slots branch-id
-                  {:graph-hash graph-hash ::persist/literal-args? true}))]
+                  {:graph-hash graph-hash}))]
       (try
         (let [[fut trace path-trace]
               (persist/run-future exec-ctx fn-id executor-args cancel-flag release
@@ -364,7 +364,7 @@
       (let [r (persist/create-pending-with-args!
                 storage fn-version-id declared-eff
                 (:user-id parsed) (:args parsed) free-slots branch-id
-                {:graph-hash graph-hash ::persist/literal-args? true})]
+                {:graph-hash graph-hash})]
         (persist/register-future! (:id r) fut cancel-flag)
         (persist/record-completion! storage (:id r) fn-id fut trace declared-eff stats-ctx path-trace)
         {:status :pending :execution-id (str (:id r))})

@@ -1398,7 +1398,11 @@
     (persist/persist-args! storage expired {:xs [1 2 3]} {:xs slot-id})
     (persist/persist-args! storage fresh {:xs [4 5]} {:xs slot-id})
     (is (= 2 (count-of "fn_execution_arg")) "one arg row per execution")
-    (is (= 5 (count-of "fn_execution_arg_item")) "one item row per list element")
+    (doseq [arg (sp/query-entities storage :fn-execution-arg {:execution-id [expired fresh]})
+            [position value] (map-indexed vector (:value arg))]
+      (sp/create-entity storage :fn-execution-arg-item
+                        {:execution-arg-id (:id arg) :position position :value value}))
+    (is (= 5 (count-of "fn_execution_arg_item")))
 
     (retention/sweep-executions! pool now)
     (testing "the expired execution's children go with it"
@@ -1871,114 +1875,18 @@
       (finally nil))))
 
 
-;; ============================================================================
-;; persist-args! — ref-arg branches
-;;
-;; The end-to-end tests above only cover scalar + scalar-list args. The
-;; `(ref-arg? v)` branch (a `{:ref "uuid"}` map at the top level) and the
-;; `(ref-arg? item)` branch (a `{:ref ...}` map INSIDE a list arg) had
-;; no exercise — these tests call `persist-args!` directly with the same
-;; row layout `apply-execute` would assemble, then verify the persisted
-;; rows carry `:ref-fn-version-id` (not `:value`).
-;; ============================================================================
-
-(deftest persist-args-single-ref-scalar-test
+(deftest persist-args-keeps-records-and-lists-intact-test
   (let [storage (create-full-storage)
-        {composed :composed slot-a :slot-a slot-b :slot-b}
-        (make-pure-add-fn! storage "ref-scalar")
-        {target :composed} (make-pure-add-fn! storage "ref-scalar-target")
-        c (execution-context storage)
-        version-id (lookup/resolve-fn-version-id c (:id composed))
-        exec-row (persist/create-pending-row! storage version-id nil nil)
-        free-slots {:a (:id slot-a) :b (:id slot-b)}]
-    (try
-      (persist/persist-args! storage (:id exec-row)
-                             {:a {:ref (str (:id target))} :b 42}
-                             free-slots)
-      (let [arg-rows (sp/query-entities storage :fn-execution-arg
-                                        {:execution-id (:id exec-row)})
-            by-slot (into {} (map (juxt :slot-id identity)) arg-rows)]
-        (testing "two rows persisted — one per supplied arg"
-          (is (= 2 (count arg-rows))))
-        (testing ":a (ref) → :value nil + :ref-fn-version-id resolved"
-          (let [a-row (get by-slot (:id slot-a))]
-            (is (nil? (:value a-row)))
-            (is (some? (:ref-fn-version-id a-row))
-                "ref-fn-version-id must resolve through versioned-storage")))
-        (testing ":b (scalar) → :value 42 + :ref-fn-version-id nil"
-          (let [b-row (get by-slot (:id slot-b))]
-            (is (= 42 (:value b-row)))
-            (is (nil? (:ref-fn-version-id b-row))))))
-      (finally nil))))
-
-
-(deftest persist-args-ref-with-unresolvable-fn-id-test
-  (let [storage (create-full-storage)
-        {composed :composed slot-a :slot-a slot-b :slot-b}
-        (make-pure-add-fn! storage "ref-unresolved")
-        c (execution-context storage)
-        version-id (lookup/resolve-fn-version-id c (:id composed))
-        exec-row (persist/create-pending-row! storage version-id nil nil)
-        free-slots {:a (:id slot-a) :b (:id slot-b)}
-        bogus-ref-id (random-uuid)]
-    (try
-      (persist/persist-args! storage (:id exec-row)
-                             {:a {:ref (str bogus-ref-id)} :b 1}
-                             free-slots)
-      (testing "ref to a non-existent fn-id → :ref-fn-version-id nil (silent)"
-        (let [arg-rows (sp/query-entities storage :fn-execution-arg
-                                          {:execution-id (:id exec-row)})
-              a-row (some #(when (= (:slot-id %) (:id slot-a)) %) arg-rows)]
-          (is (nil? (:value a-row)))
-          (is (nil? (:ref-fn-version-id a-row))
-              "no version row → version-id resolves to nil, row still written")))
-      (finally nil))))
-
-
-(deftest persist-args-list-with-ref-items-test
-  (let [storage (create-full-storage)
-        {composed :composed slot-a :slot-a slot-b :slot-b}
-        (make-pure-add-fn! storage "ref-list")
-        {target-a :composed} (make-pure-add-fn! storage "ref-list-target-a")
-        {target-b :composed} (make-pure-add-fn! storage "ref-list-target-b")
-        c (execution-context storage)
-        version-id (lookup/resolve-fn-version-id c (:id composed))
-        exec-row (persist/create-pending-row! storage version-id nil nil)
-        free-slots {:a (:id slot-a) :b (:id slot-b)}]
-    (try
-      ;; Mixed list: scalar / ref / scalar — exercises both
-      ;; cond-branches in the inner item doseq.
-      (persist/persist-args!
-        storage (:id exec-row)
-        {:a [10
-             {:ref (str (:id target-a))}
-             20
-             {:ref (str (:id target-b))}]
-         :b 99}
-        free-slots)
-      (let [arg-rows (sp/query-entities storage :fn-execution-arg
-                                        {:execution-id (:id exec-row)})
-            by-slot (into {} (map (juxt :slot-id identity)) arg-rows)
-            a-row (get by-slot (:id slot-a))
-            items (->> (sp/query-entities storage :fn-execution-arg-item
-                                          {:execution-arg-id (:id a-row)})
-                       (sort-by :position)
-                       vec)]
-        (testing "list arg-row itself has :value nil + ref-fn-version-id nil"
-          (is (nil? (:value a-row)))
-          (is (nil? (:ref-fn-version-id a-row))))
-        (testing "four item rows, monotonic positions 0..3"
-          (is (= 4 (count items)))
-          (is (= [0 1 2 3] (mapv :position items))))
-        (testing "scalar items keep :value, ref items keep :ref-fn-version-id"
-          (let [[i0 i1 i2 i3] items]
-            (is (= 10 (:value i0))) (is (nil? (:ref-fn-version-id i0)))
-            (is (nil? (:value i1))) (is (some? (:ref-fn-version-id i1)))
-            (is (= 20 (:value i2))) (is (nil? (:ref-fn-version-id i2)))
-            (is (nil? (:value i3))) (is (some? (:ref-fn-version-id i3)))
-            (is (not= (:ref-fn-version-id i1) (:ref-fn-version-id i3))
-                "two different targets resolve to two different version-ids"))))
-      (finally nil))))
+        {composed :composed slot-a :slot-a slot-b :slot-b} (make-pure-add-fn! storage "snapshot")
+        version-id (lookup/resolve-fn-version-id (execution-context storage) (:id composed))
+        row (persist/create-pending-row! storage version-id nil nil)
+        record {:ref (str (:id composed))}
+        values [10 record nil []]]
+    (persist/persist-args! storage (:id row) {:a record :b values} {:a (:id slot-a) :b (:id slot-b)})
+    (let [args (sp/query-entities storage :fn-execution-arg {:execution-id (:id row)})]
+      (is (= {(:id slot-a) record (:id slot-b) values} (into {} (map (juxt :slot-id :value)) args)))
+      (is (every? (comp nil? :ref-fn-version-id) args))
+      (is (empty? (sp/query-entities storage :fn-execution-arg-item {:execution-arg-id (mapv :id args)}))))))
 
 
 (deftest persist-args-skips-unknown-slot-names-test

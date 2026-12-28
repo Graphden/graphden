@@ -98,7 +98,7 @@
                      (or (nil? v) (boolean? v)) true
                      (number? v) (and (integer? v) (<= -9007199254740991 v 9007199254740991))
                      (string? v) (<= (count v) 2048)
-                     (map? v) (and (<= (count v) 64) (not (persist/ref-arg? v))
+                     (map? v) (and (<= (count v) 64)
                                    (every? (fn [[k item]]
                                              (and (some? (field-name k))
                                                   (<= (count (field-name k)) 128)

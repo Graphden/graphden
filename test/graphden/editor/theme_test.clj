@@ -61,7 +61,7 @@
       (doseq [bad [(assoc input :org "other") (dissoc input :org)
                    (assoc input :owner "owner-b") (dissoc input :owner)
                    (assoc input :fn-id "malformed") (assoc input :branch "other")
-                   (assoc input :args {:base {:ref (str fn-id)}})
+                   (assoc input :args {:base {:field (Object.)}})
                    (assoc input :args {:base 1 "base" 2})
                    (assoc input :args {:base (repeat 1)})]]
         (is (false? (:ok (theme/evaluate ctx bad))))

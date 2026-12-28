@@ -151,50 +151,6 @@
 
 
 ;; =============================================================================
-;; ref-arg? — true only for `{:ref "..."}` maps
-;; =============================================================================
-
-(deftest ref-arg?-recognises-ref-map
-  (is (persist/ref-arg? {:ref "00000000-0000-0000-0000-000000000001"}))
-  (is (persist/ref-arg? {:ref nil}) ":ref key alone triggers ref-arg? — value parsed separately"))
-
-
-(deftest ref-arg?-rejects-non-ref-shapes
-  (is (not (persist/ref-arg? {:a 1})))
-  (is (not (persist/ref-arg? "str")))
-  (is (not (persist/ref-arg? [1 2 3])))
-  (is (not (persist/ref-arg? nil))))
-
-
-;; =============================================================================
-;; parse-ref-fn-id — UUID extraction + safe fallback
-;; =============================================================================
-
-(deftest parse-ref-fn-id-happy
-  (let [u (random-uuid)]
-    (is (= u (persist/parse-ref-fn-id {:ref (str u)})))))
-
-
-(deftest parse-ref-fn-id-missing-or-blank
-  (is (nil? (persist/parse-ref-fn-id {})))
-  (is (nil? (persist/parse-ref-fn-id {:ref nil})))
-  (is (nil? (persist/parse-ref-fn-id {:ref "   "}))
-      "blank :ref short-circuits before UUID parse"))
-
-
-(deftest parse-ref-fn-id-malformed-returns-nil
-  ;; Updated when `parse-uuid-or-clear` started swallowing
-  ;; `IllegalArgumentException` to stop the
-  ;; `/api/execute {:args {:nums {:ref "not-a-uuid"}}}` regression
-  ;; where the bare exception leaked through as the response body.
-  ;; The malformed-ref path is now identical to the
-  ;; missing-`:ref` and blank-`:ref` paths — all collapse to nil so
-  ;; the downstream caller treats the binding as "no ref" and the
-  ;; literal value (or absence) survives.
-  (is (nil? (persist/parse-ref-fn-id {:ref "not-a-uuid"}))))
-
-
-;; =============================================================================
 ;; snapshot-runtime-effects — read-side of the effect-trace atom
 ;; =============================================================================
 

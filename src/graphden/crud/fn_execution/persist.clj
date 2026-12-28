@@ -4,8 +4,7 @@
    - In-process futures registry (cancel can look up the Future
      handle and the cancel-flag atom by execution-id).
    - Result / error / error-data size caps + truncation.
-   - Row creation + update — :fn-execution + :fn-execution-arg +
-     :fn-execution-arg-item.
+   - Row creation + update — :fn-execution + :fn-execution-arg.
    - `run-future` — submit the executor invocation as a future with
      the `*cancel-check*` dyn-var bound.
    - `record-completion!` — tail-future that observes outcome and
@@ -14,7 +13,6 @@
     [cheshire.core :as json]
     [clojure.set]
     [clojure.tools.logging :as log]
-    [graphden.crud.fn-execution.lookup :as lookup]
     [graphden.crud.fn-execution.stats :as stats]
     [graphden.crud.request :as request]
     [graphden.executor.compile-eager :as ce]
@@ -154,19 +152,6 @@
   (utf8-byte-count (json/generate-string args)))
 
 
-(defn ref-arg?
-  [v]
-  (and (map? v) (contains? v :ref)))
-
-
-(defn parse-ref-fn-id
-  "`{:ref \"uuid-str\"}` → fn-id UUID (or nil for missing/malformed
-   `:ref`). Pure transform — no DB access. Used by `apply-execute` to
-   strip the ref-wrapper before handing args to the executor."
-  [ref-value]
-  (some-> (:ref ref-value) request/parse-uuid-or-clear))
-
-
 (defn snapshot-runtime-effects
   "Read the captured effect-set from `trace-atom` and convert to the
    wire shape — vec of strings — that ends up on the row's
@@ -214,16 +199,6 @@
                            true))))))))
 
 
-(defn resolve-ref-version-id
-  "`{:ref \"uuid-str\"}` → current `:fn-version-id` for that fn (or nil
-   if the fn has no version row). Used by `persist-args!` to write
-   `:ref-fn-version-id` on arg rows so historical executions stay
-   pinned to the version they ran against."
-  [storage ref-value]
-  (some->> (parse-ref-fn-id ref-value)
-           (lookup/resolve-fn-version-id {:storage storage})))
-
-
 ;; =============================================================================
 ;; Row writes — pending → terminal state transitions.
 ;; =============================================================================
@@ -244,72 +219,14 @@
             (->> (mapv name)))))
 
 
-(defn- arg-row
-  "One `:fn-execution-arg` row for a supplied arg value. Three shapes
-   share one row: a ref carries its target in `:ref-fn-version-id`, a
-   list carries its content in child rows, and a literal (including a
-   map that isn't a ref) keeps `:value`.
-
-   The id is MINTED HERE rather than read back off the write, so the
-   whole batch — parent rows and their items — can be built before a
-   single statement goes out."
-  [storage execution-id slot-id v]
-  (let [ref? (ref-arg? v)
-        list-arg? (sequential? v)]
-    {:id (random-uuid)
-     :execution-id execution-id
-     :slot-id slot-id
-     :value (when-not (or ref? list-arg?) v)
-     :ref-fn-version-id (when ref? (resolve-ref-version-id storage v))}))
-
-
-(defn- item-rows
-  "`:fn-execution-arg-item` rows for a list-valued arg, in position
-   order. Same value-xor-ref rule as the parent row."
-  [storage arg-id v]
-  (into []
-        (map-indexed
-          (fn [idx item]
-            (let [ref? (ref-arg? item)]
-              {:execution-arg-id arg-id
-               :position idx
-               :value (when-not ref? item)
-               :ref-fn-version-id (when ref? (resolve-ref-version-id storage item))})))
-        v))
-
-
-(defn- create-all!
-  "Batch-create `rows` — one statement per chunk of the configured batch
-   ceiling. A thousand-element list argument costs a statement, not a
-   thousand of them; chunking keeps a pathological one under the
-   `*max-batch-size*` guard instead of throwing."
-  [storage entity-name rows]
-  (doseq [chunk (partition-all storage-config/*max-batch-size* rows)]
-    (sp/create-entities storage entity-name (vec chunk))))
-
-
 (defn persist-args!
-  "Write one :fn-execution-arg row per supplied arg, with optional
-   :fn-execution-arg-item rows for list-typed args. Args without a
-   matching slot in `free-slots` are skipped silently — validation
-   should have caught those upstream.
-
-   Two batched writes total (parents, then items), so persistence cost
-   tracks the number of ARGS, not the number of list elements."
+  "Snapshot each supplied public field as a single JSON value. A nested
+   record or sequence is data, including any field named ref."
   [storage execution-id args free-slots]
-  (let [prepared (into []
-                       (keep (fn [[k v]]
-                               (when-let [slot-id (get free-slots (keyword k))]
-                                 {:row (arg-row storage execution-id slot-id v)
-                                  :value v})))
-                       args)
-        items (into []
-                    (mapcat (fn [{:keys [row value]}]
-                              (when (sequential? value)
-                                (item-rows storage (:id row) value))))
-                    prepared)]
-    (create-all! storage :fn-execution-arg (mapv :row prepared))
-    (create-all! storage :fn-execution-arg-item items)))
+  (let [rows (for [[k v] args :let [slot-id (get free-slots k)] :when slot-id]
+               {:id (random-uuid) :execution-id execution-id :slot-id slot-id :value v})]
+    (doseq [chunk (partition-all storage-config/*max-batch-size* rows)]
+      (sp/create-entities storage :fn-execution-arg (vec chunk)))))
 
 
 (defn create-pending-row!
@@ -349,13 +266,8 @@
   ([storage fn-version-id declared-effects user-id args free-slots branch-id extra]
    ;; `extra` — up-front row fields (`:graph-hash`, the run's content
    ;; anchor), same contract as `create-pending-row!`'s 6-arity.
-   (let [r (create-pending-row! storage fn-version-id declared-effects user-id branch-id (dissoc extra ::literal-args?))]
-     (if (::literal-args? extra)
-       (create-all! storage :fn-execution-arg
-                    (mapv (fn [[k v]]
-                            {:id (random-uuid) :execution-id (:id r)
-                             :slot-id (get free-slots k) :value v}) args))
-       (persist-args! storage (:id r) args free-slots))
+   (let [r (create-pending-row! storage fn-version-id declared-effects user-id branch-id extra)]
+     (persist-args! storage (:id r) args free-slots)
      r)))
 
 

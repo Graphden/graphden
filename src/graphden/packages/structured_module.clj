@@ -509,10 +509,13 @@
 
 
 (defn- attach-input
-  [dependencies {:keys [declaration-records]}]
+  [dependencies {:keys [declaration-records input-type-id] :as ctx}]
   (let [groups (group-by :kind declaration-records)
         add (fn [by-id records] (into by-id (map (juxt :id identity)) records))]
     (-> dependencies
+        (assoc-in [::capture/writers input-type-id]
+                  (into {} (map (fn [{:keys [slot writer]}] [(:id slot) writer]))
+                        (cond-> (vals (::private ctx)) (::capture ctx) (conj (::capture ctx)))))
         (update :fns add (:fn groups))
         (update :fields add (:slot groups))
         (update :members merge (view/input-members (:fn groups) (group-by :fn-id (:fn-slot groups)))))))
@@ -557,7 +560,7 @@
         local-records (group-by #(set (keys (:type (by-id %))))
                                 (keep (fn [[id d]] (when (map? (:type d)) id)) by-id))
         roots (sort-by #(boolean (seq (parent-labels (by-id %)))) (filter #(empty? (parents %)) (keys by-id)))]
-    (loop [pending (into clojure.lang.PersistentQueue/EMPTY roots) graph (assoc dependencies ::local-records local-records ::candidates candidates ::lexical-routes lexical) contexts {}]
+    (loop [pending (into clojure.lang.PersistentQueue/EMPTY roots) graph (assoc dependencies ::local-records local-records ::capture/definitions by-id ::candidates candidates ::lexical-routes lexical) contexts {}]
       (if-let [id (peek pending)]
         (let [source (by-id id)
               labels (parent-labels source)

@@ -1020,19 +1020,21 @@
   (let [writer (random-uuid)
         private (migration/derived-id :lexical-field writer)
         input (migration/input-type-record {:id root})
-        slot {:id private :name (str "$lexical-" writer) :type-fn-id (ids/primitive-fn-id :text) :required false}
+        slot {:id private :name "capture" :type-fn-id (ids/primitive-fn-id :text) :required false}
         lexical (assoc (member (:id input) private 1) :id (migration/derived-id :lexical-member writer))
         data (-> (graph)
                  (update :fn #(vector (first %) (last %)))
                  (update :slot conj slot)
                  (update :fn-slot conj lexical)
-                 (assoc :input-binding []))
+                 (assoc :input-binding [{:id writer :fn-id root :scope-path [] :target-path [private]
+                                         :expression-kind "value" :value-present true :value "Ada"}]))
         text (pr-str {:namespace module-path :input-format 2
                       :fns [{:name :source :parent :root :input {:value {:type :text :required true}} :bind {}}]})
         parse #(installed-module/parse-derived (frozen %) {:root root}
                                                (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
                                                {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})]
     (is (= [field] (vec (keep :slot-id (:records (parse data))))))
+    (is (thrown? clojure.lang.ExceptionInfo (parse (assoc data :input-binding []))))
     (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in data [:fn-slot 1 :id] (random-uuid)))))))
 
 
@@ -1339,7 +1341,7 @@
       (is (thrown? clojure.lang.ExceptionInfo (parse dependencies (assoc policy :configure {[:value :missing] {:type :text}}))))
       (is (thrown? clojure.lang.ExceptionInfo (parse dependencies (assoc policy :bind (:bind entry))))))
     (let [writer (ids/binding-id child field)
-          private (keyword (str "$lexical-" writer))
+          private :captured
           capture (fn [label]
                     (-> entry
                         (assoc-in [:input label] {:type :text :required false})
@@ -1350,7 +1352,10 @@
       (is (= [slot] (get-in rows [writer :target-path])))
       (is (= [slot] (get-in rows [reader :projection-path])))
       (is (= slot (get-in rows [(migration/derived-id :lexical-member writer) :slot-id])))
-      (is (thrown? clojure.lang.ExceptionInfo (parse dependencies (capture (keyword (str "$lexical-" (random-uuid))))))))
+      (doseq [label [:renamed (keyword (str "$lexical-" (random-uuid)))]]
+        (let [renamed (:records (parse dependencies (capture label)))]
+          (is (= [slot] (:target-path (first (filter #(= writer (:id %)) renamed)))))))
+      (is (thrown? clojure.lang.ExceptionInfo (parse dependencies (assoc-in (capture private) [:bind [:value :unknown]] [:project [private]])))))
     (is (= [child [link] [field] "Ada"] ((juxt :fn-id :scope-path :target-path :value) row)))
     (is (= (ids/binding-id child field) (:id row)))
     (is (thrown? clojure.lang.ExceptionInfo (parse (frozen base) entry)))
@@ -1386,22 +1391,21 @@
             getter {:name :lookup :input {:arg :text} :return-type :profile}
             argument (ids/slot-id (ids/fn-id module-path :lookup) :arg)
             writer (ids/binding-id owner field)
-            component (fn [id]
-                        (let [private (keyword (str "$lexical-" id))]
-                          {:name :component :parent :child
-                           :input {:value {:type :any :required true}
-                                   :arg {:type :text :required true :description nil}
-                                   :person (get-in entry [:input :person])
-                                   private {:type (get-in entry [:input :person :type]) :required false}}
-                           :bind {private [:ref (keyword module-path "lookup")]
-                                  :person [:project [private]]
-                                  [private :arg] [:project [:arg]]}}))
+            component (fn [private]
+                        {:name :component :parent :child
+                         :input {:value {:type :any :required true}
+                                 :arg {:type :text :required true :description nil}
+                                 :person (get-in entry [:input :person])
+                                 private {:type (get-in entry [:input :person :type]) :required false}}
+                         :bind {private [:ref (keyword module-path "lookup")]
+                                :person [:project [private]]
+                                [private :arg] [:project [:arg]]}})
             load-component #(parse [(component %) entry schema getter])
-            bindings (into {} (map (juxt :id identity)) (:records (load-component writer)))]
+            bindings (into {} (map (juxt :id identity)) (:records (load-component :selected)))]
         (is (= [(migration/derived-id :lexical-field writer)] (get-in bindings [writer :target-path])))
         (is (= [argument] (get-in bindings [(migration/derived-id :lexical-read writer [writer] [argument]) :projection-path])))
         (is (= [slot] (get-in bindings [(migration/derived-id :lexical-read writer [link] [field]) :projection-path])))
-        (is (thrown? clojure.lang.ExceptionInfo (load-component (random-uuid))))))
+        (is (thrown? clojure.lang.ExceptionInfo (parse [(assoc-in (component :selected) [:bind [:selected :arg]] [:project [:person]]) entry schema getter])))))
     (is (thrown? clojure.lang.ExceptionInfo (parse [entry schema (assoc schema :name :duplicate)])))
     (is (thrown? clojure.lang.ExceptionInfo (parse [entry])))))
 

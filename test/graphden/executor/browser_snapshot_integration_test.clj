@@ -135,9 +135,13 @@
         (let [route (ids/fn-id "app.routes" :editor)
               factory (mounts/prepare-stored-factory ctx storage authorize! {:target route} (fn [_ _] {}))
               handler (get-in (second (factory)) ["get" "handler"])
+              serve (mounts/prepare-route-method ctx storage authorize! route nil)
               shell (view/collect storage route authorize!)
               functions (:fns shell)]
           (is (= 200 (:status (handler {:request-method :get :uri "/"}))))
+          (is (= 200 (:status (serve {:request-method :get :uri "/" :headers {}}))))
+          (is (nil? (serve {:request-method :post :uri "/"})))
+          (is (nil? (serve {:request-method :get :uri "/other"})))
           (is (contains? functions (ids/fn-id "app.editor" :_editor-rendered-page)))
           (is (not (contains? functions (ids/fn-id "app.editor" :_editor-handler))))
           (is (not (contains? functions (ids/fn-id "app.ui-config" :editor-root-resolver)))))))))

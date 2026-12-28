@@ -13,6 +13,7 @@
     [graphden.input.method-defaults :as defaults]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
+    [graphden.input.ring-arguments :as ring]
     [graphden.input.rows :as rows]
     [graphden.input.runtime :as input]
     [graphden.input.stock-source :as stock-source]
@@ -348,6 +349,22 @@
    function supplies the named inputs captured at this exact occurrence."
   [ctx storage authorize! occurrence bind-inputs]
   (prepare-factory ctx storage authorize! occurrence bind-inputs nil))
+
+
+(defn prepare-route-method
+  "Prepare a single route under a caller's authorized snapshot. The caller
+   supplies its own access check in place of the route's middleware. Keep
+   the same method envelope and call cache as application dispatch."
+  [ctx storage authorize! target backend]
+  (let [factory (prepare-factory ctx storage authorize! {:target target} (constantly {}) backend true)
+        [path method-entries] (runtime/with-fresh-call-cache factory)]
+    (fn [{:keys [uri request-method] :as request}]
+      (when (and (string? path) (= path uri) (simple-keyword? request-method))
+        (let [entry (or (get method-entries request-method) (get method-entries (name request-method)))
+              handler (or (:handler entry) (get entry "handler"))]
+          (when handler
+            (binding [*application-request* (ring/complete (select-keys request ambient/request-keys))]
+              (runtime/with-fresh-call-cache #(handler *application-request*)))))))))
 
 
 (defn- route-inputs

@@ -306,6 +306,7 @@ async function main() {
       {'display-name': expected.name, 'contact-email': expected.email}, boundId, inspector);
     await page.waitForFunction(({id, version}) => window.gdStructuredInputFor(id)?.occupied?.some(field =>
       field.path.join('.') === 'profile' && field['version-id'] !== version), {id: owner, version: first['version-id']});
+    await page.waitForFunction(() => window.gdGraphEditsReady());
     await page.waitForFunction(id => document.activeElement?.closest('[data-inspector-inputs]')?.dataset.inspectorInputs === id
       && document.activeElement.getAttribute('aria-label') === 'Edit profile', owner, {timeout: 10000});
     const after = await binding();
@@ -387,6 +388,9 @@ async function main() {
       input: window.gdStructuredInputFor?.(id)?.status, occupied: window.gdStructuredInputFor?.(id)?.occupied?.length,
       overlays: document.querySelectorAll('.node-overlay').length,
       graphReady: window.gdGraphEditsReady?.(),
+      activeTag: document.activeElement?.tagName,
+      focusedInput: !!document.activeElement?.closest('[data-inspector-inputs]'),
+      editingProfile: document.activeElement?.getAttribute('aria-label') === 'Edit profile',
       dialogOpen: !!document.querySelector('.arg-value-edit-buttons'),
       refreshRequired: [...document.querySelectorAll('.arg-value-edit-error.visible')]
         .some(node => node.textContent.includes('Refresh the selected function')),

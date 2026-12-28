@@ -187,7 +187,7 @@ function openSealPopover(arg, data, anchorEl) {
     text.className = 'seal-popover-label';
     const small = document.createElement('span');
     small.className = 'seal-popover-hint';
-    const facts = {key, source: fnName, ancestor, 'has-list': hasListBinding};
+    const facts = {key, source: fnName, ancestor};
     window.gdMountBindingBody(passiveOwner, text, 'seal-checkbox', facts);
     window.gdMountBindingBody(passiveOwner, small, 'seal-hint', facts);
     row.appendChild(cb);

@@ -529,6 +529,9 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
       const inspector = anchorEl.closest('[data-inspector-inputs]')?.dataset.inspectorInputs === fnId;
       const path = fnId + (inspector ? '/inspector-input' : '/structured-input');
       await loadGraphData({keepExpandedTypePath: path});
+      // Another refresh can still own the inspector and keep its controls inert.
+      // Let the new buttons process graph readiness before restoring focus.
+      if (restore && document.activeElement === document.body) await window.gdWaitForGraphReady?.();
       if (restore && document.activeElement === document.body) {
         if (inspector) {
           const group = document.querySelector('[data-inspector-inputs="' + CSS.escape(fnId) + '"]');

@@ -52,7 +52,7 @@ function luminance(color) {
       window.updateOverlayPositions = () => {};
       window.implementationFnIds = new Set(['fn']);
       window.lookups = {fnMap: new Map([['fn', {id: 'fn', name: 'child'}]]), fnByName: new Map(),
-        bindingByFnSlot: new Map([['fn|slot', {'list-append': true}]]),
+        bindingByFnSlot: new Map(),
         slotMap: new Map([['slot', {required: false}]]), slotOwnerById: new Map([['slot', 'other']])};
       window.richTypes = {tree: {return: ['list', 'tree']}};
       window.writeBindingFields = async (arg, fields) => { fixture.saves.push({arg, fields}); return {ok: true}; };
@@ -295,6 +295,10 @@ function luminance(color) {
     await page.keyboard.press('Escape');
     await readOnlyCard.evaluate(el => el.remove());
     console.log('PASS read-only checked paths survive a fully bound input without edit controls');
+    await page.addScriptTag({path: path.join(source, 'resources/packages/web/runtime/graphden-forms.js')});
+    for (const file of ['editor-execute-inputs.js', 'editor-edit-structured-input.js']) {
+      await page.addScriptTag({path: path.join(source, 'resources/packages/app/editor', file)});
+    }
     await page.evaluate(() => {
       const bound = (name, value, type = 'text') => ({
         path: ['profile', name], type, 'binding-id': name, 'version-id': 'v1', 'edit-value': value,
@@ -328,20 +332,17 @@ function luminance(color) {
       const mounted = window.gdMountInspectorInputs(host, 'structured');
       const edit = host.querySelector('[aria-label="Edit profile.active"]');
       const actions = [];
+      const open = window.openStructuredInputPopover;
       window.openStructuredInputPopover = (_button, _target, action, field) => actions.push([action, field.path]);
       edit.click();
       fixture.structuredInput = null;
       edit.click();
       disposeInlineTypeBodies(host);
       host.remove();
-      delete window.openStructuredInputPopover;
+      window.openStructuredInputPopover = open;
       return {unselected, mounted, actions};
     });
     assert.deepEqual(inspector, {unselected: false, mounted: true, actions: [['edit', ['profile', 'active']]]});
-    await page.addScriptTag({path: path.join(source, 'resources/packages/web/runtime/graphden-forms.js')});
-    for (const file of ['editor-execute-inputs.js', 'editor-edit-structured-input.js']) {
-      await page.addScriptTag({path: path.join(source, 'resources/packages/app/editor', file)});
-    }
     await page.evaluate(() => {
       const field = {path: ['profile', 'active'], type: 'bool', 'binding-id': 'active', 'version-id': 'v1', 'edit-value': false};
       const mount = () => {
@@ -378,6 +379,23 @@ function luminance(color) {
           : {status: 'available', fields: [], occupied: [
             {...field, 'edit-value': fixture.updated.value, 'version-id': 'v2'},
           ]};
+        if (fixture.updated.action === 'edit' && !fixture.finishRefresh) {
+          // A concurrent graph refresh can still own the inspector after the
+          // edit's own load resolves. Keep controls inert until both finish.
+          let ready = false;
+          const pending = new Promise(resolve => {
+            fixture.finishRefresh = () => {
+              ready = true;
+              panel.inert = false;
+              resolve();
+            };
+          });
+          window.gdGraphEditsReady = () => ready;
+          window.gdWaitForGraphReady = () => pending;
+          panel = mount();
+          panel.inert = true;
+          return;
+        }
         panel = mount();
       };
     });
@@ -389,7 +407,13 @@ function luminance(color) {
     await editing.getByRole('button', {name: 'Save', exact: true}).press('Enter');
     await editing.waitFor({state: 'hidden', timeout: 5000});
     assert.equal(await page.evaluate(() => fixture.kept), 'structured/inspector-input');
+    assert.equal(await active.isDisabled(), true);
+    await page.evaluate(() => fixture.finishRefresh());
     assert.equal(await active.evaluate(button => button === document.activeElement), true);
+    await page.evaluate(() => {
+      delete window.gdGraphEditsReady;
+      delete window.gdWaitForGraphReady;
+    });
     assert.equal(await panel.locator('.structured-bound-value').textContent(), 'true');
     await panel.getByRole('button', {name: 'Remove profile.active', exact: true}).press('Enter');
     const removing = page.getByRole('dialog', {name: 'Remove profile.active', exact: true});
@@ -638,7 +662,7 @@ function luminance(color) {
       await page.evaluate(() => {
         const dialog = document.querySelector('.arg-value-edit-popover');
         const sealInputs = [...dialog.querySelectorAll('input[type="checkbox"]')];
-        fixture.check(sealInputs.length === 3, 'all applicable native seal controls remain available');
+        fixture.check(sealInputs.map(input => input.dataset.seal).join(',') === 'terminal,required', 'all applicable native seal controls remain available');
         for (const input of sealInputs) {
           input.scrollIntoView({block: 'nearest'});
           const r = input.getBoundingClientRect();

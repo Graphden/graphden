@@ -41,16 +41,16 @@
 
 (def ^:private full-graph
   ;; What an org-agnostic prime leaves in the cache: platform rows
-  ;; (nil org-id) + two tenants' private rows, across all five tables.
+  ;; (nil org-id) + two tenants' private rows, across the graph tables.
   {:fns [{:id pub-fn-id :name "public-fn" :namespace-id nil}
          {:id a-fn-id :name "acme-secret-pipeline" :namespace-id nil :org-id "acme"}
          {:id b-fn-id :name "bcorp-own-fn" :namespace-id nil :org-id "bcorp"}]
    :slots [{:id (UUID/randomUUID) :name "s-pub"}
            {:id (UUID/randomUUID) :name "s-acme" :org-id "acme"}]
    :fn-slots []
-   :bindings [{:id (UUID/randomUUID) :fn-id a-fn-id :org-id "acme"
-               :value "acme business data"}]
-   :list-items []})
+   :input-bindings [{:id (UUID/randomUUID) :fn-id a-fn-id :org-id "acme"
+                     :scope-path [] :target-path [(UUID/randomUUID)]
+                     :expression-kind "value" :value-present true :value "acme business data"}]})
 
 
 (deftest org-visible-slice-filters-foreign-rows
@@ -62,12 +62,14 @@
                          "acme's private fn is gone; public + own remain")
                      (is (= ["s-pub"] (mapv :name (:slots sliced)))
                          "foreign slots are gone too")
-                     (is (empty? (:bindings sliced))
+                     (is (empty? (:input-bindings sliced))
                          "a foreign binding (with its literal :value) never crosses orgs"))))
   (testing "the fn's own org sees its rows"
     (tctx/with-org "acme"
-                   (is (= #{"public-fn" "acme-secret-pipeline"}
-                          (into #{} (map :name) (:fns (ta/org-visible-slice full-graph)))))))
+                   (let [sliced (ta/org-visible-slice full-graph)]
+                     (is (= #{"public-fn" "acme-secret-pipeline"}
+                            (into #{} (map :name) (:fns sliced))))
+                     (is (= (:input-bindings full-graph) (:input-bindings sliced))))))
   (testing "platform tier / single-tenant (unbound org) is a pass-through"
     (is (identical? full-graph (ta/org-visible-slice full-graph))
         "unbound *current-org* normalises to the public org → identity")

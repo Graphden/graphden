@@ -56,7 +56,7 @@
                    (contains? #{tctx/public-org org}
                               (or (:org-id row) tctx/public-org)))
             slice (fn [g k] (cond-> g (contains? g k) (update k #(filterv vis? %))))]
-        (reduce slice graph [:fns :slots :fn-slots :bindings :list-items])))))
+        (reduce slice graph [:fns :slots :fn-slots :input-bindings :bindings :list-items])))))
 
 
 (def ^:private slice-memo-cap

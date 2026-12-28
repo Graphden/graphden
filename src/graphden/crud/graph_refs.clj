@@ -9,6 +9,7 @@
    its viewer; this pure index does not make authorization decisions."
   [{:keys [fns slots fn-slots bindings list-items input-bindings]}]
   (let [visible-owners (into #{} (map :id) fns)
+        input-owners (group-by :input-type-fn-id (filter :input-type-fn-id fns))
         slot-by-id (into {} (map (juxt :id identity)) slots)
         binding-by-id (into {} (map (juxt :id identity)) bindings)
         edge (fn [owner target kind slot-name]
@@ -34,10 +35,13 @@
                   (edge fn-id resolver-fn-id :resolver-of
                         (:name (get slot-by-id slot-id))))
                 bindings)
-          (mapcat (fn [{:keys [fn-id ref-fn-id resolver-fn-id type-override-fn-id]}]
-                    (keep identity [(edge fn-id ref-fn-id :ref-of nil)
-                                    (edge fn-id resolver-fn-id :resolver-of nil)
-                                    (edge fn-id type-override-fn-id :binding-of nil)]))
+          (mapcat (fn [{:keys [fn-id target-path ref-fn-id resolver-fn-id type-override-fn-id]}]
+                    (let [field (peek target-path)
+                          id (if (string? field) (parse-uuid field) field)
+                          label (:name (slot-by-id id))]
+                      (keep identity [(edge fn-id ref-fn-id :ref-of label)
+                                      (edge fn-id resolver-fn-id :resolver-of label)
+                                      (edge fn-id type-override-fn-id :binding-of label)])))
                   input-bindings)
           (keep (fn [{:keys [id base-fn-id]}]
                   (edge id base-fn-id :base-of nil))
@@ -51,10 +55,11 @@
           (keep (fn [{:keys [id return-type-fn-id]}]
                   (edge id return-type-fn-id :return-of nil))
                 fns)
-          (keep (fn [{:keys [fn-id slot-id]}]
-                  (when-let [slot (get slot-by-id slot-id)]
-                    (edge fn-id (:type-fn-id slot) :slot-of (:name slot))))
-                fn-slots)
+          (mapcat (fn [{:keys [fn-id slot-id]}]
+                    (when-let [slot (get slot-by-id slot-id)]
+                      (let [owners (if-let [callers (input-owners fn-id)] (map :id callers) [fn-id])]
+                        (keep #(edge % (:type-fn-id slot) :slot-of (:name slot)) owners))))
+                  fn-slots)
           (keep (fn [{:keys [fn-id slot-id type-override-fn-id]}]
                   (edge fn-id type-override-fn-id :binding-of
                         (:name (get slot-by-id slot-id))))

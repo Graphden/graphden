@@ -20,24 +20,47 @@
                :slots [{:id slot-id :name "callback" :type-fn-id target}]
                :fn-slots [{:fn-id root :slot-id slot-id}
                           {:fn-id other :slot-id slot-id}]
-               :bindings [{:id binding-id :fn-id root :slot-id slot-id
-                           :ref-fn-id target :resolver-fn-id other
-                           :type-override-fn-id target}]
-               :list-items [{:binding-id binding-id :ref-fn-id target}
-                            {:binding-id binding-id :ref-fn-id target}]}
+               :input-bindings [{:id binding-id :fn-id root :scope-path [] :target-path [slot-id]
+                                 :expression-kind "ref" :ref-fn-id target}
+                                {:id (random-uuid) :fn-id root :scope-path [binding-id] :target-path [slot-id]
+                                 :expression-kind "ref" :ref-fn-id target}
+                                {:id (random-uuid) :fn-id root :scope-path [] :target-path [slot-id]
+                                 :type-override-fn-id target}
+                                {:id (random-uuid) :fn-id root :scope-path [] :target-path [(random-uuid)]
+                                 :expression-kind "value" :value "key" :value-present true :resolver-fn-id other}]}
         edges (refs/edges graph)
         uses (filter #(= target (:target-id %)) edges)]
     (is (= #{[root :ref-of] [root :slot-of] [other :slot-of]
              [root :base-of] [root :return-of] [root :element-of]
              [root :binding-of]}
            (set (map (juxt :fn-id :kind) uses))))
-    (is (= 7 (count uses)) "repeated list items are one semantic reference")
+    (is (= 7 (count uses)) "repeated references to the same field are one semantic use")
     (is (= #{parent target other} (get (refs/by-source graph) root)))
     (is (nil? (get (refs/by-source
                      (update graph :fns
                              #(filterv (fn [row] (not= root (:id row))) %)))
                    root))
         "an owner absent from the visible graph cannot expose its references")))
+
+
+(deftest nested-input-links-use-leaf-names-and-the-owning-function
+  (let [[owner descriptor target resolver override branch field] (repeatedly 7 random-uuid)
+        graph {:fns [{:id owner :input-type-fn-id descriptor}
+                     {:id descriptor} {:id target} {:id resolver} {:id override}]
+               :slots [{:id branch :name "settings" :type-fn-id target}
+                       {:id field :name "handler"}]
+               :fn-slots [{:fn-id descriptor :slot-id branch :position 0}]
+               :input-bindings [{:id (random-uuid) :fn-id owner :scope-path [] :target-path [branch field]
+                                 :expression-kind "ref" :ref-fn-id target}
+                                {:id (random-uuid) :fn-id owner :scope-path [] :target-path [branch field]
+                                 :type-override-fn-id override}
+                                {:id (random-uuid) :fn-id owner :scope-path [] :target-path [branch]
+                                 :expression-kind "value" :value "key" :value-present true :resolver-fn-id resolver}]}
+        links (filter #(= owner (:fn-id %)) (refs/edges graph))]
+    (is (= #{[:slot-of target "settings"] [:ref-of target "handler"]
+             [:binding-of override "handler"] [:resolver-of resolver "settings"]}
+           (into #{} (comp (filter #(#{:slot-of :ref-of :binding-of :resolver-of} (:kind %)))
+                           (map (juxt :kind :target-id :slot-name))) links)))))
 
 
 (deftest shortest-path-is-cycle-safe-and-stays-within-visible-fns

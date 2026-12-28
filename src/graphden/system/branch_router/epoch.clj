@@ -303,7 +303,10 @@
                        (work)))
               t (Thread. ^Runnable work "graph-epoch-heal")]
           (if *epoch-heal-sync?*
-            (work)
+            ;; Match the fresh worker's authority even on a request thread.
+            (binding [tc/*current-org* tc/public-org
+                      tc/*current-principal* nil]
+              (work))
             (do (Thread/.setDaemon t true)
                 (Thread/.start t))))))))
 

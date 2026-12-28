@@ -30,6 +30,7 @@
     [graphden.system.branch-router :as br]
     [graphden.system.branch-router.cache :as br-cache]
     [graphden.system.branch-router.epoch :as br-epoch]
+    [graphden.tenancy.context :as tc]
     [graphden.versioning.storage.core :as vs]))
 
 
@@ -196,14 +197,21 @@
                 br-epoch/*epoch-check-ttl-ms* 0
                 br-epoch/*epoch-heal-sync?* true
                 epoch/*request-bump-log* (atom [])
-                cr/*impl-override* {:rebuild-optimistic! (fn [c _] (swap! rebuilt conj (:x c)) true)
+                cr/*impl-override* {:rebuild-optimistic! (fn [c _]
+                                                           (is (nil? tc/*current-principal*))
+                                                           (is (tc/current-platform-tier?))
+                                                           (swap! rebuilt conj (:x c))
+                                                           true)
                                     :rebuild! (fn [c] (swap! rebuilt conj (:x c)))}]
         (let [main-id (vs/current-branch-id v)
               other-id (random-uuid)
               router (router-over v {main-id {:ctx {:x :main} :handler :h}
                                      other-id {:ctx {:x :other} :handler :h}})]
           (foreign-bump! base)
-          (br/handler-for router nil)
+          (binding [tc/*current-org* "tenant" tc/*current-principal* {:org "tenant"}]
+            (br/handler-for router nil)
+            (is (= "tenant" (tc/current-org)))
+            (is (= {:org "tenant"} tc/*current-principal*)))
           (is (= [:main] @rebuilt) "only the base ctx is rebuilt in place")
           (is (contains? @(:handlers router) main-id) "the base entry stays")
           (is (not (contains? @(:handlers router) other-id))

@@ -326,6 +326,12 @@
           (is (= :types/check-failed (get-in rejection [:diagnostic :type])))
           (is (some? branch))
           (is (= [(:diagnostic rejection)] (diag/errors-for-fn branch (:id child))))
+          (let [forbidden (fn [_] (throw (ex-info "No source access" {:type :authz/forbidden})))
+                check! #(tc/type-check-fn-after-mutation! storage % {:record-structured! forbidden})]
+            (is (= :authz/forbidden (get-in (check! (:id child)) [:diagnostic :type])))
+            (is (= [(:diagnostic rejection)] (diag/errors-for-fn branch (:id child))))
+            (is (= :authz/forbidden (get-in (check! (:id source)) [:diagnostic :type])))
+            (is (nil? (diag/errors-for-fn branch (:id source)))))
           (is (nil? (diag/errors-for-fn (random-uuid) (:id child))))
           (is (nil? (diag/errors-for-fn nil (:id child)))))
         (finally (sp/close (vs/unwrap storage)))))))

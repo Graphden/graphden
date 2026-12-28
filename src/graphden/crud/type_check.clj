@@ -778,6 +778,11 @@
            (nil? result)
            (diag/clear-fn! branch-id fn-id)
 
+           ;; Access depends on the reader. Report the refusal to this
+           ;; caller without changing the branch's last type diagnosis.
+           (= :authz/forbidden (get-in result [:diagnostic :type]))
+           nil
+
            ;; Secret carve-out: the caller rolls the write back, so the
            ;; store must not gain an entry for a row that won't exist.
            (and secret? reject-secret?)

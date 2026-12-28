@@ -306,11 +306,12 @@
                  :entity-id uuid
                  :source-version <resolved version data, nil = deleted there>
                  :target-version <resolved version data, nil = deleted there>
-                 :slot-name \"x\"           ; binding / fn-slot / list-item rows
+                 :slot-name \"x\"           ; input-binding / fn-slot rows
                  :fields [{:field \"value\" :source \"1\" :target \"2\"} …]}]
     :fork-point <Instant>}"
   [base-storage source-branch-id target-branch-id]
-  (merge-conflicts base-storage source-branch-id target-branch-id nil))
+  (update (merge-conflicts base-storage source-branch-id target-branch-id nil)
+          :conflicts #(mapv fd/public-row %)))
 
 
 (defn- assert-resolutions-cover-conflicts!
@@ -324,7 +325,7 @@
       (when (seq unresolved)
         (throw (ex-info "Unresolved merge conflicts"
                         {:type :merge-conflict
-                         :conflicts conflicts
+                         :conflicts (mapv fd/public-row conflicts)
                          :unresolved (vec unresolved)}))))))
 
 
@@ -544,6 +545,12 @@
     {:source-branch-id source-branch-id
      :target-branch-id target-branch-id
      :diffs (vec diffs)}))
+
+
+(defn public-diff
+  "Symmetric branch comparison for the API, excluding resolver arguments."
+  [storage source target]
+  (update (diff-branches storage source target) :diffs #(mapv fd/public-row %)))
 
 
 (defn untransferable-inherited-entities

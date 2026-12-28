@@ -72,15 +72,15 @@
 
 
 (defbase diff-branches
-  "Single library call over `mrg/diff-branches` — symmetric resolved-
+  "Single library call over `mrg/public-diff` — symmetric resolved-
    view diff between two branches' ancestor chains. Returns the raw
    `{:source-branch-id :target-branch-id :diffs [...]}` shape. The
    per-row reshape + envelope live in graph (`:_diff-apply-…`)."
   [source-branch-id target-branch-id]
   (cr/record-effect! :db)
-  (mrg/diff-branches (branches/base-storage ctx)
-                     source-branch-id
-                     target-branch-id))
+  (mrg/public-diff (branches/base-storage ctx)
+                   source-branch-id
+                   target-branch-id))
 
 
 (defbase diff-affected-facts

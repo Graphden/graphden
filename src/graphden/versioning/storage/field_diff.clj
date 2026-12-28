@@ -62,6 +62,16 @@
        (sort)))
 
 
+(defn public-row
+  "Remove resolver arguments on each side before returning raw diff or conflict data.
+   Merge decisions still use the original rows inside the writer transaction."
+  [row]
+  (letfn [(visible [side] (if (:resolver-fn-id side) (dissoc side :value) side))]
+    (if (= :input-binding (:entity-name row))
+      (-> row (update :source-version visible) (update :target-version visible))
+      row)))
+
+
 (defn field-value
   "Render an explicit null distinctly from absence. Resolver arguments are private."
   [fn-names row field]

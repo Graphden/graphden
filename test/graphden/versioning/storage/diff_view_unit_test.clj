@@ -117,6 +117,22 @@
     (is (nil? (entry-slot-id {:entity-name :fn})))))
 
 
+(deftest public-resolver-diffs-and-conflicts-omit-private-arguments
+  (let [secret {:resolver-fn-id (random-uuid) :value "private-argument" :value-present true}
+        plain {:value false :value-present true}
+        row {:entity-name :input-binding :entity-id (random-uuid)
+             :source-version secret :target-version plain}
+        displayed (assoc row :source-version (dissoc secret :value))]
+    (with-redefs [mrg/diff-branches (fn [& _] {:diffs [row]})]
+      (is (= [displayed] (:diffs (mrg/public-diff nil nil nil)))))
+    (let [failure (try (#'mrg/assert-resolutions-cover-conflicts! [row] {})
+                       (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+      (is (= [displayed] (:conflicts failure))))
+    (is (= (assoc displayed :source-version nil :target-version (dissoc secret :value))
+           (fd/public-row (assoc row :source-version nil :target-version secret))))
+    (is (= "private-argument" (get-in row [:source-version :value])))))
+
+
 (deftest binding-preview-test
   (let [r (random-uuid)
         names {r "handler"}

@@ -10,7 +10,6 @@
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.defbase :refer [defbase]]
     [graphden.input.read-view :as view]
-    [graphden.packages.owned :as owned]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.types.core :as types]))
@@ -19,7 +18,7 @@
 (defn- installed-leaf
   [ctx]
   (let [storage (request/require-storage ctx)
-        signatures (::owned/native-signatures (meta (:base-fns ctx)))
+        signatures (:graphden.packages.owned/native-signatures (meta (:base-fns ctx)))
         [leaf & others] (for [[id {:keys [tags]}] signatures
                               :when (contains? tags :secret-shape)
                               :let [field (authoring/secret-field ctx id)]

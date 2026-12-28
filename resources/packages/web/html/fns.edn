@@ -314,12 +314,6 @@
    :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :title {:type :any, :description nil, :required false, :default nil}}
    :bind {:items [:list-builder {:tail :append-only, :items [[:project [:title] {:description "Document title (rendered in `<title>`)."}]]}]}}
 
-  {:name :_html-title-element
-   :description "`<title>TITLE</title>` — `<title>` element with the user's title text."
-   :parent :hiccup
-   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
-   :bind {:tag [:value "title"], :children [:ref :web.html/_html-title-children], :attrs [:value {}]}}
-
   {:name :_html-head-base
    :description "Initial head-elements list: [charset, viewport, title]. User's `:head` is concatenated after this."
    :parent :list
@@ -332,12 +326,6 @@
    :input {:colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}, :head {:type :any, :description nil, :required false, :default nil}}
    :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.html/_html-head-base] [:project [:head] {:description "Additional `<head>` hiccup elements.", :required false}]]}]}}
 
-  {:name :_html-head
-   :description "`<head>...</head>` element wrapping the assembled head children."
-   :parent :hiccup
-   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
-   :bind {:tag [:value "head"], :attrs [:value {}], :children [:ref :web.html/_html-head-children]}}
-
   {:name :_html-body-children-head
    :description "Single-element list wrapping the user's `:body` — head of the `<body>` children sequence so scripts concat after it. The whole assembled page is normalised at the top via `:html-page` so we don't need a per-body normalize step here."
    :parent :list
@@ -349,12 +337,6 @@
    :parent :concat
    :input {:scripts {:type :any, :description nil, :required false, :default nil}, :colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}}
    :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.html/_html-body-children-head] [:project [:scripts] {:description "`<script>` hiccup elements appended at end of body.", :required false}]]}]}}
-
-  {:name :_html-body
-   :description "`<body>...</body>` element wrapping the body + scripts."
-   :parent :hiccup
-   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
-   :bind {:attrs [:value {}], :children [:ref :web.html/_html-body-children], :tag [:value "body"]}}
 
   {:name :_html-doc-attrs
    :description "{:lang \"en\"} attrs map for the `<html>` root."
@@ -386,24 +368,10 @@
   ;; over :assoc + :hiccup + :conj. Users wanting a different attr set
   ;; (`integrity`, `crossorigin`, `defer`, …) can override the per-attr
   ;; assoc chain or replace the script-element fn-def entirely.
-  {:name :_cdn-script-attrs
-   :description "`{:src url}` attrs map for the CDN script tag."
-   :parent :assoc
-   :input {:url {:type [:refine :text [:matches "^https?://"]], :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
-   :bind {:map [:value {}], :value [:project [:url]], :key [:value :src]}
-   :configure {[:value] {:type :core.refinements/url, :description "CDN URL of the script to load."}}}
-
-  {:name :_cdn-script-element
-   :description "Hiccup `[:script {:src url}]` for a CDN-loaded script."
-   :parent :hiccup
-   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
-   :bind {:tag [:value "script"], :children [:value []], :attrs [:ref :web.html/_cdn-script-attrs]}
-   :public-names {[:attrs :url] :url}}
-
   {:name :with-cdn-script
    :description "Append a `<script src=\"url\">` element to a head-elements vector. Own pins: `:head` (existing head list) and `:url` (CDN script src)."
    :parent :conj
-   :input {:coll {:type :any, :description "Collection to add to. Nil treated as empty (becomes a vector).", :required true}, :item {:type :any, :description "Item to add.", :required true}, :head {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description nil, :required false}, :url {:type :text, :description "Script `src` URL — used by `:_cdn-script-attrs` to build the `<script src=…>` attrs map.", :required true}}
+   :input {:coll {:type :any, :description "Collection to add to. Nil treated as empty (becomes a vector).", :required true}, :item {:type :any, :description "Item to add.", :required true}, :head {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description nil, :required false}, :url {:type :text, :description "Script source URL.", :required true}}
    :bind {:coll [:project [:head]], :item [:ref :web.html/_private-cdn-tag], [:item :attrs :value] [:project [:url]]}
    :configure {[:coll] {:type [:list :web.html/hiccup-node], :description "Existing head-elements list."}}
    :alias-order [:url :head]

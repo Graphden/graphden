@@ -127,7 +127,7 @@
   {:name :with-htmx
    :description "Append the local htmx `<script>` (`/assets/htmx.min.js`, vendored — no CDN) to a page's `:head` list. Bind a page's `:head` to this when any element carries `hx-*` attrs (see web.htmx). Free arg: `:head` (the list to extend — e.g. `:graphden-page-head`)."
    :parent :with-cdn-script
-   :input {:url {:type :text, :description "Script `src` URL — used by `:_cdn-script-attrs` to build the `<script src=…>` attrs map.", :required true}, :coll {:type :any, :description "Collection to add to. Nil treated as empty (becomes a vector).", :required true}, :item {:type :any, :description "Item to add.", :required true}, :head {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description nil, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :input {:url {:type :text, :description "Script source URL.", :required true}, :coll {:type :any, :description "Collection to add to. Nil treated as empty (becomes a vector).", :required true}, :item {:type :any, :description "Item to add.", :required true}, :head {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description nil, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
    :bind {:url [:ref :app.editor/_htmx-js-url], [:url :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:default]], [:url :coll :item-1 :then :string :default] [:project [:default]]}}
 
   ;; --- SSE fragments — the PUSH half (web.htmx pulls, web.sse

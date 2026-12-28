@@ -105,7 +105,9 @@
    :http-server]}
 
  :vocabulary
- {:_descriptor-component-id "config_templates.clj definitions generates a legacy descriptor adapter through _descriptor-pair"
+ {:_editor-handler "The editor root reader authorizes the installed handler and reads its root and selector edges directly."
+  :_list-services-fn-versions "The service list integration test invokes this query directly to check branch isolation and empty service sets."
+  :_descriptor-component-id "config_templates.clj definitions generates a legacy descriptor adapter through _descriptor-pair"
   :_descriptor-entries "config_templates.clj definitions generates a legacy descriptor adapter through _descriptor-pair"
   :_descriptor-pair "config_templates.clj definitions references this function from generated legacy descriptor maps"
   :_legacy-menu-initial "config_templates.clj legacy-record generates an identity child of this getter"

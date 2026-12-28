@@ -506,12 +506,6 @@
   ;;
   ;; The graph itself needs no library: nodes are HTML overlays, edges are SVG
   ;; paths, and the viewport is one CSS transform.
-  {:name :_head-htmx
-   :description "Head after the locally-served htmx 2.x bundle (`/assets/htmx.min.js`, vendored — no CDN). HTMX is the declarative-interaction layer the `/partials/*` fragments rely on."
-   :parent :with-cdn-script
-   :input {:coll {:type :any, :description "Collection to add to. Nil treated as empty (becomes a vector).", :required true}, :url {:type :text, :description "Script `src` URL — used by `:_cdn-script-attrs` to build the `<script src=…>` attrs map.", :required true}, :head {:type [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]], :description nil, :required false}, :item {:type :any, :description "Item to add.", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-   :bind {:url [:ref :app.editor/_htmx-js-url], :head [:ref :app.editor/head-elements-0], [:head :item :attrs :value :coll :item-1 :then :string :default] [:project [:default]], [:head :item :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:default]], [:url :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:default]], [:url :coll :item-1 :then :string :default] [:project [:default]]}}
-
   ;; CodeMirror is loaded `defer` — 488 KB that must NOT block first
   ;; paint. `window.CM` is only read at enhance time (a value-form open
   ;; or an htmx swap), which is always after a deferred script has run,

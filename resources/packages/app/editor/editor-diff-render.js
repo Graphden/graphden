@@ -33,7 +33,7 @@ function gdDiffEntryLabel(e) {
   switch (e['entity-name']) {
     case 'fn': return 'fn';
     case 'fn-slot': return 'slot ' + slot;
-    case 'binding': return 'arg ' + slot;
+    case 'input-binding': return 'arg ' + slot;
     case 'resource-override': return 'asset';
     default: return 'item ' + (e.position ?? '?') + ' of ' + slot;
   }

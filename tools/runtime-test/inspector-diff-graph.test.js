@@ -102,7 +102,7 @@ test('removing a compared entry retains its unsent native comment draft', () => 
   const next = panel.querySelector('.branch-diff-entry[data-anchor-id="s"]');
   const thread = f.document.createElement('div');
   thread.className = 'branch-diff-anchor-thread';
-  thread.dataset.anchorName = 'binding'; thread.dataset.anchorId = 'b';
+  thread.dataset.anchorName = 'input-binding'; thread.dataset.anchorId = 'b';
   const composer = f.document.createElement('div');
   composer.className = 'branch-diff-anchor-compose';
   const draft = f.document.createElement('textarea'); draft.value = 'Unsent note';
@@ -201,4 +201,15 @@ test('review and suggestion lists share graph entry bodies while native anchors 
   f.ctx.gdDiffDisposeReviewWithin(modal);
   assert.equal(f.counts().released, beforeDispose.released + 2,
     'the two review surfaces release their sheets on dialog close');
+});
+
+test('branch diff renders the full input path without inventing a list position', () => {
+  const {ctx} = fixture();
+  const entry = {'entity-name': 'input-binding', 'entity-id': 'binding-id',
+    'slot-name': 'profile.name', change: 'modified'};
+  assert.equal(ctx.gdDiffEntryLabel(entry), 'arg profile.name');
+  const row = ctx.gdDiffRenderEntry(entry, {});
+  assert.equal(row.dataset.anchorName, 'input-binding');
+  assert.equal(row.dataset.anchorId, 'binding-id');
+  assert.match(row.textContent, /arg profile\.name/);
 });

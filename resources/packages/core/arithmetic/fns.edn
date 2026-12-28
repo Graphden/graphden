@@ -54,19 +54,19 @@
   {:name :pow
    :description "`:base` raised to `:exponent` (`Math/pow`), as a double. Overflow to infinity throws `:execution-error/numeric-overflow`."
    :input {:base {:type :numeric :description "Base."}
-          :exponent {:type :numeric :description "Exponent (may be fractional or negative)."}}
+           :exponent {:type :numeric :description "Exponent (may be fractional or negative)."}}
    :return-type :numeric}
 
   {:name :mod
    :description "Remainder of `dividend / divisor` (Clojure's `mod`, follows divisor sign)."
    :input {:dividend {:type :numeric :description "Number being divided."}
-          :divisor {:type :numeric :description "Non-zero divisor."}}
+           :divisor {:type :numeric :description "Non-zero divisor."}}
    :return-type :numeric}
 
   {:name :quot
    :description "Integer quotient of `dividend / divisor` (Clojure's `quot` — truncates toward zero, so int inputs stay ints where `:div` would produce a ratio). Throws on a zero divisor."
    :input {:dividend {:type :numeric :description "Number being divided."}
-          :divisor {:type :numeric :description "Non-zero divisor."}}
+           :divisor {:type :numeric :description "Non-zero divisor."}}
    :return-type :numeric}
 
   {:name :neg
@@ -82,7 +82,7 @@
   {:name :round
    :description "Round a number to `decimals` decimal places (half-up, `BigDecimal` `setScale`) — `(round 4.26 1)` → `4.3`, `(round 4.26 0)` → `4`. A rating average / a percentage for display."
    :input {:number {:type :numeric :description "Number to round."}
-          :decimals {:type :non-negative-int :description "Decimal places to keep (0 → an integer-valued number)."}}
+           :decimals {:type :non-negative-int :description "Decimal places to keep (0 → an integer-valued number)."}}
    :return-type :numeric}
 
   ;; === Comparison ===

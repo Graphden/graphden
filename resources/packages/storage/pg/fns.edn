@@ -21,7 +21,7 @@
   {:name :pg-query
    :description "Run a SELECT-shape HoneySQL map against graphden's own datasource and return rows. Each row is `{:column value}` with unqualified, lower-snake-case column keys."
    :input {:hsql {:type :keyword-map
-                 :description "HoneySQL map, e.g. `{:select [:id :name] :from :users :where [:= :id ?]}`. See honeysql docs for the full vocabulary."}}
+                  :description "HoneySQL map, e.g. `{:select [:id :name] :from :users :where [:= :id ?]}`. See honeysql docs for the full vocabulary."}}
    :return-type [:list :keyword-map]
    :effects #{:db :raw-sql}}
 
@@ -36,7 +36,7 @@
   {:name :pg-execute
    :description "Run a mutation-shape HoneySQL map (INSERT / UPDATE / DELETE / DDL) against graphden's own datasource and return the affected row count (0 for DDL)."
    :input {:hsql {:type :keyword-map
-                 :description "HoneySQL map describing the mutation."}}
+                  :description "HoneySQL map describing the mutation."}}
    :return-type :int
    :effects #{:db :raw-sql}}
 
@@ -54,7 +54,7 @@
   {:name :pg-tx
    :description "Run a body inside a JDBC transaction against graphden's own datasource. All nested :pg-query / :pg-execute calls atomically share one connection; rollback on throw."
    :input {:body {:type [:fn {} :any]
-                 :description "0-arg fn-graph executed inside the transaction. Its return value is returned by :pg-tx."}}
+                  :description "0-arg fn-graph executed inside the transaction. Its return value is returned by :pg-tx."}}
    :return-type :any
    :effects #{:db :raw-sql}}
 
@@ -77,9 +77,9 @@
   {:name :decode-row
    :description "Decode one raw next.jdbc row into graphden's canonical entity shape (snake_case → kebab-case kw, enum strings → keywords, jsonb PGobjects → Clojure data, etc.). Field metadata is fetched per `entity-type`."
    :input {:row {:type [:union :null [:map :keyword-or-text :any]]
-                :description "Raw row map with undecoded values and snake_case keyword or text column labels. Pass nil when the query has no matching row."}
-          :entity-type {:type :text
-                        :description "Entity table name (e.g. `\"service\"`, `\"fn\"`). Used to look up field-specs for decoding."}}
+                 :description "Raw row map with undecoded values and snake_case keyword or text column labels. Pass nil when the query has no matching row."}
+           :entity-type {:type :text
+                         :description "Entity table name (e.g. `\"service\"`, `\"fn\"`). Used to look up field-specs for decoding."}}
    :return-type :nullable-keyword-map
    :effects #{:db}}
 
@@ -100,7 +100,7 @@
   {:name :pg-notify
    :description "Emit a `pg_notify` event on `graphden_events` so sibling pods react to a local write. `:event` shape varies by kind — see system/core.clj LISTEN callbacks for the consumer contract. Best-effort: failures are logged but don't throw."
    :input {:event {:type :keyword-map
-                  :description "Event payload. Standard shapes: `{:kind :fn :op :invalidate :id <uuid-str>}` (fn-graph mutation), `{:kind :service :op :write|:delete :id <uuid-str>}` (service row)."}}
+                   :description "Event payload. Standard shapes: `{:kind :fn :op :invalidate :id <uuid-str>}` (fn-graph mutation), `{:kind :service :op :write|:delete :id <uuid-str>}` (service row)."}}
    :return-type :null
    :effects #{:db}}
 
@@ -127,9 +127,9 @@
   {:name :storage-query-identities
    :description "Query identity rows of an entity DIRECTLY against base storage (bypassing VersionedStorage). Returns codec-decoded rows with `:ref-many` fields populated from junction tables. Use as the identity-load input to `:resolve-versioned-rows`."
    :input {:entity-type {:type :text
-                        :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`."}
-          :where {:type :nullable-keyword-map
-                  :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan."}}
+                         :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`."}
+           :where {:type :nullable-keyword-map
+                   :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan."}}
    :return-type [:list :keyword-map]
    :effects #{:db}}
 
@@ -146,8 +146,8 @@
   {:name :invalidate-graph-cache
    :description "Low-level ctx-cache drop. `seeds` empty / nil → full clear; non-empty → delta invalidate just those fn-ids + transitive dependents. NOTE: a fn-graph WRITE must NOT parent on this directly — it drops the cache but does NOT restart cron/loop services holding the pre-edit closure, nor emit the cross-pod NOTIFY. Use `:invalidate-after-write` for writes (it wraps this + the restart hook). Guarded by `write-invalidation-parity-test`."
    :input {:seeds {:type [:list :uuid]
-                  :description "fn-ids whose closure should be invalidated. Empty / nil performs a full clear."
-                  :required false}}
+                   :description "fn-ids whose closure should be invalidated. Empty / nil performs a full clear."
+                   :required false}}
    :return-type :null
    :effects #{:db}}
 
@@ -164,8 +164,8 @@
   {:name :invalidate-after-write
    :description "Cache-invalidate after a write: derive affected-fn-ids from entity-type + entity-data, then invalidate. Use in write-site graph composition as the post-write effect step."
    :input {:entity-type {:type :text :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`."}
-          :entity-data {:type :nullable-keyword-map
-                        :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation)."}}
+           :entity-data {:type :nullable-keyword-map
+                         :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation)."}}
    :return-type :null
    :effects #{:db}}
 
@@ -178,9 +178,9 @@
   {:name :notify-after-write
    :description "Emit pg_notify events describing the write. Service: `{:kind :service :op <op> :id}`. Fn-graph entities: one `{:kind :fn :op :invalidate :id <seed>}` per affected seed."
    :input {:entity-type {:type :text :description "Entity table name."}
-          :op {:type :text :description "CRUD op kind — `\"write\"` or `\"delete\"`."}
-          :entity-data {:type :nullable-keyword-map
-                        :description "Entity payload — incl. `:id` and FKs for seed derivation."}}
+           :op {:type :text :description "CRUD op kind — `\"write\"` or `\"delete\"`."}
+           :entity-data {:type :nullable-keyword-map
+                         :description "Entity payload — incl. `:id` and FKs for seed derivation."}}
    :return-type :null
    :effects #{:db}}
 

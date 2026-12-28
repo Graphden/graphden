@@ -4,15 +4,15 @@
 
 
 {:private-fns [{:name :_anon-7c272c7f97cb210a, :input {:column {:type :any, :description nil, :required false}, :value {:type :any, :description "Value to test.", :required true}, :type {:type :keyword, :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def.", :required true}}, :parent :core.logic/is-a?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type [:value :keyword], :value [:project [:column]]}}
-   {:name :_anon-2a78984c73b20c4e, :input {:string {:type :text, :description nil, :required true}}, :parent :core.strings/blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}}
-   {:name :_anon-7f3fe37d10d49e37, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :columns {:type :sequence, :description nil, :required false}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:columns]], :func [:ref :core.strings/_csv-column-name]}, :configure {[:coll] {:type :sequence}}}
-   {:name :_anon-7083c86c5192b126, :input {:value {:type :any, :description "Keyword, string, or nil.", :required true}, :column {:type :any, :description nil, :required false}}, :parent :core.strings/name, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:column]]}}
-   {:name :_anon-497b3243fd7274c4, :input {:item {:type :any, :description "Item placed at the head.", :required true}, :coll {:type :sequence, :description "List placed after the head.", :required true}}, :parent :core.collections/cons, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:item [:ref :core.strings/_csv-header], :coll [:ref :core.strings/_csv-data-lines]}}
-   {:name :_anon-ce30ef9dc5ebfcfc, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :string {:type [:union :null :text], :description nil, :required false}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:string]], :default [:value ""]}, :configure {[:value] {:type :core.refinements/nullable-text}}}
-   {:name :_anon-dc5b6f0283961b95, :input {:value {:type :any, :description "Value to stringify.", :required true}, :column {:type :any, :description nil, :required false}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:column]]}}
-   {:name :_anon-83ecc57146e23e83, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :core.strings/_csv-escape-cell], :coll [:ref :core.strings/_anon-7f3fe37d10d49e37]}, :public-names {[:coll :columns] :columns}}
-   {:name :_anon-9241d179a46cf151, :input {:string {:type [:union :null :text], :description "String to test (nil-safe).", :required false}}, :parent :core.strings/blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:string] {}}}
-   {:name :_anon-f46d9770f575f779, :input {:columns {:type :sequence, :description nil, :required false}, :func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :core.strings/_csv-row-cell], :coll [:project [:columns]]}, :configure {[:coll] {:type :sequence}}}]
+               {:name :_anon-2a78984c73b20c4e, :input {:string {:type :text, :description nil, :required true}}, :parent :core.strings/blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}}
+               {:name :_anon-7f3fe37d10d49e37, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :columns {:type :sequence, :description nil, :required false}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:columns]], :func [:ref :core.strings/_csv-column-name]}, :configure {[:coll] {:type :sequence}}}
+               {:name :_anon-7083c86c5192b126, :input {:value {:type :any, :description "Keyword, string, or nil.", :required true}, :column {:type :any, :description nil, :required false}}, :parent :core.strings/name, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:column]]}}
+               {:name :_anon-497b3243fd7274c4, :input {:item {:type :any, :description "Item placed at the head.", :required true}, :coll {:type :sequence, :description "List placed after the head.", :required true}}, :parent :core.collections/cons, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:item [:ref :core.strings/_csv-header], :coll [:ref :core.strings/_csv-data-lines]}}
+               {:name :_anon-ce30ef9dc5ebfcfc, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :string {:type [:union :null :text], :description nil, :required false}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:string]], :default [:value ""]}, :configure {[:value] {:type :core.refinements/nullable-text}}}
+               {:name :_anon-dc5b6f0283961b95, :input {:value {:type :any, :description "Value to stringify.", :required true}, :column {:type :any, :description nil, :required false}}, :parent :core.strings/to-str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:column]]}}
+               {:name :_anon-83ecc57146e23e83, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :core.strings/_csv-escape-cell], :coll [:ref :core.strings/_anon-7f3fe37d10d49e37]}, :public-names {[:coll :columns] :columns}}
+               {:name :_anon-9241d179a46cf151, :input {:string {:type [:union :null :text], :description "String to test (nil-safe).", :required false}}, :parent :core.strings/blank?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {}, :configure {[:string] {}}}
+               {:name :_anon-f46d9770f575f779, :input {:columns {:type :sequence, :description nil, :required false}, :func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :core.strings/_csv-row-cell], :coll [:project [:columns]]}, :configure {[:coll] {:type :sequence}}}]
  :input-format 2 :namespace "core.strings"
  :description "String primitives — concat/subs/length/case/trim/split/join, plus keyword↔string conversions."
  :fns
@@ -24,8 +24,8 @@
   {:name :subs
    :description "Substring of a string (Clojure's `subs`). End is exclusive; omit it to take to end."
    :input {:string {:type :text :description "Source string."}
-          :start {:type :int :description "Inclusive start index."}
-          :end {:type :int :required false :description "Exclusive end index. Defaults to string length."}}
+           :start {:type :int :description "Inclusive start index."}
+           :end {:type :int :required false :description "Exclusive end index. Defaults to string length."}}
    :return-type :text}
 
   {:name :str-len
@@ -36,7 +36,7 @@
   {:name :str-clip
    :description "Bounded UTF-16 string clipping primitive. Both :string and :limit remain public inherited slots for saved graph descendants."
    :input {:string {:type :text :description "String to clip."}
-          :limit {:type :non-negative-int :description "Maximum UTF-16 code units."}}
+           :limit {:type :non-negative-int :description "Maximum UTF-16 code units."}}
    :return-type :text}
 
   {:name :byte-len
@@ -62,16 +62,16 @@
   {:name :str-split
    :description "Split a string by separator (Clojure's `(str/split s (re-pattern separator) limit)`). Separator is a regex. Optional `:limit` caps the number of parts — handy for `key=value=more` style parsing where you want exactly 2 parts even if the value contains the separator."
    :input {:string {:type :text :description "String to split."}
-          :separator {:type :text :description "Regex pattern that delimits parts."}
-          :limit {:type :nullable-int
-                  :required false
-                  :description "Maximum number of parts. Non-positive / nil → no limit (default)."}}
+           :separator {:type :text :description "Regex pattern that delimits parts."}
+           :limit {:type :nullable-int
+                   :required false
+                   :description "Maximum number of parts. Non-positive / nil → no limit (default)."}}
    :return-type [:list :text]}
 
   {:name :str-join
    :description "Join a collection of strings into one (Clojure's `clojure.string/join`)."
    :input {:coll {:type [:list :any] :description "Collection of items to stringify and concatenate (each `str`'d before joining)."}
-          :separator {:required false :type :text :default "" :description "Inserted between every pair. Defaults to empty."}}
+           :separator {:required false :type :text :default "" :description "Inserted between every pair. Defaults to empty."}}
    :return-type :text}
 
   {:name :_csv-escape-cell
@@ -270,58 +270,58 @@
   {:name :str-contains?
    :description "True iff `string` contains `substring` (Clojure's `clojure.string/includes?`). Nil-safe — returns false for nil `string`, so callers needn't pre-guard."
    :input {:string {:type :nullable-text :description "String to search (nil → returns false)."}
-          :substring {:type :text :description "Substring to find."}}
+           :substring {:type :text :description "Substring to find."}}
    :return-type :bool}
 
   {:name :str-starts-with?
    :description "True iff `string` starts with `prefix` (Java `String.startsWith`). Nil-safe — returns false for nil input. `:string` accepts the nullable form so callers needn't pre-guard."
    :input {:string {:type :nullable-text :description "String to test (nil → returns false)."}
-          :prefix {:type :text :description "Required leading substring."}}
+           :prefix {:type :text :description "Required leading substring."}}
    :return-type :bool}
 
   {:name :str-replace
    :description "Replace every occurrence of `:match` with `:replacement` in `:string` (Clojure's `clojure.string/replace`). All three args are plain strings — no regex. Nil `:string` flows through unchanged."
    :input {:string {:type :nullable-text :description "Source string (nil → returns nil)."}
-          :match {:type :text :description "Literal substring to find."}
-          :replacement {:type :text :description "Replacement string."}}
+           :match {:type :text :description "Literal substring to find."}
+           :replacement {:type :text :description "Replacement string."}}
    :return-type :nullable-text}
 
   {:name :re-find?
    :description "True iff `:pattern` (a regex) matches somewhere inside `:string`. Returns false for nil / non-string input. General regex-match primitive — compose it into a `:_refinement-narrow` `:test` to build an `:ensure-*` narrower for a `:matches`-constrained refinement."
    :input {:string {:type :any :required false :description "String to search. Non-string / nil → false."}
-          :pattern {:type :text :description "Regex pattern (Java syntax)."}}
+           :pattern {:type :text :description "Regex pattern (Java syntax)."}}
    :return-type :bool}
 
   {:name :re-groups
    :description "First match of the regex `:pattern` in `:string` as a list — the whole match at index 0, then one entry per capture group (nil for a group that took no part). nil when nothing matches. `:re-find?` answers only yes/no; this is the extraction."
    :input {:string {:type :any :required false :description "String to search. Non-string / nil → nil."}
-          :pattern {:type :text :description "Regex pattern (Java syntax), groups in parentheses."}}
+           :pattern {:type :text :description "Regex pattern (Java syntax), groups in parentheses."}}
    :return-type [:union :null [:list :nullable-text]]}
 
   {:name :re-seq
    :description "Every match of the regex `:pattern` in `:string`, left to right, each in the `:re-groups` shape (whole match, then the groups). Empty list when nothing matches."
    :input {:string {:type :any :required false :description "String to search. Non-string / nil → empty list."}
-          :pattern {:type :text :description "Regex pattern (Java syntax)."}}
+           :pattern {:type :text :description "Regex pattern (Java syntax)."}}
    :return-type [:list [:list :nullable-text]]}
 
   {:name :str-index-of
    :description "Zero-based index of the first occurrence of `:substring` in `:string`; nil when absent (`String.indexOf`)."
    :input {:string {:type :any :required false :description "String to search. Non-string / nil → nil."}
-          :substring {:type :text :description "What to look for."}}
+           :substring {:type :text :description "What to look for."}}
    :return-type :nullable-int}
 
   {:name :str-pad-left
    :description "`:string` right-aligned in a field `:length` characters wide, the room on the left filled with `:pad` (cycled). Already that long → unchanged. `(str-pad-left \"7\" 3 \"0\")` → \"007\"."
    :input {:string {:type :text :description "Text to pad."}
-          :length {:type :non-negative-int :description "Field width."}
-          :pad {:type :text :default " " :required false :description "Fill text, cycled; default a space."}}
+           :length {:type :non-negative-int :description "Field width."}
+           :pad {:type :text :default " " :required false :description "Fill text, cycled; default a space."}}
    :return-type :text}
 
   {:name :str-pad-right
    :description "`:string` left-aligned in a field `:length` characters wide, the room on the right filled with `:pad` (cycled)."
    :input {:string {:type :text :description "Text to pad."}
-          :length {:type :non-negative-int :description "Field width."}
-          :pad {:type :text :default " " :required false :description "Fill text, cycled; default a space."}}
+           :length {:type :non-negative-int :description "Field width."}
+           :pad {:type :text :default " " :required false :description "Fill text, cycled; default a space."}}
    :return-type :text}
 
   {:name :url-encode
@@ -332,6 +332,6 @@
   {:name :re-replace
    :description "Replace every match of the regex `:pattern` in `:string` with `:replacement` (`clojure.string/replace` over a compiled pattern — the regex sibling of the literal-only `:str-replace`; same safe-compile caps as `:re-find?`). Nil `:string` flows through unchanged. `$1`-style group refs work in `:replacement`."
    :input {:string {:type :nullable-text :description "Source string (nil → returns nil)."}
-          :pattern {:type :text :description "Regex pattern (Java syntax)."}
-          :replacement {:type :text :description "Replacement string (`$1` group refs supported)."}}
+           :pattern {:type :text :description "Regex pattern (Java syntax)."}
+           :replacement {:type :text :description "Replacement string (`$1` group refs supported)."}}
    :return-type :nullable-text}]}

@@ -21,9 +21,9 @@
    ;; realisation; an effectful `:map` only tags the elements it
    ;; produces, leaving the collection's shape deterministic.
    :input {:func {:type [:fn {:item a} b]
-                 :description "Callable applied to each item; may be effectful (effects propagate)."}
-          :coll {:type [:union :null [:list a]]
-                 :description "Collection to map over. nil → empty seq (Clojure semantics)."}}
+                  :description "Callable applied to each item; may be effectful (effects propagate)."}
+           :coll {:type [:union :null [:list a]]
+                  :description "Collection to map over. nil → empty seq (Clojure semantics)."}}
    :return-type [:list b]}
 
   {:name :filter
@@ -38,9 +38,9 @@
    ;; (return-type mismatch) AND `:filter :env-reading-pred`
    ;; (effect-constraint violation) at save time.
    :input {:pred {:type [:fn {:item a} :bool #{}]
-                 :description "Pure predicate callable; items where `(pred item)` is truthy are kept."}
-          :coll {:type [:union :null [:list a]]
-                 :description "Collection to filter. nil → empty seq (Clojure semantics)."}}
+                  :description "Pure predicate callable; items where `(pred item)` is truthy are kept."}
+           :coll {:type [:union :null [:list a]]
+                  :description "Collection to filter. nil → empty seq (Clojure semantics)."}}
    :return-type [:list a]}
 
   ;; Transducer-form HOFs — :map-xf / :filter-xf produce a transducer
@@ -52,13 +52,13 @@
   {:name :map-xf
    :description "Transducer form of `:map` — returns a stateless transducer that applies `func` to each item when consumed via `:transduce` or composed via `:comp`."
    :input {:func {:type [:fn {:item a} b]
-                 :description "Callable applied to each item under the transducer."}}
+                  :description "Callable applied to each item under the transducer."}}
    :return-type :any}
 
   {:name :filter-xf
    :description "Transducer form of `:filter` — returns a stateless transducer that keeps items satisfying `pred` when consumed."
    :input {:pred {:type [:fn {:item a} :bool #{}]
-                 :description "Pure predicate callable used by the transducer."}}
+                  :description "Pure predicate callable used by the transducer."}}
    :return-type :any}
 
   {:name :reduce
@@ -73,34 +73,34 @@
    ;; depends only on (init, coll) — replays / caching / parallelism
    ;; all rely on this.
    :input {:func {:type [:fn {:pair [:list :any]} a #{}]
-                 :description "Pure reducing callable receiving `[acc item]` as a single vector."}
-          :init {:type a :description "Seed accumulator."}
-          :coll {:type [:list b] :description "Collection to fold."}}
+                  :description "Pure reducing callable receiving `[acc item]` as a single vector."}
+           :init {:type a :description "Seed accumulator."}
+           :coll {:type [:list b] :description "Collection to fold."}}
    :return-type a}
 
   {:name :some
    :description "First truthy result of `(pred item)` over the collection, else nil (Clojure's `some`)."
    ;; Pure-predicate constraint — same rationale as :filter.
    :input {:pred {:type [:fn {:item a} :any #{}]
-                 :description "Pure predicate callable."}
-          :coll {:type [:list a]
-                 :description "Collection to scan."}}
+                  :description "Pure predicate callable."}
+           :coll {:type [:list a]
+                  :description "Collection to scan."}}
    :return-type :any}
 
   {:name :every?
    :description "True iff `(pred item)` is truthy for every item (Clojure's `every?`). True for empty input."
    :input {:pred {:type [:union [:fn {:item a} :any #{}] [:set :any]]
-                 :description "Pure predicate or set invoked as a membership predicate."}
-          :coll {:type [:union :null [:list a] [:set a]]
-                 :description "Collection to scan."}}
+                  :description "Pure predicate or set invoked as a membership predicate."}
+           :coll {:type [:union :null [:list a] [:set a]]
+                  :description "Collection to scan."}}
    :return-type :bool}
 
   {:name :find-first
    :description "First item where `(pred item)` is truthy, else nil — hence the `[:union :null a]` return, like `:first`. Like Clojure's `(first (filter pred coll))` but eager-shortcut."
    :input {:pred {:type [:fn {:item a} :any #{}]
-                 :description "Pure predicate callable."}
-          :coll {:type [:list a]
-                 :description "Collection to scan."}}
+                  :description "Pure predicate callable."}
+           :coll {:type [:list a]
+                  :description "Collection to scan."}}
    :return-type [:union :null a]}
 
   {:name :group-by
@@ -109,17 +109,17 @@
    ;; an effectful key-fn would mean the same item lands in different
    ;; buckets across runs.
    :input {:key-fn {:type [:fn {:item a} b #{}]
-                   :description "Pure callable producing the grouping key per item."}
-          :coll {:type [:union :null [:list a]]
-                 :description "Collection to group."}}
+                    :description "Pure callable producing the grouping key per item."}
+           :coll {:type [:union :null [:list a]]
+                  :description "Collection to group."}}
    :return-type [:map b [:list a]]}
 
   {:name :partition-by
    :description "Split items into consecutive runs with equal key-fn results, preserving input order."
    :input {:key-fn {:type [:fn {:item a} b #{}]
-                   :description "Pure key for each item; a later equal key starts a new run after any intervening key."}
-          :coll {:type [:list a]
-                 :description "Collection to partition; nil yields an empty list."}}
+                    :description "Pure key for each item; a later equal key starts a new run after any intervening key."}
+           :coll {:type [:list a]
+                  :description "Collection to partition; nil yields an empty list."}}
    :return-type [:list [:list a]]}
 
   {:name :sort-by
@@ -128,9 +128,9 @@
    ;; item must produce the same key every time the comparator
    ;; consults it. An effectful key-fn breaks the sort invariant.
    :input {:key-fn {:type [:fn {:item a} b #{}]
-                   :description "Pure callable producing the sort key per item."}
-          :coll {:type [:union :null [:list a]]
-                 :description "Collection to sort."}}
+                    :description "Pure callable producing the sort key per item."}
+           :coll {:type [:union :null [:list a]]
+                  :description "Collection to sort."}}
    :return-type [:list a]}
 
   ;; Returns value, ignoring _item — usable as HOF argument.
@@ -139,7 +139,7 @@
   {:name :constantly
    :description "Return `:value` unchanged regardless of input (Clojure's `constantly`). Shaped as a HOF callable."
    :input {:value {:type a :description "Constant value to return."}
-          :_item {:type b :required false :description "Ignored input slot — present so the fn-graph satisfies a HOF callable signature."}}
+           :_item {:type b :required false :description "Ignored input slot — present so the fn-graph satisfies a HOF callable signature."}}
    :return-type a}
 
   {:name :comp
@@ -159,8 +159,8 @@
    ;; same reason as `:reduce`: graphden lists are homogeneous and the two
    ;; slots hold different types.
    :input {:transducer {:type :any :description "Composed transducer."}
-          :reducer {:type [:fn {:pair [:list :any]} a #{}]
-                    :description "Pure reducing callable receiving `[acc item]` as a single vector."}
-          :init {:type a :description "Seed accumulator."}
-          :coll {:type [:list b] :description "Collection to consume."}}
+           :reducer {:type [:fn {:pair [:list :any]} a #{}]
+                     :description "Pure reducing callable receiving `[acc item]` as a single vector."}
+           :init {:type a :description "Seed accumulator."}
+           :coll {:type [:list b] :description "Collection to consume."}}
    :return-type a}]}

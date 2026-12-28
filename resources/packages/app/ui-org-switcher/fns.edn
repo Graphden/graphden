@@ -1,6 +1,6 @@
 {:private-fns [{:name :_anon-d35fcf458118a47f, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Switch to "] [:ref :app.ui-org-switcher/_name]]}]}, :public-names {[:parts :item-1 :org] :org}}
-   {:name :_anon-706de69dfed5d878, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value ""], :a [:ref :app.ui-org-switcher/_plan]}, :public-names {[:a :org] :org}}
-   {:name :_anon-d74129147ea173ba, :input {:input {:type {:inputs {:orgs [:list {:name :text, :owner :bool, :plan :text}], :current :text}}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:input]], :key [:value :inputs]}, :configure {[:coll] {:type :app.ui-org-switcher/_envelope}}}]
+               {:name :_anon-706de69dfed5d878, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value ""], :a [:ref :app.ui-org-switcher/_plan]}, :public-names {[:a :org] :org}}
+               {:name :_anon-d74129147ea173ba, :input {:input {:type {:inputs {:orgs [:list {:name :text, :owner :bool, :plan :text}], :current :text}}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:input]], :key [:value :inputs]}, :configure {[:coll] {:type :app.ui-org-switcher/_envelope}}}]
  :input-format 2 :namespace "app.ui-org-switcher"
  :description "Pure organization list presentation. Membership checks, navigation and creation remain host-owned."
  :fns
@@ -12,35 +12,35 @@
   {:name :_callable :fn-type [{:input :_envelope} :_result]}
   {:name :org-switcher-root-component :type {:view :_callable}}
   {:name :_input :parent :const :input {:value {:type :any, :description "Value to return as-is.", :required true}, :inputs {:type {:orgs [:list {:name :text, :owner :bool, :plan :text}], :current :text}, :description nil, :required false}}
-                                :bind {:value [:project [:inputs]]}
-                                :configure {[:value] {:type :app.ui-org-switcher/_org-switcher-inputs}}}
+   :bind {:value [:project [:inputs]]}
+   :configure {[:value] {:type :app.ui-org-switcher/_org-switcher-inputs}}}
   {:name :_orgs-value :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                                   :bind {:default [:value []], :key [:value :orgs], :coll [:ref :app.ui-org-switcher/_input]}
-                                   :public-names {[:coll :inputs] :inputs}}
+   :bind {:default [:value []], :key [:value :orgs], :coll [:ref :app.ui-org-switcher/_input]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_current :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                                :bind {:default [:value ""], :key [:value :current], :coll [:ref :app.ui-org-switcher/_input]}
-                                :public-names {[:coll :inputs] :inputs}}
+   :bind {:default [:value ""], :key [:value :current], :coll [:ref :app.ui-org-switcher/_input]}
+   :public-names {[:coll :inputs] :inputs}}
   {:name :_name :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :org {:type {:name :text, :owner :bool, :plan :text}, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                             :bind {:coll [:project [:org]], :default [:value ""], :key [:value :name]}
-                             :configure {[:coll] {:type :app.ui-org-switcher/_org}}}
+   :bind {:coll [:project [:org]], :default [:value ""], :key [:value :name]}
+   :configure {[:coll] {:type :app.ui-org-switcher/_org}}}
   {:name :_owner :parent :get :input {:org {:type {:name :text, :owner :bool, :plan :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                              :bind {:key [:value :owner], :coll [:project [:org]], :default [:value false]}
-                              :configure {[:coll] {:type :app.ui-org-switcher/_org}}}
+   :bind {:key [:value :owner], :coll [:project [:org]], :default [:value false]}
+   :configure {[:coll] {:type :app.ui-org-switcher/_org}}}
   {:name :_plan :parent :get :input {:org {:type {:name :text, :owner :bool, :plan :text}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                             :bind {:coll [:project [:org]], :key [:value :plan], :default [:value ""]}
-                             :configure {[:coll] {:type :app.ui-org-switcher/_org}}}
+   :bind {:coll [:project [:org]], :key [:value :plan], :default [:value ""]}
+   :configure {[:coll] {:type :app.ui-org-switcher/_org}}}
   {:name :_active :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
-                                  :bind {:a [:ref :app.ui-org-switcher/_name], :b [:ref :app.ui-org-switcher/_current]}
-                                  :public-names {[:a :org] :org, [:b :coll :inputs] :inputs}}
+   :bind {:a [:ref :app.ui-org-switcher/_name], :b [:ref :app.ui-org-switcher/_current]}
+   :public-names {[:a :org] :org, [:b :coll :inputs] :inputs}}
   {:name :_class :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
-                             :bind {:test [:ref :app.ui-org-switcher/_active], :then [:value "org-popover-item org-popover-item-current"], :else [:value "org-popover-item"]}
-                             :public-names {[:test :a :org] :org, [:test :b :coll :inputs] :inputs}}
+   :bind {:test [:ref :app.ui-org-switcher/_active], :then [:value "org-popover-item org-popover-item-current"], :else [:value "org-popover-item"]}
+   :public-names {[:test :a :org] :org, [:test :b :coll :inputs] :inputs}}
   {:name :_title :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
-                             :bind {:else [:ref :app.ui-org-switcher/_anon-d35fcf458118a47f], :test [:ref :app.ui-org-switcher/_active], :then [:value "You are here"]}
-                             :public-names {[:else :parts :item-1 :org] [:project [:test :a :org]], [:test :a :org] :org, [:test :b :coll :inputs] :inputs}}
+   :bind {:else [:ref :app.ui-org-switcher/_anon-d35fcf458118a47f], :test [:ref :app.ui-org-switcher/_active], :then [:value "You are here"]}
+   :public-names {[:else :parts :item-1 :org] [:project [:test :a :org]], [:test :a :org] :org, [:test :b :coll :inputs] :inputs}}
   {:name :_aria-current :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
-                                    :bind {:test [:ref :app.ui-org-switcher/_active], :then [:value "true"], :else [:value "false"]}
-                                    :public-names {[:test :a :org] :org, [:test :b :coll :inputs] :inputs}}
+   :bind {:test [:ref :app.ui-org-switcher/_active], :then [:value "true"], :else [:value "false"]}
+   :public-names {[:test :a :org] :org, [:test :b :coll :inputs] :inputs}}
   {:name :_attrs :parent :zipmap
    :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
    :bind {:vals [:list-builder {:tail :append-only, :items [[:value "button"] [:ref :app.ui-org-switcher/_class] [:ref :app.ui-org-switcher/_name] [:ref :app.ui-org-switcher/_active] [:ref :app.ui-org-switcher/_aria-current] [:ref :app.ui-org-switcher/_title]]}], :keys [:list-builder {:tail :append-only, :items [[:value :type] [:value :class] [:value :data-org] [:value :disabled] [:value :aria-current] [:value :title]]}]}
@@ -53,8 +53,8 @@
    :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
    :bind {:attrs [:value {:class "org-popover-badge"}], :tag [:value "span"], :children [:list-builder {:tail :append-only, :items [[:value "owner"]]}]}}
   {:name :_maybe-owner :parent :if :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
-                                   :bind {:test [:ref :app.ui-org-switcher/_owner], :else [:value nil], :then [:ref :app.ui-org-switcher/_owner-node]}
-                                   :public-names {[:test :org] :org}}
+   :bind {:test [:ref :app.ui-org-switcher/_owner], :else [:value nil], :then [:ref :app.ui-org-switcher/_owner-node]}
+   :public-names {[:test :org] :org}}
   {:name :_plan-node :parent :hiccup
    :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
    :bind {:tag [:value "span"], :attrs [:value {:class "org-popover-plan"}], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-org-switcher/_plan]]}]}
@@ -67,8 +67,8 @@
    :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
    :bind {:attrs [:ref :app.ui-org-switcher/_attrs], :tag [:value "button"], :children [:list-builder {:tail :append-only, :items [[:ref :app.ui-org-switcher/_name-node] [:ref :app.ui-org-switcher/_maybe-owner] [:ref :app.ui-org-switcher/_maybe-plan]]}]}}
   {:name :_rows :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
-                             :bind {:func [:ref :app.ui-org-switcher/_row], :coll [:ref :app.ui-org-switcher/_orgs-value]}
-                             :public-names {[:func :attrs :vals :item-1 :test :b :coll :inputs] [:project [:coll :coll :inputs]], [:coll :coll :inputs] :inputs, [:func :attrs :vals :item-5 :test :b :coll :inputs] [:project [:coll :coll :inputs]], [:func :attrs :vals :item-4 :test :b :coll :inputs] [:project [:coll :coll :inputs]], [:func :attrs :vals :item-3 :b :coll :inputs] [:project [:coll :coll :inputs]]}}
+   :bind {:func [:ref :app.ui-org-switcher/_row], :coll [:ref :app.ui-org-switcher/_orgs-value]}
+   :public-names {[:func :attrs :vals :item-1 :test :b :coll :inputs] [:project [:coll :coll :inputs]], [:coll :coll :inputs] :inputs, [:func :attrs :vals :item-5 :test :b :coll :inputs] [:project [:coll :coll :inputs]], [:func :attrs :vals :item-4 :test :b :coll :inputs] [:project [:coll :coll :inputs]], [:func :attrs :vals :item-3 :b :coll :inputs] [:project [:coll :coll :inputs]]}}
   {:name :_tree :parent :hiccup
    :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type :sequence, :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
    :bind {:attrs [:value {:class "org-popover-list"}], :tag [:value "div"], :children [:ref :app.ui-org-switcher/_rows]}
@@ -80,8 +80,8 @@
    :input {:keys {:type :sequence, :description "Vector of map keys.", :required true}, :vals {:type :sequence, :description "Vector of corresponding values.", :required true}, :inputs {:type {:orgs [:list {:name :text, :owner :bool, :plan :text}], :current :text}, :required false}, :$lexical-dc913b61-dffb-56c1-a256-9037b31ce658 {:type {:orgs [:list {:name :text, :owner :bool, :plan :text}], :current :text}, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}, :input {:type {:inputs {:orgs [:list {:name :text, :owner :bool, :plan :text}], :current :text}}, :description nil, :required false}}
    :bind {:inputs [:project [:$lexical-dc913b61-dffb-56c1-a256-9037b31ce658]], :$lexical-dc913b61-dffb-56c1-a256-9037b31ce658 [:ref :app.ui-org-switcher/_anon-d74129147ea173ba], [:$lexical-dc913b61-dffb-56c1-a256-9037b31ce658 :default] [:project [:default]], [:$lexical-dc913b61-dffb-56c1-a256-9037b31ce658 :input] [:project [:input]]}}
   {:name :_view-assoc :parent :assoc-fn :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
-                                        :bind {}
-                                        :configure {[:value] {:type :app.ui-org-switcher/_callable}}}
+   :bind {}
+   :configure {[:value] {:type :app.ui-org-switcher/_callable}}}
   {:name :org-switcher-component :parent :_view-assoc :return-type :org-switcher-root-component
    :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
    :bind {:map [:value {}], :value [:ref :app.ui-org-switcher/root-view], :key [:value :view]}}]}

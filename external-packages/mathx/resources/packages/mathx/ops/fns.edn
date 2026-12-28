@@ -8,7 +8,7 @@
  [{:name :gcd
    :description "Greatest common divisor of two integers (Euclid)."
    :input {:a {:type :int :description "First integer."}
-          :b {:type :int :description "Second integer."}}
+           :b {:type :int :description "Second integer."}}
    :return-type :int
    :effects #{}}
 

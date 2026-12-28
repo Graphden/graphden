@@ -259,8 +259,8 @@
    :bind {:coll [:ref :app.ui-canvas-bindings/_entries], :func [:ref :app.ui-canvas-bindings/_name-part]}
    :public-names {[:coll :inputs] :inputs}}
   {:name :_names, :parent :str, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
-                                :bind {:parts [:ref :app.ui-canvas-bindings/_name-parts]}
-                                :public-names {[:parts :coll :inputs] :inputs}}
+   :bind {:parts [:ref :app.ui-canvas-bindings/_name-parts]}
+   :public-names {[:parts :coll :inputs] :inputs}}
   {:name :_source-title,
    :parent :str,
    :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
@@ -289,8 +289,8 @@
    :bind {:then [:value "Narrowed by ref :"], :else [:ref :app.ui-canvas-bindings/_provenance-verb-rest-1], :test [:ref :app.ui-canvas-bindings/_provenance-verb-is-0]}
    :public-names {[:test :a :inputs] :inputs, [:else :test :a :inputs] [:project [:test :a :inputs]]}}
   {:name :_base-empty, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
-                                        :bind {:b [:value ""], :a [:ref :app.ui-canvas-bindings/_base]}
-                                        :public-names {[:a :inputs] :inputs}}
+   :bind {:b [:value ""], :a [:ref :app.ui-canvas-bindings/_base]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_base-hint-text,
    :parent :str,
    :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
@@ -398,7 +398,7 @@
    :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
    :bind {:b [:value ""], :a [:ref :app.ui-canvas-bindings/_terminal-line]}}
   {:name :_list-empty, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
-                                        :bind {:b [:value ""], :a [:ref :app.ui-canvas-bindings/_list-line]}}
+   :bind {:b [:value ""], :a [:ref :app.ui-canvas-bindings/_list-line]}}
   {:name :_required-empty,
    :parent :equal?,
    :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
@@ -452,11 +452,11 @@
    :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
    :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_seal-summary] [:ref :app.ui-canvas-bindings/_seal-edit-suffix]]}]}}
   {:name :_label-empty, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
-                                         :bind {:a [:ref :app.ui-canvas-bindings/_label], :b [:value ""]}
-                                         :public-names {[:a :inputs] :inputs}}
+   :bind {:a [:ref :app.ui-canvas-bindings/_label], :b [:value ""]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_slot-name, :parent :str, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
-                                    :bind {:parts [:list-builder {:tail :append-only, :items [[:value ":"] [:ref :app.ui-canvas-bindings/_label]]}]}
-                                    :public-names {[:parts :item-1 :inputs] :inputs}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:value ":"] [:ref :app.ui-canvas-bindings/_label]]}]}
+   :public-names {[:parts :item-1 :inputs] :inputs}}
   {:name :_slot-label,
    :parent :if,
    :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
@@ -483,8 +483,8 @@
    :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Required since "] [:ref :app.ui-canvas-bindings/_source] [:value " — a ratchet, it cannot be undone below."]]}]}
    :public-names {[:parts :item-1 :inputs] :inputs}}
   {:name :_owner-empty, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
-                                         :bind {:b [:value ""], :a [:ref :app.ui-canvas-bindings/_source]}
-                                         :public-names {[:a :inputs] :inputs}}
+   :bind {:b [:value ""], :a [:ref :app.ui-canvas-bindings/_source]}
+   :public-names {[:a :inputs] :inputs}}
   {:name :_owner-suffix,
    :parent :str,
    :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
@@ -729,7 +729,7 @@
    :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_class]]}], :keys [:list-builder {:tail :append-only, :items [[:value :class]]}]}
    :public-names {[:vals :item-0 :parts :item-1 :inputs] :inputs}}
   {:name :_text, :parent :str, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}
-                               :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_display] [:ref :app.ui-canvas-bindings/_secondary]]}]}}
+   :bind {:parts [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-bindings/_display] [:ref :app.ui-canvas-bindings/_secondary]]}]}}
   {:name :_body,
    :parent :hiccup,
    :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}

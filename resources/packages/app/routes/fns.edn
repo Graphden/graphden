@@ -1071,7 +1071,7 @@
   {:name :api-routes
    :description "/api/* — full API surface. To add API versioning (e.g. `/v1`), wrap this in a list with the version prefix as first item — one change instead of one-per-endpoint."
    :parent :list
-   :input ;; The registry's `/api/packages/*` + `/api/export/*` routes
+   :input ; The registry's `/api/packages/*` + `/api/export/*` routes
    ;; live in the OPTIONAL `registry` package now and are served
    ;; per-branch through the branch-router's optional-handler
    ;; slot (`_registry-ring-response`), so they are intentionally

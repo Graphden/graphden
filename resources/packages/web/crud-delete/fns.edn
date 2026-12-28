@@ -3,45 +3,45 @@
 
 
 {:private-fns [{:name :_anon-4a4e7943e8b5698f, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :id-str], :coll [:ref :web.crud/_entity-route-params]}}
-   {:name :_anon-9a0c33bb5d78c054, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_ref-owner-item-cand-ids]]}], :keys [:list-builder {:tail :append-only, :items [[:value :id]]}]}, :public-names {[:vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id]], [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id}}
-   {:name :_anon-7a3436992bab8d36, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-8081de8faa4c956d]}, :public-names {[:value :parsed] :parsed}}
-   {:name :_anon-8081de8faa4c956d, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:parsed]], :key [:value :id]}}
-   {:name :_anon-2c4d4cf3fba3c537, :input {:request {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:request]], :key [:value :query-string]}}
-   {:name :_anon-3671109b57b24fbc, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_ref-owner-bind-cand-ids]]}], :keys [:list-builder {:tail :append-only, :items [[:value :id]]}]}, :public-names {[:vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id]], [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id}}
-   {:name :_anon-cc0822f97efac5e3, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-fn-parent-owners]}, :public-names {[:coll :pred :value :b :parsed] [:project [:coll :coll :target-id :parsed]], [:coll :coll :target-id :parsed] :parsed}}
-   {:name :_anon-f3c9d404b1c1ac35, :input {:uri {:type [:union :null :text], :description nil, :required true}}, :parent :web.crud/_entity-uri-params, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:uri [:ref :web.crud/_anon-ce24e4606c47c75a]}, :public-names {[:uri :request] :request}}
-   {:name :_anon-1da5422e5ddf54aa, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-ns-child-fns]}, :public-names {[:coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
-   {:name :_anon-5a21ff44613c3935, :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}, :parent :core.collections/distinct, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-9b4df4b483d257d6]}}
-   {:name :_anon-91aee2582567e211, :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:item]], :key [:value :name]}}
-   {:name :_anon-235614d9e5d62dd4, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:ref :web.crud/_entity-route-params], :key [:value :id]}}
-   {:name :_anon-9cd56df5aa4b8d2d, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :web.crud/_ref-owner-get-fn-id], :coll [:ref :web.crud/_ref-owner-item-owner-resolved]}}
-   {:name :_anon-42be1d7c101d70de, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]], :default [:value nil], :key [:value :resolver-fn-id]}}
-   {:name :_anon-6c41102d6e255d23, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-8d0bd8343cde05d3]}, :public-names {[:value :parsed] :parsed}}
-   {:name :_anon-a593d1bdddb34659, :input {:string {:type [:union :null :text], :description "String to convert (nil-safe).", :required true}, :param-name {:type :text, :description nil, :required false}}, :parent :core.strings/str-to-keyword, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:param-name]]}, :configure {[:string] {:type :text}}}
-   {:name :_anon-9b4df4b483d257d6, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_ref-owner-item-matched], :func [:ref :web.crud/_ref-owner-get-binding-id]}}
-   {:name :_anon-20c4494e64c02b85, :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :ref-fn-id], :coll [:project [:item]], :default [:value nil]}}
-   {:name :_anon-f1511b56953faddf, :input {:owner-fn-ids {:type :any, :description nil, :required false}, :keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:project [:owner-fn-ids]]]}], :keys [:list-builder {:tail :append-only, :items [[:value :id]]}]}}
-   {:name :_anon-00cd2dfffce282e6, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :web.crud/_ref-owner-get-fn-id], :coll [:ref :web.crud/_ref-owner-bind-matched]}}
-   {:name :_anon-ce24e4606c47c75a, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :request {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :uri], :default [:value nil], :coll [:project [:request]]}}
-   {:name :_anon-360a9eb749f1e465, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Entity not found: "] [:ref :web.crud/_delete-apply-entity-type-str] [:value " "] [:ref :web.crud/_delete-target-id]]}]}}
-   {:name :_anon-b1f77549cc0cd83e, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-parsed-extracted], :default [:value nil], :key [:value :id-str]}}
-   {:name :_anon-6b9c4cf40660b4dc, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_entity-route-params], :key [:value :type-str], :default [:value nil]}}
-   {:name :_anon-7010e1974c3b8275, :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}, :parent :core.collections/distinct, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-9cd56df5aa4b8d2d]}}
-   {:name :_anon-dcd39cd9f1046cda, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Nothing to revive: "] [:ref :web.crud/_delete-apply-entity-type-str] [:value " "] [:ref :web.crud/_delete-target-id] [:value " is live, never existed, or its tombstone was already purged"]]}]}}
-   {:name :_anon-8d0bd8343cde05d3, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :entity-type], :coll [:project [:parsed]]}}
-   {:name :_anon-a633af7498eb5552, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :id]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_ref-owner-item-owner-ids]]}]}}
-   {:name :_anon-67ff8507ca0aaef6, :input {:type-str {:type [:union :null :text], :description nil, :required true}}, :parent :web.crud/_entity-type-from-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type-str [:ref :web.crud/_entity-type-str]}}
-   {:name :_anon-935d9d8fb43b08f8, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-b1f77549cc0cd83e]}}
-   {:name :_anon-07c253940d11e7c1, :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}, :parent :core.collections/distinct, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-b77468242c3ee50a]}}
-   {:name :_anon-f1d3edda24f3f903, :input {:request {:type {:uri :text}, :description nil, :required false}, :map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}, :parent :core.collections/get-in, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:project [:request]], :default [:value nil], :path [:list-builder {:tail :append-only, :items [[:value :path-params]]}]}, :configure {[:map] {:type {:uri :text}}}}
-   {:name :_anon-b49fc7dd65c18498, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_query-param-keyword-key], :default [:ref :web.crud/_query-param-fallback]}}
-   {:name :_anon-59648290ea39ae10, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :type], :coll [:ref :web.crud/_entity-route-params]}}
-   {:name :_anon-4d214daaffb42458, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :id]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_resolver-owner-bind-cand-ids]]}]}, :public-names {[:vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id]], [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id}}
-   {:name :_anon-8872ee6262718226, :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}, :parent :core.collections/distinct, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-00cd2dfffce282e6]}}
-   {:name :_anon-ae2c48760f47d834, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-parsed-extracted], :key [:value :entity-type], :default [:value nil]}}
-   {:name :_anon-799d78d4ebd8617e, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-ns-child-ns-rows]}, :public-names {[:coll :coll :storage-query] :storage-query, [:coll :coll :arg :value :coll :item-2 :parsed] :parsed}}
-   {:name :_anon-b77468242c3ee50a, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :web.crud/_ref-owner-get-fn-id], :coll [:ref :web.crud/_resolver-owner-bind-matched]}}
-   {:name :_anon-c9a3dae4aac596e6, :input {:a {:type :any, :description "Left operand.", :required true}, :item {:type :any, :description nil, :required false}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:project [:item]], :b [:ref :web.crud/_delete-target-id]}, :public-names {[:b :parsed] :parsed}}]
+               {:name :_anon-9a0c33bb5d78c054, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_ref-owner-item-cand-ids]]}], :keys [:list-builder {:tail :append-only, :items [[:value :id]]}]}, :public-names {[:vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id]], [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id}}
+               {:name :_anon-7a3436992bab8d36, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-8081de8faa4c956d]}, :public-names {[:value :parsed] :parsed}}
+               {:name :_anon-8081de8faa4c956d, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:parsed]], :key [:value :id]}}
+               {:name :_anon-2c4d4cf3fba3c537, :input {:request {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:request]], :key [:value :query-string]}}
+               {:name :_anon-3671109b57b24fbc, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_ref-owner-bind-cand-ids]]}], :keys [:list-builder {:tail :append-only, :items [[:value :id]]}]}, :public-names {[:vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id]], [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id}}
+               {:name :_anon-cc0822f97efac5e3, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-fn-parent-owners]}, :public-names {[:coll :pred :value :b :parsed] [:project [:coll :coll :target-id :parsed]], [:coll :coll :target-id :parsed] :parsed}}
+               {:name :_anon-f3c9d404b1c1ac35, :input {:uri {:type [:union :null :text], :description nil, :required true}}, :parent :web.crud/_entity-uri-params, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:uri [:ref :web.crud/_anon-ce24e4606c47c75a]}, :public-names {[:uri :request] :request}}
+               {:name :_anon-1da5422e5ddf54aa, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-ns-child-fns]}, :public-names {[:coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
+               {:name :_anon-5a21ff44613c3935, :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}, :parent :core.collections/distinct, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-9b4df4b483d257d6]}}
+               {:name :_anon-91aee2582567e211, :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:item]], :key [:value :name]}}
+               {:name :_anon-235614d9e5d62dd4, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:ref :web.crud/_entity-route-params], :key [:value :id]}}
+               {:name :_anon-9cd56df5aa4b8d2d, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :web.crud/_ref-owner-get-fn-id], :coll [:ref :web.crud/_ref-owner-item-owner-resolved]}}
+               {:name :_anon-42be1d7c101d70de, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]], :default [:value nil], :key [:value :resolver-fn-id]}}
+               {:name :_anon-6c41102d6e255d23, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-8d0bd8343cde05d3]}, :public-names {[:value :parsed] :parsed}}
+               {:name :_anon-a593d1bdddb34659, :input {:string {:type [:union :null :text], :description "String to convert (nil-safe).", :required true}, :param-name {:type :text, :description nil, :required false}}, :parent :core.strings/str-to-keyword, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:param-name]]}, :configure {[:string] {:type :text}}}
+               {:name :_anon-9b4df4b483d257d6, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_ref-owner-item-matched], :func [:ref :web.crud/_ref-owner-get-binding-id]}}
+               {:name :_anon-20c4494e64c02b85, :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :ref-fn-id], :coll [:project [:item]], :default [:value nil]}}
+               {:name :_anon-f1511b56953faddf, :input {:owner-fn-ids {:type :any, :description nil, :required false}, :keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:vals [:list-builder {:tail :append-only, :items [[:project [:owner-fn-ids]]]}], :keys [:list-builder {:tail :append-only, :items [[:value :id]]}]}}
+               {:name :_anon-00cd2dfffce282e6, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :web.crud/_ref-owner-get-fn-id], :coll [:ref :web.crud/_ref-owner-bind-matched]}}
+               {:name :_anon-ce24e4606c47c75a, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :request {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :uri], :default [:value nil], :coll [:project [:request]]}}
+               {:name :_anon-360a9eb749f1e465, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Entity not found: "] [:ref :web.crud/_delete-apply-entity-type-str] [:value " "] [:ref :web.crud/_delete-target-id]]}]}}
+               {:name :_anon-b1f77549cc0cd83e, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-parsed-extracted], :default [:value nil], :key [:value :id-str]}}
+               {:name :_anon-6b9c4cf40660b4dc, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_entity-route-params], :key [:value :type-str], :default [:value nil]}}
+               {:name :_anon-7010e1974c3b8275, :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}, :parent :core.collections/distinct, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-9cd56df5aa4b8d2d]}}
+               {:name :_anon-dcd39cd9f1046cda, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "Nothing to revive: "] [:ref :web.crud/_delete-apply-entity-type-str] [:value " "] [:ref :web.crud/_delete-target-id] [:value " is live, never existed, or its tombstone was already purged"]]}]}}
+               {:name :_anon-8d0bd8343cde05d3, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :parsed {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :entity-type], :coll [:project [:parsed]]}}
+               {:name :_anon-a633af7498eb5552, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :id]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_ref-owner-item-owner-ids]]}]}}
+               {:name :_anon-67ff8507ca0aaef6, :input {:type-str {:type [:union :null :text], :description nil, :required true}}, :parent :web.crud/_entity-type-from-string, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:type-str [:ref :web.crud/_entity-type-str]}}
+               {:name :_anon-935d9d8fb43b08f8, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-b1f77549cc0cd83e]}}
+               {:name :_anon-07c253940d11e7c1, :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}, :parent :core.collections/distinct, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-b77468242c3ee50a]}}
+               {:name :_anon-f1d3edda24f3f903, :input {:request {:type {:uri :text}, :description nil, :required false}, :map {:type :any, :description "Map to read from. Nil treated as empty.", :required true}, :path {:type [:list :core.refinements/path-segment], :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref.", :required true}, :default {:type :any, :description "Returned when the path is absent.", :required false}}, :parent :core.collections/get-in, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:project [:request]], :default [:value nil], :path [:list-builder {:tail :append-only, :items [[:value :path-params]]}]}, :configure {[:map] {:type {:uri :text}}}}
+               {:name :_anon-b49fc7dd65c18498, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_query-param-keyword-key], :default [:ref :web.crud/_query-param-fallback]}}
+               {:name :_anon-59648290ea39ae10, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:value :type], :coll [:ref :web.crud/_entity-route-params]}}
+               {:name :_anon-4d214daaffb42458, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :id]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.crud/_resolver-owner-bind-cand-ids]]}]}, :public-names {[:vals :item-0 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id]], [:vals :item-0 :coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id}}
+               {:name :_anon-8872ee6262718226, :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}, :parent :core.collections/distinct, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_anon-00cd2dfffce282e6]}}
+               {:name :_anon-ae2c48760f47d834, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-parsed-extracted], :key [:value :entity-type], :default [:value nil]}}
+               {:name :_anon-799d78d4ebd8617e, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-ns-child-ns-rows]}, :public-names {[:coll :coll :storage-query] :storage-query, [:coll :coll :arg :value :coll :item-2 :parsed] :parsed}}
+               {:name :_anon-b77468242c3ee50a, :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/map, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:func [:ref :web.crud/_ref-owner-get-fn-id], :coll [:ref :web.crud/_resolver-owner-bind-matched]}}
+               {:name :_anon-c9a3dae4aac596e6, :input {:a {:type :any, :description "Left operand.", :required true}, :item {:type :any, :description nil, :required false}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:a [:project [:item]], :b [:ref :web.crud/_delete-target-id]}, :public-names {[:b :parsed] :parsed}}]
  :input-format 2 :namespace "web.crud"
  :description "Entity delete: the parsed shape, the reverse-reference scans (`_ref-owner` / `_resolver-owner` / list-item) and the fn / ns / secret delete chains."
  :fns
@@ -87,7 +87,7 @@
   {:name :_query-param-raw
    :description "Read and URL-decode one parameter from a raw query string; malformed escapes remain raw."
    :input {:query-string {:type :nullable-text}
-          :param-name {:type :text}}
+           :param-name {:type :text}}
    :return-type :nullable-text}
 
   {:name :_query-param-string-key
@@ -202,7 +202,7 @@
 
   {:name :_delete-secret-leaf-name
    :parent :first :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
-                  :bind {:coll [:ref :web.crud/_delete-secret-leaf-names]}}
+   :bind {:coll [:ref :web.crud/_delete-secret-leaf-names]}}
 
   {:name :_delete-secret-leaf-rows
    :parent :resolve-fn-rows
@@ -240,11 +240,11 @@
 
   {:name :_delete-secret-leaf-row
    :parent :first :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
-                  :bind {:coll [:ref :web.crud/_delete-secret-leaf-filtered]}}
+   :bind {:coll [:ref :web.crud/_delete-secret-leaf-filtered]}}
 
   {:name :_delete-secret-leaf-id
    :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                :bind {:default [:value nil], :coll [:ref :web.crud/_delete-secret-leaf-row], :key [:value :id]}}
+   :bind {:default [:value nil], :coll [:ref :web.crud/_delete-secret-leaf-row], :key [:value :id]}}
 
   {:name :_delete-secret-leaf-parent-vec
    :description "Single-element vec `[<secret-leaf-id>]` used as the comparison target for `:parent-ids`. nil id ⇒ `[nil]` which never matches a real `:parent-ids` row."
@@ -299,8 +299,8 @@
 
   {:name :_delete-fn-used-as-parent-count
    :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
-                  :bind {:coll [:ref :web.crud/_delete-fn-parent-owners]}
-                  :public-names {[:coll :pred :value :b :parsed] [:project [:coll :coll :target-id :parsed]], [:coll :coll :target-id :parsed] :parsed}}
+   :bind {:coll [:ref :web.crud/_delete-fn-parent-owners]}
+   :public-names {[:coll :pred :value :b :parsed] [:project [:coll :coll :target-id :parsed]], [:coll :coll :target-id :parsed] :parsed}}
 
   ;; =====================================================================
   ;; Reusable version-aware reverse-ref (free arg :target-fn-id)
@@ -322,15 +322,15 @@
 
   {:name :_ref-owner-get-id
    :parent :get :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                :bind {:key [:value :id], :default [:value nil], :coll [:project [:item]]}}
+   :bind {:key [:value :id], :default [:value nil], :coll [:project [:item]]}}
 
   {:name :_ref-owner-get-binding-id
    :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                :bind {:key [:value :binding-id], :coll [:project [:item]], :default [:value nil]}}
+   :bind {:key [:value :binding-id], :coll [:project [:item]], :default [:value nil]}}
 
   {:name :_ref-owner-get-item-id
    :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                :bind {:default [:value nil], :key [:value :item-id], :coll [:project [:item]]}}
+   :bind {:default [:value nil], :key [:value :item-id], :coll [:project [:item]]}}
 
   {:name :_ref-owner-eq?
    :parent :equal?
@@ -347,8 +347,8 @@
 
   {:name :_ref-owner-bind-id-ids
    :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
-                :bind {:coll [:ref :web.crud/_ref-owner-bind-id-rows], :func [:ref :web.crud/_ref-owner-get-id]}
-                :public-names {[:coll :where :target-fn-id] :target-fn-id}}
+   :bind {:coll [:ref :web.crud/_ref-owner-bind-id-rows], :func [:ref :web.crud/_ref-owner-get-id]}
+   :public-names {[:coll :where :target-fn-id] :target-fn-id}}
 
   {:name :_ref-owner-bind-ver-rows
    :parent :storage-query-identities
@@ -358,27 +358,27 @@
 
   {:name :_ref-owner-bind-ver-ids
    :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
-                :bind {:coll [:ref :web.crud/_ref-owner-bind-ver-rows], :func [:ref :web.crud/_ref-owner-get-binding-id]}
-                :public-names {[:coll :where :target-fn-id] :target-fn-id}}
+   :bind {:coll [:ref :web.crud/_ref-owner-bind-ver-rows], :func [:ref :web.crud/_ref-owner-get-binding-id]}
+   :public-names {[:coll :where :target-fn-id] :target-fn-id}}
 
   {:name :_ref-owner-bind-concat
    :parent :concat :input {:colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}}
-                   :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.crud/_ref-owner-bind-id-ids] [:ref :web.crud/_ref-owner-bind-ver-ids]]}]}
-                   :public-names {[:colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:colls :item-1 :coll :where :target-fn-id] [:project [:colls :item-0 :coll :where :target-fn-id]]}}
+   :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.crud/_ref-owner-bind-id-ids] [:ref :web.crud/_ref-owner-bind-ver-ids]]}]}
+   :public-names {[:colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:colls :item-1 :coll :where :target-fn-id] [:project [:colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_ref-owner-bind-distinct
    :parent :distinct :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}
-                     :bind {:coll [:ref :web.crud/_ref-owner-bind-concat]}
-                     :public-names {[:coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :colls :item-0 :coll :where :target-fn-id]]}}
+   :bind {:coll [:ref :web.crud/_ref-owner-bind-concat]}
+   :public-names {[:coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_ref-owner-bind-cand-ids
    :parent :vec :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}
-                :bind {:coll [:ref :web.crud/_ref-owner-bind-distinct]}
-                :public-names {[:coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :coll :colls :item-0 :coll :where :target-fn-id]]}}
+   :bind {:coll [:ref :web.crud/_ref-owner-bind-distinct]}
+   :public-names {[:coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :coll :colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_ref-owner-bind-empty?
    :parent :empty? :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}, :$lexical-7d0d148a-e1c8-59cc-a4c2-f7bc31f19898 {:type :sequence, :required false}, :target-fn-id {:type [:union :null :uuid], :description nil, :required false}}
-                   :bind {:$lexical-7d0d148a-e1c8-59cc-a4c2-f7bc31f19898 [:ref :web.crud/_ref-owner-bind-cand-ids], :coll [:project [:$lexical-7d0d148a-e1c8-59cc-a4c2-f7bc31f19898]], [:$lexical-7d0d148a-e1c8-59cc-a4c2-f7bc31f19898 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]], [:$lexical-7d0d148a-e1c8-59cc-a4c2-f7bc31f19898 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]]}}
+   :bind {:$lexical-7d0d148a-e1c8-59cc-a4c2-f7bc31f19898 [:ref :web.crud/_ref-owner-bind-cand-ids], :coll [:project [:$lexical-7d0d148a-e1c8-59cc-a4c2-f7bc31f19898]], [:$lexical-7d0d148a-e1c8-59cc-a4c2-f7bc31f19898 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]], [:$lexical-7d0d148a-e1c8-59cc-a4c2-f7bc31f19898 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]]}}
 
   {:name :_ref-owner-bind-cand-identities
    :parent :storage-query-identities
@@ -423,7 +423,7 @@
   ;; =====================================================================
   {:name :_ref-owner-get-fn-id
    :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                :bind {:key [:value :fn-id], :default [:value nil], :coll [:project [:item]]}}
+   :bind {:key [:value :fn-id], :default [:value nil], :coll [:project [:item]]}}
 
   {:name :_owner-fn-ids-empty?
    :parent :empty?
@@ -498,8 +498,8 @@
 
   {:name :_resolver-owner-bind-id-ids
    :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
-                :bind {:coll [:ref :web.crud/_resolver-owner-bind-id-rows], :func [:ref :web.crud/_ref-owner-get-id]}
-                :public-names {[:coll :where :target-fn-id] :target-fn-id}}
+   :bind {:coll [:ref :web.crud/_resolver-owner-bind-id-rows], :func [:ref :web.crud/_ref-owner-get-id]}
+   :public-names {[:coll :where :target-fn-id] :target-fn-id}}
 
   {:name :_resolver-owner-bind-ver-rows
    :parent :storage-query-identities
@@ -509,27 +509,27 @@
 
   {:name :_resolver-owner-bind-ver-ids
    :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
-                :bind {:coll [:ref :web.crud/_resolver-owner-bind-ver-rows], :func [:ref :web.crud/_ref-owner-get-binding-id]}
-                :public-names {[:coll :where :target-fn-id] :target-fn-id}}
+   :bind {:coll [:ref :web.crud/_resolver-owner-bind-ver-rows], :func [:ref :web.crud/_ref-owner-get-binding-id]}
+   :public-names {[:coll :where :target-fn-id] :target-fn-id}}
 
   {:name :_resolver-owner-bind-concat
    :parent :concat :input {:colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}}
-                   :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.crud/_resolver-owner-bind-id-ids] [:ref :web.crud/_resolver-owner-bind-ver-ids]]}]}
-                   :public-names {[:colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:colls :item-1 :coll :where :target-fn-id] [:project [:colls :item-0 :coll :where :target-fn-id]]}}
+   :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.crud/_resolver-owner-bind-id-ids] [:ref :web.crud/_resolver-owner-bind-ver-ids]]}]}
+   :public-names {[:colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:colls :item-1 :coll :where :target-fn-id] [:project [:colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_resolver-owner-bind-distinct
    :parent :distinct :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}
-                     :bind {:coll [:ref :web.crud/_resolver-owner-bind-concat]}
-                     :public-names {[:coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :colls :item-0 :coll :where :target-fn-id]]}}
+   :bind {:coll [:ref :web.crud/_resolver-owner-bind-concat]}
+   :public-names {[:coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_resolver-owner-bind-cand-ids
    :parent :vec :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}
-                :bind {:coll [:ref :web.crud/_resolver-owner-bind-distinct]}
-                :public-names {[:coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :coll :colls :item-0 :coll :where :target-fn-id]]}}
+   :bind {:coll [:ref :web.crud/_resolver-owner-bind-distinct]}
+   :public-names {[:coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :coll :colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_resolver-owner-bind-empty?
    :parent :empty? :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}, :$lexical-feeae2f0-846c-5306-ad00-2d0f70c730b3 {:type :sequence, :required false}, :target-fn-id {:type [:union :null :uuid], :description nil, :required false}}
-                   :bind {:coll [:project [:$lexical-feeae2f0-846c-5306-ad00-2d0f70c730b3]], :$lexical-feeae2f0-846c-5306-ad00-2d0f70c730b3 [:ref :web.crud/_resolver-owner-bind-cand-ids], [:$lexical-feeae2f0-846c-5306-ad00-2d0f70c730b3 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]], [:$lexical-feeae2f0-846c-5306-ad00-2d0f70c730b3 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]]}}
+   :bind {:coll [:project [:$lexical-feeae2f0-846c-5306-ad00-2d0f70c730b3]], :$lexical-feeae2f0-846c-5306-ad00-2d0f70c730b3 [:ref :web.crud/_resolver-owner-bind-cand-ids], [:$lexical-feeae2f0-846c-5306-ad00-2d0f70c730b3 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]], [:$lexical-feeae2f0-846c-5306-ad00-2d0f70c730b3 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]]}}
 
   {:name :_resolver-owner-bind-cand-identities
    :parent :storage-query-identities
@@ -585,8 +585,8 @@
 
   {:name :_ref-owner-item-id-ids
    :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
-                :bind {:coll [:ref :web.crud/_ref-owner-item-id-rows], :func [:ref :web.crud/_ref-owner-get-id]}
-                :public-names {[:coll :where :target-fn-id] :target-fn-id}}
+   :bind {:coll [:ref :web.crud/_ref-owner-item-id-rows], :func [:ref :web.crud/_ref-owner-get-id]}
+   :public-names {[:coll :where :target-fn-id] :target-fn-id}}
 
   {:name :_ref-owner-item-ver-rows
    :parent :storage-query-identities
@@ -596,27 +596,27 @@
 
   {:name :_ref-owner-item-ver-ids
    :parent :map :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
-                :bind {:coll [:ref :web.crud/_ref-owner-item-ver-rows], :func [:ref :web.crud/_ref-owner-get-item-id]}
-                :public-names {[:coll :where :target-fn-id] :target-fn-id}}
+   :bind {:coll [:ref :web.crud/_ref-owner-item-ver-rows], :func [:ref :web.crud/_ref-owner-get-item-id]}
+   :public-names {[:coll :where :target-fn-id] :target-fn-id}}
 
   {:name :_ref-owner-item-concat
    :parent :concat :input {:colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}}
-                   :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.crud/_ref-owner-item-id-ids] [:ref :web.crud/_ref-owner-item-ver-ids]]}]}
-                   :public-names {[:colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:colls :item-1 :coll :where :target-fn-id] [:project [:colls :item-0 :coll :where :target-fn-id]]}}
+   :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.crud/_ref-owner-item-id-ids] [:ref :web.crud/_ref-owner-item-ver-ids]]}]}
+   :public-names {[:colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:colls :item-1 :coll :where :target-fn-id] [:project [:colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_ref-owner-item-distinct
    :parent :distinct :input {:coll {:type :sequence, :description "List that may contain duplicates.", :required true}}
-                     :bind {:coll [:ref :web.crud/_ref-owner-item-concat]}
-                     :public-names {[:coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :colls :item-0 :coll :where :target-fn-id]]}}
+   :bind {:coll [:ref :web.crud/_ref-owner-item-concat]}
+   :public-names {[:coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id, [:coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :colls :item-0 :coll :where :target-fn-id]]}}
 
   {:name :_ref-owner-item-cand-ids
    :parent :vec :input {:coll {:type :sequence, :description "Sequence / collection to coerce.", :required true}}
-                :bind {:coll [:ref :web.crud/_ref-owner-item-distinct]}
-                :public-names {[:coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :coll :colls :item-0 :coll :where :target-fn-id]], [:coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id}}
+   :bind {:coll [:ref :web.crud/_ref-owner-item-distinct]}
+   :public-names {[:coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:coll :coll :colls :item-0 :coll :where :target-fn-id]], [:coll :coll :colls :item-0 :coll :where :target-fn-id] :target-fn-id}}
 
   {:name :_ref-owner-item-empty?
    :parent :empty? :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}, :$lexical-b113014a-e4e7-581e-8f31-7e0fc6153853 {:type :sequence, :required false}, :target-fn-id {:type [:union :null :uuid], :description nil, :required false}}
-                   :bind {:$lexical-b113014a-e4e7-581e-8f31-7e0fc6153853 [:ref :web.crud/_ref-owner-item-cand-ids], :coll [:project [:$lexical-b113014a-e4e7-581e-8f31-7e0fc6153853]], [:$lexical-b113014a-e4e7-581e-8f31-7e0fc6153853 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]], [:$lexical-b113014a-e4e7-581e-8f31-7e0fc6153853 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]]}}
+   :bind {:$lexical-b113014a-e4e7-581e-8f31-7e0fc6153853 [:ref :web.crud/_ref-owner-item-cand-ids], :coll [:project [:$lexical-b113014a-e4e7-581e-8f31-7e0fc6153853]], [:$lexical-b113014a-e4e7-581e-8f31-7e0fc6153853 :coll :coll :colls :item-1 :coll :where :target-fn-id] [:project [:target-fn-id]], [:$lexical-b113014a-e4e7-581e-8f31-7e0fc6153853 :coll :coll :colls :item-0 :coll :where :target-fn-id] [:project [:target-fn-id]]}}
 
   {:name :_ref-owner-item-cand-identities
    :parent :storage-query-identities
@@ -650,7 +650,7 @@
 
   {:name :_ref-owner-item-owner-empty?
    :parent :empty? :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}
-                   :bind {:coll [:ref :web.crud/_ref-owner-item-owner-ids]}}
+   :bind {:coll [:ref :web.crud/_ref-owner-item-owner-ids]}}
 
   {:name :_ref-owner-item-owner-identities
    :parent :storage-query-identities
@@ -712,7 +712,7 @@
 
   {:name :_delete-fn-ref-bindings-count
    :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
-                  :bind {:coll [:ref :web.crud/_delete-fn-ref-bindings]}}
+   :bind {:coll [:ref :web.crud/_delete-fn-ref-bindings]}}
 
   ;; List-items referencing the delete target — shared primitive.
   {:name :_delete-fn-ref-items
@@ -722,7 +722,7 @@
 
   {:name :_delete-fn-ref-items-count
    :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
-                  :bind {:coll [:ref :web.crud/_delete-fn-ref-items]}}
+   :bind {:coll [:ref :web.crud/_delete-fn-ref-items]}}
 
   ;; Bindings consuming the target as their RESOLVER — execution
   ;; breaks if it goes away, so they gate the delete like plain refs.
@@ -733,7 +733,7 @@
 
   {:name :_delete-fn-resolver-bindings-count
    :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
-                  :bind {:coll [:ref :web.crud/_delete-fn-resolver-bindings]}}
+   :bind {:coll [:ref :web.crud/_delete-fn-resolver-bindings]}}
 
   {:name :_delete-fn-refs-total
    :description "Sum of binding-ref + list-item-ref + resolver-consumer counts."
@@ -890,13 +890,13 @@
   ;; Counts (used by the message; cached once via shared refs).
   {:name :_delete-ns-child-ns-count
    :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
-                  :bind {:coll [:ref :web.crud/_delete-ns-child-ns-rows]}
-                  :public-names {[:coll :coll :storage-query] :storage-query, [:coll :coll :arg :value :coll :item-2 :parsed] :parsed}}
+   :bind {:coll [:ref :web.crud/_delete-ns-child-ns-rows]}
+   :public-names {[:coll :coll :storage-query] :storage-query, [:coll :coll :arg :value :coll :item-2 :parsed] :parsed}}
 
   {:name :_delete-ns-child-fns-count
    :parent :count :input {:coll {:type :any, :description "Collection to size — map, list, string, or nil. Strings count by code point.", :required true}}
-                  :bind {:coll [:ref :web.crud/_delete-ns-child-fns]}
-                  :public-names {[:coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
+   :bind {:coll [:ref :web.crud/_delete-ns-child-fns]}
+   :public-names {[:coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
 
   ;; `:ns` row lookup: non-versioned, raw pg-query.
   {:name :_delete-ns-child-ns-rows
@@ -1147,7 +1147,7 @@
 
   {:name :_delete-apply-not-found?
    :parent :nil? :input {:existing {:type :any, :description nil, :required false}, :value {:type :any, :description "Value to test for nilness.", :required true}}
-                 :bind {:value [:project [:existing]]}}
+   :bind {:value [:project [:existing]]}}
 
   {:name :_delete-apply-err-not-found
    :parent :html-error-response
@@ -1219,7 +1219,7 @@
 
   {:name :_revive-nothing?
    :parent :nil? :input {:value {:type :any, :description "Value to test for nilness.", :required true}, :revived {:type :any, :description nil, :required false}}
-                 :bind {:value [:project [:revived]]}}
+   :bind {:value [:project [:revived]]}}
 
   {:name :_revive-err-nothing
    :parent :html-error-response

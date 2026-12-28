@@ -31,7 +31,7 @@
   {:name :do
    :description "Evaluate `:steps` in declaration order (left-to-right) and return the LAST. Use when a fn-graph needs explicit sequencing of effectful steps — e.g. inside a cron loop: `(do (sleep until-next) (invoke target))`."
    :input {:steps {:type [:list :any]
-                  :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned."}}
+                   :description "Vector of values evaluated in order. Each may be a literal or a fn-ref. Side effects fire left-to-right; the result of the LAST entry is returned."}}
    :return-type :any}
 
   ;; ---------------------------------------------------------------------
@@ -41,7 +41,7 @@
   {:name :sleep
    :description "Block the current thread for `:ms` milliseconds. Honors Thread.interrupt — InterruptedException propagates so a cron loop's `:sleep` can be cut short when the parent :future's stopper fires. Returns nil. Non-positive `:ms` is treated as no-op."
    :input {:ms {:type :int
-               :description "Milliseconds to block. Non-positive → returns immediately."}}
+                :description "Milliseconds to block. Non-positive → returns immediately."}}
    :return-type :null
    :effects #{:time}}
 
@@ -68,9 +68,9 @@
   {:name :with-timeout
    :description "Run the 0-arg `:body` and return its value — unless `:timeout-ms` pass first: then the body's thread is interrupted and `:execution-error/timeout` is thrown. The bounded call a slow dependency needs; pair with `:retry` for \"try again after a timeout\"."
    :input {:body {:type [:fn {} a]
-                 :description "Zero-arg callable whose value is wanted."}
-          :timeout-ms {:type :positive-int
-                       :description "How long to wait, in milliseconds."}}
+                  :description "Zero-arg callable whose value is wanted."}
+           :timeout-ms {:type :positive-int
+                        :description "How long to wait, in milliseconds."}}
    :return-type a
    :effects #{:process}}
 
@@ -203,17 +203,17 @@
   {:name :future
    :description "Spawn `:body` in a daemon thread, return a stopper-thunk. The returned `(fn [] ...)` interrupts the thread when invoked — InterruptedException propagates through any blocking call (`:sleep`, IO with interrupt support) inside the body. Body errors are logged but don't crash the spawner."
    :input {:body {:type [:fn {} :any]
-                 :description "Zero-arg callable to run in the background thread. Typically wraps `:loop-until-interrupted` for long-lived patterns."}}
+                  :description "Zero-arg callable to run in the background thread. Typically wraps `:loop-until-interrupted` for long-lived patterns."}}
    :return-type [:fn {} :null]
    :effects #{:process}}
 
   {:name :with-heartbeat
    :description "Run `:body` on this thread while a daemon thread calls `:beat` every `:every-ms` — a lease renewal, a liveness ping — and stop the beat when the body returns or throws. Returns the body's value. A beat that throws is logged and skipped; the body is never interrupted by it."
    :input {:body {:type [:fn {} a]
-                 :description "Zero-arg callable — the work."}
-          :beat {:type [:fn {} :any]
-                 :description "Zero-arg callable run every `:every-ms` while the body runs."}
-          :every-ms {:type :positive-int :description "Beat period in milliseconds — shorter than whatever lease the beat renews."}}
+                  :description "Zero-arg callable — the work."}
+           :beat {:type [:fn {} :any]
+                  :description "Zero-arg callable run every `:every-ms` while the body runs."}
+           :every-ms {:type :positive-int :description "Beat period in milliseconds — shorter than whatever lease the beat renews."}}
    :return-type a
    :effects #{:process}}
 
@@ -228,7 +228,7 @@
   {:name :loop-until-interrupted
    :description "Run `:body` repeatedly while `(Thread/isInterrupted)` is false. Exits cleanly when the parent :future's stopper interrupts the thread — either at the next loop boundary or via InterruptedException thrown from inside the body (e.g. by `:sleep`). Catches the exception so shutdown is clean."
    :input {:body {:type [:fn {} :any]
-                 :description "Zero-arg callable invoked each iteration."}}
+                  :description "Zero-arg callable invoked each iteration."}}
    :return-type :null}
 
   ;; ---------------------------------------------------------------------
@@ -247,15 +247,15 @@
   {:name :cron-parse
    :description "Parse a Quartz cron-6 expression (`sec min hr day-of-month mon day-of-week`) into an opaque `CronExpression` handle. Throws `:cron/parse-error` on malformed input. Compose with `:cron-fire-after` for cron-loop driving."
    :input {:cron {:type :text
-                 :description "Quartz cron-6 expression: `sec min hr day-of-month mon day-of-week`."}}
+                  :description "Quartz cron-6 expression: `sec min hr day-of-month mon day-of-week`."}}
    :return-type :any}
 
   {:name :cron-fire-after
    :description "Given a parsed `CronExpression` and current epoch-ms, return the NEXT epoch-ms that satisfies the cron. Pure arithmetic over a parsed handle — no string parsing per call."
    :input {:expr {:type :any
-                 :description "Parsed handle from `:cron-parse`."}
-          :now-ms {:type :int
-                   :description "Current epoch milliseconds (from `:current-time-ms`)."}}
+                  :description "Parsed handle from `:cron-parse`."}
+           :now-ms {:type :int
+                    :description "Current epoch milliseconds (from `:current-time-ms`)."}}
    :return-type :int}
 
   ;; Intermediate fn-def needed so `:cron` propagates as a free arg
@@ -416,7 +416,7 @@
   {:name :start-all
    :description "A service with N triggers: start each of `:triggers` (`:schedule` / `:interval` derivatives, each spawning its own daemon thread when run) and return ONE stopper that stops them all; liveness is the children's combined (alive while any is, `:failed` once any failed)."
    :input {:triggers {:type [:list [:fn {} :null]]
-                     :description "The triggers — service-shaped fn-defs, in start order; each yields its stopper when run."}}
+                      :description "The triggers — service-shaped fn-defs, in start order; each yields its stopper when run."}}
    :return-type [:fn {} :null]
    :effects #{:process}}
 
@@ -438,20 +438,20 @@
   {:name :atom
    :description "Create a fresh `clojure.core/atom` holding `:initial-value`. The same fn-def (referenced multiple times in one composition) hands back the SAME atom instance per top-level call — that's the mechanism that lets every `:try`-body phase share a journal. For state that must persist ACROSS calls (a cache), use `:cell`."
    :input {:initial-value {:type :any
-                          :description "Value the atom starts holding."}}
+                           :description "Value the atom starts holding."}}
    :return-type :any}
 
   {:name :cell
    :description "Create a PERSISTENT `clojure.core/atom` holding `:initial-value`. Unlike `:atom`, the instance is allocated ONCE per compiled registry and baked into the closure (like a `:const` literal), so it survives across `execute`s — `:cell` + `:swap` + `:deref` composes an in-process cache. Scope is the compiling registry (per-JVM for the server handler); NOT shared across executor instances. Re-allocated on recompile = cache reset. Persistence requires `:initial-value` to be a LITERAL (compile-time constant); bound to a fn-ref instead, a `:cell` degrades to per-call `:atom` semantics (a fresh instance each call)."
    :input {:initial-value {:type :any
-                          :description "Literal value the cell starts holding. A fn-ref works but forfeits persistence (per-call, like `:atom`)."}}
+                           :description "Literal value the cell starts holding. A fn-ref works but forfeits persistence (per-call, like `:atom`)."}}
    :return-type :any}
 
   {:name :swap
    :description "`(swap! :a :func)` — atomically apply the 1-arg `:func` to the atom's current value and install the result (`clojure.core/swap!`). Returns the new value. `:func` is `:fn`-typed; fold extra data in by closure-capturing it in the callback (see `:swap-conj`). `:func` must be pure so a CAS retry is safe."
    :input {:a {:type :any :description "Atom (from `:atom` or `:cell`)."}
-          :func {:type [:fn {:current a} a #{}]
-                 :description "Pure 1-arg callable `a → a` — receives the current value, returns the next of the same type. Type var `a` lets the callback narrow the value type (e.g. a map for a keyed cache) without an `:any`-param contravariance clash. Extra inputs are closure-captured."}}
+           :func {:type [:fn {:current a} a #{}]
+                  :description "Pure 1-arg callable `a → a` — receives the current value, returns the next of the same type. Type var `a` lets the callback narrow the value type (e.g. a map for a keyed cache) without an `:any`-param contravariance clash. Extra inputs are closure-captured."}}
    :return-type :any
    :effects #{:state}}
 
@@ -477,7 +477,7 @@
   {:name :reset
    :description "`(reset! :a :v)` — install `:v` as the atom's value, ignoring the current one (`clojure.core/reset!`). Returns `:v`. No read-modify-write, so unlike `:swap` it is NOT atomic against concurrent writers — use only where a lost write is harmless (an idempotent cache). Composes deref → transform → reset without capturing the new value in a `:swap` callback (which a HOF-blind layout walker can't trace)."
    :input {:a {:type :any :description "Atom (from `:atom` or `:cell`)."}
-          :v {:type :any :description "New value to install."}}
+           :v {:type :any :description "New value to install."}}
    :return-type :any
    :effects #{:state}}
 

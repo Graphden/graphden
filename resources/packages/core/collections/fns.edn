@@ -20,7 +20,7 @@
   {:name :cons
    :description "Prepend an item to a list (Clojure's `cons`). Returns a new seq."
    :input {:item {:type a :description "Item placed at the head."}
-          :coll {:type [:list a] :description "List placed after the head."}}
+           :coll {:type [:list a] :description "List placed after the head."}}
    :return-type [:list a]}
 
   ;; First-class list primitive. :items is a sequence-arg; items live in
@@ -58,37 +58,37 @@
   {:name :conj
    :description "Add an item to a collection. Sequential collections (vectors, lists, lazy seqs) APPEND — the input is vec'd first, so list-building keeps insertion order where Clojure's `conj` would prepend onto a seq; maps / sets take a plain `conj` (a map adds a `[k v]` entry)."
    :input {:coll {:type [:union :null [:map a :any] [:list :any]] :description "Collection to add to. Nil treated as empty (becomes a vector)."}
-          :item {:type :any :description "Item to add."}}
+           :item {:type :any :description "Item to add."}}
    :return-type :any}
 
   {:name :get
    :description "Look up a map key, vector index, or set member (Clojure's `get`). Falls back to `:default` when the key is missing."
    :input {:coll {:type [:union :null [:map a :any] [:list :any] [:set :any]]
-                 :description "Map, vector, or set to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric."}
-          :key {:type :any :description "Lookup key (or vector index)."}
-          :default {:type :any :required false :description "Returned when the key is absent."}}
+                  :description "Map, vector, or set to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric."}
+           :key {:type :any :description "Lookup key (or vector index)."}
+           :default {:type :any :required false :description "Returned when the key is absent."}}
    :return-type :any}
 
   {:name :_callback-envelope-value
    :description "Return the first present callback key. Only read the fallback when neither key is present."
    :input {:envelope {:type :any}
-          :preferred {:type :any}
-          :secondary {:type :any}
-          :fallback {:type :any}}
+           :preferred {:type :any}
+           :secondary {:type :any}
+           :fallback {:type :any}}
    :return-type :any}
 
   {:name :get-in
    :description "Look up a value at a nested path (Clojure's `get-in`). Falls back to `:default` if any segment is missing."
    :input {:map {:type [:union :null [:map a :any]] :description "Map to read from. Nil treated as empty."}
-          :path {:type [:list :path-segment] :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref."}
-          :default {:type :any :required false :description "Returned when the path is absent."}}
+           :path {:type [:list :path-segment] :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref."}
+           :default {:type :any :required false :description "Returned when the path is absent."}}
    :return-type :any}
 
   {:name :assoc
    :description "Set a single key in a map (Clojure's `assoc`). Returns a new map."
    :input {:map {:type [:union :null [:map a :any]] :description "Map to update (nil treated as empty)."}
-          :key {:type :any :description "Key to set."}
-          :value {:type :any :description "Value to write."}}
+           :key {:type :any :description "Key to set."}
+           :value {:type :any :description "Value to write."}}
    :return-type :any}
 
   ;; Same as `:assoc` but the `:value` slot is `:fn`-typed — the bound
@@ -132,7 +132,7 @@
    ;; rule (`dissoc-return-rule`) recovers the precise record shape
    ;; when `:key` is a literal.
    :input {:map {:type [:map a :any] :description "Map to remove from."}
-          :key {:type a :description "Key to remove."}}
+           :key {:type a :description "Key to remove."}}
    :return-type [:map a :any]}
 
   {:name :count
@@ -148,7 +148,7 @@
   {:name :contains?
    :description "True iff the collection contains the given key (Clojure's `contains?`). For vectors this checks the index, NOT the value."
    :input {:coll {:type [:union :null [:map a :any] [:list :any] [:set :any]] :description "Collection to test for a map key, vector index, or set member. Nil is empty."}
-          :key {:type :any :description "Key (or index) to look up."}}
+           :key {:type :any :description "Key (or index) to look up."}}
    :return-type :bool}
 
   {:name :keys
@@ -176,14 +176,14 @@
   {:name :into
    :description "Pour items from one collection into another (Clojure's `into`). The destination's type is preserved."
    :input {:to {:type [:union :null [:map a :any] [:list :any]] :description "Destination collection. Nil treated as empty."}
-          :from {:type [:union :null [:map a :any] [:list :any]] :description "Source items. Nil treated as empty."}}
+           :from {:type [:union :null [:map a :any] [:list :any]] :description "Source items. Nil treated as empty."}}
    :return-type [:union [:map a :any] [:list :any]]}
 
   {:name :assoc-in
    :description "Set the value at a nested path in a map (Clojure's `assoc-in`). Creates intermediate maps as needed."
    :input {:m {:type [:union :null [:map a :any]] :description "Map to update (nil treated as empty)."}
-          :path {:type [:list :path-segment] :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref."}
-          :v {:type :any :description "Value to write at the path."}}
+           :path {:type [:list :path-segment] :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref."}
+           :v {:type :any :description "Value to write at the path."}}
    :return-type :any}
 
   ;; (update-in m path f) — apply `f` to value at path. `:f` is `:fn`-typed
@@ -194,15 +194,15 @@
   {:name :update-in
    :description "Apply a callable to the value at a nested path (Clojure's `update-in`). The `:f` slot is :fn-typed; impl invokes `(f existing-value)` per call."
    :input {:m {:type [:union :null [:map a :any]] :description "Map to update (nil treated as empty)."}
-          :path {:type [:list :path-segment] :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref."}
-          :f {:type [:fn {:existing a} b] :description "Callable receiving the existing value at the path under the convention name `:existing` (alpha-equivalent for 1-arg callees), returning the new value."}}
+           :path {:type [:list :path-segment] :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref."}
+           :f {:type [:fn {:existing a} b] :description "Callable receiving the existing value at the path under the convention name `:existing` (alpha-equivalent for 1-arg callees), returning the new value."}}
    :return-type :any}
 
   {:name :range
    :description "Generate a vector of integers in `[start, end)` stepping by `step` (Clojure's `range`)."
    :input {:start {:required false :type :int :default 0 :description "Inclusive lower bound. Defaults to 0."}
-          :end {:type :int :description "Exclusive upper bound."}
-          :step {:required false :type :int :default 1 :description "Step between successive values. Defaults to 1; must be non-zero."}}
+           :end {:type :int :description "Exclusive upper bound."}
+           :step {:required false :type :int :default 1 :description "Step between successive values. Defaults to 1; must be non-zero."}}
    :return-type [:list :int]}
 
   {:name :repeat
@@ -211,19 +211,19 @@
    ;; `[:refine :int [:>= 0]]`. Negative counts are rejected at
    ;; sync time — the runtime treats them as zero anyway.
    :input {:count {:type :non-negative-int :description "Number of copies."}
-          :item {:type a :description "Value repeated."}}
+           :item {:type a :description "Value repeated."}}
    :return-type [:list a]}
 
   {:name :take
    :description "First `count` items of a list (Clojure's `take`). Realises a lazy seq."
    :input {:count {:type :non-negative-int :description "Maximum number of items to take."}
-          :coll {:type [:list a] :description "Source list."}}
+           :coll {:type [:list a] :description "Source list."}}
    :return-type [:list a]}
 
   {:name :drop
    :description "Skip the first `count` items (Clojure's `drop`). Returns a vector of the remainder."
    :input {:count {:type :non-negative-int :description "Number of items to skip."}
-          :coll {:type [:list a] :description "Source list."}}
+           :coll {:type [:list a] :description "Source list."}}
    :return-type [:list a]}
 
   {:name :reverse
@@ -239,7 +239,7 @@
   {:name :partition
    :description "Split a list into consecutive chunks of `:n` items (Clojure's `partition-all` — the final chunk may be shorter). Batches for a paginated call or a bulk insert."
    :input {:coll {:type [:list a] :description "List to chunk."}
-          :n {:type :positive-int :description "Chunk size."}}
+           :n {:type :positive-int :description "Chunk size."}}
    :return-type [:list [:list a]]}
 
   {:name :frequencies
@@ -275,37 +275,37 @@
   {:name :select-keys
    :description "Submap containing only the specified keys (Clojure's `select-keys`). Records in graphden are keyword-keyed, so the result is a `:keyword-map`."
    :input {:m {:type [:union :null [:map a :any]] :description "Source map. Nil treated as empty."}
-          :ks {:type [:list :keyword] :description "Keys to keep — keyword each (records in graphden are keyword-keyed). Each item may be a literal or a fn-ref."}}
+           :ks {:type [:list :keyword] :description "Keys to keep — keyword each (records in graphden are keyword-keyed). Each item may be a literal or a fn-ref."}}
    :return-type :keyword-map}
 
   {:name :zipmap
    :description "Build a map from parallel `keys` and `vals` sequences (Clojure's `zipmap`)."
    :input {:keys {:type [:list k] :description "Vector of map keys."}
-          :vals {:type [:list v] :description "Vector of corresponding values."}}
+           :vals {:type [:list v] :description "Vector of corresponding values."}}
    :return-type [:map k v]}
 
   {:name :update-vals
    :description "Apply a function to every value in a map (Clojure's `update-vals`). Keys are preserved."
    :input {:m {:type [:union :null [:map a :any]] :description "Map whose values to transform. Nil treated as empty."}
-          :f {:type [:fn {:value v} w] :description "Callable receiving each value under the convention name `:value` (alpha-equivalent for 1-arg callees), returning the new one."}}
+           :f {:type [:fn {:value v} w] :description "Callable receiving each value under the convention name `:value` (alpha-equivalent for 1-arg callees), returning the new one."}}
    :return-type :any}
 
   {:name :update-keys
    :description "Apply a function to every key of a map (Clojure's `update-keys`). Values are preserved."
    :input {:m {:type [:union :null [:map a :any]] :description "Map whose keys to transform. Nil treated as empty."}
-          :f {:type [:fn {:value v} w] :description "Callable receiving each key under the convention name `:value`, returning the new key. If two old keys map to the same new key, the latter overrides."}}
+           :f {:type [:fn {:value v} w] :description "Callable receiving each key under the convention name `:value`, returning the new key. If two old keys map to the same new key, the latter overrides."}}
    :return-type :any}
 
   {:name :postwalk
    :description "Walk `:coll` bottom-up (`clojure.walk/postwalk`); apply `:f` to every form. Each child is replaced before its parent is visited, so the same fn-def can transform deeply-nested structure in one pass."
    :input {:f {:type [:fn {:value v} v] :description "Callable receiving each form under the convention name `:value`, returning the replacement. Same input/output type because postwalk preserves shape; specialise via `:if` on `:map?` / `:vector?` / etc. inside."}
-          :coll {:type :any :description "Root form to walk — map, vector, sequence, scalar."}}
+           :coll {:type :any :description "Root form to walk — map, vector, sequence, scalar."}}
    :return-type :any}
 
   {:name :position-in
    :description "Index of the first occurrence of `:value` in `:coll`, or nil if absent (Java `List/.indexOf`, but nil instead of -1). Lazy `:seq` bindings work — they're `vec`'d at the boundary. Companion to `:get` for indexed-lookup-style traversal (e.g. `position-in segs marker` then `get segs (inc idx)`)."
    :input {:coll {:type [:list :any] :description "Collection to search. Lazy seqs are realised."}
-          :value {:type :any :description "Element to look for (Clojure `=` equality)."}}
+           :value {:type :any :description "Element to look for (Clojure `=` equality)."}}
    :return-type :nullable-int}
 
   ;; (update-in m path #(merge defaults %)) — Clojure-style closure.

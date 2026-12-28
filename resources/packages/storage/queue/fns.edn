@@ -42,17 +42,17 @@
   {:name :queue-publish
    :description "Enqueue `:payload` on `:queue`, visible after `:delay-ms` (0 = now). Returns the message id and wakes waiting consumers through the NOTIFY bus. At-least-once: a consumer that dies mid-handling sees the message again after the visibility timeout. The message carries the publisher's trace (`cr/*execution*`) — or opens a trace of its own when published outside a persisted run — so the consumer's handling is persisted as a linked execution either way."
    :input {:queue {:type :non-blank-text :description "Queue name — the channel a consumer takes from."}
-          :payload {:type :jsonb :description "The message body (JSON-shaped). Reference your contract's type-row on the publisher's slot."}
-          :delay-ms {:required false :type :non-negative-int :default 0 :description "Delay before the message becomes takeable, in ms."}}
+           :payload {:type :jsonb :description "The message body (JSON-shaped). Reference your contract's type-row on the publisher's slot."}
+           :delay-ms {:required false :type :non-negative-int :default 0 :description "Delay before the message becomes takeable, in ms."}}
    :return-type :uuid
    :effects #{:db}}
 
   {:name :queue-take
    :description "Claim up to `:batch` due messages of `:queue` for `:visibility-ms` (`FOR UPDATE SKIP LOCKED` — concurrent takers never share a row; each claim counts an attempt). When none is due, block up to `:wait-ms` for a publish and try once more. Returns the claimed messages, possibly none."
    :input {:queue {:type :non-blank-text}
-          :batch {:type :positive-int :description "Batch size."}
-          :visibility-ms {:type :positive-int :description "How long a claim holds the message before it becomes takeable again (a crashed consumer's lock expires)."}
-          :wait-ms {:type :non-negative-int :description "How long to wait for a publish when the queue is empty; 0 = return at once."}}
+           :batch {:type :positive-int :description "Batch size."}
+           :visibility-ms {:type :positive-int :description "How long a claim holds the message before it becomes takeable again (a crashed consumer's lock expires)."}
+           :wait-ms {:type :non-negative-int :description "How long to wait for a publish when the queue is empty; 0 = return at once."}}
    :return-type [:list :queue-message-shape]
    :effects #{:db :time}}
 
@@ -65,16 +65,16 @@
   {:name :queue-nack
    :description "The handler threw — release the message: retry after `:retry-ms` while `attempts` < `:max-attempts`, else mark it `dead` (kept with `:error` for inspection). Returns `:retry` / `:dead`."
    :input {:message-id {:type :uuid}
-          :error {:type :nullable-text :description "Why it failed — stored on the row."}
-          :retry-ms {:type :non-negative-int :description "Delay before the next attempt."}
-          :max-attempts {:type :positive-int :description "Attempts after which the message is dead."}}
+           :error {:type :nullable-text :description "Why it failed — stored on the row."}
+           :retry-ms {:type :non-negative-int :description "Delay before the next attempt."}
+           :max-attempts {:type :positive-int :description "Attempts after which the message is dead."}}
    :return-type :keyword
    :effects #{:db}}
 
   {:name :queue-extend
    :description "Renew the visibility lock on a claimed message for another `:visibility-ms` — the lease heartbeat of a handler that outlives its claim (the consumer template beats it every `:lease-every-ms` while `:handler` runs). True when the row was still pending."
    :input {:message-id {:type :uuid}
-          :visibility-ms {:type :positive-int :description "The renewed lock length."}}
+           :visibility-ms {:type :positive-int :description "The renewed lock length."}}
    :return-type :bool
    :effects #{:db}}
 

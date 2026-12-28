@@ -39,7 +39,7 @@
   {:name :dispatch-to-branch
    :description "Delegate a Ring request to the appropriate per-branch handler resolved by `:router`. Reads `X-Graphden-Branch` / `?branch=` off the request, builds (or reuses) the per-branch ExecutionContext, and runs the compiled handler against it."
    :input {:router {:type :any :description "BranchRouter instance from `:current-branch-router`."}
-          :request {:type :ring-request-shape}}
+           :request {:type :ring-request-shape}}
    :return-type :ring-response-shape
    :effects #{:network}}
 

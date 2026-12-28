@@ -14,13 +14,13 @@
 
 
 {:private-fns [{:name :_anon-2eb4736e9351e23b, :input {:header-name {:type :text, :description nil, :required false}, :string {:type :text, :description "String to lower-case.", :required true}}, :parent :core.strings/str-lower, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:header-name]]}, :configure {[:string] {:type :text}}}
-   {:name :_anon-8cc730a6caa3af55, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:else [:value "identity"], :test [:ref :web.http/_anon-8b8f7218c004fe13], :then [:value "gzip"]}, :public-names {[:test :header :headers] :headers}}
-   {:name :_anon-980514b314659b01, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :header-name {:type :text, :description nil, :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :headers {:type [:union :null [:map :any :any]], :description nil, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :web.http/header-get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:headers [:ref :web.http/_response-headers], :header-name [:value "Cache-Control"]}, :public-names {[:headers :response] :response}}
-   {:name :_anon-8b8f7218c004fe13, :input {:header {:type [:union :null :text], :description nil, :required true}, :coding {:type :text, :description nil, :required true}}, :parent :web.http/_encoding-acceptable?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coding [:value "gzip"], :header [:ref :web.http/_accept-encoding]}, :public-names {[:header :headers] :headers}}
-   {:name :_anon-90a1c68acca7576b, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :headers {:type [:union :null [:map [:union :keyword :text] :text]], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:ref :web.http/_anon-c526a47e2e331eb8], :coll [:project [:headers]]}, :public-names {[:key :header-name] :header-name}, :configure {[:coll] {:type [:union :null [:map [:union :keyword :text] :text]]}}}
-   {:name :_anon-c526a47e2e331eb8, :input {:string {:type :text, :description "String to lower-case.", :required true}, :header-name {:type :text, :description nil, :required false}}, :parent :core.strings/str-lower, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:header-name]]}, :configure {[:string] {:type :text}}}
-   {:name :_anon-6da925ddd12db570, :input {:header {:type [:union :null :text], :description nil, :required true}, :coding {:type :text, :description nil, :required true}}, :parent :web.http/_encoding-acceptable?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coding [:value "br"], :header [:ref :web.http/_accept-encoding]}, :public-names {[:header :headers] :headers}}
-   {:name :_anon-6a02af68504bd565, :input {:header-name {:type :text, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:test [:ref :web.http/_anon-90a1c68acca7576b], :else [:project [:header-name]], :then [:ref :web.http/_anon-2eb4736e9351e23b]}, :configure {[:else] {:type :text}}}]
+               {:name :_anon-8cc730a6caa3af55, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:else [:value "identity"], :test [:ref :web.http/_anon-8b8f7218c004fe13], :then [:value "gzip"]}, :public-names {[:test :header :headers] :headers}}
+               {:name :_anon-980514b314659b01, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :header-name {:type :text, :description nil, :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :headers {:type [:union :null [:map :any :any]], :description nil, :required false}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :web.http/header-get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:headers [:ref :web.http/_response-headers], :header-name [:value "Cache-Control"]}, :public-names {[:headers :response] :response}}
+               {:name :_anon-8b8f7218c004fe13, :input {:header {:type [:union :null :text], :description nil, :required true}, :coding {:type :text, :description nil, :required true}}, :parent :web.http/_encoding-acceptable?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coding [:value "gzip"], :header [:ref :web.http/_accept-encoding]}, :public-names {[:header :headers] :headers}}
+               {:name :_anon-90a1c68acca7576b, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :headers {:type [:union :null [:map [:union :keyword :text] :text]], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :key [:ref :web.http/_anon-c526a47e2e331eb8], :coll [:project [:headers]]}, :public-names {[:key :header-name] :header-name}, :configure {[:coll] {:type [:union :null [:map [:union :keyword :text] :text]]}}}
+               {:name :_anon-c526a47e2e331eb8, :input {:string {:type :text, :description "String to lower-case.", :required true}, :header-name {:type :text, :description nil, :required false}}, :parent :core.strings/str-lower, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:header-name]]}, :configure {[:string] {:type :text}}}
+               {:name :_anon-6da925ddd12db570, :input {:header {:type [:union :null :text], :description nil, :required true}, :coding {:type :text, :description nil, :required true}}, :parent :web.http/_encoding-acceptable?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coding [:value "br"], :header [:ref :web.http/_accept-encoding]}, :public-names {[:header :headers] :headers}}
+               {:name :_anon-6a02af68504bd565, :input {:header-name {:type :text, :description nil, :required false}, :test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:test [:ref :web.http/_anon-90a1c68acca7576b], :else [:project [:header-name]], :then [:ref :web.http/_anon-2eb4736e9351e23b]}, :configure {[:else] {:type :text}}}]
  :input-format 2 :namespace "web.http"
  :description "HTTP server primitive (http-kit) plus the per-request handler-wrap chain that injects body realisation, response post-processing, and the immutable-response cache."
  :fns
@@ -32,9 +32,9 @@
   {:name :http-server
    :description "Start an http-kit HTTP server. The `:handler` is a Ring-style fn `(fn [request] response)`; the executor's hof-wrap turns the bound fn-graph into a single-arg Ring callable per request. http-server itself does nothing beyond starting the listener, forwarding the request and stringifying the response's header keys on the way out (the graph carries them keyword-keyed; http-kit wants strings) — body realisation, the rest of the response post-processing, and the response cache are composed in via the wraps below."
    :input {:handler {:type [:fn {:request :ring-request-shape} :ring-response-shape]
-                    :description "Ring-style handler — typically the full wrap chain (see this package's fn-defs below)."}
-          :port {:type :port
-                 :description "TCP port to listen on (e.g., 8080) — refinement narrows :int to 1..65535."}}
+                     :description "Ring-style handler — typically the full wrap chain (see this package's fn-defs below)."}
+           :port {:type :port
+                  :description "TCP port to listen on (e.g., 8080) — refinement narrows :int to 1..65535."}}
    :return-type :http-server-handle
    :effects #{:network :process}
    :branch-local? true}
@@ -42,7 +42,7 @@
   {:name :http-stop
    :description "Stop a running http-kit server returned by `:http-server`."
    :input {:server {:type :http-server-handle
-                   :description "Server handle returned by `:http-server`."}}
+                    :description "Server handle returned by `:http-server`."}}
    :return-type :null
    :effects #{:network}}
 
@@ -53,13 +53,13 @@
   {:name :realize-request-body
    :description "Slurp `:body InputStream` into a UTF-8 String so downstream handlers can read it more than once. Pass-through on non-stream bodies. Used by `:realize-body-wrap`."
    :input {:request {:type :ring-request-shape
-                    :description "Inbound Ring request."}}
+                     :description "Inbound Ring request."}}
    :return-type :ring-request-shape}
 
   {:name :stringify-response-headers
    :description "Boundary coercion — keyword header keys → strings (the shape http-kit's writer expects). Pass-through when `:headers` isn't a map."
    :input {:response {:type :ring-response-shape
-                     :description "Response whose header keys may be keywords."}}
+                      :description "Response whose header keys may be keywords."}}
    :return-type :ring-response-shape}
 
   ;; Keep :headers on the root :get slot. Putting both lookups under
@@ -79,7 +79,7 @@
    :input {:header {:type :nullable-text} :coding {:type :text}}
    :return-type :bool}
   {:name :_accept-encoding :parent :header-get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :header-name {:type :text, :description nil, :required true}, :headers {:type [:union :null [:map :any :any]], :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                                               :bind {:header-name [:value "Accept-Encoding"]}}
+   :bind {:header-name [:value "Accept-Encoding"]}}
   {:name :pick-encoding
    :description "Prefer acceptable br, then gzip, otherwise identity. q=0 excludes a coding."
    :parent :if
@@ -91,13 +91,13 @@
   {:name :utf8-bytes
    :description "String → UTF-8 byte[] (byte[] passes through; anything else → nil). The graph has no bytes type — the value flows through `:any` slots into the compressors."
    :input {:value {:type :any :required false
-                  :description "Response body — String or byte[]."}}
+                   :description "Response body — String or byte[]."}}
    :return-type :any}
 
   {:name :byte-count
    :description "Length of a byte[] — nil-safe."
    :input {:bytes {:type :any :required false
-                  :description "byte[] (from `:utf8-bytes` / a compressor), or nil."}}
+                   :description "byte[] (from `:utf8-bytes` / a compressor), or nil."}}
    :return-type :nullable-int}
 
   {:name :gzip-bytes
@@ -108,8 +108,8 @@
   {:name :brotli-bytes
    :description "brotli-compress a byte[] (brotli4j). `:quality` 0-11 — higher is smaller/slower."
    :input {:raw {:type :any :description "byte[] to compress."}
-          :quality {:required false :type :int :default 6
-                    :description "Brotli quality 0-11. Default 6 — the speed/ratio sweet spot for on-the-fly encoding."}}
+           :quality {:required false :type :int :default 6
+                     :description "Brotli quality 0-11. Default 6 — the speed/ratio sweet spot for on-the-fly encoding."}}
    :return-type :any}
 
   ;; =============================================================================

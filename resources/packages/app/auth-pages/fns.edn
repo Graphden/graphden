@@ -25,7 +25,7 @@
 ;; it depends on a `page-renderer` CALLBACK (injected by init), not on
 ;; this package; without a ctx it serves its built-in pages.
 {:private-fns [{:name :_anon-7354b03c21398529, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}, :title {:type :any, :description nil, :required false}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:project [:title]] [:value " — Graphden"]]}]}}
-   {:name :_anon-299ef1007f6f67d6, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:tag [:value "title"], :attrs [:value {}], :children [:list-builder {:tail :append-only, :items [[:ref :app.auth-pages/_anon-7354b03c21398529]]}]}, :public-names {[:children :item-0 :title] :title}}]
+               {:name :_anon-299ef1007f6f67d6, :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}, :parent :web.html/hiccup, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:tag [:value "title"], :attrs [:value {}], :children [:list-builder {:tail :append-only, :items [[:ref :app.auth-pages/_anon-7354b03c21398529]]}]}, :public-names {[:children :item-0 :title] :title}}]
  :input-format 2 :namespace "app.auth-pages"
  :description "Auth-surface presentation — /login /account /reset page composition + verification/reset email bodies, rendered by the accounts router through the platform ctx."
  :fns
@@ -68,7 +68,7 @@
   {:name :_auth-page-shell
    :description "Branded HTML document shell for the auth pages — doctype/head/inline CSS + the λ brand row around `:body`. `:title` is escaped via `:_auth-title-el`; `:body` is trusted graph-composed HTML, spliced raw."
    :parent :str
-   :input ;; <main> landmark: axe's `region` rule wants every element
+   :input ; <main> landmark: axe's `region` rule wants every element
    ;; inside one, and it gives a screen reader a way to jump
    ;; straight to the form. The brand row is decorative — the
    ;; mark is aria-hidden and the word "Graphden" carries it.

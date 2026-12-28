@@ -110,8 +110,8 @@
    :bind {:test [:ref :app.ui-canvas-inheritance/_item-duplicate-next], :else [:value true], :then [:value false]}
    :public-names {[:test :coll :inputs] :inputs}}
   {:name :_first, :parent :equal?, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
-                                   :bind {:a [:ref :app.ui-canvas-inheritance/_acc-group], :b [:value -1]}
-                                   :public-names {[:a :coll :inputs] :inputs}}
+   :bind {:a [:ref :app.ui-canvas-inheritance/_acc-group], :b [:value -1]}
+   :public-names {[:a :coll :inputs] :inputs}}
   {:name :_starts-group,
    :parent :if,
    :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
@@ -132,8 +132,8 @@
    :bind {:test [:ref :app.ui-canvas-inheritance/_acc-previous-mi], :then [:value true], :else [:value false]}
    :public-names {[:test :coll :inputs] :inputs}}
   {:name :_next-group, :parent :add, :input {:nums {:type [:list :numeric], :description "Vector of numbers to add.", :required true}}
-                                     :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-inheritance/_acc-group] [:value 1]]}]}
-                                     :public-names {[:nums :item-0 :coll :inputs] :inputs}}
+   :bind {:nums [:list-builder {:tail :append-only, :items [[:ref :app.ui-canvas-inheritance/_acc-group] [:value 1]]}]}
+   :public-names {[:nums :item-0 :coll :inputs] :inputs}}
   {:name :_group,
    :parent :if,
    :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}

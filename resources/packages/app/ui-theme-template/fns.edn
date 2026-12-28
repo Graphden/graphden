@@ -3,16 +3,16 @@
  :fns
  [{:name :theme-accent-color :parent :core.refinements/color-const
    :return-type :core.refinements/color :input {:value {:type :any, :description "Value to return as-is.", :required true}}
-                                        :bind {:value [:value "#2563eb"]}}
+   :bind {:value [:value "#2563eb"]}}
   {:name :theme-canvas-color :parent :core.refinements/color-const
    :return-type :core.refinements/color :input {:value {:type :any, :description "Value to return as-is.", :required true}}
-                                        :bind {:value [:value "#f8fafc"]}}
+   :bind {:value [:value "#f8fafc"]}}
   {:name :theme-mode :parent :core.logic/const :return-type :text :input {:value {:type :any, :description "Value to return as-is.", :required true}}
-                                                                  :bind {:value [:value "light"]}}
+   :bind {:value [:value "light"]}}
   {:name :theme-fonts :parent :core.logic/const :return-type :core.refinements/text-map :input {:value {:type :any, :description "Value to return as-is.", :required true}}
-                                                                                        :bind {:value [:value {}]}}
+   :bind {:value [:value {}]}}
   {:name :theme-scale :parent :core.logic/const :return-type :core.refinements/non-negative-int :input {:value {:type :any, :description "Value to return as-is.", :required true}}
-                                                                                                :bind {:value [:value 100]}}
+   :bind {:value [:value 100]}}
   {:name :theme-tokens :parent :core.collections/zipmap :return-type :core.refinements/text-map
    :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
    :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-theme-template/theme-accent-color] [:ref :app.ui-theme-template/theme-canvas-color]]}], :keys [:list-builder {:tail :append-only, :items [[:value "--gd-flow"] [:value "--bg"]]}]}}

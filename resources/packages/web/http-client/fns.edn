@@ -31,9 +31,9 @@
 
 
 {:private-fns [{:name :_anon-4b6b302d20618fc2, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.http-client/_current-execution-trace], :default [:value nil], :key [:value :trace-id]}}
-   {:name :_anon-36074edbd99e77c9, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value "X-Graphden-Trace"]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.http-client/_trace-header-value]]}]}}
-   {:name :_anon-45b273b71159c100, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}, :$lexical-de5dfd8a-bcb6-546a-b944-1ffffd463b63 {:type :any, :required false}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.http-client/_anon-4b6b302d20618fc2], :default [:project [:$lexical-de5dfd8a-bcb6-546a-b944-1ffffd463b63]], :$lexical-de5dfd8a-bcb6-546a-b944-1ffffd463b63 [:ref :web.http-client/_trace-execution-id]}}
-   {:name :_anon-53f2c71f45e6a27e, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.http-client/_trace-execution-id]}}]
+               {:name :_anon-36074edbd99e77c9, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value "X-Graphden-Trace"]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :web.http-client/_trace-header-value]]}]}}
+               {:name :_anon-45b273b71159c100, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}, :$lexical-de5dfd8a-bcb6-546a-b944-1ffffd463b63 {:type :any, :required false}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.http-client/_anon-4b6b302d20618fc2], :default [:project [:$lexical-de5dfd8a-bcb6-546a-b944-1ffffd463b63]], :$lexical-de5dfd8a-bcb6-546a-b944-1ffffd463b63 [:ref :web.http-client/_trace-execution-id]}}
+               {:name :_anon-53f2c71f45e6a27e, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.http-client/_trace-execution-id]}}]
  :input-format 2 :namespace "web.http-client"
  :description "Outgoing HTTP — the universal :http-request primitive and its per-method preset ladder."
  :fns
@@ -72,25 +72,25 @@
   {:name :http-request
    :description "Universal outbound HTTP request — method carried as DATA (`:http-method-token`, any RFC 9110 token). Returns `{:status :headers :body}` — body slurped to text, headers stringified; non-2xx responses are returned with their actual status so callers can branch. Throws `http-client/request-failed` on transport errors. Prefer the per-method presets (`:http-get`, `:http-post`, …) — a preset node states its intent in the graph; use this root directly only when the method itself is dynamic or non-standard."
    :input {:method {:type :text
-                   :description "HTTP request method, lower-case by convention (`\"get\"`, `\"post\"`, custom tokens allowed — any RFC 9110 token; the impl validates the grammar and upper-cases at the wire boundary)."}
-          :url {:type :url
-                :description "Absolute URL, e.g. `https://httpbin.org/anything`."}
-          :headers {:type :text-map
-                    :default {}
-                    :required false
-                    :description "Header map. Keys + values are strings. Defaults to empty. Plain `:text` values only — secret-typed values are rejected at sync-time; auth flows go through `:auth-value`."}
-          :body {:type :nullable-text
-                 :default nil
-                 :required false
-                 :description "Request body as text (JSON-encode upstream via `:to-json-string`; set the `Content-Type` header alongside). nil = no body (methods that require one on the wire send an empty body)."}
-          :auth-value {:type [:union :null [:secret :text]]
-                       :default nil
-                       :required false
-                       :description "Full `Authorization` header value (e.g. `\"Bearer xxx\"`), or nil for unauthenticated requests. The slot accepts `[:secret :text]` structurally — a vault-sourced token never crosses the generic `:headers` map; the impl injects it at the wire boundary (auth wins on key collision)."}
-          :timeout-ms {:type :positive-int
-                       :default 10000
-                       :required false
-                       :description "Connect+read timeout in milliseconds. Defaults to 10s."}}
+                    :description "HTTP request method, lower-case by convention (`\"get\"`, `\"post\"`, custom tokens allowed — any RFC 9110 token; the impl validates the grammar and upper-cases at the wire boundary)."}
+           :url {:type :url
+                 :description "Absolute URL, e.g. `https://httpbin.org/anything`."}
+           :headers {:type :text-map
+                     :default {}
+                     :required false
+                     :description "Header map. Keys + values are strings. Defaults to empty. Plain `:text` values only — secret-typed values are rejected at sync-time; auth flows go through `:auth-value`."}
+           :body {:type :nullable-text
+                  :default nil
+                  :required false
+                  :description "Request body as text (JSON-encode upstream via `:to-json-string`; set the `Content-Type` header alongside). nil = no body (methods that require one on the wire send an empty body)."}
+           :auth-value {:type [:union :null [:secret :text]]
+                        :default nil
+                        :required false
+                        :description "Full `Authorization` header value (e.g. `\"Bearer xxx\"`), or nil for unauthenticated requests. The slot accepts `[:secret :text]` structurally — a vault-sourced token never crosses the generic `:headers` map; the impl injects it at the wire boundary (auth wins on key collision)."}
+           :timeout-ms {:type :positive-int
+                        :default 10000
+                        :required false
+                        :description "Connect+read timeout in milliseconds. Defaults to 10s."}}
    :return-type :http-response-shape
    :effects #{:network}}
 

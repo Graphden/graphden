@@ -3,12 +3,12 @@
 
 
 {:private-fns [{:name :_anon-31fa6acf46ec423b, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :item {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:project [:item]], :key [:value :name]}}
-   {:name :_anon-0a446d49a7f36b96, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :core.system/_anon-05d12dd53666a1e8], :pred [:ref :core.system/platform-owned-def?]}, :public-names {[:coll :fn-defs] :fn-defs}}
-   {:name :_anon-11127709cd703104, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :core.system/deploy-hub-url]}}
-   {:name :_anon-86a11933a770539b, :input {:name {:type :text, :description "Property name (`java.version`, …).", :required true}}, :parent :core.system/system-property, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:name [:value "java.version"]}}
-   {:name :_anon-d415998f9f16a480, :input {:name {:type :text, :description "Property name (`java.version`, …).", :required true}}, :parent :core.system/system-property, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:name [:value "java.vm.name"]}}
-   {:name :_anon-05d12dd53666a1e8, :input {:fn-defs {:type [:union :null [:list [:map :keyword :any]]], :description nil, :required false}, :value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:fn-defs]], :default [:value []]}, :configure {[:value] {:type [:union :null [:list :core.refinements/keyword-map]], :description "Parsed fn-def maps (fns.edn shape); nil treated as empty."}}}
-   {:name :_anon-633d5c81c8571402, :input {:value {:type :any, :description "Keyword, string, or nil.", :required true}}, :parent :core.strings/name, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :core.system/_anon-31fa6acf46ec423b]}, :public-names {[:value :item] :item, [:value :default] :default}}]
+               {:name :_anon-0a446d49a7f36b96, :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}, :parent :core.hof/filter, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :core.system/_anon-05d12dd53666a1e8], :pred [:ref :core.system/platform-owned-def?]}, :public-names {[:coll :fn-defs] :fn-defs}}
+               {:name :_anon-11127709cd703104, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :core.system/deploy-hub-url]}}
+               {:name :_anon-86a11933a770539b, :input {:name {:type :text, :description "Property name (`java.version`, …).", :required true}}, :parent :core.system/system-property, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:name [:value "java.version"]}}
+               {:name :_anon-d415998f9f16a480, :input {:name {:type :text, :description "Property name (`java.version`, …).", :required true}}, :parent :core.system/system-property, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:name [:value "java.vm.name"]}}
+               {:name :_anon-05d12dd53666a1e8, :input {:fn-defs {:type [:union :null [:list [:map :keyword :any]]], :description nil, :required false}, :value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :core.logic/coalesce, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:project [:fn-defs]], :default [:value []]}, :configure {[:value] {:type [:union :null [:list :core.refinements/keyword-map]], :description "Parsed fn-def maps (fns.edn shape); nil treated as empty."}}}
+               {:name :_anon-633d5c81c8571402, :input {:value {:type :any, :description "Keyword, string, or nil.", :required true}}, :parent :core.strings/name, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :core.system/_anon-31fa6acf46ec423b]}, :public-names {[:value :item] :item, [:value :default] :default}}]
  :input-format 2 :namespace "core.system"
  :description "System primitives — Ring response shape, JSON, JVM info, timing, env, resources."
  :fns
@@ -107,8 +107,8 @@
   {:name :parse-json
    :description "Parse a JSON string into a Clojure value."
    :input {:string {:type :text :description "JSON text to parse."}
-          :keywordize {:required false :type :bool :default true
-                       :description "When true, convert string keys to keywords."}}
+           :keywordize {:required false :type :bool :default true
+                        :description "When true, convert string keys to keywords."}}
    :return-type :jsonb}
 
   {:name :parse-edn
@@ -305,47 +305,47 @@
   ;; --- state / frame accessors (pure) ---
   {:name :_prom-stack
    :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :input {:type :any, :description nil, :required false}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                :bind {:key [:value :stack], :coll [:project [:input]]}}
+   :bind {:key [:value :stack], :coll [:project [:input]]}}
   {:name :_prom-lines
    :parent :get :input {:input {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                :bind {:coll [:project [:input]], :key [:value :lines]}}
+   :bind {:coll [:project [:input]], :key [:value :lines]}}
   {:name :_prom-stack-empty?
    :parent :empty? :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}
-                   :bind {:coll [:ref :core.system/_prom-stack]}
-                   :configure {[:coll] {:type [:list :any]}}
-                   :public-names {[:coll :default] :default, [:coll :input] :input}}
+   :bind {:coll [:ref :core.system/_prom-stack]}
+   :configure {[:coll] {:type [:list :any]}}
+   :public-names {[:coll :default] :default, [:coll :input] :input}}
   {:name :_prom-frame
    :parent :first :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
-                  :bind {:coll [:ref :core.system/_prom-stack]}
-                  :configure {[:coll] {:type [:list :any]}}
-                  :public-names {[:coll :default] :default, [:coll :input] :input}}
+   :bind {:coll [:ref :core.system/_prom-stack]}
+   :configure {[:coll] {:type [:list :any]}}
+   :public-names {[:coll :default] :default, [:coll :input] :input}}
   {:name :_prom-stack-rest
    :parent :rest :input {:coll {:type [:union :null [:list a]], :description "List to take the rest of.", :required true}}
-                 :bind {:coll [:ref :core.system/_prom-stack]}
-                 :configure {[:coll] {:type [:list :any]}}
-                 :public-names {[:coll :input] :input, [:coll :default] :default}}
+   :bind {:coll [:ref :core.system/_prom-stack]}
+   :configure {[:coll] {:type [:list :any]}}
+   :public-names {[:coll :input] :input, [:coll :default] :default}}
   {:name :_prom-ks
    :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                :bind {:coll [:ref :core.system/_prom-frame], :key [:value :ks]}
-                :public-names {[:coll :coll :input] :input}}
+   :bind {:coll [:ref :core.system/_prom-frame], :key [:value :ks]}
+   :public-names {[:coll :coll :input] :input}}
   {:name :_prom-ks-empty?
    :parent :empty? :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}
-                   :bind {:coll [:ref :core.system/_prom-ks]}
-                   :configure {[:coll] {:type [:list :any]}}
-                   :public-names {[:coll :default] :default, [:coll :coll :coll :input] :input}}
+   :bind {:coll [:ref :core.system/_prom-ks]}
+   :configure {[:coll] {:type [:list :any]}}
+   :public-names {[:coll :default] :default, [:coll :coll :coll :input] :input}}
   {:name :_prom-frame-m
    :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                :bind {:coll [:ref :core.system/_prom-frame], :key [:value :m]}
-                :public-names {[:coll :coll :input] :input}}
+   :bind {:coll [:ref :core.system/_prom-frame], :key [:value :m]}
+   :public-names {[:coll :coll :input] :input}}
   {:name :_prom-prefix
    :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-                :bind {:key [:value :prefix], :coll [:ref :core.system/_prom-frame]}
-                :public-names {[:coll :coll :input] :input}}
+   :bind {:key [:value :prefix], :coll [:ref :core.system/_prom-frame]}
+   :public-names {[:coll :coll :input] :input}}
   {:name :_prom-k
    :parent :first :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
-                  :bind {:coll [:ref :core.system/_prom-ks]}
-                  :configure {[:coll] {:type [:list :any]}}
-                  :public-names {[:coll :coll :coll :input] :input, [:coll :default] :default}}
+   :bind {:coll [:ref :core.system/_prom-ks]}
+   :configure {[:coll] {:type [:list :any]}}
+   :public-names {[:coll :coll :coll :input] :input, [:coll :default] :default}}
   {:name :_prom-v
    :parent :get
    :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
@@ -356,9 +356,9 @@
   ;; --- advance the top frame past the consumed key ---
   {:name :_prom-ks-rest
    :parent :rest :input {:coll {:type [:union :null [:list a]], :description "List to take the rest of.", :required true}}
-                 :bind {:coll [:ref :core.system/_prom-ks]}
-                 :configure {[:coll] {:type [:list :any]}}
-                 :public-names {[:coll :coll :coll :input] :input, [:coll :default] :default}}
+   :bind {:coll [:ref :core.system/_prom-ks]}
+   :configure {[:coll] {:type [:list :any]}}
+   :public-names {[:coll :coll :coll :input] :input, [:coll :default] :default}}
   {:name :_prom-frame-advanced
    :parent :assoc
    :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
@@ -521,8 +521,8 @@
   {:name :log-warn
    :description "Log a WARN line (`clojure.tools.logging/warn`) with a message + structured data map. Returns nil. The observability primitive for best-effort failure paths — a graph `:try` whose `:on-throw` swallows the error must still leave a trace for operators (e.g. vault drift during secret delete)."
    :input {:message {:type :text :description "Human-readable warning."}
-          :data {:type :jsonb :default {} :required false
-                 :description "Structured context map logged alongside the message."}}
+           :data {:type :jsonb :default {} :required false
+                  :description "Structured context map logged alongside the message."}}
    :return-type :null
    :effects #{:io}}
 
@@ -547,11 +547,11 @@
   {:name :log
    :description "Log `:message` + `:data` at `:level` (`clojure.tools.logging/logp`) — `:log-warn` for the other levels. Returns nil."
    :input {:level {:type [:refine :text {:constraint [:in #{"trace" "debug" "info" "warn" "error"}]}]
-                  :default "info" :required false
-                  :description "Log level name."}
-          :message {:type :text :description "Human-readable line."}
-          :data {:type :jsonb :default {} :required false
-                 :description "Structured context map logged alongside the message."}}
+                   :default "info" :required false
+                   :description "Log level name."}
+           :message {:type :text :description "Human-readable line."}
+           :data {:type :jsonb :default {} :required false
+                  :description "Structured context map logged alongside the message."}}
    :return-type :null
    :effects #{:io}}
 
@@ -565,20 +565,20 @@
   {:name :instant-format
    :description "Epoch milliseconds to text under a `DateTimeFormatter` pattern, rendered in `:zone` — `yyyy-MM-dd`, `HH:mm`, `yyyy-MM-dd'T'HH:mm:ssXXX` (the default: ISO with offset)."
    :input {:ms {:type :int :description "Epoch milliseconds (`:current-time-ms`, `:instant-parse`)."}
-          :pattern {:type :text :default "yyyy-MM-dd'T'HH:mm:ssXXX" :required false
-                    :description "java.time DateTimeFormatter pattern."}
-          :zone {:type :text :default "UTC" :required false
-                 :description "Zone id the text is rendered in: `UTC`, `Europe/Berlin`, `+03:00`."}}
+           :pattern {:type :text :default "yyyy-MM-dd'T'HH:mm:ssXXX" :required false
+                     :description "java.time DateTimeFormatter pattern."}
+           :zone {:type :text :default "UTC" :required false
+                  :description "Zone id the text is rendered in: `UTC`, `Europe/Berlin`, `+03:00`."}}
    :return-type :text}
 
   {:name :instant-plus
    :description "Epoch milliseconds moved by `:amount` `:unit`s — negative to go back. Calendar-aware in `:zone`, so `1 months` lands on the same day next month and `1 days` survives a DST change."
    :input {:ms {:type :int :description "Epoch milliseconds to start from."}
-          :amount {:type :int :description "How many units; negative subtracts."}
-          :unit {:type [:refine :text {:constraint [:in #{"millis" "seconds" "minutes" "hours" "days" "weeks" "months" "years"}]}]
-                 :description "ChronoUnit name."}
-          :zone {:type :text :default "UTC" :required false
-                 :description "Zone the calendar arithmetic happens in."}}
+           :amount {:type :int :description "How many units; negative subtracts."}
+           :unit {:type [:refine :text {:constraint [:in #{"millis" "seconds" "minutes" "hours" "days" "weeks" "months" "years"}]}]
+                  :description "ChronoUnit name."}
+           :zone {:type :text :default "UTC" :required false
+                  :description "Zone the calendar arithmetic happens in."}}
    :return-type :int}
 
   {:name :current-time-ms
@@ -638,7 +638,7 @@
   {:name :ex-info
    :description "Construct a Clojure `clojure.lang.ExceptionInfo` from a message + data map. Pair with `:throw` to raise; the value can also flow through the graph as a plain exception object."
    :input {:message {:type :text :description "Human-readable error message."}
-          :data {:type :jsonb :description "Structured `:data` payload attached to the exception."}}
+           :data {:type :jsonb :description "Structured `:data` payload attached to the exception."}}
    :return-type :any}
 
   ;; Raise the given exception. Control flow never returns, so the
@@ -762,7 +762,7 @@
   {:name :parse-int
    :description "Parse a base-10 integer out of `:s`. Backed by Long/parseLong — accepts an optional leading `-`, rejects whitespace / decimal points / non-digit characters with NumberFormatException."
    :input {:s {:type :text
-              :description "Text containing the integer literal, e.g. \"8081\"."}}
+               :description "Text containing the integer literal, e.g. \"8081\"."}}
    :return-type :int}
 
   {:name :parse-float
@@ -787,8 +787,8 @@
   {:name :digest-hex
    :description "Lower-case hex digest of a UTF-8 string under `:algorithm` (any name the JVM's MessageDigest providers resolve — \"SHA-256\", \"SHA-512\", \"SHA-1\", \"MD5\", …; unknown names throw at runtime). Prefer the `:sha256-hex` preset unless the algorithm genuinely varies."
    :input {:algorithm {:type :non-blank-text
-                      :description "JVM MessageDigest algorithm name, e.g. \"SHA-256\"."}
-          :s {:type :text :description "Input string."}}
+                       :description "JVM MessageDigest algorithm name, e.g. \"SHA-256\"."}
+           :s {:type :text :description "Input string."}}
    :return-type :text}
 
   {:name :sha256-hex
@@ -862,8 +862,8 @@
   {:name :invoke
    :description "Invoke a value that's already a Clojure callable with one argument. Polymorphic via type-vars `a`/`b`: a fn-graph whose `:return-type` is itself a fn-type produces the callable; type-checker unifies and propagates `b` from the produced fn's return through to consumers. Runtime detects callable-producer via `:produces-callable?` and uses thunk semantics."
    :input {:func {:type [:fn {:arg a} b]
-                 :description "Bound fn-graph whose `:return-type` is a fn-type — its evaluation produces a Clojure callable."}
-          :arg {:type a :description "Single argument passed to the callable."}}
+                  :description "Bound fn-graph whose `:return-type` is a fn-type — its evaluation produces a Clojure callable."}
+           :arg {:type a :description "Single argument passed to the callable."}}
    :return-type b}
 
   ;; Call a fn-graph-as-callable with one arg. `:func :fn` — the ref is
@@ -874,28 +874,28 @@
   {:name :call-with
    :description "Invoke a fn-graph (hof-wrap'd into a callable) with a MAP of named arguments — the multi-arg counterpart of `:call`. The slot's fn-type names the arguments (pin it at the binding site: `{:as :nack :type [:fn {:message-id :uuid :error :text} :any]}`); `:args` carries them under those names."
    :input {:func {:type [:fn {} a] :description "Fn-graph to wrap into a callable. Pin a structural type with 2+ named args at the binding site; the wrap becomes a map-callable."}
-          :args {:type :keyword-map :description "The named arguments, keyed by the slot's arg names."}}
+           :args {:type :keyword-map :description "The named arguments, keyed by the slot's arg names."}}
    :return-type a}
 
   {:name :call-traced
    :description "`:call` as one hop of a cross-service TRACE: invoke `:func` with `:arg` and, when `:trace-id` is set, persist the call as an execution of the callee linked to `:parent-execution-id` (same tree the Run pane's Downstream calls shows), with `cr/*execution*` bound so the callee's own outbound calls and publishes name this hop. Without a trace id it is a plain `:call`. Transport-agnostic — the queue consumer runs its handler through it with the ids `:queue-publish` stamped on the message; a listener does the same for the `X-Graphden-Trace` header."
    :input {:func {:type [:fn {:arg a} b] :description "Fn-graph to wrap into a callable — the callee, persisted under its own identity."}
-          :arg {:type a :description "The argument; persisted under the callee's free-arg name."}
-          :trace-id {:type :nullable-uuid :description "The trace this call belongs to — nil: not traced, plain call."}
-          :parent-execution-id {:type :nullable-uuid :description "The execution that caused this call (the publisher's, the caller's)."}}
+           :arg {:type a :description "The argument; persisted under the callee's free-arg name."}
+           :trace-id {:type :nullable-uuid :description "The trace this call belongs to — nil: not traced, plain call."}
+           :parent-execution-id {:type :nullable-uuid :description "The execution that caused this call (the publisher's, the caller's)."}}
    :return-type b
    :effects #{:db}}
 
   {:name :server-call
    :description "Explicit typed server invocation. Browser export supports a statically closed, read-only target through an opaque server-issued descriptor; target source and captures stay on the server. Browser callers await the separate async entry."
    :input {:func {:type [:fn {:arg a} b :any #{:jvm-server}]}
-          :arg {:type a}}
+           :arg {:type a}}
    :return-type b}
 
   {:name :call
    :description "Invoke a fn-graph (hof-wrap'd into a Clojure callable) with one argument. Use when `:func` IS a callable; for already-built Clojure fns use `:invoke`."
    :input {:func {:type [:fn {:arg a} b] :description "Fn-graph to wrap into a callable. Single-arg slot; positional unify (the callee's leftover free-arg name is alpha-equivalent)."}
-          :arg {:type a :description "Single argument passed to the callable."}}
+           :arg {:type a :description "Single argument passed to the callable."}}
    :return-type b}
 
   ;; Call a fn-graph-as-callable with NO args. `:func [:fn {} a]` —
@@ -930,9 +930,9 @@
   {:name :try
    :description "Run `:body` (a 0-arg HOF callable) and return its result. If body throws an `Exception`, invoke `:on-throw` with the exception and return its result. `Throwable`-level errors (OOM / InterruptedException / LinkageError) DELIBERATELY propagate — graph-level try is for recoverable exceptions only."
    :input {:body {:type [:fn {} a]
-                 :description "0-arg callable; its result is returned on success."}
-          :on-throw {:type [:fn {:exception :any} b]
-                     :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`."}}
+                  :description "0-arg callable; its result is returned on success."}
+           :on-throw {:type [:fn {:exception :any} b]
+                      :description "1-arg callable invoked with the caught `Exception` when body throws; its result is returned instead. The exception's `ex-data` is available for case-style dispatch. May return a different shape than body — `:try`'s return-type is `[:union a b]`."}}
    :return-type [:union a b]}
 
   ;; Read an InputStream/Reader to string

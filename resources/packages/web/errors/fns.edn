@@ -9,7 +9,7 @@
   {:name :_error-boundary-catch
    :description "Exception capture primitive. Successful responses and Java Errors pass through; caught Exceptions invoke the supplied response callback."
    :input {:handler {:type [:fn {:request :ring-request-shape} :ring-response-shape]}
-          :on-error {:type [:fn {:exception :any} :ring-response-shape]}}
+           :on-error {:type [:fn {:exception :any} :ring-response-shape]}}
    :return-type [:fn {:request :ring-request-shape} :ring-response-shape]
    :expects-effects #{}}
 

@@ -1,0 +1,9 @@
+{:types {"core/refinements" #{:color :non-negative-int :text-map :keyword-map :text-keyed-map :keyword-or-text}
+         "web/html" #{:hiccup-node}
+         "app/ui-components" #{:_ui-components-identities :ui-component-entry :ui-component-entries
+                               :ui-component-descriptor :ui-component-manifest}}
+ :callbacks {"core/hof" {:map :func :filter :pred :group-by :key-fn :sort-by :key-fn}
+             "core/system" {:call :func :server-call :func}
+             "core/collections" {:assoc-fn :value}}
+ :operations {"core/collections" #{:into :merge}
+              "web/graph-metadata" #{:find-function}}}

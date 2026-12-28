@@ -1,9 +1,9 @@
 (ns browser-contract-release
-  "Offline extraction of the fixed browser ABI from the pre-migration packages."
+  "Extract the browser ABI from the shipped structured modules."
   (:require
     [clojure.edn :as edn]
     [clojure.java.io :as io]
-    [clojure.pprint :as pretty]
+    [clojure.pprint :as pp]
     [graphden.input.persisted-type :as persisted]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -11,16 +11,25 @@
     [graphden.tenancy.context :as tenancy]))
 
 
-(def ^:private declarations
-  {"core/refinements" #{:color :non-negative-int :text-map :keyword-map :text-keyed-map :keyword-or-text}
-   "web/html" #{:hiccup-node}
-   "app/ui-components" #{:_ui-components-identities :ui-component-entry :ui-component-entries
-                         :ui-component-descriptor :ui-component-manifest}})
-
-
 (defn- shipped-module
   [module]
-  (-> (str "packages/" module "/fns.edn") io/resource slurp edn/read-string))
+  (let [source (-> (str "packages/" module "/fns.edn") io/resource slurp edn/read-string)]
+    (when-not (= 2 (:input-format source))
+      (throw (ex-info "Expected a structured module" {:module module})))
+    source))
+
+
+(defn- callback-rows
+  [[module fields]]
+  (let [definitions (into {} (map (juxt :name identity)) (:fns (shipped-module module)))]
+    (mapcat (fn [[label field]]
+              (let [definition (get definitions label)
+                    domain (or (get-in definition [:configure [field] :type])
+                               (get-in definition [:input field :type]))]
+                (when-not (and (vector? domain) (= :fn (first domain)))
+                  (throw (ex-info "Missing callable declaration" {:module module :function label :field field})))
+                (record-types/inline-fn-type-rows-from-form domain)))
+            fields)))
 
 
 (defn- type-records
@@ -36,26 +45,10 @@
 
 
 (defn- load-types
-  []
+  [{:keys [types callbacks]}]
   (tenancy/with-org tenancy/public-org
-                    (let [named (mapcat (fn [[module names]] (type-records module names)) declarations)
-                          hof-definitions (concat
-                                            (filter #(contains? #{:map :filter :group-by :sort-by} (:name %))
-                                                    (:fns (shipped-module "core/hof")))
-                                            (filter #(contains? #{:call :server-call} (:name %))
-                                                    (:fns (shipped-module "core/system")))
-                                            (filter #(= :assoc-fn (:name %))
-                                                    (:fns (shipped-module "core/collections"))))
-                          callback (mapcat (fn [definition]
-                                             (record-types/inline-fn-type-rows-from-form
-                                               (get-in (or (:input definition) (:args definition)) [(case (:name definition)
-                                                                                                      :map :func
-                                                                                                      :call :func
-                                                                                                      :server-call :func
-                                                                                                      :assoc-fn :value
-                                                                                                      :filter :pred
-                                                                                                      :key-fn) :type])))
-                                           hof-definitions)
+                    (let [named (mapcat (fn [[module names]] (type-records module names)) types)
+                          callback (mapcat callback-rows callbacks)
                           records (concat named callback)
                           grouped (group-by :kind records)
                           by-owner (group-by :fn-id (:fn-slot grouped))
@@ -70,12 +63,12 @@
 
 
 (defn- load-operations
-  []
+  [operations]
   (into {}
         (mapcat
           (fn [[resource names-to-load]]
             (let [{definitions :fns path :namespace}
-                  (edn/read-string (slurp (io/resource resource)))
+                  (shipped-module resource)
                   names (into (ids/primitive-fn-ids)
                               (map (fn [{:keys [name]}] [name (ids/fn-id path name)])) definitions)]
               (into {}
@@ -89,18 +82,18 @@
                                   :slots (filterv #(contains? slot-ids (:id %)) (:slot grouped))
                                   :fn-slots junctions}])))
                     (filter #(contains? names-to-load (:name %)) definitions))))
-          [["packages/core/collections/fns.edn" #{:into :merge}]
-           ["packages/web/graph-metadata/fns.edn" #{:find-function}]])))
+          operations)))
 
 
 (defn extract
   []
-  {:types (into (sorted-map) (load-types))
-   :operations (into (sorted-map) (load-operations))})
+  (let [manifest (edn/read-string (slurp "scripts/browser_contracts.edn"))]
+    {:types (into (sorted-map) (load-types manifest))
+     :operations (into (sorted-map) (load-operations (:operations manifest)))}))
 
 
 (defn -main
   []
   (spit "resources/graphden/browser-contracts.edn"
-        (binding [pretty/*print-right-margin* 115]
-          (with-out-str (pretty/pprint (extract))))))
+        (binding [pp/*print-right-margin* 115]
+          (with-out-str (pp/pprint (extract))))))

@@ -3360,7 +3360,7 @@
                         chain (or (when supplied [])
                                   (when-let [producer (or child checked)]
                                     [[producer false]])
-                                  (lazy-list/delayed-cond-continuations analysis expressions scopes scope reads)
+                                  (lazy-list/delayed-continuations analysis expressions scopes scope reads)
                                   (reject! :lazy-sequence-abi-required {:scope scope}))]
                     (reduce (fn [current [child delayed-tail?]]
                               (let [{:keys [compile-delayed-list generated-list]} (get scopes child)

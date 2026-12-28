@@ -85,18 +85,24 @@
        (select-keys (get-in analysis [:scopes (second scope) :signature-source]) abi))))
 
 
-(defn- steps-covered?
-  [analysis child {:keys [argument-paths generated-list]} tail return-type]
-  (let [facts (get-in analysis [:scopes (second child) :signature :resolved-bindings])
-        last-step (peek (:operands generated-list))
-        last-type (get-in facts [last-step :type])
-        closed? (= {:op :literal :value []} (select-keys tail [:op :value]))]
+(defn- checked-operands?
+  [analysis child {:keys [argument-paths]}]
+  (let [facts (get-in analysis [:scopes (second child) :signature :resolved-bindings])]
     (and (= (set (keys argument-paths)) (set (keys facts)))
          (every? (fn [[operand {:keys [address] :as fact}]]
                    (and (= address [child (get argument-paths operand)])
                         (every? #(and (:type %) (not (types/contains-marker? (:type %))))
                                 (tree-seq :list-elements :list-elements fact))))
-                 facts)
+                 facts))))
+
+
+(defn- steps-covered?
+  [analysis child {:keys [generated-list] :as producer} tail return-type]
+  (let [facts (get-in analysis [:scopes (second child) :signature :resolved-bindings])
+        last-step (peek (:operands generated-list))
+        last-type (get-in facts [last-step :type])
+        closed? (= {:op :literal :value []} (select-keys tail [:op :value]))]
+    (and (checked-operands? analysis child producer)
          ;; A supplied tail can change the last value. A sealed sequence
          ;; returns the checked last operand after running all earlier steps.
          (or (and (= :any return-type) (or closed? (= :supplied (:op tail))))
@@ -177,28 +183,43 @@
   (producer analysis expressions scopes consumer reads true))
 
 
-(defn delayed-cond-continuations
-  "Prove the full inherited cond append chain. Every fragment stays private
+(defn delayed-continuations
+  "Prove the inherited append chain, including a private field projection. Every fragment stays private
    to this consumer, and each continuation already returns delayed elements."
   [analysis expressions scopes consumer reads]
   (let [native (get scopes consumer)
         {:keys [field mode]} (list-consumer native)
+        target [consumer [field]]
+        {:keys [op source type]} (get expressions target)
+        projected? (and (= :sequence mode) (= :read op) (= [:list :any] type)
+                        (= consumer (first source)) (= 1 (count (second source)))
+                        (uuid? (first (second source)))
+                        (= 1 (count (filter #(= source (:source %)) (vals expressions)))))
+        start (if projected? source target)
+        origin-field (first (second start))
         return-type (get-in analysis [:scopes (second consumer) :signature :return])]
-    (when (and (= :pairs mode) (checked-scope? analysis consumer native)
+    (when (and (or (= :pairs mode) (= :sequence mode)) (checked-scope? analysis consumer native)
+               (not (contains? reads target))
                (not (contains? reads [consumer []])))
-      (loop [[scope :as address] [consumer [field]] delayed []]
+      (loop [[scope :as address] start delayed []]
         (let [{child :scope :as edge} (get expressions address)
               local-producer (get scopes child)
               operands (get-in local-producer [:generated-list :operands])
               tail-address [child (get-in local-producer [:argument-paths :tail])]
               tail (get expressions tail-address)]
           (when (and (= :invoke (:op edge)) (= [:list :any] (:type edge))
-                     (not (contains? reads address)) (not (contains? reads [child []]))
+                     (or (and projected? (= address start)) (not (contains? reads address)))
+                     (not (contains? reads [child []]))
                      (= child [(first scope) (conj (second scope) (:binding-id edge))])
                      (fn? (:compile-delayed-list local-producer)) (checked-scope? analysis child local-producer)
-                     (generated-operands? field local-producer edge tail)
-                     (seq operands) (even? (count operands)))
+                     (generated-operands? origin-field local-producer edge tail)
+                     (seq operands)
+                     (if (= :pairs mode)
+                       (even? (count operands))
+                       (if (= :invoke (:op tail))
+                         (checked-operands? analysis child local-producer)
+                         (steps-covered? analysis child local-producer tail return-type))))
             (if (= :invoke (:op tail))
               (recur tail-address (conj delayed [child true]))
-              (when (and (seq delayed) (results-covered? expressions edge local-producer tail return-type))
+              (when (or (= :sequence mode) (and (seq delayed) (results-covered? expressions edge local-producer tail return-type)))
                 (conj delayed [child false])))))))))

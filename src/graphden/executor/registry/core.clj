@@ -523,6 +523,7 @@
                    (:map-merge-arg fn-def) (assoc :map-merge-arg (:map-merge-arg fn-def))
                    (:forwards-arg fn-def) (assoc :forwards-arg (:forwards-arg fn-def))
                    (true? (:once-per-input? fn-def)) (assoc :once-per-input? true)
+                   (:control-op fn-def) (assoc :control-op (:control-op fn-def))
                    (:collection-op fn-def) (assoc :collection-op (:collection-op fn-def))
                    (true? (:nil-fallback? fn-def)) (assoc :nil-fallback? true)
                    (:boot-access fn-def) (assoc :boot-access (:boot-access fn-def))

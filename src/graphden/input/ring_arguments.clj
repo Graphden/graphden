@@ -17,7 +17,6 @@
     request))
 
 
-(def ^:private invoke-id (ids/fn-id "core.system" :invoke))
 (def ^:private handler (ids/fn-id "web.reitit" :ring-handler))
 
 
@@ -25,13 +24,12 @@
   "Type and run the same completed literal when invoke directly consumes
    a Ring handler. Do not edit the stored row or other record arguments."
   [implementations native rows]
-  (if (= invoke-id (:base-fn-id native))
+  (if (domain/control-op? native :invoke-one)
     (let [{:keys [arg func]} (:argument-paths native)
           [source & others] (filter #(= func (:target-path %)) rows)
           producer (get implementations (:ref-fn-id source))
           result (get-in producer [:root-entry :return])]
       (if (and (empty? others) (= "ref" (:expression-kind source))
-               (domain/native-source? native invoke-id '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
                (domain/native-source? producer handler {:router :any :default-handler :any} result #{})
                (vector? result) (= :fn (first result)) (= {:request request-type} (second result)))
         (mapv (fn [row]

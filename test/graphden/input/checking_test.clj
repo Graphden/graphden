@@ -18,20 +18,29 @@
 
 
 (deftest equality-keeps-the-referenced-union-without-inventing-an-arm
-  (let [owner (ids/fn-id "core.logic" :equal?)
+  (let [owner (ids/fn-id "fixture.logic" :same-value)
+        paths (into {} (map #(vector % [(ids/slot-id owner %)])) [:a :b])
+        signature {:base-fn-id owner :argument-paths paths
+                   :root-entry {:fn-id owner :namespace "fixture.logic" :name :same-value
+                                :control-op :compare-equal :args '{:a a :b a} :return :bool :effects #{}}}
         scope [(random-uuid) []]
-        variable 'operand
+        variable (variables/type-in-scope scope 'a)
         operand (fn [slot mode type]
-                  {:address [scope [(ids/slot-id owner slot)]]
+                  {:address [scope (paths slot)]
                    :expected-type variable :reference {:mode mode :actual-type type}})
         literal (operand :a :literal :keyword)
         reference #(operand :b :value %)
         union [:union :keyword :null 'other]
         solve (fn [entries]
                 (let [fields (mapv (fn [{[_ [id]] :address}] {:id id :type variable}) entries)
-                      node {:substitution {variable :keyword}
+                      resolved (into {} (for [[name path] paths
+                                              {:keys [address reference]} entries
+                                              :when (= path (second address))]
+                                          [name {:address address :type (:actual-type reference)}]))
+                      node {:signature-source signature :signature {:return :bool :resolved-bindings resolved}
+                            :substitution {variable :keyword}
                             :configured-contract {:fields fields} :bindings (into {} (map (juxt :address identity)) entries)}
-                      graph (checking/check-graph {:scopes {[] node}}
+                      graph (checking/check-graph {:fn-id (first scope) :scopes {[] node}}
                                                   (fn [request] {:status :checked :substitution (:substitution request)}))]
                   (get (:substitution graph) variable)))]
     (is (= union (solve [literal (reference union)])))
@@ -49,7 +58,7 @@
         variable (variables/type-in-scope scope 'a)
         paths (into {} (map #(vector % [(ids/slot-id id %)])) [:a :b])
         abi {:base-fn-id id :argument-paths paths
-             :root-entry {:fn-id id :namespace "core.logic" :name :equal? :args '{:a a :b a} :return :bool :effects #{}}}
+             :root-entry {:fn-id id :namespace "core.logic" :name :equal? :control-op :compare-equal :args '{:a a :b a} :return :bool :effects #{}}}
         graph {:scopes {[] {:signature-source abi :signature {:return :bool}}}}
         domain [:list {:id :text}]
         literal {:address [scope (paths :a)] :expected-type variable :reference {:mode :literal :actual-type [:list :never]}
@@ -59,6 +68,7 @@
         solve #(#'checking/equality-union {variable [:list :never]} %1 %2)]
     (is (= [variable domain] (solve [literal items] graph)))
     (is (= [variable domain] (solve [items literal] graph)))
+    (is (nil? (solve [literal items] (update-in graph [:scopes [] :signature-source :root-entry] dissoc :control-op))))
     (is (nil? (solve [literal items] (assoc-in graph [:scopes [] :signature-source :base-fn-id] (random-uuid)))))
     (is (nil? (solve [(assoc-in literal [:expression :value] [1]) items] graph)))
     (is (nil? (solve [literal (assoc-in items [:reference :actual-type] :text)] graph)))))
@@ -71,7 +81,7 @@
         variable (variables/type-in-scope scope 'a)
         paths (into {} (map #(vector % [(ids/slot-id id %)])) [:a :b])
         abi {:base-fn-id id :argument-paths paths
-             :root-entry {:fn-id id :namespace "core.logic" :name :equal? :args '{:a a :b a} :return :bool :effects #{}}}
+             :root-entry {:fn-id id :namespace "core.logic" :name :equal? :control-op :compare-equal :args '{:a a :b a} :return :bool :effects #{}}}
         graph {:scopes {[] {:signature-source abi :signature {:return :bool}}}}
         literal {:address [scope (paths :a)] :expected-type variable :reference {:mode :literal :actual-type :int}
                  :expression {:kind :value :value 0}}
@@ -91,7 +101,7 @@
               (let [id (ids/fn-id module name)]
                 {:base-fn-id id :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys args))
                  :root-entry {:fn-id id :namespace module :name name :args args :return result :effects #{}}}))
-        equality (abi "core.logic" :equal? '{:a a :b a} :bool)
+        equality (assoc-in (abi "core.logic" :equal? '{:a a :b a} :bool) [:root-entry :control-op] :compare-equal)
         getter (assoc-in (abi "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any) [:root-entry :lookup-mode] :key)
         variable (variables/type-in-scope scope 'a)
         source (fn [field] [target-scope (get-in getter [:argument-paths field])])
@@ -167,7 +177,7 @@
                          other (project other input-alias)
                          input-alias (project input-alias source)}
               :signature-source {:base-fn-id native :argument-paths paths
-                                 :root-entry {:fn-id native :namespace "core.logic" :name :equal?
+                                 :root-entry {:fn-id native :namespace "core.logic" :name :equal? :control-op :compare-equal
                                               :args '{:a a :b a} :return :bool :effects #{}}}
               :signature {:return :bool :resolved-bindings {:b {:type :keyword :value-present true :value :fn-ref :address literal}
                                                             :a {:type observed :address other}}}}
@@ -189,7 +199,7 @@
         variable (variables/type-in-scope scope 'a)
         paths (into {} (map #(vector % [(ids/slot-id id %)])) [:a :b])
         abi {:base-fn-id id :argument-paths paths
-             :root-entry {:fn-id id :namespace "core.logic" :name :equal? :args '{:a a :b a} :return :bool :effects #{}}}
+             :root-entry {:fn-id id :namespace "core.logic" :name :equal? :control-op :compare-equal :args '{:a a :b a} :return :bool :effects #{}}}
         graph {:scopes {[] {:signature-source abi :signature {:return :bool}}}}
         literal {:address [scope (paths :a)] :expected-type variable :reference {:mode :literal :actual-type :bool}
                  :expression {:kind :value :value false}}
@@ -242,7 +252,7 @@
         b (variables/type-in-scope scope 'b)
         args '{:func [:fn {:arg a} b :any :unknown] :arg a}
         callback [:fn {:arg a} b :any :unknown]
-        call (native-call "core.system" :invoke args 'b {:func callback :arg a :self callback})
+        call (assoc-in (native-call "core.system" :invoke args 'b {:func callback :arg a :self callback}) [:signature-source :root-entry :control-op] :invoke-one)
         paths (get-in call [:signature-source :argument-paths])
         input-alias [(:id (last (get-in call [:configured-contract :fields])))]
         node (assoc call :substitution {a :numeric}

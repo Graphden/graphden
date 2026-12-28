@@ -2,6 +2,7 @@
   "Recover native port aliases from authorized immutable V2 row identities."
   (:require
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
     [graphden.input.type-expression-abi :as type-expression]
@@ -48,8 +49,7 @@
           stored (when raw (rows/normalize raw))
           ;; Native equality accepts nil for a pair of aliases sharing
           ;; the same open binder. Other generic arguments remain required.
-          equality? (and (= base-fn-id (ids/fn-id "core.logic" :equal?))
-                         (= [:equal? '{:a a :b a} :bool #{}] (mapv root-entry [:name :args :return :effects]))
+          equality? (and (domain/control-op? implementation :compare-equal)
                          (= (:type field) (:type port)) (types/type-var? (:type port)))
           encoder? (and (= :data argument) (type-expression/encoder-source? implementation)
                         (= (:type-id field) (:type-override-fn-id stored))

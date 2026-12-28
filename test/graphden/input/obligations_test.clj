@@ -52,14 +52,14 @@
 
 (deftest a-projected-native-call-keeps-its-declared-result-check
   (let [owner (random-uuid)
-        native (ids/fn-id "core.system" :call)
+        native (ids/fn-id "fixture.control" :apply-direct)
         fields (into {} (map (fn [name] [name [(ids/slot-id native name)]])) [:func :arg])
         address [[owner []] (:func fields)]
         declared [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]
         broader '[:fn {:arg :jsonb} [:union :null :text [:list :any] [:map a :any]] :any :unknown]
         node {:configured-contract {:fields [{:id (first (:func fields)) :type declared}]}
               :signature-source {:base-fn-id native :argument-paths fields
-                                 :root-entry {:fn-id native :namespace "core.system" :name :call
+                                 :root-entry {:fn-id native :namespace "fixture.control" :name :apply-direct :control-op :apply-one
                                               :args '{:func [:fn {:arg a} b :any :unknown] :arg a}
                                               :return 'b :effects #{}}}
               :bindings {address {:expected-type declared
@@ -73,6 +73,9 @@
     (doseq [[scope candidate] [[node (assoc broader 1 {:arg :text})]
                                [node (assoc broader 2 [:list :text])]
                                [(assoc-in node [:signature-source :base-fn-id] owner) broader]
+                               [(update-in node [:signature-source :root-entry] dissoc :control-op) broader]
+                               [(assoc-in node [:signature-source :root-entry :control-op] :invoke-one) broader]
+                               [(assoc-in node [:signature-source :argument-paths :arg] [(random-uuid)]) broader]
                                [(assoc-in node [:bindings address :reference :actual-type] broader) broader]]]
       (is (= :conflicting-runtime-obligations
              (try (separate scope [declared candidate])

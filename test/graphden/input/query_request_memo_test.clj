@@ -42,7 +42,7 @@
         try-args '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]}
         try-abi {:base-fn-id try-id :target-id download
                  :argument-paths (into {} (map #(vector % [(ids/slot-id try-id %)])) (keys try-args))
-                 :root-entry {:fn-id try-id :namespace "core.system" :name :try :args try-args :return '[:union a b] :effects #{}}}
+                 :root-entry {:fn-id try-id :namespace "core.system" :name :try :control-op :catch-error :args try-args :return '[:union a b] :effects #{}}}
         plan {:scopes {try-scope try-abi
                        child {:base-fn-id request :argument-paths {:method (second method)}
                               :root-entry {:fn-id request :once-per-input? true :effects #{:network}}}}

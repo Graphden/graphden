@@ -2,12 +2,7 @@
   "Retain the runtime record check on results of a native try with checked graph callbacks."
   (:require
     [graphden.input.list-read-domain :as domain]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
-
-
-(def ^:private try-id (ids/fn-id "core.system" :try))
-(def ^:private signature '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]})
 
 
 (defn- shallow-record?
@@ -18,7 +13,7 @@
 
 (defn- callback-result
   [analysis expressions closures scope port parameters]
-  (let [address [scope [(ids/slot-id try-id port)]]
+  (let [address [scope (get-in analysis [:scopes (second scope) :signature-source :argument-paths port])]
         {:keys [op binding-id target-id type] target :scope} (get expressions address)
         bound (get-in analysis [:scopes (second scope) :bindings address])
         node (get-in analysis [:scopes (second target)])
@@ -46,7 +41,7 @@
                  (= expected (:expected-type bound) (get-in bound [:reference :actual-type]) (get-in expressions [address :type])))
         (when-let [child (domain/value-scope analysis expressions address)]
           (when (and (= expected (get-in analysis [:scopes (second child) :signature :return]))
-                     (domain/native? analysis scopes child try-id signature '[:union a b] #{}))
+                     (domain/control-op? analysis scopes child :catch-error))
             (let [body (callback-result analysis expressions closures child :body {})
                   on-throw (callback-result analysis expressions closures child :on-throw {:exception :any})]
               (when (= arms (set [body on-throw])) expected))))))))

@@ -3,22 +3,11 @@
   (:require
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.variables :as variables]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
 
-(def ^:private operators
-  (into {}
-        (map (fn [[name argument args result]]
-               (let [id (ids/fn-id "core.hof" name)]
-                 [id {:path [(ids/slot-id id argument)] :args args :result result}])))
-        [[:map :func '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b]]
-         [:filter :pred '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]} '[:list a]]
-         [:sort-by :key-fn '{:key-fn [:fn {:item a} b #{} :unknown] :coll [:union :null [:list a]]} '[:list a]]]))
-
-
-(def ^:private try-id (ids/fn-id "core.system" :try))
-(def ^:private try-arguments '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]})
+(def ^:private callback-arguments
+  {:transform-items :func :filter-items :pred :order-items :key-fn})
 
 
 (defn- comparable-effects?
@@ -122,16 +111,18 @@
   (let [{:keys [scopes expressions frame-layouts routed]} plan
         id (get-in scopes [creator :base-fn-id])
         target (get-in scopes [creator :target-id])
-        role (when (and (= try-id id) target (not= target id))
-               (some #(when (= [(ids/slot-id id %)] path) %) [:body :on-throw]))
-        operator (if role {:path path :args try-arguments :result '[:union a b]} (operators id))
+        paths (get-in scopes [creator :argument-paths])
+        op (get-in scopes [creator :root-entry :collection-op])
+        field (get callback-arguments op)
+        role (when (and target (not= target id) (list-domain/control-op? analysis scopes creator :catch-error))
+               (some #(when (= (get paths %) path) %) [:body :on-throw]))
+        operator (and field (= path (get paths field)) (list-domain/collection-op? analysis scopes creator op))
         expression (expressions address)
         layout (frame-layouts scope)
         local (set (:scopes layout))
-        record (when (and (operators id) (seq (:record-addresses closure)))
+        record (when (and operator (seq (:record-addresses closure)))
                  (local-record expressions local closure))]
-    (when (and operator (= path (:path operator)) (not (routed address)) (= :closure (:op expression))
-               (list-domain/native? analysis (:scopes plan) creator id (:args operator) (:result operator) #{})
+    (when (and (or role operator) (not (routed address)) (= :closure (:op expression))
                (seq local) (every? (partial relative-scope scope) local)
                (not (:recursive-parameters? closure)) (empty? (:raw-envelope-parameters closure))
                (empty? (:enclosing-inputs closure)) (empty? (:literal-addresses closure))
@@ -156,7 +147,7 @@
         checked (into {} (keep (partial checked-program prepared analysis)) closures)
         paired? (fn [creator role]
                   (let [other (if (= role :body) :on-throw :body)]
-                    (= other (:role (checked [creator [(ids/slot-id try-id other)]])))))]
+                    (= other (:role (checked [creator (get-in plan [:scopes creator :argument-paths other])])))))]
     (into {} (keep (fn [[[creator :as address] {:keys [role] :as program}]]
                      (when (or (nil? role) (paired? creator role))
                        [address (update program :body body-key)]))) checked)))

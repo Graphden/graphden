@@ -143,6 +143,7 @@
             argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
             signature {:base-fn-id id :argument-paths argument-paths
                        :root-entry {:namespace ns-label :name native :fn-id id :effects #{} :args args :return returned
+                                    :control-op ({:try :catch-error :call :apply-one} native)
                                     :collection-op ({:map :transform-items :filter :filter-items} native)}}
             address [parent (argument-paths arm)]
             routes {[:handler arm] {:kind :reference-inputs :reference-mode :graph-callable
@@ -1131,7 +1132,7 @@
                 (let [id (ids/fn-id module name)]
                   {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :lookup-mode (when (= :get name) :key) :args args :return return :effects #{}}
                    :argument-paths (into {} (map (fn [arg] [arg [(ids/slot-id id arg)]])) (keys args))}))
-        comparison (entry "core.logic" :equal? '{:a a :b a} :bool)
+        comparison (assoc-in (entry "core.logic" :equal? '{:a a :b a} :bool) [:root-entry :control-op] :compare-equal)
         lookup (entry "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any)
         at (fn [scope abi name] [scope (get-in abi [:argument-paths name])])
         address (at scope comparison :a)
@@ -1253,7 +1254,7 @@
         request {:uri :text}
         callable-type [:fn {:request request} expected :any :unknown]
         abi {:base-fn-id native :argument-paths paths
-             :root-entry {:fn-id native :namespace "core.system" :name :call :effects #{}
+             :root-entry {:fn-id native :namespace "core.system" :name :call :control-op :apply-one :effects #{}
                           :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b}}
         expressions {address {:op :invoke :type expected :binding-id writer :target-id native :scope producer}
                      callable {:op :read :type callable-type :source host}
@@ -1447,19 +1448,25 @@
       (is (thrown? clojure.lang.ExceptionInfo (check unproved))))))
 
 
+(defn- choice-implementation
+  []
+  (let [id (ids/fn-id "fixture.control" :branch)
+        args '{:test :any :then a :else b}]
+    {:base-fn-id id
+     :root-entry {:fn-id id :namespace "fixture.control" :name :branch :control-op :choose
+                  :effects #{} :args args :return '[:union a b]}
+     :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys args))}))
+
+
 (deftest computed-conditional-records-keep-the-closed-branch-validator
-  (let [root (random-uuid)
-        condition (ids/fn-id "core.logic" :if)
+  (let [scope [(random-uuid) []]
+        source (choice-implementation)
         type {:status [:refine :int [:and [:>= 100] [:<= 599]]] :headers [:map :text :text] :body :any}
         read-type (fn [argument actual op]
-                    (let [path [(ids/slot-id condition argument)]
-                          address [[root []] path]
-                          source {:base-fn-id condition
-                                  :root-entry {:fn-id condition :namespace "core.logic" :name :if}
-                                  :argument-paths {argument path}}
+                    (let [address [scope (get-in source [:argument-paths argument])]
                           graph {:scopes {[] {:signature-source source
                                               :bindings {address {:reference {:mode :value :actual-type actual}}}}}}]
-                      (#'ir/field-read-type graph {} address type op)))]
+                      (#'ir/field-read-type graph {scope source} address type op)))]
     (doseq [argument [:then :else]]
       (let [check (read-type argument type :invoke)]
         (is (= type check))
@@ -1476,12 +1483,8 @@
   (let [owner (random-uuid)
         binding-id (random-uuid)
         scope [owner []]
-        branch (ids/fn-id "core.logic" :if)
-        args '{:test :any :then a :else b}
-        paths (into {} (map #(vector % [(ids/slot-id branch %)])) (keys args))
-        source {:base-fn-id branch
-                :root-entry {:fn-id branch :namespace "core.logic" :name :if :args args :return '[:union a b] :effects #{}}
-                :argument-paths paths}
+        source (choice-implementation)
+        paths (:argument-paths source)
         value {:materialized 0 :created-namespaces []}
         type {:materialized :int :created-namespaces [:list :never]}
         read-type (fn [argument row-value]
@@ -1766,6 +1769,10 @@
                     (let [id (ids/fn-id module native)
                           source (case native
                                    :get (lookup-fixture/implementation :key)
+                                   :if {:base-fn-id id :root-entry {:fn-id id :namespace module :name native
+                                                                    :args '{:test :any :then a :else b} :effects #{}
+                                                                    :return '[:union a b] :control-op :choose}
+                                        :argument-paths (into {} (for [k [:test :then :else]] [k [(ids/slot-id id k)]]))}
                                    (:map :filter)
                                    (let [[op k callback result]
                                          (if (= native :map)
@@ -1997,7 +2004,7 @@
         scope [owner [edge]]
         parent [owner []]
         id (ids/fn-id "core.system" :call)
-        abi {:base-fn-id id :root-entry {:fn-id id :namespace "core.system" :name :call
+        abi {:base-fn-id id :root-entry {:fn-id id :namespace "core.system" :name :call :control-op :apply-one
                                          :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b :effects #{}}
              :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) [:func :arg])}
         argument [scope (get-in abi [:argument-paths :arg])]
@@ -2664,7 +2671,7 @@
         arg [parent (:arg paths)]
         domain [:list {:names [:list :text]}]
         native {:base-fn-id call :argument-paths paths
-                :root-entry {:fn-id call :name :call :namespace "core.system" :effects #{}
+                :root-entry {:fn-id call :name :call :namespace "core.system" :control-op :apply-one :effects #{}
                              :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b}}
         model {:scopes {[] {:signature-source native :bindings {arg {:reference {:mode :value :actual-type domain}}}}
                         [binding] {:bindings {consumer {:reference {:mode :projection :source source}
@@ -3045,18 +3052,16 @@
 
 (deftest conditional-record-results-check-list-items-at-demand
   (let [[owner edge target] (repeatedly 3 random-uuid)
-        id (ids/fn-id "core.logic" :if)
-        path [(ids/slot-id id :else)]
-        address [[owner []] path]
-        native {:base-fn-id id :argument-paths {:else path}
-                :root-entry {:fn-id id :namespace "core.logic" :name :if}}
+        native (choice-implementation)
+        scope [owner []]
+        address [scope (get-in native [:argument-paths :else])]
         expected (validator/checked-type [:union {:ok :bool :reason :text} {:ok :bool :items [:list {:name :keyword}]}])
         binding {:binding-id edge :expression {:kind :ref :fn-id target} :expected-type expected
                  :reference {:mode :value :actual-type expected}}
         graph {:scopes {[] {:bindings {address binding} :signature-source native}
                         [edge] {:fn-id target :signature {:return expected}}}}
         cell {:op :invoke :type expected :scope [owner [edge]] :target-id target :binding-id edge}
-        proof #(#'ir/shallow-invocation-read % {address cell} {} address expected)
+        proof #(#'ir/shallow-invocation-read % {address cell} {scope native} address expected)
         check (materialized-record/build-check (proof graph))
         failure {:ok false :reason "taken"}
         seen (atom 0)
@@ -3070,6 +3075,8 @@
     (is (thrown? clojure.lang.ExceptionInfo (check {:ok false})))
     (is (nil? (proof (assoc-in graph [:scopes [edge] :signature :return] :any))))
     (is (nil? (proof (update-in graph [:scopes []] dissoc :signature-source))))
+    (is (nil? (proof (assoc-in graph [:scopes [] :signature-source :argument-paths :else] [(random-uuid)]))))
+    (is (nil? (proof (update-in graph [:scopes [] :signature-source :root-entry] dissoc :control-op))))
     (is (nil? (#'ir/record-choice [:union {:a [:list :text]} {:b [:list :int]}])))))
 
 
@@ -3124,7 +3131,7 @@
                     :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys fields))}))
         receiver (assoc-in (native "core.collections" :vec '{:coll [:list a]} '[:list a]) [:root-entry :collection-op] :realize-vector)
         built (native "core.collections" :list {:items [:list :any]} [:list :any])
-        choice (native "core.logic" :if '{:test :any :then a :else b} :any)
+        choice (choice-implementation)
         address [scope (get-in receiver [:argument-paths :coll])]
         scopes {scope receiver producer built}
         analysis {:scopes (into {} (map (fn [[[_ path] row]] [path {:signature-source row}])) scopes)}
@@ -3725,11 +3732,11 @@
   (let [owner (random-uuid)
         root [owner []]
         scope [owner [(random-uuid)]]
-        native (fn [module f args]
-                 (let [id (ids/fn-id module f)]
-                   {:base-fn-id id :root-entry {:fn-id id :namespace module :name f}
-                    :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) args)}))
-        invoke (native "core.system" :invoke [:func :arg])
+        id (ids/fn-id "fixture.control" :apply-host)
+        invoke {:base-fn-id id
+                :root-entry {:fn-id id :namespace "fixture.control" :name :apply-host :control-op :invoke-one
+                             :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b :effects #{}}
+                :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) [:func :arg])}
         lookup (lookup-fixture/implementation :key)
         graph {:scopes {[] {:signature-source invoke} (second scope) {:signature-source lookup}}}
         address [root (get-in invoke [:argument-paths :func])]
@@ -3745,6 +3752,10 @@
         proof (fn [g es ts] (#'ir/guarded-host-maps g es {:value-obligations {address ts}}))]
     (is (= {supplied #{:handler}} (proof graph expressions [host])))
     (is (empty? (proof graph expressions [])))
+    (is (empty? (proof (assoc-in graph [:scopes [] :signature-source :root-entry :control-op] :apply-one)
+                       expressions [host])))
+    (is (empty? (proof (update-in graph [:scopes [] :signature-source :argument-paths] dissoc :arg)
+                       expressions [host])))
     (is (empty? (proof graph (assoc-in expressions [(arg :key) :op] :supplied) [host])))
     (is (empty? (proof graph (assoc-in expressions [(arg :coll) :source] (arg :coll)) [host])))
     (is (empty? (proof graph (assoc-in expressions [(arg :default) :value] :other) [host])))
@@ -4070,7 +4081,7 @@
                          (let [id (ids/fn-id module op)]
                            {:base-fn-id id :root-entry {:fn-id id :namespace module :name op :args args :return result :effects #{}}
                             :argument-paths (into {} (map (fn [key] [key [(ids/slot-id id key)]])) (keys args))}))
-        invoke (implementation "core.system" :invoke '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b)
+        invoke (assoc-in (implementation "core.system" :invoke '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b) [:root-entry :control-op] :invoke-one)
         handler (implementation "web.reitit" :ring-handler {:router :any :default-handler :any}
                                 [:fn {:request ring/request-type} :any :any :unknown])
         producer (random-uuid)

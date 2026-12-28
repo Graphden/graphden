@@ -63,7 +63,7 @@
   (let [source (assoc-in (hof-source :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]}) [:root-entry :collection-op] :filter-items)
         id (ids/fn-id "core.logic" :if)
         choice {:base-fn-id id
-                :root-entry {:fn-id id :namespace "core.logic" :name :if
+                :root-entry {:fn-id id :namespace "core.logic" :name :if :control-op :choose
                              :args '{:test :any :then a :else b} :return '[:union a b] :effects #{}}
                 :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) [:test :then :else])}
         [root first-id second-id] (repeatedly 3 random-uuid)
@@ -136,7 +136,7 @@
 
 (deftest comparison-requires-the-actual-filter-item
   (let [filter-source (assoc-in (hof-source :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]}) [:root-entry :collection-op] :filter-items)
-        equal (consumer "core.logic" :equal? '{:a a :b a} :bool)
+        equal (assoc-in (consumer "core.logic" :equal? '{:a a :b a} :bool) [:root-entry :control-op] :compare-equal)
         root (random-uuid)
         owner [root []]
         scope [root [(random-uuid)]]

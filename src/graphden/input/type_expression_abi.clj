@@ -221,8 +221,7 @@
                (nullable-type-expression? expected actual))
       (when-let [producer (domain/value-scope analysis expressions address)]
         (when (and (= actual (get-in analysis [:scopes (second producer) :signature :return]))
-                   (domain/native? analysis scopes producer (ids/fn-id "core.logic" :if)
-                                   '{:test :any :then a :else b} '[:union a b] #{})
+                   (domain/control-op? analysis scopes producer :choose)
                    (every? (fn [key]
                              (let [arg [producer (get-in scopes [producer :argument-paths key])]]
                                (when-let [child (domain/value-scope analysis expressions arg)]
@@ -244,8 +243,7 @@
             choice (domain/value-scope analysis expressions address)
             getter (domain/value-scope analysis expressions (arg choice :else))]
         (when (and choice getter
-                   (domain/native? analysis scopes choice (ids/fn-id "core.logic" :if)
-                                   '{:test :any :then a :else b} '[:union a b] #{})
+                   (domain/control-op? analysis scopes choice :choose)
                    (= [:literal :any] (literal choice :then))
                    (domain/key-lookup? analysis scopes getter)
                    (= :literal (first (literal getter :key))) (keyword? (second (literal getter :key)))
@@ -294,16 +292,13 @@
             nil))))))
 
 
-(def ^:private equality (ids/fn-id "core.logic" :equal?))
-
-
 (defn- identity-comparison?
   [analysis expressions scopes [scope path]]
   (let [{:keys [target-id argument-paths]} (scopes scope)
         left (expressions [scope (:a argument-paths)])
         right (expressions [scope (:b argument-paths)])]
     (and (uuid? target-id) (= target-id (get-in analysis [:scopes (second scope) :fn-id]))
-         (domain/native? analysis scopes scope equality '{:a a :b a} :bool #{})
+         (domain/control-op? analysis scopes scope :compare-equal)
          (some #{path} (vals argument-paths))
          (= :read (:op left)) (= scope (first (:source left)))
          (= (:source left) (get-in analysis [:scopes (second scope) :bindings [scope (:a argument-paths)] :reference :source]))

@@ -509,7 +509,7 @@
    :assert-eq {:impl assert-eq-fn :taint-propagate? true}
    ;; In structured inference predicate lookups see only the supplied frozen
    ;; signature view. An absent predicate keeps default-ret; no graph is run.
-   :if {:impl if-fn :return-type-rule if-return-rule
+   :if {:control-op :choose :impl if-fn :return-type-rule if-return-rule
         :local-type-rules #{:return-type-rule}
         :local-type-rule-aliases {:positive-int :core.refinements/positive-int
                                   :non-negative-int :core.refinements/non-negative-int}
@@ -523,7 +523,7 @@
    :coalesce {:impl coalesce :nil-fallback? true :return-type-rule coalesce-return-rule
               :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :const {:constructor-kind :reference :impl const :taint-propagate? true}
-   :equal? {:impl equal?-fn :taint-propagate? true}
+   :equal? {:control-op :compare-equal :impl equal?-fn :taint-propagate? true}
    :constant-time-equal? {:impl constant-time-equal?-fn
                           :taint-propagate? true}
    :is-a? {:impl is-a?-fn :taint-propagate? true}

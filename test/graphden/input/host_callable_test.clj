@@ -56,21 +56,24 @@
                :expected-type contract :dispatch-type contract}
         node {:bindings {address entry}}
         infer (fn [n id] (get-in (#'signatures/guarded-invoke-facts n scope id facts) [:bindings-info :func :type]))
-        native {:base-fn-id base :argument-paths {:func path}
-                :root-entry {:fn-id base :namespace "core.system" :name :invoke}}
+        native {:base-fn-id base :argument-paths {:func path :arg [(ids/slot-id base :arg)]}
+                :root-entry {:fn-id base :namespace "core.system" :name :invoke :control-op :invoke-one
+                             :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b :effects #{}}}
         analysis {:scopes {[] {:signature-source native}}}
         expressions {source {:op :supplied :type :any}
                      address {:op :read :source source :type contract}}
         guarded (fn [es checks]
                   (#'ir/guarded-host-inputs analysis es {:value-obligations {address checks}}))]
-    (is (= contract (infer node base)))
-    (is (= :any (infer node (random-uuid))))
+    (is (= contract (infer node native)))
+    (is (= :any (infer node (update native :root-entry dissoc :control-op))))
+    (is (= :any (infer node (assoc-in native [:root-entry :control-op] :apply-one))))
+    (is (= :any (infer node (assoc native :base-fn-id (random-uuid)))))
     (doseq [changed [(assoc-in node [:bindings source] {:kind :literal})
                      (assoc-in node [:bindings address :reference :actual-type] :text)
                      (assoc-in node [:bindings address :expression :scope] [(random-uuid) []])
                      (assoc-in node [:bindings address :dispatch-type] :any)
                      (assoc-in node [:bindings address :expected-type] [:fn {:arg :text} :int #{} :unknown])]]
-      (is (= :any (infer changed base))))
+      (is (= :any (infer changed native))))
     (is (= #{source} (guarded expressions [contract])))
     (is (empty? (guarded expressions [])))
     (is (empty? (guarded expressions [contract :any])))

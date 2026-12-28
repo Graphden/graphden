@@ -105,18 +105,40 @@
     :select-fields [{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any]]})
 
 
+(def ^:private control-contracts
+  '{:choose [{:test :any :then a :else b} [:union a b]]
+    :compare-equal [{:a a :b a} :bool]
+    :catch-error [{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]} [:union a b]]
+    :apply-one [{:func [:fn {:arg a} b :any :unknown] :arg a} b]
+    :invoke-one [{:func [:fn {:arg a} b :any :unknown] :arg a} b]})
+
+
+(defn- operation?
+  [contracts marker {:keys [root-entry] :as source} op]
+  (let [[args result] (get contracts op)]
+    (and (some? args) (= op (get root-entry marker))
+         (native-source? source (:fn-id root-entry) args result #{}))))
+
+
+(defn- checked-operation?
+  [check analysis scopes scope op]
+  (let [source (get-in analysis [:scopes (second scope) :signature-source])]
+    (and (check source op)
+         (= (select-keys source [:root-entry :base-fn-id :argument-paths])
+            (select-keys (get scopes scope) [:root-entry :base-fn-id :argument-paths])))))
+
+
 (defn collection-op?
   "Require a trusted collection operation with matching physical fields,
    argument types, result and effects in the analyzed implementation."
-  ([{:keys [root-entry] :as source} op]
-   (let [[args result] (get collection-contracts op)]
-     (and (some? args) (= op (:collection-op root-entry))
-          (native-source? source (:fn-id root-entry) args result #{}))))
-  ([analysis scopes scope op]
-   (let [source (get-in analysis [:scopes (second scope) :signature-source])]
-     (and (collection-op? source op)
-          (= (select-keys source [:root-entry :base-fn-id :argument-paths])
-             (select-keys (get scopes scope) [:root-entry :base-fn-id :argument-paths]))))))
+  ([source op] (operation? collection-contracts :collection-op source op))
+  ([analysis scopes scope op] (checked-operation? collection-op? analysis scopes scope op)))
+
+
+(defn control-op?
+  "Require the registered control semantics and the exact native contract."
+  ([source op] (operation? control-contracts :control-op source op))
+  ([analysis scopes scope op] (checked-operation? control-op? analysis scopes scope op)))
 
 
 (defn materialized-output?
@@ -235,16 +257,15 @@
   "Filter supplies its item on every predicate call, including when a
    standalone predicate would treat the item field as optional."
   [analysis expressions scopes closures [scope path :as address] expected]
-  (let [equal (ids/fn-id "core.logic" :equal?)
-        source (:source (expressions address))
+  (let [source (:source (expressions address))
         bound (get-in analysis [:scopes (second scope) :bindings address])]
-    (when (and (= path [(ids/slot-id equal :a)]) (= scope (first source))
+    (when (and (= path (get-in scopes [scope :argument-paths :a])) (= scope (first source))
                (= [:read expected] ((juxt :op :type) (expressions address)))
                (= [:supplied expected] ((juxt :op :type) (expressions source)))
                (= source (get-in bound [:reference :source]))
                (= :projection (get-in bound [:reference :mode]))
                (= expected (:expected-type bound) (get-in bound [:reference :actual-type]))
-               (native? analysis scopes scope equal '{:a a :b a} :bool #{}))
+               (control-op? analysis scopes scope :compare-equal))
       (some (fn [[[owner port] {:keys [type parameters call-sites]}]]
               (when (and (= [:item] parameters) (= [:fn {:item expected} :bool #{} :unknown] type)
                          (= [[:item source]] (mapv (juxt :name :address) call-sites))
@@ -277,10 +298,9 @@
              (native-filter? analysis scopes scope))
     (let [rows [:list [:union :null [:map :any :any]]]
           choice (checked-list-result-scope analysis expressions address rows expected)
-          id (ids/fn-id "core.logic" :if)
-          blank [choice [(ids/slot-id id :then)]]
-          other [choice [(ids/slot-id id :else)]]]
-      (when (and choice (native? analysis scopes choice id '{:test :any :then a :else b} '[:union a b] #{})
+          blank [choice (get-in scopes [choice :argument-paths :then])]
+          other [choice (get-in scopes [choice :argument-paths :else])]]
+      (when (and choice (control-op? analysis scopes choice :choose)
                  (= [:literal []] ((juxt :op :value) (expressions blank)))
                  (= {:kind :value :value []} (get-in analysis [:scopes (second choice) :bindings blank :expression]))
                  (when-let [source (checked-list-result-scope analysis expressions other rows rows)]

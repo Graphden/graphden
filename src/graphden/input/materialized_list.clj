@@ -4,12 +4,8 @@
     [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.zipmap-abi :as zipmap]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator]))
-
-
-(def ^:private branch (ids/fn-id "core.logic" :if))
 
 
 (defn- argument
@@ -62,7 +58,7 @@
 
 (defn- decoded-branch?
   [analysis expressions scopes scope]
-  (when (domain/native? analysis scopes scope branch '{:test :any :then a :else b} '[:union a b] #{})
+  (when (domain/control-op? analysis scopes scope :choose)
     (every? (fn [key]
               (let [child (domain/value-scope analysis expressions (argument scopes scope key))
                     [source] (lookup-source analysis expressions scopes child)]

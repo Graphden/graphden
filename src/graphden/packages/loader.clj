@@ -365,7 +365,7 @@
    loader simply hands impl-fn through."
   [fn-def impl-entry]
   (let [{:keys [impl return-type-rule slot-types-rule nav-types-rule local-type-rules local-type-rule-aliases
-                taint-propagate? lazy-seq-args compile-time-value? materialized-result? share-read? once-per-input? eager-callbacks constructor-kind lookup-mode map-key-arg map-merge-arg lazy-list-mode forwards-arg collection-op nil-fallback? boot-access request-body-reader? decodes-type?]}
+                taint-propagate? lazy-seq-args compile-time-value? materialized-result? share-read? once-per-input? eager-callbacks constructor-kind lookup-mode map-key-arg map-merge-arg lazy-list-mode forwards-arg control-op collection-op nil-fallback? boot-access request-body-reader? decodes-type?]}
         (impl-entry->parts impl-entry)]
     (cond-> {:args (normalize-args (native/abi-fields fn-def))
              :return-type (:return-type fn-def)
@@ -409,6 +409,7 @@
       (simple-keyword? map-merge-arg) (assoc :map-merge-arg map-merge-arg)
       (simple-keyword? forwards-arg) (assoc :forwards-arg forwards-arg)
       (true? once-per-input?) (assoc :once-per-input? true)
+      (some? control-op) (assoc :control-op control-op)
       (some? collection-op) (assoc :collection-op collection-op)
       (true? nil-fallback?) (assoc :nil-fallback? true)
       (#{:listener :settings} boot-access) (assoc :boot-access boot-access)

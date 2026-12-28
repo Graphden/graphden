@@ -66,7 +66,7 @@
         inferred [:fn {:arg :any} :int :any :unknown]
         actual [:fn {:request :any} :int #{} :unknown]
         signature {:base-fn-id id :argument-paths paths
-                   :root-entry {:fn-id id :namespace "core.system" :name :call :effects #{}
+                   :root-entry {:fn-id id :namespace "core.system" :name :call :control-op :apply-one :effects #{}
                                 :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b}}
         projection {:expected-type declared :expression {:kind :projection :scope scope :path field}
                     :reference {:mode :projection :source source :actual-type declared}}
@@ -77,6 +77,8 @@
         resolve-call #(hof/projected-call % address declared inferred)
         ref-path [:scopes [] :bindings address :reference]]
     (is (= source (resolve-call graph)))
+    (is (nil? (resolve-call (update-in graph [:scopes [] :signature-source :root-entry] dissoc :control-op))))
+    (is (nil? (resolve-call (assoc-in graph [:scopes [] :signature-source :root-entry :control-op] :invoke-one))))
     (is (= source (hof/projected-call graph address inferred declared)))
     (is (nil? (hof/projected-call graph address declared (assoc inferred 2 :text))))
     (is (nil? (hof/projected-call graph address declared (assoc inferred 1 {:a :text :b :text}))))
@@ -94,7 +96,7 @@
         address [scope (:func paths)]
         argument [scope (:arg paths)]
         signature {:base-fn-id id :argument-paths paths
-                   :root-entry {:fn-id id :namespace "core.system" :name :call :effects #{}
+                   :root-entry {:fn-id id :namespace "core.system" :name :call :control-op :apply-one :effects #{}
                                 :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b}}
         actual [:fn {:item :any} :numeric #{} :unknown]
         narrow [:fn {:arg :int} :numeric :any :unknown]
@@ -119,7 +121,7 @@
         address [scope (:func paths)]
         argument [scope (:arg paths)]
         signature {:base-fn-id id :argument-paths paths
-                   :root-entry {:fn-id id :namespace "core.system" :name :invoke :effects #{}
+                   :root-entry {:fn-id id :namespace "core.system" :name :invoke :control-op :invoke-one :effects #{}
                                 :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b}}
         request {:uri :text :body :text}
         narrow [:fn {:arg request} :int :any :unknown]

@@ -85,6 +85,23 @@
         (list-domain/collection-op? analysis scopes scope operation))))
 
 
+(defn- control-argument?
+  ([analysis [[_ via] path] operation argument]
+   (let [source (get-in analysis [:scopes via :signature-source])]
+     (and (= path (get-in source [:argument-paths argument]))
+          (list-domain/control-op? source operation))))
+  ([analysis scopes [scope path] operation argument]
+   (and (= path (get-in scopes [scope :argument-paths argument]))
+        (list-domain/control-op? analysis scopes scope operation))))
+
+
+(defn- choice-arm?
+  [analysis scopes [scope path]]
+  (let [{:keys [then else]} (get-in scopes [scope :argument-paths])]
+    (and (or (= path then) (= path else))
+         (list-domain/control-op? analysis scopes scope :choose))))
+
+
 (defn- write-argument?
   [analysis [[_ scope] path] argument]
   (let [source (get-in analysis [:scopes scope :signature-source])]
@@ -331,14 +348,13 @@
 (defn- delegated-record?
   "The projected callable independently validates this exact record
    at invocation. Keep the same check on its producing argument read."
-  [analysis [scope :as address] expected]
+  [analysis scopes [scope :as address] expected]
   (when (and (types/record-type? expected)
-             (native-argument? analysis address "core.system" :invoke :arg))
+             (control-argument? analysis scopes address :invoke-one :arg))
     (let [node (get-in analysis [:scopes (second scope)])
           path (get-in node [:signature-source :argument-paths :func])
           {:keys [expression expected-type]} (get-in node [:bindings [scope path]])]
-      (and (native-argument? analysis [scope path] "core.system" :invoke :func)
-           (= :projection (:kind expression)) (= scope (:scope expression))
+      (and (= :projection (:kind expression)) (= scope (:scope expression))
            (host/read-type expected-type)
            (= {:arg expected} (types/fn-args expected-type))
            (validatable-record? expected)))))
@@ -363,7 +379,7 @@
                  (= actual (get-in analysis [:scopes (second source) :signature :return])))
         (cond
           (or (and (= expected actual (:expected-type binding))
-                   (delegated-record? analysis address expected))
+                   (delegated-record? analysis scopes address expected))
 
               (and (= expected actual) (types/union-type? expected)
                    (or (validator/shallow-type? expected)
@@ -372,8 +388,7 @@
                    (validatable-type? expected))) expected
 
           (and (= expected actual (:expected-type binding)) (types/union-type? expected)
-               (or (native-argument? analysis address "core.logic" :if :then)
-                   (native-argument? analysis address "core.logic" :if :else)))
+               (choice-arm? analysis scopes address))
           (record-choice expected)
 
           ;; Validate elements as they are demanded. Native keys and vals
@@ -387,7 +402,7 @@
             (assoc :nullable? true))
 
           (and (= expected actual (:expected-type binding)) (text-list-record? expected)
-               (native-argument? analysis address "core.logic" :equal? :b))
+               (control-argument? analysis scopes address :compare-equal :b))
           expected
 
           (and (= expected actual (:expected-type binding)) (types/list-type? expected)
@@ -401,8 +416,7 @@
 
           (and (= expected actual (:expected-type binding)) (types/list-type? expected)
                (or (validator/shallow-type? (types/list-elem expected)) (nontraversing-record? (types/list-elem expected)))
-               (or (native-argument? analysis address "core.logic" :if :then)
-                   (native-argument? analysis address "core.logic" :if :else))
+               (choice-arm? analysis scopes address)
                (validatable-type? expected))
           (mapped-records/->ComputedElements (types/list-elem expected))
 
@@ -598,14 +612,12 @@
                (validatable-record? expected))
       (let [{:keys [binding-id origin-fn-id expected-type expression reference]}
             (get-in analysis [:scopes (second scope) :bindings address])
-            row (get (::input-bindings analysis) binding-id)
-            branch (ids/fn-id "core.logic" :if)]
+            row (get (::input-bindings analysis) binding-id)]
         (when (and (= binding-id (:id row)) (= origin-fn-id (:fn-id row)) (= path (:target-path row))
                    (= "value" (:expression-kind row)) (true? (:value-present row)) (= value (:value row))
                    (= expected expected-type)
                    (or (= expected (constant-record-type analysis expressions scopes address))
-                       (and (or (= [(ids/slot-id branch :then)] path) (= [(ids/slot-id branch :else)] path))
-                            (list-domain/native? analysis scopes scope branch '{:test :any :then a :else b} '[:union a b] #{})
+                       (and (choice-arm? analysis scopes address)
                             (= {:kind :value :value value} expression)
                             (= :literal (:mode reference))
                             (= expected type (:actual-type reference) (literals/classify-input-literal value)))))
@@ -911,13 +923,12 @@
 (defn- selected-list-read
   "Validate only the selected branch. A mapped result can be a sequence,
    so keep element checks on demand and preserve its representation."
-  [analysis [[_ path] :as address] expected op]
+  [analysis scopes [[_ path] :as address] expected op]
   (when (and (= :invoke op) (types/list-type? expected) (jsonb-scalar-union? (types/list-elem expected)))
     (let [binding (get-in analysis [:scopes path :bindings address])]
       (when (and (= :value (get-in binding [:reference :mode]))
                  (= expected (:expected-type binding) (get-in binding [:reference :actual-type]))
-                 (or (native-argument? analysis address "core.logic" :if :then)
-                     (native-argument? analysis address "core.logic" :if :else)))
+                 (choice-arm? analysis scopes address))
         (mapped-records/->ComputedElements (types/list-elem expected))))))
 
 
@@ -942,8 +953,7 @@
                         (when-let [items (if (types/list-type? expected) expected (nullable-list-domain expected))]
                           (jsonb-scalar-union? (types/list-elem items))))
                    (and (= actual-type expected)
-                        (or (and (or (native-argument? analysis address "core.logic" :if :then)
-                                     (native-argument? analysis address "core.logic" :if :else))
+                        (or (and (choice-arm? analysis scopes address)
                                  (or (= [:map :any :any] expected) (validatable-record? expected)))
                             (and (= [:list :jsonb] expected)
                                  (collection-argument? analysis scopes address :pair-lists :vals))
@@ -968,15 +978,12 @@
 (defn- optional-conditional-domain
   [analysis [[_ scope :as owner] path :as address] expected op]
   (when (and (= :supplied op) (= [] scope) (types/type-var? expected)
-             (native-argument? analysis address "core.logic" :if :else))
-    (let [{:keys [configured-contract signature-source]} (get-in analysis [:scopes scope])
-          entry (:root-entry signature-source)
+             (control-argument? analysis address :choose :else))
+    (let [configured-contract (get-in analysis [:scopes scope :configured-contract])
           field (descriptor/find-node configured-contract path)]
       ;; The optional arm's variable occurs only at this argument and in
       ;; the root return. Invocation can supply any value to that arm.
-      (when (and (= '{:test :any :then a :else b} (:args entry))
-                 (= '[:union a b] (:return entry)) (= #{} (:effects entry))
-                 (= expected (:type field) (variables/type-in-scope owner 'b) (types/resolve (:substitution analysis) expected))
+      (when (and (= expected (:type field) (variables/type-in-scope owner 'b) (types/resolve (:substitution analysis) expected))
                  (false? (:required field))
                  (not-any? #(and (not= (:id field) (:id %)) (types/type-any? #{expected} (:type %)))
                            (:fields configured-contract)))
@@ -1097,7 +1104,7 @@
                     actual-type)
                   (literal-lookup/keyword-map-read-type analysis address expected actual-type))))))
       (open-map-read analysis scopes address expected op)
-      (selected-list-read analysis address expected op)
+      (selected-list-read analysis scopes address expected op)
       (computed-collection-read analysis scopes address expected op)
       (lookup-abi/collection-read-domain analysis address expected op)
       (lookup-abi/keys-map-read-domain analysis address expected op)
@@ -1121,12 +1128,11 @@
   [analysis expressions scopes [scope :as address] expected]
   (when (and (types/record-type? expected)
              (not (types/type-any? types/element-collection? expected)))
-    (let [id (ids/fn-id "core.system" :call)
-          argument [scope [(ids/slot-id id :arg)]]
-          callable (get-in expressions [[scope [(ids/slot-id id :func)]] :type])]
+    (let [paths (get-in scopes [scope :argument-paths])
+          argument [scope (:arg paths)]
+          callable (get-in expressions [[scope (:func paths)] :type])]
       (when (and (types/fn-type? callable) (= [expected] (vec (vals (types/fn-args callable))))
-                 (list-domain/native? analysis scopes scope id
-                                      '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
+                 (list-domain/control-op? analysis scopes scope :apply-one)
                  (validatable-record? expected))
         (loop [at argument seen #{}]
           (when-not (seen at)
@@ -1157,18 +1163,18 @@
       (:source projection))))
 
 
-(def ^:private equal-id (ids/fn-id "core.logic" :equal?))
-(def ^:private equal-args '{:a a :b a})
-
-
-(def ^:private equal-fields
-  (into {} (map (fn [name] [[(ids/slot-id equal-id name)] name])) (keys equal-args)))
+(defn- comparison-peer
+  "Return the other operand's physical path only for an exact comparison."
+  [analysis scopes [scope path]]
+  (let [{:keys [a b]} (get-in scopes [scope :argument-paths])]
+    (when (and (or (= path a) (= path b))
+               (list-domain/control-op? analysis scopes scope :compare-equal))
+      (if (= path a) b a))))
 
 
 (defn- optional-uuid-comparison-read
-  [analysis expressions scopes [scope path :as address] expected]
-  (when (and (equal-fields path) (= [:union :null [:list :uuid]] expected)
-             (list-domain/native? analysis scopes scope equal-id equal-args :bool #{}))
+  [analysis expressions scopes address expected]
+  (when (and (= [:union :null [:list :uuid]] expected) (comparison-peer analysis scopes address))
     (let [producer (list-domain/value-scope analysis expressions address)
           coll [producer (get-in scopes [producer :argument-paths :coll])]]
       (when (and (list-domain/collection-op? analysis scopes producer :realize-vector)
@@ -1195,35 +1201,30 @@
 
 
 (defn- untyped-sentinel-operand?
-  [analysis expressions scopes [scope path :as address] expected]
-  (when-let [side (and (= :keyword expected) (equal-fields path))]
+  [analysis expressions scopes [scope :as address] expected]
+  (when-let [peer (and (= :keyword expected) (comparison-peer analysis scopes address))]
     (let [node (get-in analysis [:scopes (second scope)])
-          peer (if (= :a side) :b :a)
-          literal (get-in node [:bindings [scope [(ids/slot-id equal-id peer)]]])
+          literal (get-in node [:bindings [scope peer]])
           input (get-in node [:bindings address])
           source (list-domain/value-scope analysis expressions address)]
       (and (empty? (:metadata-proofs node)) (= expected (:expected-type input))
            (= [:value :any] ((juxt :mode :actual-type) (:reference input)))
            (= {:kind :value :value :keep} (:expression literal))
            (= {:mode :literal :actual-type :keyword} (:reference literal))
-           (list-domain/native? analysis scopes scope equal-id equal-args :bool #{})
            (list-domain/identity-path analysis scopes source)
            (= :any (get-in analysis [:scopes (second source) :signature :return]))))))
 
 
 (defn- literal-lookup-comparison-read-type
   [analysis expressions scopes [scope path :as address] expected]
-  (when-let [side (and (types/primitive? expected) (equal-fields path))]
+  (when-let [peer-path (and (types/primitive? expected) (comparison-peer analysis scopes address))]
     (let [node (get-in analysis [:scopes (second scope)])
-          peer (if (= :a side) :b :a)
-          peer-path [(ids/slot-id equal-id peer)]
           literal (get-in node [:bindings [scope peer-path]])
           variable (variables/type-in-scope scope 'a)
           configured (:configured-contract node)
           input (get-in node [:bindings address])
           boolean-read (when (= :bool expected) (lookup-abi/boolean-field-lookup-type analysis input))]
       (when (and (= :invoke (get-in expressions [address :op]))
-                 (list-domain/native? analysis scopes scope equal-id equal-args :bool #{})
                  (empty? (:metadata-proofs node))
                  (= expected (:type (descriptor/find-node configured path))
                     (:type (descriptor/find-node configured peer-path))
@@ -1269,8 +1270,7 @@
   [analysis scopes address producer declared expected result]
   (and (or (and (types/type-var? declared)
                 (or (generated-list-source analysis address :operand)
-                    (native-argument? analysis address "core.logic" :if :then)
-                    (native-argument? analysis address "core.logic" :if :else)))
+                    (choice-arm? analysis scopes address)))
            (and (= '[:list a] declared)
                 (collection-argument? analysis scopes address :realize-vector :coll))
            (and (= '[:union :null [:list a]] declared)
@@ -1342,14 +1342,13 @@
              (validatable-type? expected))
     (when-let [[[root path] :as source] (checked-projection-source analysis expressions address expected #{} true)]
       (when (and (seq path) (= [:supplied :sequence] (mapv (expressions source) [:op :type])))
-        (let [id (ids/fn-id "core.system" :call)
-              scope [root (pop path)]
-              argument [scope [(ids/slot-id id :arg)]]
-              callable [scope [(ids/slot-id id :func)]]
+        (let [scope [root (pop path)]
+              paths (get-in scopes [scope :argument-paths])
+              argument [scope (:arg paths)]
+              callable [scope (:func paths)]
               closure (closures callable)
               reference (get-in analysis [:scopes (pop path) :bindings argument :reference])]
-          (when (and (list-domain/native? analysis scopes scope id
-                                          '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
+          (when (and (list-domain/control-op? analysis scopes scope :apply-one)
                      (= :closure (get-in expressions [callable :op]))
                      (= (peek path) (get-in expressions [callable :binding-id]))
                      (= [source] (mapv :address (:call-sites closure)))
@@ -2669,16 +2668,13 @@
    The host boundary still checks the callable and its arity."
   [analysis expressions public [scope :as address] expected]
   (when (and (= [(:fn-id analysis) []] scope)
-             (native-argument? analysis address "core.system" :call :func))
+             (control-argument? analysis address :apply-one :func))
     (let [node (get-in analysis [:scopes []])
           native (:signature-source node)
           arg [scope (get-in native [:argument-paths :arg])]
           {:keys [source op type nil-when-absent?]} (expressions arg)
           input (expressions source)]
-      (when (and (list-domain/native-source? native (:base-fn-id native)
-                                             '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
-                 (native-argument? analysis arg "core.system" :call :arg)
-                 (= :read op) (not nil-when-absent?) (= scope (first source))
+      (when (and (= :read op) (not nil-when-absent?) (= scope (first source))
                  (= :supplied (:op input)) (not (:optional-native-read? input))
                  (= type (:type input) (public source))
                  (= {:arg type} (types/fn-args expected))
@@ -2706,8 +2702,8 @@
                    (= current (get-in binding [:reference :actual-type])))
           (or (= :any expected)
               (when (and (= expected current)
-                         (or (native-argument? analysis address "core.logic" :if :then)
-                             (native-argument? analysis address "core.logic" :if :else))
+                         (or (control-argument? analysis address :choose :then)
+                             (control-argument? analysis address :choose :else))
                          (every? (set (types/union-members returned)) (or (types/union-members current) [current])))
                 (recur parent returned))))))))
 
@@ -2718,7 +2714,7 @@
    result has no concrete runtime restriction."
   [analysis expressions [scope :as address] expected]
   (when (and (= (:fn-id analysis) (first scope))
-             (native-argument? analysis address "core.system" :invoke :func)
+             (control-argument? analysis address :invoke-one :func)
              (host/host-contract? expected))
     (let [node (get-in analysis [:scopes (second scope)])
           native (:signature-source node)
@@ -2726,10 +2722,7 @@
           {:keys [op type binding-id] child :scope} (expressions arg)
           binding (get-in node [:bindings arg])
           result (types/fn-ret expected)]
-      (when (and (list-domain/native-source? native (:base-fn-id native)
-                                             '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
-                 (native-argument? analysis arg "core.system" :invoke :arg)
-                 (= :invoke op) (uuid? binding-id) (= child [(:fn-id analysis) (conj (second scope) binding-id)])
+      (when (and (= :invoke op) (uuid? binding-id) (= child [(:fn-id analysis) (conj (second scope) binding-id)])
                  (= :value (get-in binding [:reference :mode]))
                  (= type (:expected-type binding) (get-in binding [:reference :actual-type])
                     (get-in analysis [:scopes (second child) :signature :return]))
@@ -2751,10 +2744,10 @@
           args (types/fn-args expected)
           ret (types/fn-ret expected)]
       (cond
-        (native-argument? analysis address "core.system" :call :func)
+        (control-argument? analysis address :apply-one :func)
         (supplied-unary-call analysis expressions public address expected)
 
-        (native-argument? analysis address "core.system" :invoke :func)
+        (control-argument? analysis address :invoke-one :func)
         (computed-unary-invocation analysis expressions address expected)
 
         (and (write-argument? analysis address :value)
@@ -3768,27 +3761,30 @@
   "These native calls consume their callbacks before returning. The eager
    map and filter consume their sequences inside the caller's frame."
   [analysis [scope path]]
-  (let [native (get-in analysis [:scopes (second scope) :signature-source])]
-    (if-let [operation (get-in native [:root-entry :collection-op])]
-      (when-let [argument ({:transform-items :func :filter-items :pred :fold-items :func} operation)]
-        (collection-argument? native path operation argument))
-      (case (get-in native [:root-entry :name])
-        :fix (recursion/step? (:root-entry native) [scope path] analysis)
-        ;; The loop consumes its body on the calling thread. Only the outer
-        ;; future owns the worker lifetime and may outlive its caller.
-        :loop-until-interrupted
-        (let [id (ids/fn-id "core.concurrency" :loop-until-interrupted)]
-          (and (= [(ids/slot-id id :body)] path)
-               (list-domain/native-source? native id {:body [:fn {} :any :any :unknown]} :null #{})))
-        :try (let [id (ids/fn-id "core.system" :try)]
-               (and (or (= [(ids/slot-id id :body)] path) (= [(ids/slot-id id :on-throw)] path))
-                    (list-domain/native-source? native id
-                                                '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]}
-                                                '[:union a b] #{})))
-        :call (let [id (ids/fn-id "core.system" :call)]
-                (and (= [(ids/slot-id id :func)] path)
-                     (list-domain/native-source? native id '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})))
-        false))))
+  (let [native (get-in analysis [:scopes (second scope) :signature-source])
+        {:keys [collection-op control-op name] :as entry} (:root-entry native)]
+    (cond
+      collection-op
+      (when-let [argument ({:transform-items :func :filter-items :pred :fold-items :func} collection-op)]
+        (collection-argument? native path collection-op argument))
+
+      control-op
+      (case control-op
+        :apply-one (control-argument? analysis [scope path] :apply-one :func)
+        :catch-error (or (control-argument? analysis [scope path] :catch-error :body)
+                         (control-argument? analysis [scope path] :catch-error :on-throw))
+        false)
+
+      (= :fix name) (recursion/step? entry [scope path] analysis)
+
+      ;; The loop consumes its body on the calling thread. Only the outer
+      ;; future owns the worker lifetime and may outlive its caller.
+      (= :loop-until-interrupted name)
+      (let [id (ids/fn-id "core.concurrency" :loop-until-interrupted)]
+        (and (= [(ids/slot-id id :body)] path)
+             (list-domain/native-source? native id {:body [:fn {} :any :any :unknown]} :null #{})))
+
+      :else false)))
 
 
 (defn- external-reader-scope
@@ -4696,7 +4692,7 @@
     (fn [result address [expected & more]]
       (let [{:keys [op scope type]} (expressions address)]
         (if-let [[at k] (when (and (= :invoke op) (= type expected) (empty? more) (host/read-type expected)
-                                   (native-argument? analysis address "core.system" :invoke :func))
+                                   (control-argument? analysis address :invoke-one :func))
                           (host-map-source analysis expressions scope))]
           (update result at (fnil conj #{}) k)
           result)))
@@ -4714,7 +4710,7 @@
                   (when (and (= :read op) (= :supplied (:op input)) (= :any (:type input))
                              (= (first address) (first source)) (not nil-when-absent?)
                              (= type expected) (empty? more) (host/read-type expected)
-                             (native-argument? analysis address "core.system" :invoke :func))
+                             (control-argument? analysis address :invoke-one :func))
                     source))))
         (:value-obligations checks)))
 

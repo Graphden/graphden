@@ -136,9 +136,8 @@
     (let [node (get-in graph [:scopes (second scope)])
           source (:signature-source node)
           binding (get-in node [:bindings address])
-          reference (:reference binding)
-          call-id (ids/fn-id "core.system" :call)]
-      (and (list-domain/native-source? source call-id '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
+          reference (:reference binding)]
+      (and (list-domain/control-op? source :apply-one)
            (= path (get-in source [:argument-paths :func]))
            (= :projection (:mode reference))
            (= narrow (:expected-type binding) (:actual-type reference))
@@ -189,8 +188,7 @@
           ref (:reference bound)
           actual (get-in graph [:closures address :callable-type])
           argument (get-in node [:bindings [scope (get-in native [:argument-paths :arg])]])]
-      (and (list-domain/native-source? native (ids/fn-id "core.system" :call)
-                                       '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
+      (and (list-domain/control-op? native :apply-one)
            (= path (get-in native [:argument-paths :func]))
            (= narrow (:expected-type bound))
            (= :graph-callable (:mode ref)) (:capture-resolved? ref)
@@ -215,8 +213,7 @@
           actual (get-in bound [:reference :actual-type])
           argument (get-in node [:bindings [scope (get-in native [:argument-paths :arg])]])
           type (:arg (types/fn-args narrow))]
-      (and (list-domain/native-source? native (ids/fn-id "core.system" :invoke)
-                                       '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
+      (and (list-domain/control-op? native :invoke-one)
            (= path (get-in native [:argument-paths :func]))
            (= :callable-producer (get-in bound [:reference :mode]))
            (= narrow (:expected-type bound))
@@ -329,10 +326,9 @@
     (let [node (get-in graph [:scopes (second scope)])
           signature (:signature-source node)
           reference (get-in node [:bindings address :reference])
-          selected (selected-host-source graph (:source reference) (:actual-type reference))
-          call-id (ids/fn-id "core.system" :call)]
-      (and (= call-id (:base-fn-id signature) (get-in signature [:root-entry :fn-id]))
-           (= path [(ids/slot-id call-id :func)] (get-in signature [:argument-paths :func]))
+          selected (selected-host-source graph (:source reference) (:actual-type reference))]
+      (and (list-domain/control-op? signature :apply-one)
+           (= path (get-in signature [:argument-paths :func]))
            (= :projection (:mode reference))
            (contains? #{left right} (:actual-type reference))
            (true? (:host-selector? selected))

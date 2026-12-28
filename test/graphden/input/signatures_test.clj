@@ -341,15 +341,25 @@
     (is (not (check (assoc-in resolved [:dependencies 0 :binding-id] other) sibling field)))))
 
 
+(defn- choice-implementation
+  []
+  (let [id (ids/fn-id "fixture.control" :branch)
+        args '{:test :any :then a :else b}]
+    {:base-fn-id id
+     :root-entry {:fn-id id :namespace "fixture.control" :name :branch :control-op :choose
+                  :effects #{} :args args :return '[:union a b]}
+     :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys args))}))
+
+
 (deftest erased-conditional-needs-a-checked-nullable-reference-and-literal-nil
-  (let [implementation {:base-fn-id (ids/fn-id "core.logic" :if)
-                        :root-entry {:namespace "core.logic" :name :if :effects #{}
-                                     :args '{:test :any :then a :else b} :return '[:union a b]}}
-        address [[(random-uuid) []] [(random-uuid)]]
+  (let [implementation (choice-implementation)
+        address [[(random-uuid) []] (get-in implementation [:argument-paths :then])]
         bindings {:then {:ref (random-uuid) :type [:union :null :uuid] :address address :reference-address address}
                   :else {:type :null :value-present true :value nil}}
         infer? #(#'signatures/nullable-conditional? %1 {:bindings-info %2})]
     (is (infer? implementation bindings))
+    (is (not (infer? (update implementation :root-entry dissoc :control-op) bindings)))
+    (is (not (infer? (assoc-in implementation [:argument-paths :then] [(random-uuid)]) bindings)))
     (is (not (infer? (assoc implementation :base-fn-id (random-uuid)) bindings)))
     (is (not (infer? implementation (assoc-in bindings [:then :type] :any))))
     (is (not (infer? implementation (assoc-in bindings [:then :reference-address] nil))))
@@ -357,16 +367,16 @@
 
 
 (deftest sequence-conditional-preserves-a-proven-element-type
-  (let [implementation {:base-fn-id (ids/fn-id "core.logic" :if)
-                        :root-entry {:namespace "core.logic" :name :if :effects #{}
-                                     :args '{:test :any :then a :else b} :return '[:union a b]}}
-        address [[(random-uuid) []] [(random-uuid)]]
+  (let [implementation (choice-implementation)
+        address [[(random-uuid) []] (get-in implementation [:argument-paths :then])]
         domain [:list {:id :uuid}]
         reader {:ref (random-uuid) :type domain :address address :reference-address address}
         blank {:type [:list :never] :value-present true :value []}
         infer (fn [native a b] (#'signatures/conditional-list-result native {:bindings-info {:then a :else b}}))]
     (is (= domain (infer implementation reader blank)))
     (is (= domain (infer implementation blank reader)))
+    (is (nil? (infer (assoc-in implementation [:root-entry :effects] #{:io}) reader blank)))
+    (is (nil? (infer (assoc-in implementation [:root-entry :return] :any) reader blank)))
     (is (nil? (infer (assoc implementation :base-fn-id (random-uuid)) reader blank)))
     (is (nil? (infer implementation (dissoc reader :reference-address) blank)))
     (is (nil? (infer implementation (assoc reader :type '[:list a]) blank)))

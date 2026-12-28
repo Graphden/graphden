@@ -51,7 +51,7 @@
         by-path (child first-choice) by-key (child second-choice) fallback (child second-choice)
         choice (assoc-in (native "core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b]) [:root-entry :nil-fallback?] true)
         optional [:union :null :text]
-        scopes {root (native "core.logic" :equal? '{:a a :b a} :bool)
+        scopes {root (assoc-in (native "core.logic" :equal? '{:a a :b a} :bool) [:root-entry :control-op] :compare-equal)
                 first-choice choice second-choice choice
                 by-path (assoc-in (native "core.collections" :get-in
                                           '{:map [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]] :default :any} :any) [:root-entry :lookup-mode] :path)

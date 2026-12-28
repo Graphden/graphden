@@ -10,8 +10,7 @@
 
 (def ^:private natives
   (into {} (map (fn [[ns-label name]] [(ids/fn-id ns-label name) name]))
-        [["core.logic" :if] ["core.system" :try]
-         ["core.system" :call] ["core.system" :throw]
+        [["core.system" :throw]
          ["core.collections" :concat] ["core.collections" :distinct] ["core.collections" :sort]]))
 
 
@@ -22,6 +21,9 @@
     (when (domain/collection-op? analysis scopes scope (:collection-op entry))
       (:collection-op entry))
 
+    (= :choose (:control-op entry)) :if
+    (= :catch-error (:control-op entry)) :try
+    (= :apply-one (:control-op entry)) :call
     (= :realize-vector (:collection-op entry)) :vec
     (= :pair-lists (:collection-op entry)) :zipmap
     (= :pairs (:lazy-list-mode entry)) :cond

@@ -128,15 +128,15 @@
                :status (if (empty? diagnostics) :checked :incomplete)))))
 
 
-(def ^:private equality-id (ids/fn-id "core.logic" :equal?))
-(def ^:private equality-paths (into {} (map #(vector % [(ids/slot-id equality-id %)])) [:a :b]))
-(def ^:private equality-fields (set (vals equality-paths)))
+(defn- equality-fields
+  [node]
+  (set (vals (get-in node [:signature-source :argument-paths]))))
 
 
 (defn- native-equality?
   [node]
   (and (empty? (:metadata-proofs node))
-       (domain/native-source? (:signature-source node) equality-id '{:a a :b a} :bool #{})
+       (domain/control-op? (:signature-source node) :compare-equal)
        (= :bool (get-in node [:signature :return]))))
 
 
@@ -144,13 +144,14 @@
   [graph variable literal value]
   (let [[scope] (:address literal)
         node (get-in graph [:scopes (second scope)])
+        fields (equality-fields node)
         kind (get-in literal [:reference :actual-type])
         constant (get-in literal [:expression :value])]
     (and (= :value (get-in literal [:expression :kind]))
          (or (and (= :text kind) (string? constant))
              (and (= :keyword kind) (keyword? constant)))
          (native-equality? node) (= variable (variables/type-in-scope scope 'a))
-         (not-any? #(and (not (equality-fields [(:id %)])) (types/type-any? #{variable} (:type %)))
+         (not-any? #(and (not (fields [(:id %)])) (types/type-any? #{variable} (:type %)))
                    (get-in node [:configured-contract :fields]))
          (cond
            (= :keyword kind) (when (lookup/optional-field-lookup? graph value) [:union :null :keyword])
@@ -160,19 +161,23 @@
 
 (defn- equality-union
   [solution pair graph]
-  (when (and (= 2 (count pair)) (= equality-fields (set (map (comp second :address) pair))))
+  (when (= 2 (count pair))
     (let [by-mode (into {} (map (juxt (comp :mode :reference) identity)) pair)
           actual #(some->> (get-in by-mode [% :reference :actual-type]) (types/resolve solution))
           variable (:expected-type (first pair))
           narrow (actual :literal)
           broad (actual :value)
-          scope (first (:address (first pair)))]
-      (when (and (or (and (keyword? narrow) (not= :any narrow))
+          scope (first (:address (first pair)))
+          node (get-in graph [:scopes (second scope)])]
+      (when (and (domain/control-op? (:signature-source node) :compare-equal)
+                 (every? #(= scope (first (:address %))) pair)
+                 (= (equality-fields node) (set (map (comp second :address) pair)))
+                 (or (and (keyword? narrow) (not= :any narrow))
                      (and (= [:list :never] narrow) (types/list-type? broad)
                           (= :value (get-in by-mode [:literal :expression :kind]))
                           (= [] (get-in by-mode [:literal :expression :value]))
                           (= :ref (get-in by-mode [:value :expression :kind]))
-                          (native-equality? (get-in graph [:scopes (second scope)]))
+                          (native-equality? node)
                           (= variable (variables/type-in-scope scope 'a))))
                  (or (nil? (get solution variable)) (= narrow (get solution variable)))
                  (not (types/type-any? #{variable} broad)))
@@ -183,11 +188,11 @@
           (and (= :null broad) (types/primitive? narrow) (not= :null narrow)
                (= :ref (get-in by-mode [:value :expression :kind]))
                (= :value (get-in by-mode [:literal :expression :kind]))
-               (native-equality? (get-in graph [:scopes (second scope)]))
+               (native-equality? node)
                (= variable (variables/type-in-scope scope 'a)))
           [variable [:union :null narrow]]
           (and (= :numeric broad) (#{:int :float} narrow)
-               (native-equality? (get-in graph [:scopes (second scope)]))
+               (native-equality? node)
                (= variable (variables/type-in-scope scope 'a)))
           [variable broad]
           (= :any broad)
@@ -200,8 +205,12 @@
    referenced operand has a signature. Keep its known numeric or union type, or the JSON
    domain of a checked lookup with a null default."
   [initial entries graph]
-  (let [operands (filter #(and (types/type-var? (:expected-type %))
-                               (contains? equality-fields (second (:address %)))) entries)
+  (let [operands (filter (fn [{:keys [expected-type] [scope path] :address}]
+                           (when (types/type-var? expected-type)
+                             (let [source (get-in graph [:scopes (second scope) :signature-source])]
+                               (and (= :compare-equal (get-in source [:root-entry :control-op]))
+                                    (some #{path} (vals (:argument-paths source)))))))
+                         entries)
         pairs (vals (group-by (juxt (comp first :address) :expected-type) operands))]
     (reduce (fn [solution pair]
               (if-let [entry (equality-union solution pair graph)]
@@ -215,7 +224,7 @@
   (let [{:keys [reference expression]} (get-in node [:bindings address])
         [source-scope field :as source] (:source reference)
         input-alias (get-in node [:bindings source])]
-    (when (and (= scope source-scope) (= 1 (count field)) (not (equality-fields field))
+    (when (and (= scope source-scope) (= 1 (count field)) (not (contains? (equality-fields node) field))
                (= :projection (:mode reference) (get-in input-alias [:reference :mode]))
                (= {:kind :projection :scope scope :path field} expression)
                (not-any? reference [:nil-when-absent? :presence-source])
@@ -226,7 +235,8 @@
 (defn- projected-equality-domain
   [node scope]
   (when (native-equality? node)
-    (let [operands (get-in node [:signature :resolved-bindings])]
+    (let [operands (get-in node [:signature :resolved-bindings])
+          equality-paths (get-in node [:signature-source :argument-paths])]
       (some (fn [[literal-name value-name]]
               (let [{narrow :type value :value present? :value-present literal :address} (operands literal-name)
                     {broad :type other :address} (operands value-name)
@@ -300,16 +310,12 @@
     node))
 
 
-(def ^:private invoke-id (ids/fn-id "core.system" :invoke))
-
-
 (defn- open-invocation-result
   "When a caller supplies the unary function through a local alias, the
    root invocation returns its result directly. Only the independent result
    binder is open. A nested call can still be constrained by its caller."
   [root path {:keys [signature-source configured-contract substitution bindings] :as node}]
-  (if (and (empty? path) (= invoke-id (:base-fn-id signature-source))
-           (domain/native-source? signature-source invoke-id '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
+  (if (and (empty? path) (domain/control-op? signature-source :invoke-one)
            (empty? (:metadata-proofs node)))
     (let [scope [root []]
           {:keys [func arg]} (:argument-paths signature-source)

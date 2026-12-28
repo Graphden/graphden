@@ -38,16 +38,15 @@
 
 (defn- checked-call-result?
   [analysis expressions scopes producer expected]
-  (let [call (ids/fn-id "core.system" :call)
-        callable [producer [(ids/slot-id call :func)]]
-        argument [producer [(ids/slot-id call :arg)]]
+  (let [paths (get-in scopes [producer :argument-paths])
+        callable [producer (:func paths)]
+        argument [producer (:arg paths)]
         type (get-in expressions [callable :type])]
     (and (host/read-type type)
          (checked-callable-source? analysis expressions callable type)
          (= expected (types/fn-ret type))
          (= [(:type (expressions argument))] (vec (vals (types/fn-args type))))
-         (domain/native? analysis scopes producer call
-                         '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{}))))
+         (domain/control-op? analysis scopes producer :apply-one))))
 
 
 (defn- exact-record-edge?
@@ -153,14 +152,14 @@
 
 (defn- conditional-decoded-fields
   [analysis expressions scopes invocation producer expected]
-  (let [if-id (ids/fn-id "core.logic" :if)]
+  (let [paths (get-in scopes [producer :argument-paths])]
     (when (and (exact-record-edge? analysis expressions invocation expected)
                (= expected (get-in analysis [:scopes (second producer) :signature :return]))
                (every? shallow-zipmap-field? (vals expected))
-               (domain/native? analysis scopes producer if-id '{:test :any :then a :else b} '[:union a b] #{}))
+               (domain/control-op? analysis scopes producer :choose))
       (let [fields (keys expected)
             decoded (mapv (fn [branch]
-                            (let [address [producer [(ids/slot-id if-id branch)]]]
+                            (let [address [producer (get paths branch)]]
                               (when-let [scope (domain/value-scope analysis expressions address)]
                                 (let [type (get-in analysis [:scopes (second scope) :signature :return])]
                                   (when (and (types/record-type? type) (= expected (select-keys type fields))

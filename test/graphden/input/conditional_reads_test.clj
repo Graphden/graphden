@@ -16,7 +16,7 @@
         target [outer (:else field-paths)]
         positive [:refine :int [:> 0]]
         native {:base-fn-id choice :argument-paths field-paths
-                :root-entry {:fn-id choice :namespace "core.logic" :name :if :args {:test :any :then 'a :else 'b}
+                :root-entry {:fn-id choice :namespace "core.logic" :name :if :control-op :choose :args {:test :any :then 'a :else 'b}
                              :return [:union 'a 'b] :effects #{}}}
         scopes {outer native inner native}
         literals (into {} (for [[k v] [[:then 30] [:else 7]]]
@@ -165,7 +165,7 @@
                        :bindings {(address path const-id :value) (projection input-alias)}})
         graph {:fn-id root
                :scopes {[] {:fn-id conditional-id :declaration-order [conditional-id]
-                            :signature-source (native "core.logic" :if '{:test :any :then a :else b} '[:union a b])
+                            :signature-source (assoc-in (native "core.logic" :if '{:test :any :then a :else b} '[:union a b]) [:root-entry :control-op] :choose)
                             :bindings {test-port test-binding then-port then-binding
                                        left-alias (projection source) right-alias (projection source)}}
                         [test-edge] {:fn-id predicate-id :declaration-order [predicate-id]
@@ -389,7 +389,7 @@
         native (fn [id module op args result]
                  {:base-fn-id id :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
                   :root-entry {:fn-id id :namespace module :name op :args args :return result :effects #{}}})
-        implementations {root (native choice "core.logic" :if '{:test :any :then a :else b} '[:union a b])
+        implementations {root (assoc-in (native choice "core.logic" :if '{:test :any :then a :else b} '[:union a b]) [:root-entry :control-op] :choose)
                          predicate (native predicate "core.strings" :str-starts-with?
                                            {:string [:union :null :text] :prefix :text} :bool)}
         projection (fn [at [scope fields :as origin]]

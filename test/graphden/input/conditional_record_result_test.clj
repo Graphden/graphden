@@ -15,7 +15,7 @@
         id (ids/fn-id "core.logic" :if)
         args '{:test :any :then a :else b}
         ports (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
-        native {:base-fn-id id :root-entry {:fn-id id :name :if :namespace "core.logic" :args args
+        native {:base-fn-id id :root-entry {:fn-id id :name :if :namespace "core.logic" :control-op :choose :args args
                                             :return '[:union a b] :effects #{}}
                 :argument-paths ports}
         call (fn [id address target type]

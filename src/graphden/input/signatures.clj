@@ -581,12 +581,10 @@
 (defn- nullable-conditional?
   "Storage can erase a nullable scalar union to Any. Let the normal if
    rule infer it when the checked reference already includes the nil arm."
-  [{:keys [base-fn-id root-entry]} {:keys [bindings-info]}]
+  [implementation {:keys [bindings-info]}]
   (let [{:keys [then else]} bindings-info
         domain (:type then)]
-    (and (= base-fn-id (ids/fn-id "core.logic" :if))
-         (= ["core.logic" :if #{} '{:test :any :then a :else b} '[:union a b]]
-            ((juxt :namespace :name :effects :args :return) root-entry))
+    (and (domain/control-op? implementation :choose)
          (uuid? (:ref then)) (= (:address then) (:reference-address then))
          (vector? domain) (= :union (first domain)) (= 3 (count domain))
          (some #{:null} (rest domain))
@@ -597,10 +595,8 @@
 (defn- conditional-list-result
   "Keep a checked list element type when the other branch is literally
    empty. The signature engine has already checked the sequence declaration."
-  [{:keys [base-fn-id root-entry]} {:keys [bindings-info]}]
-  (when (and (= base-fn-id (ids/fn-id "core.logic" :if))
-             (= ["core.logic" :if #{} '{:test :any :then a :else b} '[:union a b]]
-                ((juxt :namespace :name :effects :args :return) root-entry)))
+  [implementation {:keys [bindings-info]}]
+  (when (domain/control-op? implementation :choose)
     (let [{:keys [then else]} bindings-info
           refine (fn [{:keys [ref address reference-address type]} literal]
                    (when (and (uuid? ref) address (= address reference-address)
@@ -613,15 +609,12 @@
       (or (refine then else) (refine else then)))))
 
 
-(def ^:private invoke-id (ids/fn-id "core.system" :invoke))
-
-
 (defn- guarded-invoke-facts
   "Infer the native result from the closed contract checked at the function
    read. The supplied value remains opaque until that read succeeds."
-  [node scope base-fn-id facts]
-  (if (= invoke-id base-fn-id)
-    (let [address [scope [(ids/slot-id invoke-id :func)]]
+  [node scope implementation facts]
+  (if (domain/control-op? implementation :invoke-one)
+    (let [address [scope (get-in implementation [:argument-paths :func])]
           {:keys [expression reference expected-type dispatch-type]} (get-in node [:bindings address])
           [origin path :as source] (:source reference)]
       (if (and (= address (get-in facts [:bindings-info :func :address]))
@@ -666,7 +659,7 @@
                       (some? (:expects-effects declaration)) (assoc :expects-effects (declared-effects declaration))
                       (and stored-return (not (:infer-return? generated-list)))
                       (assoc :return-type (types/resolve renaming (variables/type-in-scope implementation-scope stored-return))))
-        facts (guarded-invoke-facts node scope base-fn-id (binding-facts graph scope argument-paths))
+        facts (guarded-invoke-facts node scope implementation (binding-facts graph scope argument-paths))
         declaration (if (and (= :any stored-return) (nullable-conditional? implementation facts))
                       (dissoc declaration :return-type)
                       declaration)

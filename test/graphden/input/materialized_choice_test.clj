@@ -13,7 +13,7 @@
         id (ids/fn-id "core.logic" :if)
         args '{:test :any :then a :else b}
         paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
-        signature {:base-fn-id id :root-entry {:fn-id id :name :if :namespace "core.logic" :args args
+        signature {:base-fn-id id :root-entry {:fn-id id :name :if :namespace "core.logic" :control-op :choose :args args
                                                :return '[:union a b] :effects #{}}
                    :argument-paths paths}
         domain (types/make-union [{:nodes [:list :jsonb]} {:ok :bool}])
@@ -133,7 +133,7 @@
     (is (nil? (choice/result-type analysis expressions
                                   (assoc-in scopes [fold-scope :root-entry :effects] #{:db})
                                   source expected)))
-    (let [call-abi (native "core.system" :call '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b)
+    (let [call-abi (assoc-in (native "core.system" :call '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b) [:root-entry :control-op] :apply-one)
           callee [fold-scope (get-in call-abi [:argument-paths :func])]
           graph (-> analysis
                     (assoc-in [:scopes [use-fold] :signature-source] call-abi)

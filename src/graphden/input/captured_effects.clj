@@ -2,12 +2,7 @@
   "Separate time read by the current call from a timestamp supplied by its caller."
   (:require
     [graphden.input.list-read-domain :as domain]
-    [graphden.input.scoped-program-memo :as scoped]
-    [graphden.packages.records.ids :as ids]))
-
-
-(def ^:private indirect
-  #{(ids/fn-id "core.system" :call) (ids/fn-id "core.system" :invoke)})
+    [graphden.input.scoped-program-memo :as scoped]))
 
 
 (defn- writer
@@ -28,9 +23,14 @@
 
 
 (defn- inside-clock?
-  [scopes scope]
-  (let [{:keys [base-fn-id root-entry]} (scopes scope)]
-    (or (contains? (:effects root-entry) :time) (indirect base-fn-id))))
+  [analysis scopes scope]
+  (let [entry (get-in scopes [scope :root-entry])
+        op (or (:control-op entry) (get-in analysis [:scopes (second scope) :signature-source :root-entry :control-op]))]
+    ;; Indirect calls may read time. A mismatched control contract cannot
+    ;; prove the absence of an internal clock either.
+    (or (contains? (:effects entry) :time)
+        (and op (or (not (domain/control-op? analysis scopes scope op))
+                    (#{:apply-one :invoke-one} op))))))
 
 
 (defn time-inputs
@@ -41,7 +41,7 @@
   (let [candidates (into #{} (keep (fn [[scope {:keys [effects]}]]
                                      (when (and (contains? effects :time) (contains? effects :db)) scope))) scopes)]
     (when (seq candidates)
-      (let [internal (filterv (partial inside-clock? scopes) (keys scopes))
+      (let [internal (filterv (partial inside-clock? analysis scopes) (keys scopes))
             inputs (for [[[scope :as address] cell] expressions
                          :when (and (candidates scope) (= :read (:op cell)))
                          :let [[owner :as source] (writer analysis expressions address)

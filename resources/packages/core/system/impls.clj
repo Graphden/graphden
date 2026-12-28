@@ -581,15 +581,15 @@
    :read-resource-bytes read-resource-bytes
    :shipped-asset shipped-asset
    :build-hashes-raw build-hashes-raw
-   :invoke {:impl invoke-fn :return-type-rule invoke-return-rule
+   :invoke {:control-op :invoke-one :impl invoke-fn :return-type-rule invoke-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :server-call {:impl invoke-fn :taint-propagate? true}
-   :call {:impl invoke-fn :taint-propagate? true}
+   :call {:control-op :apply-one :impl invoke-fn :taint-propagate? true}
    :call-with {:impl call-with-fn :taint-propagate? true}
    :call-traced {:impl call-traced-fn :taint-propagate? true}
    :call-noargs {:impl call-noargs-fn :taint-propagate? true}
    :call-noargs-traced {:impl call-noargs-traced-fn :taint-propagate? true}
-   :try {:impl try-fn :taint-propagate? true}
+   :try {:control-op :catch-error :impl try-fn :taint-propagate? true}
    :slurp {:impl slurp-fn :taint-propagate? true}
    :parse-int {:impl parse-int :taint-propagate? true}
    :digest-hex {:impl digest-hex-fn :taint-propagate? true}

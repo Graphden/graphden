@@ -17,7 +17,7 @@
         expected [:union error success]
         native-id (ids/fn-id "core.system" :try)
         fields '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]}
-        native {:base-fn-id native-id :root-entry {:fn-id native-id :name :try :namespace "core.system" :args fields
+        native {:base-fn-id native-id :root-entry {:fn-id native-id :name :try :namespace "core.system" :control-op :catch-error :args fields
                                                    :return '[:union a b] :effects #{}}
                 :argument-paths (into {} (map (fn [port] [port [(ids/slot-id native-id port)]])) (keys fields))}
         handler (random-uuid)

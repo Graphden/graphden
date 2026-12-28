@@ -18,7 +18,7 @@
   []
   (let [owner (random-uuid) source (random-uuid) other (random-uuid)
         [guard branch tested selected] (repeatedly 4 random-uuid)
-        conditional (native "core.logic" :if '{:test :any :then a :else b} '[:union a b])
+        conditional (assoc-in (native "core.logic" :if '{:test :any :then a :else b} '[:union a b]) [:root-entry :control-op] :choose)
         predicate (native "core.logic" :is-a? {:value :any :type :keyword} :bool)
         selection (native "core.collections" :first '{:coll [:union :null [:list a]]} '[:union :null a])
         sink (native "core.strings" :str-to-keyword {:string [:union :null :text]} [:union :null :keyword])
@@ -70,7 +70,7 @@
 
 (deftest a-vector-guard-requires-the-actual-read-to-share-the-memoized-input
   (let [[owner guard branch nested tested input-read source other] (repeatedly 8 random-uuid)
-        conditional (native "core.logic" :if '{:test :any :then a :else b} '[:union a b])
+        conditional (assoc-in (native "core.logic" :if '{:test :any :then a :else b} '[:union a b]) [:root-entry :control-op] :choose)
         predicate (native "core.logic" :is-a? {:value :any :type :keyword} :bool)
         get-value (assoc-in (native "fixture" :read-at
                                     '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any)

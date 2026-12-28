@@ -796,7 +796,11 @@
         inferred [:fn {:arg :jsonb} [:union :null [:list [:map :keyword :any]]] :any :unknown]
         diagnostic {:address at :code :runtime-type-obligation}
         graph {:diagnostics [(assoc diagnostic :expected-type declared) (assoc diagnostic :expected-type inferred)]
-               :scopes {[] {:signature-source {:base-fn-id native :root-entry {:fn-id native} :argument-paths {:func [field]}}
+               :scopes {[] {:signature-source {:base-fn-id native
+                                               :argument-paths {:func [field] :arg [(ids/slot-id native :arg)]}
+                                               :root-entry {:fn-id native :namespace "core.system" :name :call
+                                                            :control-op :apply-one :effects #{}
+                                                            :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b}}
                             :configured-contract {:fields [{:id field :name :func :type declared}]}
                             :bindings {at {:reference {:mode :projection :source source :actual-type declared}}}}
                         source-scope {:bindings {source {:host-selector? true :reference {:mode :callable-producer}}}}}}
@@ -811,6 +815,9 @@
     (is (= [{:select [:id]}] @calls))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"required type" (scalar {})))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"required type" (absent {})))
+    (is (= :conflicting-runtime-obligations
+           (rejection-code #(obligations/separate (assoc-in graph [:scopes [] :signature-source :root-entry :control-op]
+                                                            :invoke-one)))))
     (is (= :conflicting-runtime-obligations
            (rejection-code #(obligations/separate (assoc-in graph [:scopes source-scope :bindings source :host-selector?] false)))))))
 
@@ -1236,13 +1243,14 @@
         field (ids/slot-id native :func)
         arg (ids/slot-id native :arg)
         record {:name :text}
-        source {:base-fn-id native :root-entry {:fn-id native :namespace "core.system" :name :invoke}
+        source {:base-fn-id native :root-entry {:fn-id native :namespace "core.system" :name :invoke :control-op :invoke-one
+                                                :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b :effects #{}}
                 :argument-paths {:arg [arg] :func [field]}}
         binding {:expected-type [:fn {:arg record} :text :any :unknown]
                  :expression {:kind :projection :scope scope :path [alias-id]}}
         check (fn [signature row]
                 (#'ir/delegated-record? {:scopes {[] {:signature-source signature :bindings {[scope [field]] row}}}}
-                                        [scope [arg]] record))]
+                                        {scope signature} [scope [arg]] record))]
     (is (check source binding))
     (is (not (check (assoc source :base-fn-id (random-uuid)) binding)))
     (is (not (check source (assoc-in binding [:expected-type 1 :arg] {:name :int}))))
@@ -1262,7 +1270,7 @@
         a 'a b 'b
         expected [:fn {:arg a} b :any :unknown]
         native {:base-fn-id id :argument-paths paths
-                :root-entry {:fn-id id :namespace "core.system" :name :call :effects #{}
+                :root-entry {:fn-id id :namespace "core.system" :name :call :control-op :apply-one :effects #{}
                              :args {:func expected :arg a} :return b}}
         analysis {:fn-id root :substitution {}
                   :scopes {[] {:signature-source native :signature {:return b}}}}
@@ -1296,7 +1304,7 @@
         state {:depth :int}
         expected [:fn {:arg state} 'b :any :unknown]
         source {:base-fn-id native :argument-paths paths
-                :root-entry {:fn-id native :namespace "core.system" :name :invoke :effects #{}
+                :root-entry {:fn-id native :namespace "core.system" :name :invoke :control-op :invoke-one :effects #{}
                              :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b}}
         node {:signature-source source :signature {:return 'b}
               :bindings {arg {:expected-type state :reference {:mode :value :actual-type state}}}}
@@ -1364,8 +1372,10 @@
         arm [[owner [outer]] path]
         nested [owner [outer inner]]
         result [:union 'b :text]
-        source {:base-fn-id native :argument-paths {:else path}
-                :root-entry {:fn-id native :namespace "core.logic" :name :if}}
+        source {:base-fn-id native
+                :argument-paths {:else path :then [(ids/slot-id native :then)] :test [(ids/slot-id native :test)]}
+                :root-entry {:fn-id native :namespace "core.logic" :name :if :control-op :choose
+                             :args '{:test :any :then a :else b} :return '[:union a b] :effects #{}}}
         model {:scopes {[] {:bindings {consumer {:binding-id outer :expected-type :any
                                                  :reference {:mode :value :actual-type result}}}}
                         [outer] {:signature-source source :signature {:return result}
@@ -1375,6 +1385,8 @@
                consumer {:op :invoke :scope [owner [outer]] :binding-id outer :type :any}}
         accepts? #(#'ir/unconstrained-result? %1 %2 nested 'b)]
     (is (accepts? model calls))
+    (is (not (accepts? (update-in model [:scopes [outer] :signature-source :root-entry] dissoc :control-op) calls)))
+    (is (not (accepts? (assoc-in model [:scopes [outer] :signature-source :argument-paths :then] path) calls)))
     (is (not (accepts? (assoc-in model [:scopes [] :bindings consumer :expected-type] :text)
                        (assoc-in calls [consumer :type] :text))))
     (is (not (accepts? model (dissoc calls arm))))

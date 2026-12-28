@@ -15,9 +15,6 @@
 (def parameter-types {:input :any :self self-type})
 (def ^:private step-type [:fn parameter-types :any :any :unknown])
 (def ^:private state-type [:union :null [:list :any] [:map :any :any]])
-(def ^:private invoke-id (ids/fn-id "core.system" :invoke))
-(def ^:private func-path [(ids/slot-id invoke-id :func)])
-(def ^:private arg-path [(ids/slot-id invoke-id :arg)])
 (def ^:private query-id (ids/fn-id "storage.pg" :pg-query))
 
 
@@ -79,10 +76,7 @@
                                                                    (types/union-members (get-in root-entry [:args :coll]))))]
                                       (and dictionary (empty? more) (= :any (types/map-val dictionary))
                                            (= native-arms (disj arms dictionary))))))
-                    :self (and (= base-fn-id (ids/fn-id "core.system" :invoke))
-                               (= ["core.system" :invoke] ((juxt :namespace :name) root-entry))
-                               (= '{:func [:fn {:arg a} b :any :unknown] :arg a} (:args root-entry))
-                               (= 'b (:return root-entry))
+                    :self (and (domain/control-op? (:signature-source node) :invoke-one)
                                (let [raw (variables/type-in-scope scope (get-in root-entry [:args :func]))]
                                  (or (= self-type type) (= raw type) (= (types/resolve (:substitution graph) raw) type))))))))))
 
@@ -102,15 +96,14 @@
          (= path [(ids/slot-id (:fn-id node) :input)])
          (not (contains? (:bindings node) address))
          usage (empty? more) (reads-parameter? reader consumer field address)
-         (case operation
-           :equal?
-           (let [id (ids/fn-id "core.logic" :equal?)
-                 other (get-in node [:bindings [scope [(ids/slot-id id :b)]]])]
-             (and (domain/native-source? source id '{:a a :b a} :bool #{})
-                  (= scope consumer) (= field [(ids/slot-id id :a)])
+         (cond
+           (domain/control-op? source :compare-equal)
+           (let [paths (:argument-paths source)
+                 other (get-in node [:bindings [scope (:b paths)]])]
+             (and (= scope consumer) (= field (:a paths))
                   (or (= type :int) (= type (variables/type-in-scope scope 'a)))
                   (= :literal (get-in other [:reference :mode])) (integer? (get-in other [:expression :value]))))
-           (:mul :sub)
+           (#{:mul :sub} operation)
            (let [id (ids/fn-id "core.arithmetic" operation)
                  nums (get-in node [:bindings [scope [(ids/slot-id id :nums)]]])
                  builder (:signature-source reader)]
@@ -120,7 +113,7 @@
                   (= (:fn-id reader) (get-in nums [:expression :fn-id]))
                   (:generated-list builder) (= field (get-in builder [:argument-paths :item-0]))
                   (= :numeric (get-in builder [:root-entry :args :item-0]))))
-           false))))
+           :else false))))
 
 
 (defn reader?
@@ -156,9 +149,8 @@
 
 (defn- self-invocation?
   [graph expressions scopes closures scope]
-  (let [{:keys [argument-paths base-fn-id]} (get scopes scope)
-        input (get expressions [scope func-path])]
-    (and (= invoke-id base-fn-id) (= func-path (:func argument-paths))
+  (let [input (get expressions [scope (get-in scopes [scope :argument-paths :func])])]
+    (and (domain/control-op? graph scopes scope :invoke-one)
          (= :read (:op input)) (self-reader? graph expressions closures (:source input)))))
 
 
@@ -197,7 +189,8 @@
       (let [reader (if (= :supplied op) address source)]
         (when (and (self-reader? graph expressions closures reader)
                    (or (= :supplied op)
-                       (= [(first reader) func-path] address)
+                       (and (= [(first reader) (get-in scopes [(first reader) :argument-paths :func])] address)
+                            (domain/control-op? graph scopes (first reader) :invoke-one))
                        (and (= [(first reader) (get-in graph [:scopes (second (first reader)) :signature-source :argument-paths :value])] address)
                             (stores-self? (get-in graph [:scopes (second (first reader))]) (first reader)))))
           :any))
@@ -207,7 +200,8 @@
                  (= expected (get-in graph [:scopes (second scope) :signature :return])))
         :any)
 
-      (and (= :invoke op) (types/record-type? expected) (= expected type) (= arg-path (second address)))
+      (and (= :invoke op) (types/record-type? expected) (= expected type)
+           (= (get-in scopes [(first address) :argument-paths :arg]) (second address)))
       (when (and (self-invocation? graph expressions scopes closures (first address))
                  (= expected (get-in graph [:scopes (second scope) :signature :return])))
         expected)
@@ -248,17 +242,17 @@
                 {:parent parent :callback callback :self (into #{} (keep #(when (= :self (:parameter %)) (first (:target %)))) call-sites)})]
     (into #{}
           (keep (fn [{[scope path] :from :keys [to mode]}]
-                  (let [{:keys [base-fn-id root-entry]} (get-in graph [:scopes (second scope) :signature-source])
+                  (let [{:keys [base-fn-id root-entry argument-paths] :as source} (get-in graph [:scopes (second scope) :signature-source])
                         target (get-in graph [:scopes (second to) :signature-source])]
                     (when (and (= :value mode)
                                (domain/collection-op? target :pair-lists)
                                (some (fn [{:keys [parent callback self]}]
-                                       (condp = base-fn-id
-                                         fix-id (and (= parent scope) (= path [(ids/slot-id fix-id :input)]))
-                                         invoke-id (and (self scope) (= arg-path path))
-                                         query-id (and (= :pg-query (:name root-entry)) (in-callback? callback scope)
-                                                       (= path [(ids/slot-id query-id :hsql)]))
-                                         false))
+                                       (cond
+                                         (= fix-id base-fn-id) (and (= parent scope) (= path [(ids/slot-id fix-id :input)]))
+                                         (domain/control-op? source :invoke-one) (and (self scope) (= (:arg argument-paths) path))
+                                         (= query-id base-fn-id) (and (= :pg-query (:name root-entry)) (in-callback? callback scope)
+                                                                      (= path [(ids/slot-id query-id :hsql)]))
+                                         :else false))
                                      sites))
                       (second to)))))
           (:dependencies graph))))

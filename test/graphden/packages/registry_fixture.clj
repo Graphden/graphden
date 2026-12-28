@@ -50,7 +50,7 @@
     (let [handlers (into {} (map (fn [[handler [route method path]]]
                                    [handler [method path (graph/route-handler route handler method path)]]))
                          routes)]
-      (binding [*bootstrap* (assoc *bootstrap* :handlers handlers)]
+      (binding [*bootstrap* (assoc *bootstrap* :handlers handlers :handler-storage (:storage *bootstrap*))]
         (t)))))
 
 
@@ -59,7 +59,11 @@
   (let [[method path invoke] (get (:handlers *bootstrap*) handler)]
     (when-not (and invoke (= method (:request-method request)))
       (throw (ex-info "Unexpected registry request" {:handler handler :method (:request-method request)})))
-    (invoke (assoc request :uri path))))
+    (let [current (if (identical? (:storage *bootstrap*) (:handler-storage *bootstrap*))
+                    invoke
+                    (binding [graph/*graph* *bootstrap*]
+                      (graph/route-handler (first (routes handler)) handler method path)))]
+      (current (assoc request :uri path)))))
 
 
 (defn bootstrap-fixture

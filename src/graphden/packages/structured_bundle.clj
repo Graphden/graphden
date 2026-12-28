@@ -1004,6 +1004,24 @@
             rows))))
 
 
+(defn- unbound-installed-aliases
+  "An unmodified copy in another namespace retains the installed declaration.
+   A primitive input type alone does not establish an authored child."
+  [storage paths definitions candidates]
+  (let [claims (into {} (keep (fn [{:keys [installed] :as entry}]
+                                (when installed [(:id installed) entry]))) definitions)
+        copies (into #{} (keep (fn [{:keys [id name namespace-id parent-ids] :as row}]
+                                 (when-let [claim (claims (first parent-ids))]
+                                   (let [path (paths namespace-id)]
+                                     (when (and (plain-alias? row) (seq path) (not= path (:namespace claim))
+                                                (= name (clojure.core/name (:name claim)))
+                                                (= id (ids/fn-id path (:name claim))))
+                                       id))))) candidates)]
+    (if (seq copies)
+      (reduce disj copies (map :fn-id (view/authorized-bindings storage copies 8192)))
+      #{})))
+
+
 (defn export-whole-definitions
   "Encode authorable structured children in an already authorized graph snapshot.
    Resolve every composition header before returning the bundle."
@@ -1013,11 +1031,13 @@
                       (export-installed ctx catalog definitions fn-rows paths)
                       (export-stock-definitions ctx definitions fn-rows paths))
         primitive-types (::owned/primitive-input-types (meta (:base-fns ctx)))
-        authorable (filterv (fn [{:keys [id parent-ids input-type-fn-id]}]
+        candidates (filterv (fn [{:keys [id parent-ids input-type-fn-id]}]
                               (and input-type-fn-id (= 1 (count parent-ids))
                                    (= input-type-fn-id (get primitive-types (first parent-ids)))
                                    (not (owned/owned-fn-id? id))))
                             fn-rows)
+        copies (unbound-installed-aliases (:storage ctx) paths definitions candidates)
+        authorable (remove (comp copies :id) candidates)
         graph-owners (into #{} (map :id) authorable)
         derived (filterv registry-module/derived-owner? fn-rows)
         derived-ids (set (map :id derived))

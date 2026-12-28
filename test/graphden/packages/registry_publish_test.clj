@@ -43,10 +43,14 @@
   [t]
   (if-let [catalog (get-in *bootstrap* [:ctx :stock-source])]
     (let [deny (fn [& _] (throw (ex-info "Not a catalog read" {:type :authz/forbidden})))
+          readable? (fn [base branch owner]
+                      (or (contains? (:fns catalog) owner)
+                          (when-let [row (sp/read-entity (vs/->VersionedStorage base branch) :fn owner)]
+                            (tc/platform-tier? (:org-id row)))))
           read-source (fn [base branch owners limit]
                         (when-not (and (= {:operation :source :branch branch :owners owners} (authority/current base))
                                        (= branch (:branch catalog))
-                                       (every? #(contains? (:fns catalog) %) owners))
+                                       (every? (partial readable? base branch) owners))
                           (deny))
                         (sp/query-bounded-entities (vs/->VersionedStorage base branch)
                                                    :input-binding {:fn-id (vec owners)} limit))
@@ -181,7 +185,11 @@
                             {:pkg-name "sec.pkg" :pkg-version "1.0.0"})]
         (is (true? (:ok res)))
         (is (= [{:fn :secret-leaf :arg :in}] (:needs-definition res))
-            "the installer is told which secrets to define")))))
+            "the installer is told which secrets to define")
+        (let [exported (installed/execute-with-named-args (:ctx *bootstrap*) (get all-name->id :export-graph) {})
+              copies (filter #(= "sectest@1-0-0" (:namespace %)) (:fns exported))]
+          (is (= [(assoc (first (:fns bundle)) :namespace "sectest@1-0-0")] (vec copies))
+              "An installed alias survives a whole-graph export without exposing a secret value"))))))
 
 
 (deftest publish-refuses-a-breaking-change-inside-the-caret-range
@@ -273,7 +281,7 @@
   ;; same `:publish-packages` capability at the core — otherwise an org member
   ;; explicitly DENIED publish rights could still permanently erase the org's
   ;; published versions (a within-org missing-authorization escalation).
-  (let [{:keys [ctx all-name->id]} *bootstrap*
+  (let [{:keys [all-name->id]} *bootstrap*
         apply-id (get all-name->id :withdraw-package-apply)
         mk! (fn [nm]
               (:id (sp/create-entity (storage) :package-version
@@ -285,7 +293,7 @@
         (install-publication-policy! (constantly false))
         (with-tenant-reader "org-wd-test"
           (let [pid (mk! "wd.denied")
-                ex (try (installed/execute-with-named-args ctx apply-id {:id pid})
+                ex (try (installed/execute-with-named-args (:ctx *bootstrap*) apply-id {:id pid})
                         nil
                         (catch clojure.lang.ExceptionInfo e e))]
             (is (some? ex) "withdraw threw")
@@ -298,7 +306,7 @@
         (install-publication-policy! (fn [cap] (= cap :publish-packages)))
         (with-tenant-reader "org-wd-test"
           (let [pid (mk! "wd.allowed")]
-            (installed/execute-with-named-args ctx apply-id {:id pid})
+            (installed/execute-with-named-args (:ctx *bootstrap*) apply-id {:id pid})
             (is (empty? (sp/query-entities (storage) :package-version {:name "wd.allowed"}))
                 "the version is gone after an authorized withdraw")))
         (finally (install-publication-policy! nil))))))

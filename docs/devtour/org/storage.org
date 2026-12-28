@@ -7,7 +7,7 @@ Protocols, rows, traversal, and change notifications.
 
 after: executor
 
-[[file:index.org][index]] · ~78 min
+[[file:index.org][index]] · ~73 min
 
 * 1. extend-builder
 :PROPERTIES:
@@ -64,13 +64,13 @@ Locks the target database, refuses an occupied graph and installs the verified r
 :PROPERTIES:
 :CUSTOM_ID: storage/validate-view!
 :FILE: src/graphden/versioning/storage/input.clj
-:LINE: 190
-:MINS: 3.1
+:LINE: 191
+:MINS: 2.9
 :END:
 
 Checks scoped field paths, occupied prefixes and public name collisions, including inherited rows. The writer and merge transaction call this validator under locks. The input analyzer checks recursive reference availability and callable types.
 
-- source :: [[file:../../../src/graphden/versioning/storage/input.clj::(defn validate-view!][src/graphden/versioning/storage/input.clj:190]]
+- source :: [[file:../../../src/graphden/versioning/storage/input.clj::(defn validate-view!][src/graphden/versioning/storage/input.clj:191]]
 - see also :: [[file:types.org::#types/remaining-input][remaining-input]]
 
 * 6. Storage
@@ -143,13 +143,13 @@ Implements ~DataSchema~ with immutable maps of entities, enums, entity UUIDs, an
 :PROPERTIES:
 :CUSTOM_ID: storage/extend-builder~2
 :FILE: src/graphden/schema/graph/schema.clj
-:LINE: 645
-:MINS: 11.5
+:LINE: 429
+:MINS: 9.2
 :END:
 
 Declares the graph entities, their fields, reference edges, and uniqueness constraints. The schema builder turns these declarations into database tables and indexes. Retired-field declarations prevent obsolete columns such as ~binding.rename-to~ from being recreated.
 
-- source :: [[file:../../../src/graphden/schema/graph/schema.clj::(defn extend-builder][src/graphden/schema/graph/schema.clj:645]]
+- source :: [[file:../../../src/graphden/schema/graph/schema.clj::(defn extend-builder][src/graphden/schema/graph/schema.clj:429]]
 
 * 12. valid-type?
 :PROPERTIES:
@@ -167,26 +167,26 @@ Checks actual field values against declared storage types. Known types have pred
 :PROPERTIES:
 :CUSTOM_ID: storage/ExecutionGraphResult
 :FILE: src/graphden/storage/protocol/graph.clj
-:LINE: 86
+:LINE: 75
 :MINS: 0.7
 :END:
 
 Defines the resolved execution-graph result: entity collections together with indexes by function and [[file:glossary.org::#term/binding][binding]]. Both generic and PostgreSQL resolvers return this same structure.
 
-- source :: [[file:../../../src/graphden/storage/protocol/graph.clj::(defrecord ExecutionGraphResult][src/graphden/storage/protocol/graph.clj:86]]
+- source :: [[file:../../../src/graphden/storage/protocol/graph.clj::(defrecord ExecutionGraphResult][src/graphden/storage/protocol/graph.clj:75]]
 - same file :: [[file:storage.org::#storage/->execution-graph][->execution-graph]], [[file:storage.org::#storage/process-fn-node][process-fn-node]], [[file:storage.org::#storage/resolve-execution-graph-bfs][resolve-execution-graph-bfs]]
 
 * 14. ->execution-graph
 :PROPERTIES:
 :CUSTOM_ID: storage/->execution-graph
 :FILE: src/graphden/storage/protocol/graph.clj
-:LINE: 96
-:MINS: 1.8
+:LINE: 85
+:MINS: 1.6
 :END:
 
 Assembles an execution-graph result and its lookup indexes from loaded entity collections. Both resolver implementations share this construction step.
 
-- source :: [[file:../../../src/graphden/storage/protocol/graph.clj::(defn ->execution-graph][src/graphden/storage/protocol/graph.clj:96]]
+- source :: [[file:../../../src/graphden/storage/protocol/graph.clj::(defn ->execution-graph][src/graphden/storage/protocol/graph.clj:85]]
 - same file :: [[file:storage.org::#storage/ExecutionGraphResult][ExecutionGraphResult]], [[file:storage.org::#storage/process-fn-node][process-fn-node]], [[file:storage.org::#storage/resolve-execution-graph-bfs][resolve-execution-graph-bfs]]
 - referenced from :: [[file:storage.org::#storage/resolve-execution-graph~2][resolve-execution-graph]]
 
@@ -194,13 +194,13 @@ Assembles an execution-graph result and its lookup indexes from loaded entity co
 :PROPERTIES:
 :CUSTOM_ID: storage/process-fn-node
 :FILE: src/graphden/storage/protocol/graph.clj
-:LINE: 149
-:MINS: 2.2
+:LINE: 126
+:MINS: 1.3
 :END:
 
 Collects the outgoing references of one function: parents, type references, and functions referenced by [[file:glossary.org::#term/binding][bindings]] or list items. The reachable-graph traversal uses these edges to decide which functions to visit next.
 
-- source :: [[file:../../../src/graphden/storage/protocol/graph.clj::(defn process-fn-node][src/graphden/storage/protocol/graph.clj:149]]
+- source :: [[file:../../../src/graphden/storage/protocol/graph.clj::(defn process-fn-node][src/graphden/storage/protocol/graph.clj:126]]
 - same file :: [[file:storage.org::#storage/ExecutionGraphResult][ExecutionGraphResult]], [[file:storage.org::#storage/->execution-graph][->execution-graph]], [[file:storage.org::#storage/resolve-execution-graph-bfs][resolve-execution-graph-bfs]]
 - referenced from :: [[file:storage.org::#storage/reachable-fns-sql][reachable-fns-sql]]
 
@@ -208,26 +208,26 @@ Collects the outgoing references of one function: parents, type references, and 
 :PROPERTIES:
 :CUSTOM_ID: storage/resolve-execution-graph-bfs
 :FILE: src/graphden/storage/protocol/graph.clj
-:LINE: 176
-:MINS: 2.3
+:LINE: 140
+:MINS: 2.0
 :END:
 
 Traverses the [[file:glossary.org::#term/reachable-graph][reachable graph]] [[file:glossary.org::#term/reachable-graph][breadth first]] ([[file:glossary.org::#term/reachable-graph][BFS]]): visit the current functions, collect their references, then visit previously unseen targets. PostgreSQL's [[file:glossary.org::#term/cte][recursive query]] implements the same edge traversal in the database.
 
-- source :: [[file:../../../src/graphden/storage/protocol/graph.clj::(defn resolve-execution-graph-bfs][src/graphden/storage/protocol/graph.clj:176]]
+- source :: [[file:../../../src/graphden/storage/protocol/graph.clj::(defn resolve-execution-graph-bfs][src/graphden/storage/protocol/graph.clj:140]]
 - same file :: [[file:storage.org::#storage/ExecutionGraphResult][ExecutionGraphResult]], [[file:storage.org::#storage/->execution-graph][->execution-graph]], [[file:storage.org::#storage/process-fn-node][process-fn-node]]
 
 * 17. resolve-execution-graph
 :PROPERTIES:
 :CUSTOM_ID: storage/resolve-execution-graph
 :FILE: src/graphden/storage/protocol/generic_graph.clj
-:LINE: 36
+:LINE: 31
 :MINS: 1.5
 :END:
 
 Implements reachable-graph resolution using generic row loaders and [[file:glossary.org::#term/reachable-graph][breadth-first]] traversal. It works with any ~StorageCRUD~ backend, but the number of database calls grows with the visited graph. The PostgreSQL-specific resolver below batches those reads.
 
-- source :: [[file:../../../src/graphden/storage/protocol/generic_graph.clj::(defn resolve-execution-graph][src/graphden/storage/protocol/generic_graph.clj:36]]
+- source :: [[file:../../../src/graphden/storage/protocol/generic_graph.clj::(defn resolve-execution-graph][src/graphden/storage/protocol/generic_graph.clj:31]]
 - see also :: [[file:storage.org::#storage/StorageCRUD][StorageCRUD]]
 
 * 18. ensure-marker!
@@ -246,13 +246,13 @@ Prepares bounded session-incarnation evidence before owning a repeatable-read tr
 :PROPERTIES:
 :CUSTOM_ID: storage/PostgresStorage
 :FILE: src/graphden/storage/postgres/core.clj
-:LINE: 167
+:LINE: 165
 :MINS: 14.2
 :END:
 
 Implements the storage [[file:glossary.org::#term/protocol][protocols]] for PostgreSQL, mostly by delegating each method to a helper. Its ~ExecutionGraph~ implementation selects the optimized PostgreSQL resolver rather than the generic traversal. Read the [[file:glossary.org::#term/protocol][protocol]] headings to distinguish lifecycle, row operations, constraints, and graph resolution.
 
-- source :: [[file:../../../src/graphden/storage/postgres/core.clj::(defrecord PostgresStorage][src/graphden/storage/postgres/core.clj:167]]
+- source :: [[file:../../../src/graphden/storage/postgres/core.clj::(defrecord PostgresStorage][src/graphden/storage/postgres/core.clj:165]]
 
 * 20. do-initialize
 :PROPERTIES:
@@ -270,13 +270,13 @@ Compares the declared schema with stored metadata and applies the required datab
 :PROPERTIES:
 :CUSTOM_ID: storage/reachable-fns-sql
 :FILE: src/graphden/storage/postgres/graph.clj
-:LINE: 44
-:MINS: 4.4
+:LINE: 11
+:MINS: 4.3
 :END:
 
 Builds a [[file:glossary.org::#term/cte][recursive SQL]] [[file:glossary.org::#term/cte][common table expression]] ([[file:glossary.org::#term/cte][CTE]]) that follows outgoing references from the starting function and returns reachable function IDs. Compare its edge list with ~process-fn-node~ to check that SQL and Clojure traversals include the same dependencies.
 
-- source :: [[file:../../../src/graphden/storage/postgres/graph.clj::(def ^:private reachable-fns-sql][src/graphden/storage/postgres/graph.clj:44]]
+- source :: [[file:../../../src/graphden/storage/postgres/graph.clj::(def ^:private reachable-fns-sql][src/graphden/storage/postgres/graph.clj:11]]
 - see also :: [[file:storage.org::#storage/process-fn-node][process-fn-node]]
 - same file :: [[file:storage.org::#storage/resolve-execution-graph~2][resolve-execution-graph]]
 
@@ -284,13 +284,13 @@ Builds a [[file:glossary.org::#term/cte][recursive SQL]] [[file:glossary.org::#t
 :PROPERTIES:
 :CUSTOM_ID: storage/resolve-execution-graph~2
 :FILE: src/graphden/storage/postgres/graph.clj
-:LINE: 118
-:MINS: 4.6
+:LINE: 83
+:MINS: 3.7
 :END:
 
 Runs the [[file:glossary.org::#term/cte][recursive query]] for reachable function IDs, checks the graph-size limit, then loads related entity rows in batches and assembles the result. Batching keeps database round trips independent of the number of visited functions.
 
-- source :: [[file:../../../src/graphden/storage/postgres/graph.clj::(defn resolve-execution-graph][src/graphden/storage/postgres/graph.clj:118]]
+- source :: [[file:../../../src/graphden/storage/postgres/graph.clj::(defn resolve-execution-graph][src/graphden/storage/postgres/graph.clj:83]]
 - see also :: [[file:storage.org::#storage/->execution-graph][->execution-graph]]
 - same file :: [[file:storage.org::#storage/reachable-fns-sql][reachable-fns-sql]]
 

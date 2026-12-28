@@ -52,13 +52,13 @@ Provides core's single-token [[file:glossary.org::#term/auth][authentication]] b
 :PROPERTIES:
 :CUSTOM_ID: platform/cloud-forbidden-effects
 :FILE: src/graphden/executor/compile_runtime.clj
-:LINE: 1329
+:LINE: 1331
 :MINS: 2.9
 :END:
 
 Lists [[file:glossary.org::#term/effect][effects]] forbidden for sandboxed graph execution, including environment, I/O, network, process, and raw SQL access. Core's ~record-effect!~ enforces the currently allowed set; the [[file:glossary.org::#term/integrant][addon]] selects that set. ~:raw-sql~ is separate from controlled database operations.
 
-- source :: [[file:../../../src/graphden/executor/compile_runtime.clj::(def cloud-forbidden-effects][src/graphden/executor/compile_runtime.clj:1329]]
+- source :: [[file:../../../src/graphden/executor/compile_runtime.clj::(def cloud-forbidden-effects][src/graphden/executor/compile_runtime.clj:1331]]
 - same file :: [[file:executor.org::#executor/execute~2][execute]], [[file:executor.org::#executor/registry][registry]], [[file:executor.org::#executor/rebuild!][rebuild!]], [[file:executor.org::#executor/record-effect!][record-effect!]]
 - referenced from :: [[file:executor.org::#executor/record-effect!][record-effect!]]
 
@@ -139,13 +139,13 @@ Relays branch and organisation [[file:glossary.org::#term/invalidation][invalida
 :PROPERTIES:
 :CUSTOM_ID: platform/RemoteStorage
 :FILE: src/graphden/storage/remote/core.clj
-:LINE: 215
+:LINE: 213
 :MINS: 5.0
 :END:
 
 Implements read-only ~StorageCRUD~ over graph rows fetched from the hub through HTTP. Lazy lookup indexes belong to the same immutable snapshot as the rows, so repeated owner lookups avoid full-table scans and refresh cannot mix query generations. Writes are rejected. ~refresh!~ replaces the in-memory bundle, and the [[file:glossary.org::#term/sse][SSE]] relay described above triggers refresh after [[file:glossary.org::#term/invalidation][invalidation]] events.
 
-- source :: [[file:../../../src/graphden/storage/remote/core.clj::(defrecord RemoteStorage][src/graphden/storage/remote/core.clj:215]]
+- source :: [[file:../../../src/graphden/storage/remote/core.clj::(defrecord RemoteStorage][src/graphden/storage/remote/core.clj:213]]
 - see also :: [[file:storage.org::#storage/StorageCRUD][StorageCRUD]]
 
 * 12. start-byo!

@@ -91,13 +91,13 @@ Reads endpoint metadata from the service handle and adds the starting executor's
 :PROPERTIES:
 :CUSTOM_ID: services/dependency-closure
 :FILE: src/graphden/storage/protocol/generic_constraints.clj
-:LINE: 125
+:LINE: 119
 :MINS: 3.3
 :END:
 
 Loads a referenced function's execution graph in one batch, then walks execution dependencies in memory for cycle detection. Identity-only references are excluded because naming a service does not execute it. Constraint-vector type names are resolved during traversal.
 
-- source :: [[file:../../../src/graphden/storage/protocol/generic_constraints.clj::(defn dependency-closure][src/graphden/storage/protocol/generic_constraints.clj:125]]
+- source :: [[file:../../../src/graphden/storage/protocol/generic_constraints.clj::(defn dependency-closure][src/graphden/storage/protocol/generic_constraints.clj:119]]
 
 * 8. check-liveness!
 :PROPERTIES:

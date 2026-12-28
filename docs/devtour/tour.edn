@@ -276,9 +276,8 @@
            the resulting function returns 3 without asking the caller for numbers.
 
            An appendable list uses `:list-builder` instead. Its operands have separate
-           identities, so a later edit can change one of them. When reading an old snapshot,
-           follow the original `binding` and `binding-list-item` rows through the
-           list migration to the constructor and its input paths.
+           identities, so a later edit can change one of them. Follow the input binding
+           to its list constructor and read the ordered operand paths on that constructor.
 
            The executor compiles this description into a callable Clojure function. References
            prepare deferred inputs: an `:if` implementation reads only its selected branch, so the
@@ -636,7 +635,7 @@
            Ownership is checked again after waiting. Cache invalidation, notifications and type
            diagnostics are published after commit, with compilation outside the writer lock."}
     {:ns graphden.versioning.storage.resolution :defn entity-config
-     :say "Lists the versioned entities: `:fn`, `:fn-slot`, `:binding`, `:binding-list-item`, and
+     :say "Versioned entities include `:fn`, `:fn-slot`, `:input-binding`, and
            `:resource-override`. For each entity it distinguishes identity fields in the base table
            from `version-data-fields` stored in [version rows](#term/branch-view). Resolution and
            writes use this configuration."}
@@ -661,12 +660,11 @@
      :say "Returns true when a function or one of its ancestors has `:branch-local? true`. Merge
            resolution uses that effective flag to exclude branch-specific configuration. Setting false
            on a descendant does not cancel a true flag inherited from an ancestor."}
-    {:ns graphden.versioning.storage.uniqueness :defn check-list-item-position-collisions!
-     :say "Checks list-item position uniqueness in the [resolved branch view](#term/branch-view). Both
-           ordinary writes and merges use this check. A database constraint across all branches would
-           prevent legitimate divergence; the write path therefore serializes the branch-specific
-           check and write with an [advisory lock](#term/advisory-lock). Function-name uniqueness uses
-           the same approach."}
+    {:ns graphden.versioning.storage.uniqueness :defn check-fn-name-collisions!
+     :say "Checks function names within a namespace in the [resolved branch view](#term/branch-view).
+           Independent branches may use a name for different functions. When writes or merges
+           bring those functions into one view, the check catches collisions before commit.
+           The write path holds an [advisory lock](#term/advisory-lock) during this check."}
     {:ns graphden.versioning.storage.uniqueness :defn check-resource-override-path-collision!
      :say "Checks that a branch view has at most one resource override per asset path.
            `:resource-override` stores replacement JS/CSS content; `:read-resource-overridable`
@@ -963,10 +961,10 @@
            before capturing a fresh authorized closure. The apply command compares the winning
            version basis, checks the proposed literal with the analyzer and inserts one row."
      :see [[:crud "read-input"] [:types "analyze-effective-input"]]}
-    {:ns graphden.crud.structured-input-rename :defn proposal
-     :say "Resolves the visible input path to its stable address and verifies the new name
-           resolves to that same address. A separate versioned row carries the public name.
-           Restoring the declared or inherited name removes the local override."
+    {:ns graphden.crud.structured-input :defn rename-address
+     :say "Resolves the editor path to a stable address. A free field uses its public route.
+           An occupied field uses the visible binding that owns the path. The metadata writer
+           can change the label without changing which field receives the value."
      :see [[:crud "with-plan"] [:types "analyze-effective-input"]]}
     {:ns graphden.input.storage :defn with-current-binding!
      :say "Opens the semantic graph writer transaction before acquiring the structured binding
@@ -978,7 +976,7 @@
            A direct child of a boot-certified package input inherits its immutable fields.
            Each named write requires fresh source and branch authorization. Each action has its
            own preview basis. Stale or unavailable commands receive value-free errors."
-     :see [[:crud "with-current-binding!"] [:crud "with-plan"] [:crud "proposal"]]}
+     :see [[:crud "with-current-binding!"] [:crud "with-plan"] [:crud "rename-address"]]}
     {:ns graphden.input.repeated-call :defn groups
      :say "The MCP handler tests a command result and then reports success or failure.
            These reads share one invocation when their checked programs and request source
@@ -1217,18 +1215,17 @@
            installation. Each mounted handler keeps its own branch storage and each
            request gets its own invocation cache."
      :see [[:packages "register-linked-types!"] [:crud "groups"]]}
-    {:ns graphden.packages.sync :defn sync-fn-entities-from-packages!
-     :say "Synchronizes packaged definitions into storage, repairs moved identities, removes unused
-           retired definitions, and checks types in [dependency order](#term/topological-order).
-           Packages on disk describe the desired state. Test bootstraps may skip the full type sweep;
-           production boot and `bb type-sweep` run it explicitly."
+    {:ns graphden.packages.sync :defn sync-graph-bundle!
+     :say "Imports a graph in one transaction. A composed function declares its bindings in
+           `:bind`. The loader checks references against the authorized functions available
+           to the caller before publishing the new namespace."
      :see [[:types "check-all-defs!"] [:versioning "repoint-refs!"]]}
 
     ;; --- Export & distribution: the loader's inverse -------------------
     {:ns graphden.packages.export :defn records->fn-defs
-     :say "Converts stored graph records back into function definitions for export and distribution.
-           Parsing the exported definitions must reconstruct the same graph: `parse(export(parse(x)))
-           == parse(x)`. The corpus test verifies this property on actual packages."}
+     :say "Reconstructs standalone types and native declarations from their rows. Exporting
+           a composed function requires its checked body, including nested input paths.
+           This function rejects such rows to prevent an incomplete export."}
     {:ns graphden.packages.export :defn ref-kw
      :say "Chooses an unqualified [keyword](#term/edn) for a unique reference name and a
            namespace-qualified [keyword](#term/edn) when names repeat. Some version-qualified
@@ -1348,7 +1345,7 @@
      :say "Loads core, web, app, [addon](#term/integrant) packages, and external packages from the
            operator manifest. The following [base-function](#term/base-function) and function-entity
            components register implementations and synchronize graph definitions into storage."
-     :see [[:packages "load-packages"] [:packages "sync-fn-entities-from-packages!"]]}
+     :see [[:packages "load-packages"] [:packages "sync-graph-bundle!"]]}
 
     {:ns graphden.system.init.exec :defn ig/init-key :dispatch :exec/context
      :say "Builds the base [execution context](#term/context), including [authentication](#term/auth),

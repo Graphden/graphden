@@ -7,7 +7,7 @@ Loading, graph-backed controls, actions, forms, and preferences.
 
 after: web, layout
 
-[[file:index.org][index]] · ~238 min
+[[file:index.org][index]] · ~237 min
 
 * 1. initGraph
 :PROPERTIES:
@@ -122,13 +122,13 @@ Loads a [[file:glossary.org::#term/htmx][server-rendered HTML fragment]] into a 
 :PROPERTIES:
 :CUSTOM_ID: editor/loadRowActionsContent
 :FILE: resources/packages/app/editor/editor-row-actions.js
-:LINE: 460
-:MINS: 3.8
+:LINE: 449
+:MINS: 3.6
 :END:
 
 Loads the row-action menu as a server fragment, caching HTML by request URL. Compatibility for adding a parent is recalculated against current client lookups rather than trusted from stale HTML. See [[file:../../../docs/EDITOR_ROW_ACTIONS.md][row actions]].
 
-- source :: [[file:../../../resources/packages/app/editor/editor-row-actions.js::async function loadRowActionsContent(host, fnId, context, opts) {][resources/packages/app/editor/editor-row-actions.js:460]]
+- source :: [[file:../../../resources/packages/app/editor/editor-row-actions.js::async function loadRowActionsContent(host, fnId, context, opts) {][resources/packages/app/editor/editor-row-actions.js:449]]
 
 * 10. publishHttpHost
 :PROPERTIES:
@@ -422,13 +422,13 @@ The current root card opens the server's remaining input projection in the exist
 :PROPERTIES:
 :CUSTOM_ID: editor/openStructuredInputPopover
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 207
-:MINS: 12.5
+:LINE: 344
+:MINS: 11.2
 :END:
 
 Uses the shared inline popover to bind, edit, remove or rename an input confirmed by the current subtree. Edit preloads the stored literal or function reference. The field type determines which JSON values need wire tags. Edit and removal compare the displayed version with the preview. The editor repeats the command with its preview basis, then reloads the graph. A refused proposal keeps the draft in the popover.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {][resources/packages/app/editor/editor-edit-structured-input.js:207]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {][resources/packages/app/editor/editor-edit-structured-input.js:344]]
 - see also :: [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]], [[file:crud.org::#crud/with-plan][with-plan]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
 - same file :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]]
 - referenced from :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
@@ -437,13 +437,13 @@ Uses the shared inline popover to bind, edit, remove or rename an input confirme
 :PROPERTIES:
 :CUSTOM_ID: editor/structuredJsonCommand
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 74
+:LINE: 163
 :MINS: 5.3
 :END:
 
 A UUID and a string look alike in JSON. A request header also needs a text key where a record would use a keyword. Follow the declared types down the draft to see when the editor encodes the whole value. Bind, Edit and Run use the same conversion for dictionaries and lists. Repeat a run with a list of records and check that each UUID reopens as a string in the JSON draft and returns to a UUID on submission. For a set, enter a JSON array. The editor tags the set and checks for repeated members after converting the elements.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredJsonCommand(value, type) {][resources/packages/app/editor/editor-edit-structured-input.js:74]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredJsonCommand(value, type) {][resources/packages/app/editor/editor-edit-structured-input.js:163]]
 - see also :: [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]], [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]]
 - same file :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]]
 - referenced from :: [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]]
@@ -452,13 +452,13 @@ A UUID and a string look alike in JSON. A request header also needs a text key w
 :PROPERTIES:
 :CUSTOM_ID: editor/structuredJsonDraft
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 162
+:LINE: 251
 :MINS: 2.8
 :END:
 
 Reopen a saved record with a UUID and a map of text headers. The editor displays ordinary JSON only when the declared type lets it recover every tag. When a map accepts arbitrary keys, a text key and a keyword may share a spelling. The editor keeps Tagged JSON in that case.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredJsonDraft(node, type) {][resources/packages/app/editor/editor-edit-structured-input.js:162]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredJsonDraft(node, type) {][resources/packages/app/editor/editor-edit-structured-input.js:251]]
 - see also :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
 - same file :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]]
 - referenced from :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]]
@@ -467,13 +467,13 @@ Reopen a saved record with a UUID and a map of text headers. The editor displays
 :PROPERTIES:
 :CUSTOM_ID: editor/structuredScalarControl
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 442
+:LINE: 554
 :MINS: 3.8
 :END:
 
 The value selector distinguishes text from a keyword with the same spelling. Try ~:demo/name~ in both modes and compare the payloads. Null supplies a value, while Omit leaves the field out of the request. Restoring a draft restores both the selected mode and the text.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredScalarControl(host, input, modes, caption, allowMissing = false) {][resources/packages/app/editor/editor-edit-structured-input.js:442]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredScalarControl(host, input, modes, caption, allowMissing = false) {][resources/packages/app/editor/editor-edit-structured-input.js:554]]
 - see also :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
 - same file :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]]
 
@@ -551,13 +551,13 @@ Asks ~/api/value-form~ for a widget appropriate to the [[file:glossary.org::#ter
 :PROPERTIES:
 :CUSTOM_ID: editor/writeBindingFields
 :FILE: resources/packages/app/editor/editor-edit-modes.js
-:LINE: 570
-:MINS: 2.6
+:LINE: 587
+:MINS: 3.1
 :END:
 
 Follow a user saving a literal input: this writer targets its function and slot, creating an own binding with POST or updating an existing one with PUT. ~authMutate~ sends the form body through ~authFetch~; ~editor-branch-context.js~ attaches the current branch to API requests. The public handler is composed in [[file:../../../resources/packages/web/crud-write/fns.edn][web/crud-write/fns.edn]]: parse, reject unsafe changes, apply the write, then invalidate and notify. Versioned storage records the change in that branch. Ordinary type diagnostics can accompany a successful save; structural or secret-flow violations reject it. The caller reloads rows and lookups, then layout and rendering show the new value. Use the reading route in [[file:../../../docs/devtour/README.md][setup]] to follow the whole round trip.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-modes.js::async function writeBindingFields(arg, fields, opts) {][resources/packages/app/editor/editor-edit-modes.js:570]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-modes.js::async function writeBindingFields(arg, fields, opts = {}) {][resources/packages/app/editor/editor-edit-modes.js:587]]
 - see also :: [[file:web.org::#web/write-rej][write-rej]], [[file:versioning.org::#versioning/VersionedStorage][VersionedStorage]], [[file:crud.org::#crud/type-check-fn-after-mutation!][type-check-fn-after-mutation!]], [[file:crud.org::#crud/notify-after-write!][notify-after-write!]], [[file:editor.org::#editor/buildLookups][buildLookups]], [[file:editor.org::#editor/fetchBackendLayout][fetchBackendLayout]]
 - same file :: [[file:editor.org::#editor/enterArgValueEditMode][enterArgValueEditMode]]
 - referenced from :: [[file:editor.org::#editor/enterArgValueEditMode][enterArgValueEditMode]]
@@ -566,13 +566,13 @@ Follow a user saving a literal input: this writer targets its function and slot,
 :PROPERTIES:
 :CUSTOM_ID: editor/gdEnterDiffMode
 :FILE: resources/packages/app/editor/editor-diff-mode.js
-:LINE: 538
+:LINE: 524
 :MINS: 2.7
 :END:
 
 Loads grouped differences for a selected comparison branch. Explorer badges, canvas highlights, field changes, [[file:glossary.org::#term/effect][effect]] changes, and review comments use this data; comparison-only functions appear as additional display rows. Reads and edits still target the current branch. The account, organization and branch stamp rejects late comparison replies after a context change; authentication change clears the mode. The comparison menu provides review and merge actions.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-diff-mode.js::async function gdEnterDiffMode(otherBranch) {][resources/packages/app/editor/editor-diff-mode.js:538]]
+- source :: [[file:../../../resources/packages/app/editor/editor-diff-mode.js::async function gdEnterDiffMode(otherBranch) {][resources/packages/app/editor/editor-diff-mode.js:524]]
 - see also :: [[file:editor.org::#editor/mountDiffItem][mountDiffItem]], [[file:editor.org::#editor/selectDiffLens][selectDiffLens]]
 - referenced from :: [[file:editor.org::#editor/mountDiffItem][mountDiffItem]], [[file:editor.org::#editor/selectDiffLens][selectDiffLens]]
 
@@ -729,13 +729,13 @@ The retained legacy selective-copy compatibility path keeps only the chosen comp
 :PROPERTIES:
 :CUSTOM_ID: editor/apply!
 :FILE: src/graphden/editor/component_creation.clj
-:LINE: 314
+:LINE: 300
 :MINS: 1.9
 :END:
 
 Rebuilds the manifest, the fixed list of proposed objects and UUIDs, while holding the graph writer lock. It rejects a changed user, branch, source snapshot or existing identity. One transaction through the existing [[file:glossary.org::#term/protocol][storage decorators]] creates all rows with ordinary access checks. Cache-publication warnings preserve a successful commit and its identities. An internal preview lets lesson cleanup record exact new UUIDs before sending APPLY, so a lost network reply does not leave untracked objects. The explicit full bundle then activates by reference through the ordinary editor configuration; a conflict leaves the copied bundle available.
 
-- source :: [[file:../../../src/graphden/editor/component_creation.clj::(defn apply!][src/graphden/editor/component_creation.clj:314]]
+- source :: [[file:../../../src/graphden/editor/component_creation.clj::(defn apply!][src/graphden/editor/component_creation.clj:300]]
 - see also :: [[file:versioning.org::#versioning/call-with-write][call-with-write]]
 
 * 54. collect-closure

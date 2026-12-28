@@ -13,26 +13,26 @@ after: web
 :PROPERTIES:
 :CUSTOM_ID: layout/load-graph-entities-uncached
 :FILE: src/graphden/layout/data.clj
-:LINE: 348
+:LINE: 347
 :MINS: 1.0
 :END:
 
 Loads the graph entity rows needed for layout as a snapshot. Versioned storage can supply a branch-cached batch; ordinary storage uses separate entity queries. Later layout stages transform this snapshot, while the context cache avoids repeated database reads.
 
-- source :: [[file:../../../src/graphden/layout/data.clj::(defn load-graph-entities-uncached][src/graphden/layout/data.clj:348]]
+- source :: [[file:../../../src/graphden/layout/data.clj::(defn load-graph-entities-uncached][src/graphden/layout/data.clj:347]]
 - same file :: [[file:layout.org::#layout/derive-fn-slot-views][derive-fn-slot-views]]
 
 * 2. derive-fn-slot-views
 :PROPERTIES:
 :CUSTOM_ID: layout/derive-fn-slot-views
 :FILE: src/graphden/layout/data.clj
-:LINE: 276
+:LINE: 275
 :MINS: 5.0
 :END:
 
 Derives each function's visible argument rows from inherited [[file:glossary.org::#term/slot][slots]] and effective [[file:glossary.org::#term/binding][bindings]]. Nearer [[file:glossary.org::#term/binding][bindings]] override more distant ones. ~:source-id~ retains the declaring ancestor's provenance for inherited [[file:glossary.org::#term/slot][slots]]; it is not simply the current displayed function ID.
 
-- source :: [[file:../../../src/graphden/layout/data.clj::(defn derive-fn-slot-views][src/graphden/layout/data.clj:276]]
+- source :: [[file:../../../src/graphden/layout/data.clj::(defn derive-fn-slot-views][src/graphden/layout/data.clj:275]]
 - same file :: [[file:layout.org::#layout/load-graph-entities-uncached][load-graph-entities-uncached]]
 - referenced from :: [[file:editor.org::#editor/createFnOverlay][createFnOverlay]]
 
@@ -54,13 +54,13 @@ Walks the requested node expansions with cycle protection and collects graph ele
 :PROPERTIES:
 :CUSTOM_ID: layout/emit-root-deep-frees!
 :FILE: src/graphden/layout/builder_helpers.clj
-:LINE: 1131
+:LINE: 1127
 :MINS: 5.7
 :END:
 
 Adds placeholders for required public inputs reached through bound references, including required [[file:glossary.org::#term/hof][HOF]] [[file:glossary.org::#term/capture][captures]] reported by ~surface/public-free-entries~. Optional [[file:glossary.org::#term/capture][captures]] do not create required holes. The placeholder keeps the inner [[file:glossary.org::#term/slot][slot]] identity while targeting the root function so [[file:glossary.org::#term/binding][binding]] an input matches the Run form's public argument model.
 
-- source :: [[file:../../../src/graphden/layout/builder_helpers.clj::(defn emit-root-deep-frees!][src/graphden/layout/builder_helpers.clj:1131]]
+- source :: [[file:../../../src/graphden/layout/builder_helpers.clj::(defn emit-root-deep-frees!][src/graphden/layout/builder_helpers.clj:1127]]
 
 * 5. compute-layout-matrix
 :PROPERTIES:

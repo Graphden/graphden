@@ -24,7 +24,6 @@
 (def ^:private encode-id (ids/fn-id "core.system" :to-json-string))
 (def ^:private const-id (ids/fn-id "core.logic" :const))
 (def ^:private type-expression-id (ids/fn-id "core.refinements" :type-expression))
-(def ^:private get-id (ids/fn-id "core.collections" :get))
 (def ^:private zipmap-id (ids/fn-id "core.collections" :zipmap))
 (def ^:private values-path [(ids/slot-id zipmap-id :vals)])
 
@@ -107,9 +106,7 @@
 
 (defn- lookup-operand
   [analysis expressions scopes getter declared]
-  (when (domain/native? analysis scopes getter get-id
-                        '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
-                        :any #{})
+  (when (domain/key-lookup? analysis scopes getter)
     (let [paths (get-in scopes [getter :argument-paths])
           key-expr (expressions [getter (:key paths)])
           key (:value key-expr)
@@ -253,9 +250,7 @@
                    (domain/native? analysis scopes choice (ids/fn-id "core.logic" :if)
                                    '{:test :any :then a :else b} '[:union a b] #{})
                    (= [:literal :any] (literal choice :then))
-                   (domain/native? analysis scopes getter get-id
-                                   '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
-                                   :any #{})
+                   (domain/key-lookup? analysis scopes getter)
                    (= :literal (first (literal getter :key))) (keyword? (second (literal getter :key)))
                    (= [:literal nil] (literal getter :default)))
           (types/make-union [:null expected]))))))
@@ -325,9 +320,7 @@
         paths (get-in scopes [producer :argument-paths])]
     (and producer
          (= source (get-in analysis [:scopes (second scope) :bindings address :reference :source]))
-         (domain/native? analysis scopes producer get-id
-                         '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
-                         :any #{})
+         (domain/key-lookup? analysis scopes producer)
          (= :literal (get-in expressions [[producer (:key paths)] :op]))
          (= [:literal nil] ((juxt :op :value) (expressions [producer (:default paths)]))))))
 
@@ -344,9 +337,7 @@
                       (nullable-type-expression? (types/resolve-alias :type-expression)
                                                  (get-in scopes [scope :root-entry :args arg]))))
                (get-in scopes [scope :argument-paths]))
-         (domain/native? analysis scopes getter get-id
-                         '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
-                         :any #{})
+         (domain/key-lookup? analysis scopes getter)
          (= [:literal :return] ((juxt :op :value) (expressions [getter (:key paths)])))
          (= [:literal nil] ((juxt :op :value) (expressions [getter (:default paths)]))))))
 

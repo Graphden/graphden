@@ -9,7 +9,6 @@
 
 (def ^:private cond-id (ids/fn-id "core.logic" :cond))
 (def ^:private nil-id (ids/fn-id "core.logic" :nil?))
-(def ^:private get-id (ids/fn-id "core.collections" :get))
 
 
 (defn- child
@@ -44,7 +43,8 @@
         domain (first (remove #{:null} (types/union-members row)))]
     (when (and used (keyword? key) (literal? (port lookup :key) key)
                (literal? (port lookup :default) nil)
-               (native? lookup get-id '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any #{})
+               (domain/key-lookup? (implementation lookup))
+               (= (:base-fn-id (implementation lookup)) (first (get-in scopes [lookup :declaration-order])))
                (map? domain) (= #{:null domain} (set (types/union-members row)))
                (= (:expected-type binding) (get domain key)))
       (some

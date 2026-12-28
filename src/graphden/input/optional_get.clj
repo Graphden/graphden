@@ -2,6 +2,7 @@
   "A fixed missing lookup returns its optional input value without invoking it."
   (:require
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
@@ -26,10 +27,8 @@
 (defn input
   "Derive an optional value identity solely from checked ordinary V2 rows and
    the complete trusted GET ABI. Neither the implementation nor a thunk runs."
-  [graph scope {:keys [base-fn-id root-entry argument-paths argument-declarations]} node declaration]
-  (let [get-id (ids/fn-id "core.collections" :get)
-        wanted (into {} (map #(vector % [(ids/slot-id get-id %)])) [:coll :key :default])
-        bound #(get-in node [:bindings [scope (% argument-paths)]])
+  [graph scope {:keys [base-fn-id root-entry argument-paths argument-declarations] :as source-info} node declaration]
+  (let [bound #(get-in node [:bindings [scope (% argument-paths)]])
         collection (bound :coll)
         key (bound :key)
         default (bound :default)
@@ -41,12 +40,11 @@
         literal? (fn [entry value]
                    (and (= :literal (get-in entry [:reference :mode]))
                         (= {:kind :value :value value} (:expression entry))))]
-    (when (and (= get-id base-fn-id (:fn-id root-entry))
-               (= [get-id] (:parent-ids declaration)) (nil? (:return-type-fn-id declaration))
-               (= ["core.collections" :get] ((juxt :namespace :name) root-entry))
-               (lookup-abi/collection-argument root-entry 'a) (= #{} (:effects root-entry))
-               (= wanted argument-paths)
-               (= (ids/slot-id get-id :default) (get-in argument-declarations [:default :id]))
+    (when (and (= :key (:lookup-mode root-entry))
+               (= [base-fn-id] (:parent-ids declaration)) (nil? (:return-type-fn-id declaration))
+               (domain/native-source? source-info base-fn-id (:args root-entry) :any #{})
+               (lookup-abi/collection-argument root-entry 'a)
+               (= (ids/slot-id base-fn-id :default) (get-in argument-declarations [:default :id]))
                (false? (get-in argument-declarations [:default :required]))
                (literal? collection {}) (literal? key nil)
                (= :projection (get-in default [:reference :mode]))

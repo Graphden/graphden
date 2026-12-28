@@ -16,7 +16,7 @@
               (let [id (ids/fn-id module name)]
                 {:base-fn-id id
                  :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
-                 :root-entry {:fn-id id :namespace module :name name :args args :return returned :effects #{}}}))
+                 :root-entry {:fn-id id :namespace module :name name :lookup-mode (when (= name :get) :key) :args args :return returned :effects #{}}}))
         declared [:union :keyword :text [:list :any] [:map :keyword :any]]
         reader (abi "core.logic" :nil? '{:value a} :bool)
         decoder (assoc-in (abi "sample" :decode {:payload :jsonb} declared) [:root-entry :decodes-type?] true)

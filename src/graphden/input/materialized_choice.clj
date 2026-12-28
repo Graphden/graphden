@@ -11,9 +11,14 @@
   (into {} (map (fn [[ns-label name]] [(ids/fn-id ns-label name) name]))
         [["core.logic" :if] ["core.logic" :const] ["core.logic" :cond] ["core.system" :try]
          ["core.system" :call] ["core.system" :throw] ["core.collections" :assoc]
-         ["core.collections" :concat] ["core.collections" :distinct] ["core.collections" :get] ["core.collections" :sort]
+         ["core.collections" :concat] ["core.collections" :distinct] ["core.collections" :sort]
          ["core.collections" :vec] ["core.collections" :zipmap]
          ["core.hof" :filter] ["core.hof" :map] ["core.hof" :reduce]]))
+
+
+(defn- operation
+  [entry]
+  (if (= :key (:lookup-mode entry)) :lookup (natives (:fn-id entry))))
 
 
 (def ^:private fold-id (ids/fn-id "core.hof" :reduce))
@@ -86,10 +91,10 @@
                         address)
         producer (when (if (= :list read-kind) (checked-list-field? expected) (seq arms))
                    (source-scope value-address))
-        construct (natives (:fn-id (native producer)))
+        construct (operation (native producer))
         result (get-in analysis [:scopes (second producer) :signature :return])]
     (when (and (if (= :list read-kind)
-                 (contains? #{:distinct :filter :get :sort :vec} construct)
+                 (contains? #{:distinct :filter :lookup :sort :vec} construct)
                  (and (seq arms) (or (seq heavy) (= :reduce construct)) (every? types/record-type? arms)
                       (every? #(every? (fn [[k t]]
                                          (if (heavy k) (realized-field? t)
@@ -143,7 +148,7 @@
                   (let [child (source-scope addr)
                         entry (native child)
                         visited (conj seen addr)
-                        op (natives (:fn-id entry))]
+                        op (operation entry)]
                     (cond
                       (src addr) (constructed? (src addr) type visited)
                       (types/record-type? type)
@@ -151,7 +156,7 @@
                       (types/list-type? type)
                       (or (= [] (:value (literal addr)))
                           (case op
-                            :get (constructed? (lookup-field child type visited) type visited)
+                            :lookup (constructed? (lookup-field child type visited) type visited)
                             (:vec :distinct) (and (= vector-arguments (:args entry)) (= '[:list a] (:return entry)) (= #{} (:effects entry))
                                                   (constructed? (port child :coll) type visited))
                             :concat (when (and (= concat-arguments (:args entry)) (= [:list :any] (:return entry))
@@ -176,8 +181,8 @@
                         entry (native child)]
                     (or (realized-literal? (:value (literal addr)) type)
                         (when-let [from (src addr)] (next? from))
-                        (case (natives (:fn-id entry))
-                          :get (next? (lookup-field child type (conj seen addr)))
+                        (case (operation entry)
+                          :lookup (next? (lookup-field child type (conj seen addr)))
                           (:vec :distinct)
                           (and (types/list-type? type) (= vector-arguments (:args entry))
                                (= '[:list a] (:return entry)) (= #{} (:effects entry))
@@ -200,7 +205,7 @@
                 [addr seen]
                 (when (and addr (not (seen addr)))
                   (let [e (expressions addr) child (source-scope addr) entry (native child)
-                        op (natives (:fn-id entry)) output (result child)
+                        op (operation entry) output (result child)
                         next? #(known? % (conj seen addr))
                         arg #(port child %)]
                     (cond

@@ -9,7 +9,7 @@
   [module name fields result effects]
   (let [id (ids/fn-id module name)]
     {:base-fn-id id
-     :root-entry {:fn-id id :namespace module :name name :args fields :return result :effects effects}
+     :root-entry {:fn-id id :namespace module :name name :lookup-mode (when (= name :get) :key) :args fields :return result :effects effects}
      :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys fields))}))
 
 

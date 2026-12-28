@@ -8,7 +8,6 @@
     [graphden.types.validator :as validator]))
 
 
-(def ^:private lookup (ids/fn-id "core.collections" :get))
 (def ^:private branch (ids/fn-id "core.logic" :if))
 (def ^:private choice (ids/fn-id "core.logic" :cond))
 (def ^:private coalesce (ids/fn-id "core.logic" :coalesce))
@@ -56,9 +55,7 @@
         key (expressions (arg :key))]
     (when (and (= :literal (:op key)) (keyword? (:value key))
                (literal? expressions (arg :default) nil)
-               (domain/native? analysis scopes scope lookup
-                               '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
-                               :any #{}))
+               (domain/key-lookup? analysis scopes scope))
       (when-let [source (domain/value-scope analysis expressions (arg :coll))]
         [source (:value key)]))))
 

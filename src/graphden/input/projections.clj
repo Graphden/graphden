@@ -4,9 +4,9 @@
     [graphden.input.context :as context]
     [graphden.input.core :as input]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.native-input-links :as links]
     [graphden.input.signatures :as-alias signatures]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
 
@@ -276,13 +276,9 @@
   [{:keys [fn-id scopes]} [child _] domain]
   (when (and (types/record-type? domain) (= 1 (count (second child))))
     (let [root (scopes [])
-          {:keys [base-fn-id root-entry argument-paths]} (:signature-source root)
-          path (:coll argument-paths)
-          entry (get-in root [:bindings [[fn-id []] path]])
-          lookup (ids/fn-id "core.collections" :get)]
-      (and (= lookup base-fn-id (:fn-id root-entry))
-           (= ["core.collections" :get #{}] (mapv root-entry [:namespace :name :effects]))
-           (= [(ids/slot-id lookup :coll)] path)
+          path (get-in root [:signature-source :argument-paths :coll])
+          entry (get-in root [:bindings [[fn-id []] path]])]
+      (and (domain/key-lookup? (:signature-source root))
            (= :value (get-in entry [:reference :mode]))
            (uuid? (:binding-id entry))
            (= [fn-id [(:binding-id entry)]] child)

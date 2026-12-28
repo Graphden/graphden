@@ -14,6 +14,20 @@
        (= argument-paths (into {} (map (fn [name] [name [(ids/slot-id id name)]])) (keys fields)))))
 
 
+(defn key-lookup?
+  "Check the trusted lookup capability, full collection domain and physical ports."
+  ([{:keys [root-entry] :as source}]
+   (and (= :key (:lookup-mode root-entry))
+        (native-source? source (:fn-id root-entry)
+                        '{:coll [:union :null [:list :any] [:map a :any] [:set :any]]
+                          :key :any :default :any} :any #{})))
+  ([analysis scopes scope]
+   (let [source (get-in analysis [:scopes (second scope) :signature-source])
+         fields [:root-entry :base-fn-id :argument-paths]]
+     (and (key-lookup? source)
+          (= (select-keys source fields) (select-keys (get scopes scope) fields))))))
+
+
 (defn native?
   [analysis scopes scope id fields returned effects]
   (let [source (get-in analysis [:scopes (second scope) :signature-source])]

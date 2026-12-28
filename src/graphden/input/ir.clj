@@ -76,6 +76,13 @@
          (= path [(ids/slot-id id argument)] (get argument-paths argument)))))
 
 
+(defn- lookup-argument?
+  [analysis [[_ scope] path] argument]
+  (let [source (get-in analysis [:scopes scope :signature-source])]
+    (and (= path (get-in source [:argument-paths argument]))
+         (list-domain/key-lookup? source))))
+
+
 (defn- hiccup-children-type
   [analysis [[_ scope] field :as address]]
   (when (native-argument? analysis address "web.html" :hiccup :children)
@@ -209,7 +216,7 @@
               (mapped-records/->ComputedElements map-type)
               [:list map-type]))
           (and (not outer-list?) (= #{:null [:list :any]} (disj arms (first maps)))
-               (or (native-argument? analysis address "core.collections" :get :coll)
+               (or (lookup-argument? analysis address :coll)
                    (native-argument? analysis address "core.collections" :conj :coll)
                    (nil-predicate-read? analysis address expected op)))
           [:union :null [:list :any] [:map :any :any]]
@@ -911,7 +918,7 @@
                  (or
                    (and (= dictionary actual-type)
                         (= #{:null [:list :any] dictionary} (set (types/union-members expected)))
-                        (or (native-argument? analysis address "core.collections" :get :coll)
+                        (or (lookup-argument? analysis address :coll)
                             (native-argument? analysis address "core.collections" :contains? :coll)))
                    (and (= actual-type [:map :any :any])
                         (or (= expected actual-type) (obligations/materializable-record? expected))
@@ -1150,7 +1157,6 @@
   (when (and (equal-fields path) (= [:union :null [:list :uuid]] expected)
              (list-domain/native? analysis scopes scope equal-id equal-args :bool #{}))
     (let [vec-id (ids/fn-id "core.collections" :vec)
-          get-id (ids/fn-id "core.collections" :get)
           producer (list-domain/value-scope analysis expressions address)
           coll [producer [(ids/slot-id vec-id :coll)]]]
       (when (and (list-domain/native? analysis scopes producer vec-id '{:coll [:list a]} '[:list a] #{})
@@ -1159,12 +1165,10 @@
                    (list-domain/generated-argument-list analysis expressions scopes coll 'a [:list :any])]
           (let [[item & others] operands
                 getter (list-domain/value-scope analysis expressions [child (item-paths item)])
-                key (get expressions [getter [(ids/slot-id get-id :key)]])]
+                key (get expressions [getter (get-in scopes [getter :argument-paths :key])])]
             (when (and item (empty? others) (= [:literal []] ((juxt :op :value) (expressions tail-address)))
                        (= [:literal :id] ((juxt :op :value) key))
-                       (list-domain/native? analysis scopes getter get-id
-                                            '{:coll [:union :null [:list :any] [:map a :any] [:set :any]]
-                                              :key :any :default :any} :any #{}))
+                       (list-domain/key-lookup? analysis scopes getter))
               (mapped-records/->ComputedElements [:union :null :uuid]))))))))
 
 
@@ -1583,11 +1587,9 @@
    (lookup-with-empty-list-default? analysis expressions scopes address keyword?))
   ([analysis expressions scopes address key?]
    (when-let [producer (list-domain/value-scope analysis expressions address)]
-     (let [get-id (ids/fn-id "core.collections" :get)
-           args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
-           fields (get-in scopes [producer :argument-paths])
+     (let [fields (get-in scopes [producer :argument-paths])
            fallback (get expressions [producer (:default fields)])]
-       (and (list-domain/native? analysis scopes producer get-id args :any #{})
+       (and (list-domain/key-lookup? analysis scopes producer)
             (= :literal (get-in expressions [[producer (:key fields)] :op]))
             (key? (get-in expressions [[producer (:key fields)] :value]))
             fallback (= [:literal []] ((juxt :op :value) fallback)))))))
@@ -1624,8 +1626,7 @@
                    (projected-empty-map? analysis coll dictionary)
                    (= {:op :literal :value {}} (select-keys (expressions (get-in expressions [coll :source])) [:op :value]))
                    (= [:literal []] ((juxt :op :value) fallback)) (vector? (:value fallback))
-                   (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :get)
-                                        '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any #{})
+                   (list-domain/key-lookup? analysis scopes producer)
                    (validatable-type? expected))
           expected)))))
 
@@ -1640,25 +1641,22 @@
     (let [source #(checked-projection-source analysis expressions % expected #{})
           terminal (if (= :read (:op (expressions address))) (source address) address)
           fallback (when terminal (raw-ring/callback-field-fallback analysis expressions scopes terminal))
-          raw (if fallback (source fallback) terminal)
-          id (ids/fn-id "core.collections" :get)]
+          raw (if fallback (source fallback) terminal)]
       (when (and raw (or fallback (not= address raw)))
         (when-let [scope (list-domain/value-scope analysis expressions raw)]
-          (let [key (expressions [scope [(ids/slot-id id :key)]])
-                default (expressions [scope [(ids/slot-id id :default)]])]
+          (let [paths (get-in scopes [scope :argument-paths])
+                key (expressions [scope (:key paths)])
+                default (expressions [scope (:default paths)])]
             (when (and (= :literal (:op key)) (keyword? (:value key))
                        (= [:literal nil] ((juxt :op :value) default))
-                       (list-domain/native? analysis scopes scope id
-                                            '{:coll [:union :null [:list :any] [:map a :any] [:set :any]]
-                                              :key :any :default :any} :any #{}))
+                       (list-domain/key-lookup? analysis scopes scope))
               expected)))))))
 
 
 (defn- lookup-list-read
   [analysis expressions scopes [scope path :as address] expected]
-  (let [get-id (ids/fn-id "core.collections" :get)
-        element (when (types/list-type? expected) (types/list-elem expected))
-        coll [scope [(ids/slot-id get-id :coll)]]
+  (let [element (when (types/list-type? expected) (types/list-elem expected))
+        coll [scope (get-in scopes [scope :argument-paths :coll])]
         coll-binding (get-in analysis [:scopes (second scope) :bindings coll])]
     (cond
       (and (= :sequence expected) (lookup-with-empty-list-default? analysis expressions scopes address))
@@ -1669,8 +1667,7 @@
                (and (= [:read address] ((juxt :op :source) (expressions coll)))
                     (= {:kind :projection :scope scope :path path} (:expression coll-binding))
                     (= [:projection address] ((juxt :mode :source) (:reference coll-binding)))))
-           (list-domain/native? analysis scopes scope get-id
-                                '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any #{}))
+           (list-domain/key-lookup? analysis scopes scope))
       (when-let [source (checked-projection-source analysis expressions address expected #{})]
         (when (lookup-with-empty-list-default? analysis expressions scopes source)
           (mapped-records/->ComputedElements element))))))
@@ -2306,8 +2303,7 @@
              (types/record-type? inferred) (types/subtype? inferred expected-type)
              (= inferred (get-in analysis [:scopes (second scope) :signature :return])
                 (get-in analysis [:scopes (second scope) :bindings coll :reference :actual-type value]))
-             (list-domain/native? analysis scopes scope (ids/fn-id "core.collections" :get)
-                                  '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any #{})
+             (list-domain/key-lookup? analysis scopes scope)
              (projected-input-literal? analysis expressions coll record))))))
 
 
@@ -2360,7 +2356,6 @@
         looked-up (get-in analysis [:scopes (second scope)])
         native (get scopes scope)
         {:keys [root-entry base-fn-id argument-paths]} native
-        lookup-id (ids/fn-id "core.collections" :get)
         {coll-path :path argument :argument} (lookup-abi/collection-argument root-entry 'a)
         keyed [scope (:key argument-paths)]
         collection [scope (:coll argument-paths)]
@@ -2375,7 +2370,7 @@
                (= binding-id (:binding-id site)) (= :value (get-in site [:reference :mode]))
                (= target-id (get-in site [:expression :fn-id]) (:fn-id looked-up))
                (= scope [(first consumer-scope) (conj (second consumer-scope) binding-id)])
-               (= lookup-id base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))
+               (= :key (:lookup-mode root-entry)) (= base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))
                (= (select-keys native [:base-fn-id :root-entry :argument-paths])
                   (select-keys (:signature-source looked-up) [:base-fn-id :root-entry :argument-paths]))
                (= :coll argument) (= coll-path (:coll argument-paths))
@@ -2396,7 +2391,8 @@
                (empty? additional-types) (validatable-record? expected-type)
                (or (= address origin)
                    (and (record-projection analysis expressions address expected-type)
-                        (= (:base-fn-id native) (ids/fn-id "core.collections" :get))
+                        (= :key (get-in native [:root-entry :lookup-mode]))
+                        (= (:base-fn-id native) (get-in native [:root-entry :fn-id]))
                         (= #{} (get-in native [:root-entry :effects]))
                         (= {:argument :coll :path path} (lookup-abi/collection-argument (:root-entry native) 'a))
                         (= path (get-in native [:argument-paths :coll]))
@@ -2872,7 +2868,6 @@
   (when (and (= [:container-type :container-materialization] [kind trigger]) (empty? additional-types))
     (let [[scope path] address
           {:keys [base-fn-id root-entry argument-paths]} (get scopes scope)
-          get-in-id (ids/fn-id "core.collections" :get-in)
           {port :argument native-path :path} (lookup-abi/collection-argument root-entry 'a)
           {:keys [op type]} (expressions address)
           arms (set (types/union-members expected-type))
@@ -2882,7 +2877,7 @@
            (= :read op) (validatable-record? type)
            (every? #(or (= :any %) (validator/shallow-type? %)) (vals type))
            (or (= expected-type type)
-               (and (= get-in-id base-fn-id) (= {:uri :text} type)
+               (and (= :path (:lookup-mode root-entry)) (= {:uri :text} type)
                     (= #{:null dictionary} arms) (types/map-type? dictionary)
                     (= :any (types/map-val dictionary)) (types/type-var? (types/map-key dictionary))))
            (dictionary-selections (checked-projection-source analysis expressions address type #{}))))))
@@ -2918,7 +2913,7 @@
   [analysis expressions scopes whole]
   (into {}
         (keep (fn [[scope {:keys [root-entry]}]]
-                (when (= :get-in (:name root-entry))
+                (when (= :path (:lookup-mode root-entry))
                   (when-let [operand (lookup-abi/extra-record-key analysis expressions scopes scope)]
                     (let [record (:type (expressions operand))
                           source (exact-record-projection-origin analysis expressions operand record)]
@@ -4158,12 +4153,11 @@
          (native-argument? analysis address "core.collections" :assoc :value)
          (= :literal (:op (get expressions key-address)))
          (#{:update :view} (:value (get expressions key-address)))
-         (= [(ids/slot-id (ids/fn-id "core.collections" :get) :default)] path)
          (= :default (:name field)) (false? (:required field))
          (or (= :supplied (:op expression)) (and (= :read (:op expression)) (:public-projection? expression)))
          (not-any? #(contains? expression %) [:default :default-source])
-         (every? #(and (ancestor-scope? at (first %))
-                       (native-argument? analysis % "core.collections" :get :default)) readers))))
+         (every? #(and (= path (second %)) (ancestor-scope? at (first %))
+                       (lookup-argument? analysis % :default)) readers))))
 
 
 (defn- shared-component-defaults
@@ -4714,10 +4708,10 @@
   "Follow a checked invocation's literal keyword lookup back to its map.
    Only identity projections can move a supplied cell across scopes."
   [analysis expressions scope]
-  (let [argument (fn [k] [scope [(ids/slot-id (ids/fn-id "core.collections" :get) k)]])
+  (let [argument (fn [k] [scope (get-in analysis [:scopes (second scope) :signature-source :argument-paths k])])
         key-expression (expressions (argument :key))
         fallback (expressions (argument :default))]
-    (when (and (every? #(native-argument? analysis (argument %) "core.collections" :get %) [:coll :key :default])
+    (when (and (every? #(lookup-argument? analysis (argument %) %) [:coll :key :default])
                (= :literal (:op key-expression)) (keyword? (:value key-expression))
                (= :literal (:op fallback)) (nil? (:value fallback)))
       (loop [at (argument :coll) seen #{}]

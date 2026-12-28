@@ -215,9 +215,11 @@
             (native
               [name args]
               (fn [path & _]
-                (let [[module fields result] (@#'conditional/selector-contracts name)
+                (let [[module fields result] (if (= name :get)
+                                               ["core.collections" '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any]
+                                               (@#'conditional/selector-contracts name))
                       base (ids/fn-id module name)
-                      impl {:base-fn-id base :root-entry {:fn-id base :namespace module :name name
+                      impl {:base-fn-id base :root-entry {:fn-id base :namespace module :name name :lookup-mode (when (= name :get) :key)
                                                           :args fields :return result :effects #{}}
                             :argument-paths (into {} (map #(vector % [(ids/slot-id base %)])) (keys fields))}]
                   (call! path (if (empty? path) root (random-uuid)) impl args))))

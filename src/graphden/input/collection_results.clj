@@ -50,16 +50,14 @@
 
 (defn- materialized-record-list
   [analysis expressions scopes getter expected]
-  (let [get-id (ids/fn-id "core.collections" :get)
-        {:keys [root-entry argument-paths]} (get scopes getter)
+  (let [{:keys [argument-paths]} (get scopes getter)
         coll [getter (:coll argument-paths)]
         key (get expressions [getter (:key argument-paths)])
         fallback (get expressions [getter (:default argument-paths)])
         source (domain/value-scope analysis expressions coll)
         {:keys [fn-id args return effects materialized-result?]} (get-in scopes [source :root-entry])
         record-type (types/resolve-alias return)]
-    (when (and (= :coll (:argument (lookup-abi/collection-argument root-entry 'a)))
-               (domain/native? analysis scopes getter get-id (:args root-entry) :any #{})
+    (when (and (lookup-abi/native-lookup? analysis scopes getter :key)
                (= :literal (:op key)) (keyword? (:value key))
                (= {:op :literal :value []} (select-keys fallback [:op :value]))
                (true? materialized-result?)
@@ -196,15 +194,14 @@
 
 (defn- lookup-record-dictionary
   [analysis expressions scopes producer dictionary]
-  (let [get-id (ids/fn-id "core.collections" :get)
-        node (get-in analysis [:scopes (second producer)])
+  (let [node (get-in analysis [:scopes (second producer)])
         {:keys [root-entry argument-paths]} (get scopes producer)
         {:keys [argument path]} (lookup-abi/dictionary-reader-argument root-entry 'a)
         record (get-in node [:bindings [producer path] :reference :actual-type])
         key (get expressions [producer (:key argument-paths)])
         field (get record (:value key))]
     (when (and (= :coll argument) (= path (:coll argument-paths))
-               (domain/native? analysis scopes producer get-id (:args root-entry) :any #{})
+               (lookup-abi/native-lookup? analysis scopes producer :key)
                (= :literal (:op key)) (keyword? (:value key))
                (types/record-type? record)
                (= dictionary (get-in node [:signature :return]))
@@ -214,15 +211,14 @@
 
 (defn- keyword-zipmap
   [analysis expressions scopes [scope path :as address] expected]
-  (let [lookup (ids/fn-id "core.collections" :get)
-        entry (get-in scopes [scope :root-entry])
+  (let [entry (get-in scopes [scope :root-entry])
         dictionary [:map :keyword :any]
         bound (get-in analysis [:scopes (second scope) :bindings address])
         actual (get-in bound [:reference :actual-type])]
     (when (and (= #{:null [:list :any] dictionary [:set :any]} (set (types/union-members expected)))
                (= expected (:expected-type bound) (get-in expressions [address :type]))
                (= {:argument :coll :path path} (lookup-abi/dictionary-reader-argument entry 'a))
-               (domain/native? analysis scopes scope lookup (:args entry) :any #{})
+               (lookup-abi/native-lookup? analysis scopes scope :key)
                (types/map-type? actual) (= :keyword (types/map-key actual)))
       (when-let [child (domain/value-scope analysis expressions address)]
         (when (and (= actual (get-in analysis [:scopes (second child) :signature :return]))
@@ -236,7 +232,7 @@
   [analysis expressions scopes [scope path :as address] expected]
   (let [lookup (get-in scopes [scope :base-fn-id])
         returned (cond
-                   (= lookup (ids/fn-id "core.collections" :get)) :any
+                   (= :key (get-in scopes [scope :root-entry :lookup-mode])) :any
                    (= lookup (ids/fn-id "core.collections" :contains?)) :bool)
         entry (get-in scopes [scope :root-entry])
         dictionary [:map :any :any]
@@ -272,7 +268,6 @@
   "Keep the element check at the native consumer of a lookup with an empty list fallback."
   [analysis expressions scopes [scope :as address] expected]
   (let [defaulting (ids/fn-id "core.logic" :coalesce)
-        lookup (ids/fn-id "core.collections" :get)
         bound (get-in analysis [:scopes (second scope) :bindings address])]
     (when (and (types/list-type? expected)
                (domain/shallow-element-type? (types/list-elem expected))
@@ -284,10 +279,9 @@
                    (= {:op :literal :value []}
                       (select-keys (get expressions [producer [(ids/slot-id defaulting :default)]]) [:op :value])))
           (when-let [getter (domain/value-scope analysis expressions [producer [(ids/slot-id defaulting :value)]])]
-            (let [entry (get-in scopes [getter :root-entry])
-                  operand #(select-keys (get expressions [getter [(ids/slot-id lookup %)]]) [:op :value])]
-              (when (and (lookup-abi/collection-argument entry 'a)
-                         (domain/native? analysis scopes getter lookup (:args entry) :any #{})
+            (let [paths (get-in scopes [getter :argument-paths])
+                  operand #(select-keys (get expressions [getter (paths %)]) [:op :value])]
+              (when (and (lookup-abi/native-lookup? analysis scopes getter :key)
                          (= :literal (:op (operand :key))) (keyword? (:value (operand :key)))
                          (= {:op :literal :value nil} (operand :default)))
                 expected))))))))

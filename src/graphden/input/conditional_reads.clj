@@ -95,7 +95,6 @@
 (def ^:private selector-contracts
   {:first ["core.collections" '{:coll [:union :null [:list a]]} '[:union :null a]]
    :rest ["core.collections" '{:coll [:union :null [:list a]]} '[:list a]]
-   :get ["core.collections" '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any]
    :contains? ["core.collections" '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any} :bool]
    :assoc ["core.collections" '{:map [:union :null [:map a :any]] :key :any :value :any} :any]
    :is-a? ["core.logic" {:value :any :type :keyword} :bool]
@@ -113,18 +112,19 @@
   [graph implementations path operation]
   (when (vector? path)
     (let [node (get-in graph [:scopes path])
-          [module args result] (selector-contracts operation)
-          id (ids/fn-id module operation)
-          implementation (or (get implementations (:fn-id node)) (:signature-source node))]
-      (when (and (= id (first (:declaration-order node)))
-                 (list-domain/native-source? implementation id args result #{}))
+          implementation (or (get implementations (:fn-id node)) (:signature-source node))
+          id (first (:declaration-order node))]
+      (when (if (= operation :lookup)
+              (and (= id (:base-fn-id implementation)) (list-domain/key-lookup? implementation))
+              (let [[module args result] (selector-contracts operation)]
+                (and (= id (ids/fn-id module operation))
+                     (list-domain/native-source? implementation id args result #{}))))
         node))))
 
 
 (defn- selector-binding
-  [graph node path operation field]
-  (let [[module] (selector-contracts operation)
-        id (ids/fn-id module operation)]
+  [graph node path _operation field]
+  (when-let [id (first (:declaration-order node))]
     (get-in node [:bindings [[(:fn-id graph) path] [(ids/slot-id id field)]]])))
 
 
@@ -507,7 +507,7 @@
                         (some (fn [native]
                                 (when-let [node (selector-node graph implementations path native)]
                                   (= address (:address (selector-binding graph node path native :coll)))))
-                              [:get :first :rest]))))
+                              [:lookup :first :rest]))))
       (when (depends-on-guard?
               graph implementations path binding :is-a? memoized-text-call
               (fn [guard predicate]
@@ -548,8 +548,8 @@
   (when (and (#{:text :uuid :int} expected-type) (= :value (:mode reference))
              (= #{:null expected-type} (set (types/union-members (:actual-type reference)))))
     (let [lookup (selector-child graph path binding)]
-      (when-let [node (selector-node graph implementations lookup :get)]
-        (let [operand #(selector-binding graph node lookup :get %)
+      (when-let [node (selector-node graph implementations lookup :lookup)]
+        (let [operand #(selector-binding graph node lookup :lookup %)
               source (lookup-input graph (operand :coll))
               field (get-in (operand :key) [:expression :value])]
           (when (and source (keyword? field) (literal-equals? (operand :key) field)

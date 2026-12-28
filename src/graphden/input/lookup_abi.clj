@@ -33,6 +33,15 @@
       {:argument argument :path [(ids/slot-id fn-id argument)]})))
 
 
+(defn native-lookup?
+  "Match a capability against both the analyzed declaration and the compiled ports."
+  [analysis scopes scope mode]
+  (let [entry (get-in scopes [scope :root-entry])]
+    (and (= mode (:lookup-mode entry))
+         (collection-argument entry 'a)
+         (domain/native? analysis scopes scope (:fn-id entry) (:args entry) :any #{}))))
+
+
 (defn secret-text-read
   "Validate a dynamic native lookup at the marked writer argument, without
    dropping the secret marker or evaluating the write before its guards."

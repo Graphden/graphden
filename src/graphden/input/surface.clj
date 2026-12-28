@@ -163,7 +163,7 @@
                  (< 1 (count (set (map first local))))
                  (every? (set defaults) local)
                  (every? #(and (= fn-id (origins (first %)))
-                               (= :get (get-in scopes [% :signature-source :root-entry :name]))) defaults))
+                               (= :key (get-in scopes [% :signature-source :root-entry :lookup-mode]))) defaults))
         [argument parent fallback]))))
 
 

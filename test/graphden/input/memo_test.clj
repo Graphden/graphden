@@ -33,7 +33,7 @@
         [left right different] (repeatedly 3 #(vector (random-uuid) []))
         args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
         paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
-        primitive {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name :get
+        primitive {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name :get :lookup-mode :key
                                                :args args :return :any :effects #{}} :argument-paths paths}
         scopes [left right different]
         expressions (into {}
@@ -57,7 +57,7 @@
         writer (random-uuid)
         args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
         paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
-        get-abi {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name :get
+        get-abi {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name :get :lookup-mode :key
                                              :args args :return :any :effects #{}} :argument-paths paths}
         get-scope (fn [[owner path]] [owner (conj path :fallback)])
         expressions (into {source {:op :supplied :type :text} other {:op :supplied :type :text}}

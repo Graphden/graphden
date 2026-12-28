@@ -77,5 +77,6 @@
                  (= #{:coll :key :default} (set (keys lookup))) (= :any (:key lookup) (:default lookup))
                  (= #{:null [:list :any] '[:map a :any]} (set (types/union-members (:coll lookup))))
                  (domain/native? analysis scopes scope assertion '{:actual a :expected a} 'a #{})
-                 (domain/native? analysis scopes child (ids/fn-id "core.collections" :get) lookup :any #{}))
+                 (= :key (get-in scopes [child :root-entry :lookup-mode]))
+                 (domain/native? analysis scopes child (get-in scopes [child :root-entry :fn-id]) lookup :any #{}))
         :any))))

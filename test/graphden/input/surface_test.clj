@@ -489,7 +489,7 @@
         argument (field :input false)
         fallback (field :default false)
         route (fn [f edge] {:source (:address f) :from [[owner [edge]] [(random-uuid)]]})
-        lookup {:signature-source {:root-entry {:name :get}}}
+        lookup {:signature-source {:root-entry {:name :get :lookup-mode :key}}}
         graph {:fn-id owner
                :scopes {[] {:bindings (zipmap (range) (map (fn [edge origin] {:binding-id edge :origin-fn-id origin})
                                                            [inherited left right] [parent owner owner]))}

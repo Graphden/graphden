@@ -51,15 +51,13 @@
 (defn- stack-keys?
   [analysis expressions scopes step getter]
   (let [argument (fn [scope op arg] [scope [(ids/slot-id (collection op) arg)]])
-        key (expressions (argument getter :get :key))
-        head (domain/value-scope analysis expressions (argument getter :get :coll))
+        key (expressions [getter (get-in scopes [getter :argument-paths :key])])
+        head (domain/value-scope analysis expressions [getter (get-in scopes [getter :argument-paths :coll])])
         stack (when head (domain/value-scope analysis expressions (argument head :first :coll)))]
     (and stack (= :literal (:op key)) (keyword? (:value key))
-         (= [:literal :stack] ((juxt :op :value) (expressions (argument stack :get :key))))
+         (= [:literal :stack] ((juxt :op :value) (expressions [stack (get-in scopes [stack :argument-paths :key])])))
          (domain/native? analysis scopes head (collection :first) '{:coll [:union :null [:list a]]} '[:union :null a] #{})
-         (every? #(domain/native? analysis scopes % (collection :get)
-                                  '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any #{})
-                 [getter stack])
+         (every? #(domain/key-lookup? analysis scopes %) [getter stack])
          (some (fn [[scope {:keys [base-fn-id]}]]
                  (when (and (= (collection :cons) base-fn-id) (inside? step scope))
                    (let [item (argument scope :cons :item)

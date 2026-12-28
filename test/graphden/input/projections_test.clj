@@ -5,7 +5,8 @@
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.projections :as projections]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.test-infra.lookup :as lookup-fixture]))
 
 
 (defn- fixture
@@ -231,15 +232,15 @@
 
 (deftest only-an-immediate-required-lookup-demands-its-record-source
   (let [[owner producer edge arg] (repeatedly 4 random-uuid)
-        lookup (ids/fn-id "core.collections" :get)
+        implementation (lookup-fixture/implementation :key)
+        lookup (:base-fn-id implementation)
         coll (ids/slot-id lookup :coll)
         domain {:id :uuid}
         at [[owner []] [coll]]
         supplier [[owner [edge]] [arg]]
         entry {:binding-id edge :expression {:kind :ref :fn-id producer}
                :expected-type domain :reference {:mode :value :actual-type domain}}
-        root {:signature-source {:base-fn-id lookup :argument-paths {:coll [coll]}
-                                 :root-entry {:fn-id lookup :namespace "core.collections" :name :get :effects #{}}}
+        root {:signature-source implementation
               :configured-contract {:fields [{:id coll :required true}]}
               :bindings {at entry}}
         graph {:fn-id owner :scopes {[] root [edge] {:fn-id producer}}}

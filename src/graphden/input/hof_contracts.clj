@@ -196,8 +196,7 @@
           vector-scope (domain/value-scope graph expressions (argument scope :coll))
           mapper (when vector-scope (domain/value-scope graph expressions (argument vector-scope :coll)))
           callback (expressions (argument mapper :func))]
-      (and (domain/native? graph scopes predicate (ids/fn-id "core.collections" :get)
-                           '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any #{})
+      (and (domain/key-lookup? graph scopes predicate)
            (= :literal (:op key) (:op fallback)) (keyword? (:value key)) (boolean? (:value fallback))
            (= :read (:op reader)) (empty? extra) (= [:item [] (:source reader)] ((juxt :parameter :value-path :target) site))
            (= :supplied (:op (expressions (:source reader))))

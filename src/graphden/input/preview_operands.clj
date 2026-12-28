@@ -8,7 +8,6 @@
 
 
 (def ^:private coalesce-id (ids/fn-id "core.logic" :coalesce))
-(def ^:private get-id (ids/fn-id "core.collections" :get))
 
 
 (defn read-type
@@ -29,9 +28,7 @@
 
           (and (= :any result) (= 3 (count expected)) (= :null (second expected))
                (types/record-type? (last expected)) (seq (last expected)))
-          (when (and (domain/native? analysis scopes child get-id
-                                     '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
-                                     :any #{})
+          (when (and (domain/key-lookup? analysis scopes child)
                      (= :read (:op (operand :coll))) (= :literal (:op (operand :key)))
                      (keyword? (:value (operand :key))) (literal? :default nil))
             expected))))))

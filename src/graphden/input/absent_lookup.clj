@@ -1,6 +1,7 @@
 (ns graphden.input.absent-lookup
   "Identify a lookup that cannot run under an immutable native contains? guard."
   (:require
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.source-read-checks :as reads]
     [graphden.packages.records.ids :as ids]
@@ -11,8 +12,7 @@
   (into {} (map (fn [[name module fields]]
                   (let [id (ids/fn-id module name)]
                     [name {:id id :module module :fields (into {} (map #(vector % [(ids/slot-id id %)])) fields)}])))
-        [[:get "core.collections" [:coll :key :default]]
-         [:contains? "core.collections" [:coll :key]]
+        [[:contains? "core.collections" [:coll :key]]
          [:if "core.logic" [:test :then :else]]]))
 
 
@@ -20,14 +20,18 @@
   [graph implementations path name]
   (let [{:keys [id module fields]} (natives name)
         node (get-in graph [:scopes path])
-        {:keys [base-fn-id root-entry argument-paths]} (get implementations (:fn-id node))]
-    (when (and (= id base-fn-id (:fn-id root-entry) (first (:declaration-order node)))
-               (= name (:name root-entry)) (= module (:namespace root-entry)) (= #{} (:effects root-entry))
-               (= fields argument-paths) (empty? (:metadata-proofs node))
-               (if (= :if name)
-                 (= '[{:test :any :then a :else b} [:union a b]] ((juxt :args :return) root-entry))
-                 (lookup-abi/dictionary-reader-argument root-entry 'a)))
-      (update-vals fields #(vector [(:fn-id graph) path] %)))))
+        {:keys [base-fn-id root-entry argument-paths] :as source} (get implementations (:fn-id node))]
+    (when (and (= base-fn-id (first (:declaration-order node))) (empty? (:metadata-proofs node))
+               (if (= :lookup name)
+                 (and (= :key (:lookup-mode root-entry)) (lookup-abi/collection-argument root-entry 'a)
+                      (domain/native-source? source base-fn-id (:args root-entry) :any #{}))
+                 (and (= id base-fn-id (:fn-id root-entry))
+                      (= name (:name root-entry)) (= module (:namespace root-entry)) (= #{} (:effects root-entry))
+                      (= fields argument-paths)
+                      (if (= :if name)
+                        (= '[{:test :any :then a :else b} [:union a b]] ((juxt :args :return) root-entry))
+                        (lookup-abi/dictionary-reader-argument root-entry 'a)))))
+      (update-vals argument-paths #(vector [(:fn-id graph) path] %)))))
 
 
 (defn- literal-map
@@ -89,7 +93,7 @@
   (when (and (= :value (:mode reference)) (= :null (:actual-type reference))
              (or (= :text expected-type) (types/type-var? expected-type)))
     (let [child (use-path graph address)
-          fields (native-fields graph implementations child :get)
+          fields (native-fields graph implementations child :lookup)
           fallback (reads/binding-at graph (:default fields))
           absent (missing-key graph fields)]
       (when (and absent (= {:kind :value :value nil} (:expression fallback))
@@ -118,7 +122,7 @@
 
 (defn- null-entry
   [graph implementations path]
-  (when-let [fields (native-fields graph implementations path :get)]
+  (when-let [fields (native-fields graph implementations path :lookup)]
     (let [[origin literal] (literal-map graph (:coll fields))
           key (reads/binding-at graph (:key fields))
           fallback (reads/binding-at graph (:default fields))

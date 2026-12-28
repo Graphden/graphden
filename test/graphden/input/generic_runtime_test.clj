@@ -79,7 +79,7 @@
           filter-id (ids/fn-id "core.hof" :filter)
           port [(ids/slot-id filter-id :coll)]
           lookup {:base-fn-id get-id :argument-paths {:coll [(ids/slot-id get-id :coll)]}
-                  :root-entry {:fn-id get-id :namespace "core.collections" :name :get :effects #{} :return :any
+                  :root-entry {:fn-id get-id :namespace "core.collections" :name :get :lookup-mode :key :effects #{} :return :any
                                :args {:coll '[:union :null [:list :any] [:map a :any] [:set :any]]
                                       :key :any :default :any}}}
           filter-abi {:base-fn-id filter-id :argument-paths {:coll port} :root-entry {:fn-id filter-id}}

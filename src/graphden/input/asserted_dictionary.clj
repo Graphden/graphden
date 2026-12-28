@@ -300,9 +300,7 @@
     (when (and (= expected narrow)
                (or (= :never elem) (shallow-value? elem))
                (or (and (= :any actual)
-                        (domain/native? graph scopes child (ids/fn-id "core.collections" :get)
-                                        '{:coll [:union :null [:list :any] [:map a :any] [:set :any]]
-                                          :key :any :default :any} :any #{}))
+                        (domain/key-lookup? graph scopes child))
                    (and (= [:list :any] actual)
                         (or (domain/native? graph scopes child (ids/fn-id "core.collections" :vec)
                                             '{:coll [:list a]} '[:list a] #{})

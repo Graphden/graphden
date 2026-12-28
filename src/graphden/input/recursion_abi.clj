@@ -15,8 +15,6 @@
 (def parameter-types {:input :any :self self-type})
 (def ^:private step-type [:fn parameter-types :any :any :unknown])
 (def ^:private state-type [:union :null [:list :any] [:map :any :any]])
-(def ^:private lookup-path [(ids/slot-id (ids/fn-id "core.collections" :get) :coll)])
-(def ^:private lookup-key [(ids/slot-id (ids/fn-id "core.collections" :get) :key)])
 (def ^:private assoc-id (ids/fn-id "core.collections" :assoc))
 (def ^:private assoc-map-path [(ids/slot-id assoc-id :map)])
 (def ^:private assoc-value-path [(ids/slot-id assoc-id :value)])
@@ -63,11 +61,9 @@
   [graph [scope path :as address] parameter type]
   (let [node (get-in graph [:scopes (second scope)])
         {:keys [root-entry argument-paths base-fn-id]} (:signature-source node)
-        module (case parameter :input "core.collections" :self "core.system")
-        operation (case parameter :input :get :self :invoke)
         argument (case parameter :input :coll :self :func)
-        id (ids/fn-id module operation)
-        native-field [(ids/slot-id id argument)]]
+        lookup-key (:key argument-paths)
+        native-field (get argument-paths argument)]
     (and (= 1 (count path)) (uuid? (first path))
          (or (and (stores-self? node scope)
                   (case parameter
@@ -75,11 +71,14 @@
                                    (variables/canonical-value-binders (get-in root-entry [:args :map])))
                                 (reads-parameter? node scope assoc-map-path address))
                     :self (and (= self-type type) (reads-parameter? node scope assoc-value-path address))))
-             (and (= [id module operation #{}] ((juxt :fn-id :namespace :name :effects) root-entry))
-                  (= id base-fn-id) (= native-field (get argument-paths argument))
+             (and (= base-fn-id (:fn-id root-entry)) (uuid? base-fn-id)
+                  (= #{} (:effects root-entry))
+                  (= native-field [(ids/slot-id base-fn-id argument)])
                   (reads-parameter? node scope native-field address)
                   (case parameter
-                    :input (and (= native-field (:path (lookup/collection-argument root-entry 'a)))
+                    :input (and (= :key (:lookup-mode root-entry))
+                                (= lookup-key [(ids/slot-id base-fn-id :key)])
+                                (= native-field (:path (lookup/collection-argument root-entry 'a)))
                                 (or (and (= :any type)
                                          (keyword? (get-in node [:bindings [scope lookup-key] :expression :value]))
                                          (= :literal (get-in node [:bindings [scope lookup-key] :reference :mode])))
@@ -89,7 +88,9 @@
                                                                    (types/union-members (get-in root-entry [:args :coll]))))]
                                       (and dictionary (empty? more) (= :any (types/map-val dictionary))
                                            (= native-arms (disj arms dictionary))))))
-                    :self (and (= '{:func [:fn {:arg a} b :any :unknown] :arg a} (:args root-entry))
+                    :self (and (= base-fn-id (ids/fn-id "core.system" :invoke))
+                               (= ["core.system" :invoke] ((juxt :namespace :name) root-entry))
+                               (= '{:func [:fn {:arg a} b :any :unknown] :arg a} (:args root-entry))
                                (= 'b (:return root-entry))
                                (let [raw (variables/type-in-scope scope (get-in root-entry [:args :func]))]
                                  (or (= self-type type) (= raw type) (= (types/resolve (:substitution graph) raw) type))))))))))
@@ -185,7 +186,7 @@
                      (not (numeric-state-reader? graph address type)))
                 (let [scope (first address)
                       node (get-in graph [:scopes (second scope)])
-                      consumer [scope (if (stores-self? node scope) assoc-map-path lookup-path)]]
+                      consumer [scope (if (stores-self? node scope) assoc-map-path (get-in node [:signature-source :argument-paths :coll]))]]
                   (-> result
                       (assoc-in [address :memo-type] state-type)
                       (assoc-in [consumer :memo-type] state-type)))

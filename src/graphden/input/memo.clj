@@ -14,7 +14,6 @@
     [graphden.input.retry-memo :as retry]
     [graphden.input.runtime :as input]
     [graphden.input.variables :as variables]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes])
   (:import
@@ -158,24 +157,18 @@
           [other-columns json-columns])))))
 
 
-(def ^:private lookup-id (ids/fn-id "core.collections" :get))
-(def ^:private lookup-collection-path [(ids/slot-id lookup-id :coll)])
-
-
 (defn- lookup-collection-type
   [ir [scope path] type]
-  (if (and (= lookup-collection-path path)
-           (list-domain/native-source? (get-in ir [:scopes scope]) lookup-id
-                                       '{:coll [:union :null [:list :any] [:map a :any] [:set :any]]
-                                         :key :any :default :any} :any #{}))
-    (variables/canonical-value-binders type)
-    type))
+  (let [source (get-in ir [:scopes scope])]
+    (if (and (= path (get-in source [:argument-paths :coll]))
+             (list-domain/key-lookup? source))
+      (variables/canonical-value-binders type)
+      type)))
 
 
 (defn- empty-lookup-fallback
   [ir scope]
-  (let [id lookup-id
-        native (get-in ir [:scopes scope])
+  (let [native (get-in ir [:scopes scope])
         address (fn [port] [scope (get-in native [:argument-paths port])])
         coll (address :coll)
         key (address :key)
@@ -184,11 +177,9 @@
         checks (fn [address]
                  [(get-in ir [:value-obligations address]) (get-in ir [:container-obligations address])])
         fallback-cell (leaf fallback)]
-    (when (and (list-domain/native-source? native id
-                                           '{:coll [:union :null [:list :any] [:map a :any] [:set :any]]
-                                             :key :any :default :any} :any #{})
+    (when (and (list-domain/key-lookup? native)
                (= {:op :literal :value {}} (select-keys (leaf coll) [:op :value]))
-               (= {:op :literal :value :missing} (select-keys (leaf key) [:op :value]))
+               (= :literal (:op (leaf key)))
                (= :read (:op fallback-cell)) (:source fallback-cell)
                (not-any? fallback-cell [:nil-when-absent? :presence-source]))
       [fallback (mapv checks [coll key fallback])])))

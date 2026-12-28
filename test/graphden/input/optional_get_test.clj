@@ -72,7 +72,18 @@
         prove #(optional-get/input graph scope %1 %2 declaration)
         paths (:argument-paths implementation)]
     (is (some? (prove implementation node)))
-    (doseq [changed [(assoc-in implementation [:root-entry :effects] #{:io})
+    (let [id (ids/fn-id "custom" :find-value)
+          paths (into {} (for [port [:coll :key :default]] [port [(ids/slot-id id port)]]))
+          custom (-> implementation
+                     (assoc :base-fn-id id :argument-paths paths)
+                     (update :root-entry assoc :fn-id id :namespace "custom" :name :find-value)
+                     (assoc-in [:argument-declarations :default :id] (first (:default paths))))
+          bindings (into {} (for [[port target] paths]
+                              [[scope target] (get-in node [:bindings [scope (get-in implementation [:argument-paths port])]])]))]
+      (is (some? (optional-get/input graph scope custom (assoc node :bindings bindings) (assoc declaration :parent-ids [id])))))
+    (doseq [changed [(update implementation :root-entry dissoc :lookup-mode)
+                     (assoc-in implementation [:root-entry :lookup-mode] :path)
+                     (assoc-in implementation [:root-entry :effects] #{:io})
                      (assoc-in implementation [:root-entry :return] :text)
                      (assoc-in implementation [:root-entry :args :default] :text)
                      (assoc-in implementation [:root-entry :namespace] "foreign")

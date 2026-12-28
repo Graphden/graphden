@@ -9,7 +9,6 @@
     [graphden.types.core :as types]))
 
 
-(def ^:private get-id (ids/fn-id "core.collections" :get))
 (def ^:private compact-selector (ids/fn-id "core.collections" :_callback-envelope-value))
 (def ^:private const-id (ids/fn-id "core.logic" :const))
 
@@ -96,7 +95,7 @@
     (reduce-kv
       (fn [result address {:keys [op scope type]}]
         (let [entry (get-in scopes [scope :root-entry])]
-          (if (and (= :invoke op) (native? analysis scopes scope get-id)
+          (if (and (= :invoke op) (lookup-abi/native-lookup? analysis scopes scope :key)
                    (lookup-abi/collection-argument entry 'a))
             (let [coll (argument scopes scope :coll)
                   {read-op :op :keys [source] coll-type :type} (expressions coll)
@@ -133,7 +132,7 @@
         request (call analysis scopes (expressions coll) request-id const-id)
         direct? (and (= :query-string field-key) (= :read (:op (expressions coll))))
         value (if request (argument scopes request :value) coll)]
-    (when (and (or request direct?) (native? analysis scopes reader-scope get-id)
+    (when (and (or request direct?) (lookup-abi/native-lookup? analysis scopes reader-scope :key)
                (literal? (expressions (argument scopes reader-scope :key)) field-key)
                (empty? (read-sites coll)) (empty? (read-sites value)))
       (loop [current value trail (if request #{coll} #{}) remaining 65]
@@ -188,9 +187,6 @@
         (group-by first trails)))
 
 
-(def ^:private get-in-id (ids/fn-id "core.collections" :get-in))
-
-
 (defn- request-path-read
   "A native get-in reads the original request in the same scope as its
    checked envelope selector. No record is constructed at that boundary."
@@ -201,8 +197,8 @@
         request (ids/slot-id (:fn-id node) :request)]
     (when (and (= :read op) (nil? default-source) (= source [scope [request]])
                (= [address] (reads source)) (empty? (reads address))
-               (= path [(ids/slot-id get-in-id :map)] (get-in scopes [scope :argument-paths :map]))
-               (native? analysis scopes scope get-in-id)
+               (= path (get-in scopes [scope :argument-paths :map]))
+               (lookup-abi/native-lookup? analysis scopes scope :path)
                (= :projection (get-in binding [:reference :mode]) (get-in binding [:expression :kind]))
                (= source (get-in binding [:reference :source]))
                (= request-shape (:type-id (descriptor/find-node (:configured-contract node) [request])))
@@ -248,12 +244,12 @@
         (concat
           (keep (partial extraction-relays analysis expressions scopes carriers reads defaults)
                 (::dictionary-selections analysis))
-          (keep (fn [[scope {:keys [base-fn-id]}]]
-                  (when (= get-in-id base-fn-id)
+          (keep (fn [[scope {:keys [root-entry]}]]
+                  (when (= :path (:lookup-mode root-entry))
                     (request-path-read analysis expressions scopes carriers reads (argument scopes scope :map))))
                 scopes)
-          (keep (fn [[scope {:keys [base-fn-id]}]]
-                  (when (= get-id base-fn-id)
+          (keep (fn [[scope {:keys [root-entry]}]]
+                  (when (= :key (:lookup-mode root-entry))
                     (let [key (expressions (argument scopes scope :key))]
                       (when (and (= :literal (:op key)) (#{:uri :query-string} (:value key)))
                         (ring-reader-chain analysis expressions scopes reads carriers scope (:value key))))))
@@ -323,10 +319,10 @@
         child (:scope path)]
     (when (literal? (expressions (arg :default)) nil)
       (cond
-        (and (= address (arg :coll)) (native? analysis scopes scope get-id)
+        (and (= address (arg :coll)) (lookup-abi/native-lookup? analysis scopes scope :key)
              (literal? (expressions (arg :key)) :query-string))
         :query-string
-        (and (= address (arg :map)) (native? analysis scopes scope (ids/fn-id "core.collections" :get-in))
+        (and (= address (arg :map)) (lookup-abi/native-lookup? analysis scopes scope :path)
              (= :invoke (:op path)) (= [:item-0 :item-1] (get-in scopes [child :generated-list :operands]))
              (literal? (expressions (argument scopes child :item-0)) :query-params)
              (literal? (expressions (argument scopes child :tail)) []))

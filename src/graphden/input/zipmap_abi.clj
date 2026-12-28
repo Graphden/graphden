@@ -245,13 +245,13 @@
 (defn direct-lookup-read-type
   "Validate a native zipmap read directly as the dictionary arm of a native get."
   [analysis expressions scopes [scope path :as address] expected]
-  (let [get-id (ids/fn-id "core.collections" :get)
+  (let [{:keys [fn-id lookup-mode]} (get-in scopes [scope :root-entry])
         args '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any}
         bound (get-in analysis [:scopes (second scope) :bindings address])
         result (get-in bound [:reference :actual-type])
         zip (domain/value-scope analysis expressions address)]
-    (when (and zip (types/map-type? result) (= path [(ids/slot-id get-id :coll)])
-               (domain/native? analysis scopes scope get-id args :any #{})
+    (when (and zip (= :key lookup-mode) (types/map-type? result) (= path [(ids/slot-id fn-id :coll)])
+               (domain/native? analysis scopes scope fn-id args :any #{})
                (= expected (:expected-type bound))
                (= #{:null [:list :any] result} (set (types/union-members expected)))
                (contains? #{result expected} (get-in expressions [address :type])))
@@ -261,13 +261,12 @@
 (defn- key-only-consumer?
   [analysis scopes [scope path] expected result]
   (let [keys-id (ids/fn-id "core.collections" :keys)
-        get-id (ids/fn-id "core.collections" :get)]
+        coll (get-in scopes [scope :argument-paths :coll])]
     (or (and (= path [(ids/slot-id keys-id :map)]) (= expected result)
              (domain/native? analysis scopes scope keys-id '{:map [:map k v]} '[:list k] #{}))
-        (and (= path [(ids/slot-id get-id :coll)])
+        (and (= path coll)
              (= #{:null [:list :any] [:map [:list :any] :any] [:set :any]} (set (types/union-members expected)))
-             (domain/native? analysis scopes scope get-id
-                             '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any #{})))))
+             (domain/key-lookup? analysis scopes scope)))))
 
 
 (defn shallow-dictionary-read-type

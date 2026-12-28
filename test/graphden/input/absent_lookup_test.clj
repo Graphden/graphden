@@ -16,7 +16,7 @@
         natives (into {} (map (fn [[name module]] [name (ids/fn-id module name)])) modules)
         implementations (into {} (for [[name id] natives]
                                    [id {:base-fn-id id
-                                        :root-entry {:fn-id id :name name :namespace (modules name) :effects #{}
+                                        :root-entry {:fn-id id :name name :lookup-mode (when (= name :get) :key) :namespace (modules name) :effects #{}
                                                      :args (args name) :return (returns name)}
                                         :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys (args name)))}]))
         root (:if natives)

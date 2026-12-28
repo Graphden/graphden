@@ -24,6 +24,7 @@
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
+    [graphden.test-infra.lookup :as lookup-fixture]
     [graphden.types.reference :as reference]
     [graphden.types.validator :as validator]))
 
@@ -1760,10 +1761,11 @@
   (let [owner (random-uuid)
         read-type (fn [module native field expected actual & [declared]]
                     (let [id (ids/fn-id module native)
-                          path [(ids/slot-id id field)]
-                          address [[owner []] path]
-                          source {:base-fn-id id :root-entry {:fn-id id :namespace module :name native}
-                                  :argument-paths {field path}}
+                          source (if (= native :get)
+                                   (lookup-fixture/implementation :key)
+                                   {:base-fn-id id :root-entry {:fn-id id :namespace module :name native}
+                                    :argument-paths {field [(ids/slot-id id field)]}})
+                          address [[owner []] (get-in source [:argument-paths field])]
                           node {:signature-source source :bindings {address {:expected-type declared :reference {:mode :value :actual-type actual}}}}]
                       (#'ir/field-read-type {:scopes {[] node}} address expected :invoke)))
         record {:name :text :required :bool}
@@ -3704,7 +3706,7 @@
                    {:base-fn-id id :root-entry {:fn-id id :namespace module :name f}
                     :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) args)}))
         invoke (native "core.system" :invoke [:func :arg])
-        lookup (native "core.collections" :get [:coll :key :default])
+        lookup (lookup-fixture/implementation :key)
         graph {:scopes {[] {:signature-source invoke} (second scope) {:signature-source lookup}}}
         address [root (get-in invoke [:argument-paths :func])]
         host [:fn {:arg :any} :any :any :unknown]
@@ -3853,7 +3855,7 @@
                       {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name name}
                        :argument-paths {arg [(ids/slot-id id arg)]}}))
         assoc-op (signature :assoc :value)
-        get-op (signature :get :default)
+        get-op (lookup-fixture/implementation :key)
         fallback (get-in get-op [:argument-paths :default])
         source [scope fallback]
         reader [[root child] fallback]
@@ -3881,7 +3883,7 @@
                       {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name name}
                        :argument-paths {arg [(ids/slot-id id arg)]}}))
         association (signature :assoc :value)
-        getter (signature :get :default)
+        getter (lookup-fixture/implementation :key)
         fallback (get-in getter [:argument-paths :default])
         side (fn [key]
                (let [id (random-uuid)
@@ -4130,15 +4132,11 @@
 (deftest direct-query-completion-requires-every-consumer
   (let [root [:owner []]
         at [root [:request]]
-        get-id (ids/fn-id "core.collections" :get)
-        nested-id (ids/fn-id "core.collections" :get-in)
-        impl (fn [id names]
-               {:base-fn-id id :root-entry {:fn-id id :effects #{}}
-                :argument-paths (into {} (map #(vector % [%])) names)})
         scope (fn [n] [:owner [n]])
-        nodes {(scope 0) (impl get-id [:coll :key :default])
-               (scope 1) (impl nested-id [:map :path :default])
-               (scope 2) (impl nested-id [:map :path :default])}
+        nodes {(scope 0) (lookup-fixture/implementation :key)
+               (scope 1) (lookup-fixture/implementation :path)
+               (scope 2) (lookup-fixture/implementation :path)}
+        operand (fn [n field] [(scope n) (get-in nodes [(scope n) :argument-paths field])])
         analysis {:root-scope root :public-input {:routes {[:request] {:address at :required false}}}
                   :scopes (into {} (map (fn [[[_ path] native]] [path {:signature-source native}])) nodes)}
         read-request {:op :read :source at}
@@ -4146,20 +4144,20 @@
         pair {:generated-list {:operands [:item-0 :item-1]} :argument-paths {:item-0 [:head] :tail [:tail]}}
         plan {:scopes (assoc nodes (scope 3) pair)
               :expressions {at {:op :supplied}
-                            [(scope 0) [:coll]] read-request
-                            [(scope 0) [:key]] {:op :literal :value :query-string}
-                            [(scope 0) [:default]] null
-                            [(scope 1) [:map]] read-request
-                            [(scope 1) [:path]] {:op :invoke :scope (scope 3)}
-                            [(scope 1) [:default]] null
-                            [(scope 2) [:map]] read-request
-                            [(scope 2) [:path]] {:op :invoke :scope (scope 3)}
-                            [(scope 2) [:default]] null
+                            (operand 0 :coll) read-request
+                            (operand 0 :key) {:op :literal :value :query-string}
+                            (operand 0 :default) null
+                            (operand 1 :map) read-request
+                            (operand 1 :path) {:op :invoke :scope (scope 3)}
+                            (operand 1 :default) null
+                            (operand 2 :map) read-request
+                            (operand 2 :path) {:op :invoke :scope (scope 3)}
+                            (operand 2 :default) null
                             [(scope 3) [:head]] {:op :literal :value :query-params}
                             [(scope 3) [:tail]] {:op :literal :value []}}}
         query? (partial raw-ring/query-only? analysis)]
     (is (query? plan))
-    (is (not (query? (assoc-in plan [:expressions [(scope 0) [:key]] :value] :uri))))
+    (is (not (query? (assoc-in plan [:expressions (operand 0 :key) :value] :uri))))
     (is (not (query? (assoc-in plan [:expressions [(scope 3) [:head]] :value] :headers))))
     (is (not (query? (assoc-in plan [:expressions [(scope 4) [:body]]] read-request))))
     (is (not (query? (assoc-in plan [:scopes (scope 1) :root-entry :effects] #{:db}))))

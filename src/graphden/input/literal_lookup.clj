@@ -2,19 +2,19 @@
   "Prove checked native lookup results from an immutable map supplied by a
    value reference or projected from a certified literal binding."
   (:require
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.source-read-checks :as reads]
     [graphden.packages.records.ids :as ids]
     [graphden.types.check.literals :as literals]
     [graphden.types.core :as types]))
 
 
-(def ^:private lookup-id (ids/fn-id "core.collections" :get))
 (def ^:private const-id (ids/fn-id "core.logic" :const))
 (def ^:private scalar-types #{:null :bool :int :float :text :keyword :uuid})
 
 
 (defn- value-use
-  [graph [[root path] _ :as address] base-id]
+  [graph [[root path] _ :as address] matches?]
   (let [binding (get-in graph [:scopes path :bindings address])
         target-path (conj path (:binding-id binding))
         target (get-in graph [:scopes target-path])
@@ -23,7 +23,7 @@
     (when (and (= :ref (get-in binding [:expression :kind]))
                (= :value (get-in binding [:reference :mode]))
                (= (:fn-id target) (get-in binding [:expression :fn-id]))
-               (= base-id (get-in target [:signature-source :base-fn-id]))
+               (matches? (:signature-source target))
                (some #{expected} (:dependencies graph)))
       [[root target-path] target])))
 
@@ -45,7 +45,7 @@
 
 (defn- constant-map
   [graph address]
-  (let [constant (value-use graph address const-id)
+  (let [constant (value-use graph address #(= const-id (:base-fn-id %)))
         value (:value (literal-expression graph (operand-address constant :value)))]
     (when (map? value) value)))
 
@@ -55,7 +55,7 @@
    keyword-keyed constant. The runtime validator still checks every key."
   [graph [[_ path :as scope] _ :as address] expected actual]
   (let [node (get-in graph [:scopes path])]
-    (when (and (= lookup-id (get-in node [:signature-source :base-fn-id]))
+    (when (and (domain/key-lookup? (:signature-source node))
                (= address (operand-address [scope node] :coll))
                (types/record-type? actual))
       (let [value (constant-map graph address)]
@@ -101,7 +101,7 @@
              (= :checked (get-in after [:proofs address :status]))
              (= (get-in before [:scopes (second (first address)) :bindings address :expression])
                 (get-in after [:scopes (second (first address)) :bindings address :expression])))
-    (let [lookup (value-use after address lookup-id)
+    (let [lookup (value-use after address domain/key-lookup?)
           map-address (operand-address lookup :coll)
           key-address (operand-address lookup :key)
           certificate (some #(when (= map-address (:address %)) %) certificates)

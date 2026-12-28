@@ -23,7 +23,7 @@
         source [scope [field]]
         target (port :coll)
         signature {:base-fn-id native :argument-paths (into {} (map (juxt identity arg)) [:coll :key :default])
-                   :root-entry {:fn-id native :name :get :namespace "core.collections" :return :any :effects #{}
+                   :root-entry {:fn-id native :name :get :lookup-mode :key :namespace "core.collections" :return :any :effects #{}
                                 :args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}}}
         scopes {scope (assoc signature :target-id id)}
         node {:signature-source signature

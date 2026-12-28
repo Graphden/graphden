@@ -117,7 +117,7 @@
 
 (defn- lookup-item-domain
   [analysis scopes [[owner _] _] expected [scope {:keys [root-entry argument-paths base-fn-id]}]]
-  (when (and (= owner (first scope)) (= :get (:name root-entry)) (= #{} (:effects root-entry))
+  (when (and (= owner (first scope)) (= :key (:lookup-mode root-entry)) (= #{} (:effects root-entry))
              (= base-fn-id (:fn-id root-entry))
              (= {:argument :coll :path (:coll argument-paths)} (lookup/collection-argument root-entry 'a)))
     (let [schema (get-in root-entry [:args :coll])

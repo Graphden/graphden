@@ -101,7 +101,7 @@
     (is (= wide (solve graph)))
     (is (= narrow (solve (with-domain [:list :text]))))
     (is (= narrow (solve (with-domain [:list :any]))))
-    (let [source (native "core.collections" :list {:items [:list :any]} [:list :any])
+    (let [source (assoc-in (native "core.collections" :list {:items [:list :any]} [:list :any]) [:root-entry :collection-op] :build-list)
           constructor (assoc-in (with-domain [:list :any]) [:scopes [edge] :signature-source] source)]
       (is (= [:list :any] (solve constructor)))
       (is (= narrow (solve (assoc-in constructor [:scopes [edge] :signature-source :root-entry :effects] #{:db}))))

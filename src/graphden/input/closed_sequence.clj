@@ -108,10 +108,6 @@
              (= expected (get-in expressions [address :type])))
     (let [links (into {} (map (juxt :from :source)) (:projections analysis))
           source #(closed-source links expressions %)
-          native (fn [scope op args result]
-                   (domain/native? analysis scopes scope (ids/fn-id "core.collections" op) args result #{}))
-          selector-abi (fn [scope op result]
-                         (native scope op '{:coll [:union :null [:list a]]} result))
           collection (some #(when (types/list-type? %) %) (types/union-members expected))]
       (letfn [(infer
                 [at seen]
@@ -133,10 +129,10 @@
                             (:generated-list node)
                             (closed-items analysis scopes expressions at child down)
 
-                            (native child :list {:items [:list :any]} [:list :any])
+                            (domain/collection-op? analysis scopes child :build-list)
                             (down (arg :items))
 
-                            (selector-abi child :rest '[:list a])
+                            (domain/collection-op? analysis scopes child :remaining-items)
                             (down (arg :coll))
 
                             (= :middleware (get-in node [:root-entry :name]))
@@ -152,6 +148,6 @@
                         nil)))))]
         (when (and collection (= expected (types/make-union [:null collection]))
                    (= path (get-in scopes [root :argument-paths :coll]))
-                   (or (selector-abi root :first '[:union :null a]) (selector-abi root :rest '[:list a]))
+                   (or (domain/collection-op? analysis scopes root :first-item) (domain/collection-op? analysis scopes root :remaining-items))
                    (= collection (infer address #{})))
           [:list :any])))))

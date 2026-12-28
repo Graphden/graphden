@@ -55,7 +55,7 @@
 (defn- native-source
   [module n fields result]
   (let [id (ids/fn-id module n)]
-    {:base-fn-id id :root-entry {:fn-id id :name n :map-key-arg (when (= n :assoc) :key) :lookup-mode ({:get :key :get-in :path} n) :namespace module :args fields :return result :effects #{}}
+    {:base-fn-id id :root-entry {:fn-id id :name n :collection-op ({:contains? :has-key :empty? :is-empty :count :size :pairs->map :collect-pairs :update-vals :transform-values} n) :map-key-arg (when (= n :assoc) :key) :lookup-mode ({:get :key :get-in :path} n) :namespace module :args fields :return result :effects #{}}
      :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys fields))}))
 
 

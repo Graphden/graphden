@@ -118,8 +118,7 @@
 (defn- narrow-bucket-reader?
   [analysis expressions scopes {:keys [address type]}]
   (let [[scope path] address
-        first-id (ids/fn-id "core.collections" :first)
-        coll-path [(ids/slot-id first-id :coll)]
+        coll-path (get-in scopes [scope :argument-paths :coll])
         coll [scope coll-path]
         bound (get-in analysis [:scopes (second scope) :bindings coll])
         items (types/strip-null type)
@@ -135,7 +134,7 @@
                  (and (= [:read address] ((juxt :op :source) (expressions coll)))
                       (= [:projection address type] ((juxt :mode :source :actual-type) (:reference bound)))
                       (= {:kind :projection :scope scope :path path} (:expression bound))))
-             (domain/native? analysis scopes scope first-id '{:coll [:union :null [:list a]]} '[:union :null a] #{})))))
+             (domain/collection-op? analysis scopes scope :first-item)))))
 
 
 (defn keyword-map-bucket-parameter?
@@ -211,7 +210,7 @@
   (let [lookup (get-in scopes [scope :base-fn-id])
         returned (cond
                    (= :key (get-in scopes [scope :root-entry :lookup-mode])) :any
-                   (= lookup (ids/fn-id "core.collections" :contains?)) :bool)
+                   (= :has-key (get-in scopes [scope :root-entry :collection-op])) :bool)
         entry (get-in scopes [scope :root-entry])
         dictionary [:map :any :any]
         arms #{:null [:list :any] dictionary}
@@ -229,11 +228,8 @@
                     (when (and (= dictionary (get-in analysis [:scopes (second producer) :signature :return]))
                                (domain/collection-op? analysis scopes producer :pair-lists))
                       dictionary)))
-              (when (or (domain/native? analysis scopes producer (ids/fn-id "core.collections" :update-vals)
-                                        '{:m [:union :null [:map a :any]]
-                                          :f [:fn {:value v} w :any :unknown]} :any #{})
-                        (domain/native? analysis scopes producer (ids/fn-id "core.collections" :pairs->map)
-                                        {:entries [:list :any]} dictionary #{})
+              (when (or (domain/collection-op? analysis scopes producer :transform-values)
+                        (domain/collection-op? analysis scopes producer :collect-pairs)
                         (and (domain/native? analysis scopes producer ensure-type {:type :any :value :any} :any #{})
                              (= {:op :literal :value dictionary}
                                 (select-keys (get expressions [producer [(ids/slot-id ensure-type :type)]])
@@ -319,9 +315,8 @@
 
 (defn- empty-reader?
   [analysis scopes [scope path]]
-  (let [id (ids/fn-id "core.collections" :empty?)]
-    (and (= path [(ids/slot-id id :coll)])
-         (domain/native? analysis scopes scope id '{:coll [:union :null :text [:list :any] [:map a :any]]} :bool #{}))))
+  (and (= path (get-in scopes [scope :argument-paths :coll]))
+       (domain/collection-op? analysis scopes scope :is-empty)))
 
 
 (defn filter-parameters
@@ -397,9 +392,7 @@
       (and child (= path (:coll argument-paths))
            (= [:list :text] expected (get-in bound [:reference :actual-type])
               (:type (get expressions address)) (get-in analysis [:scopes (second child) :signature :return]))
-           (let [sort-id (ids/fn-id "core.collections" :sort)]
-             (or (domain/native? analysis scopes scope sort-id '{:coll [:union [:list a] [:set a]]} '[:list a] #{})
-                 (domain/native? analysis scopes scope sort-id '{:coll [:list a]} '[:list a] #{})))
+           (domain/collection-op? analysis scopes scope :natural-order)
            (domain/collection-op? analysis scopes child :map-keys))
       expected
 

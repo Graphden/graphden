@@ -21,7 +21,7 @@
         actual [:fn {:request :text} :text #{} #{:jvm-server}]
         expected [:union :null [:list (assoc actual 1 {:arg :text})]]
         selector-abi {:base-fn-id native :argument-paths {:coll [slot]}
-                      :root-entry {:fn-id native :name :first :namespace "core.collections" :effects #{}
+                      :root-entry {:fn-id native :name :first :collection-op :first-item :namespace "core.collections" :effects #{}
                                    :args '{:coll [:union :null [:list a]]} :return '[:union :null a]}}
         constructor {:base-fn-id builder-id :argument-paths {:tail [tail-id] :item-0 [item]}
                      :generated-list {:owner-id owner :append-only? true :infer-return? true :operands [:item-0]}

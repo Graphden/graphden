@@ -943,7 +943,9 @@
                    (and (= dictionary actual-type)
                         (= #{:null [:list :any] dictionary} (set (types/union-members expected)))
                         (or (lookup-argument? analysis address :coll)
-                            (native-argument? analysis address "core.collections" :contains? :coll)))
+                            (and (= :has-key (get-in scopes [(first address) :root-entry :collection-op]))
+                                 (= {:argument :coll :path (second address)}
+                                    (lookup-abi/dictionary-reader-argument (get-in scopes [(first address) :root-entry]) 'a)))))
                    (and (= actual-type [:map :any :any])
                         (or (= expected actual-type) (obligations/materializable-record? expected))
                         (native-argument? analysis address "core.logic" :assert-eq :actual))
@@ -1005,8 +1007,7 @@
                       (when-let [source (generated-list-source analysis address :operand)]
                         (collection-argument? analysis scopes source :pair-lists :vals)))))
     (when-let [producer (list-domain/value-scope analysis expressions address)]
-      (when (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :list)
-                                 {:items [:list :any]} [:list :any] #{})
+      (when (list-domain/collection-op? analysis scopes producer :build-list)
         (mapped-records/->ComputedElements (types/list-elem expected))))))
 
 
@@ -1196,8 +1197,7 @@
     (when-let [source (list-domain/value-scope analysis expressions address)]
       (let [node (get-in analysis [:scopes (second source)])]
         (and (empty? (:metadata-proofs node)) (= :any (get-in node [:signature :return]))
-             (list-domain/native? analysis scopes source (ids/fn-id "core.collections" :first)
-                                  '{:coll [:union :null [:list a]]} '[:union :null a] #{}))))))
+             (list-domain/collection-op? analysis scopes source :first-item))))))
 
 
 (defn- untyped-sentinel-operand?
@@ -1275,8 +1275,7 @@
                 (collection-argument? analysis scopes address :realize-vector :coll))
            (and (= '[:union :null [:list a]] declared)
                 (collection-argument? analysis scopes address :filter-items :coll)))
-       (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :list)
-                            {:items [:list :any]} [:list :any] #{})
+       (list-domain/collection-op? analysis scopes producer :build-list)
        (= expected (types/resolve-alias result))))
 
 
@@ -1434,8 +1433,7 @@
               (when (or (and (= :any actual) (text-list-record? element))
                         (and (= :text element) (types/list-type? actual)
                              (types/type-var? (types/list-elem actual))
-                             (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :sort)
-                                                  '{:coll [:union [:list a] [:set a]]} '[:list a] #{})))
+                             (list-domain/collection-op? analysis scopes producer :natural-order)))
                 (assoc (mapped-records/->ComputedElements element) :nullable? true)))))
         nil))))
 
@@ -1558,8 +1556,7 @@
                  (= [:list :any] (get-in bound [:reference :actual-type]))
                  source (ancestor-scope? (first source) scope)
                  (= source (checked-projection-source analysis expressions address expected #{}))
-                 (list-domain/native? analysis scopes scope (ids/fn-id "core.collections" :reverse)
-                                      '{:coll [:list a]} '[:list a] #{}))
+                 (list-domain/collection-op? analysis scopes scope :reverse-items))
         (when-let [producer (list-domain/value-scope analysis expressions source)]
           (let [{:keys [fn-id args effects materialized-result?]} (get-in scopes [producer :root-entry])]
             (when (and (true? materialized-result?)
@@ -1807,14 +1804,12 @@
 
 (defn- sorted-distinct-input-type
   [analysis expressions scopes [scope path :as address] expected]
-  (let [sort-id (ids/fn-id "core.collections" :sort)
-        distinct-id (ids/fn-id "core.collections" :distinct)
-        arms (set (types/union-members expected))
+  (let [arms (set (types/union-members expected))
         listed (some #(when (types/list-type? %) %) arms)]
     (when (and listed (list-domain/shallow-element-type? (types/list-elem listed))
                (= arms #{listed [:set (types/list-elem listed)]})
-               (= path [(ids/slot-id sort-id :coll)])
-               (list-domain/native? analysis scopes scope sort-id '{:coll [:union [:list a] [:set a]]} '[:list a] #{}))
+               (= path (get-in scopes [scope :argument-paths :coll]))
+               (list-domain/collection-op? analysis scopes scope :natural-order))
       (let [{:keys [op source type]} (expressions address)
             binding (get-in analysis [:scopes (second scope) :bindings address])]
         (when (and (= :read op) (= expected type (:expected-type binding))
@@ -1826,7 +1821,7 @@
           (when-let [producer (list-domain/value-scope analysis expressions source)]
             ;; Sort will realize this sequence. Check its elements at the same
             ;; read while retaining the native distinct result as a sequence.
-            (when (list-domain/native? analysis scopes producer distinct-id '{:coll [:list a]} '[:list a] #{})
+            (when (list-domain/collection-op? analysis scopes producer :unique-items)
               listed)))))))
 
 
@@ -2199,8 +2194,7 @@
                       (= [base-fn-id root-entry] ((juxt :base-fn-id :root-entry) (:signature-source produced))))
                  ;; The checked pairs rule can narrow a native map to a
                  ;; concrete record. Validate each field at consumption.
-                 (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :pairs->map)
-                                      {:entries [:list :any]} [:map :any :any] #{})))))))
+                 (list-domain/collection-op? analysis scopes producer :collect-pairs)))))))
 
 
 (defn- record-projection
@@ -4225,16 +4219,12 @@
   [analysis scopes [scope path :as address] callable-type parameters call-sites]
   (when (and (= #{} (types/fn-effects callable-type))
              (captures/direct-unary-sites? parameters call-sites))
-    (let [values-id (ids/fn-id "core.collections" :update-vals)
-          walk-id (ids/fn-id "core.collections" :postwalk)]
+    (let [walk-id (ids/fn-id "core.collections" :postwalk)]
       (when (or (collection-argument? analysis scopes address :filter-items :pred)
                 (collection-argument? analysis scopes address :transform-items :func)
                 ;; Registry entries can contain opaque resolved bindings. A pure
                 ;; value projection uses the checked argument cell for each entry.
-                (and (= [(ids/slot-id values-id :f)] path)
-                     (list-domain/native? analysis scopes scope values-id
-                                          '{:m [:union :null [:map a :any]]
-                                            :f [:fn {:value v} w :any :unknown]} :any #{}))
+                (collection-argument? analysis scopes address :transform-values :f)
                 (and (= 1 (count call-sites)) (= [(ids/slot-id walk-id :f)] path)
                      (list-domain/native? analysis scopes scope walk-id
                                           '{:f [:fn {:value v} v :any :unknown] :coll :any} :any #{})))
@@ -4256,15 +4246,12 @@
    projection can use its own frame cells without building shared memo keys
    for every intermediate map."
   [analysis scopes [scope path] callable-type]
-  (let [id (ids/fn-id "core.collections" :update-vals)
-        dictionary [:map :keyword :any]]
-    (and (= [(ids/slot-id id :f)] path)
+  (let [dictionary [:map :keyword :any]]
+    (and (= (get-in scopes [scope :argument-paths :f]) path)
          (= #{} (types/fn-effects callable-type))
          (= [dictionary] (vals (types/fn-args callable-type)))
          (= dictionary (types/fn-ret callable-type))
-         (list-domain/native? analysis scopes scope id
-                              '{:m [:union :null [:map a :any]] :f [:fn {:value v} w :any :unknown]}
-                              :any #{}))))
+         (list-domain/collection-op? analysis scopes scope :transform-values))))
 
 
 (defn- worker-inputs

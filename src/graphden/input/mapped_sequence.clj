@@ -183,7 +183,7 @@
           actual (get-in binding [:reference :actual-type])
           source (domain/value-scope analysis expressions address)
           native? (fn [s module k args out] (domain/native? analysis scopes s (ids/fn-id module k) args out #{}))
-          first? (fn [s] (native? s "core.collections" :first '{:coll [:union :null [:list a]]} '[:union :null a]))
+          first? (fn [s] (domain/collection-op? analysis scopes s :first-item))
           inner (types/strip-null expected)
           record (if (types/list-type? inner) (types/list-elem inner) inner)]
       (when (and source (types/record-type? record) (record-value? record)

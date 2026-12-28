@@ -85,7 +85,7 @@
           native (ids/fn-id module op)
           argument [(ids/slot-id native slot)]
           abi {:base-fn-id native
-               :root-entry {:fn-id native :namespace module :name op :collection-op (when (= op :map) :transform-items) :args args :return result :effects #{}}
+               :root-entry {:fn-id native :namespace module :name op :collection-op ({:map :transform-items :update-vals :transform-values} op) :args args :return result :effects #{}}
                :argument-paths {slot argument data [(ids/slot-id native data)]}}
           analysis {:scopes {[] {:signature-source abi}}}
           reader [[owner [(random-uuid)]] [(random-uuid)]]
@@ -334,7 +334,7 @@
           edge (random-uuid)
           child [owner [edge]]
           abi {:base-fn-id id :argument-paths {:items [(ids/slot-id id :items)]}
-               :root-entry {:fn-id id :namespace "core.collections" :name :list
+               :root-entry {:fn-id id :namespace "core.collections" :name :list :collection-op :build-list
                             :args {:items [:list :any]} :return [:list :any] :effects #{}}}
           producer (-> analysis
                        (assoc-in [:scopes [] :bindings address]
@@ -630,7 +630,7 @@
         zipper (ids/fn-id "core.collections" :zipmap)
         host-abi (fn [id name args result]
                    {:base-fn-id id :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
-                    :root-entry {:fn-id id :namespace "core.collections" :name name :lookup-mode (when (= :get name) :key)
+                    :root-entry {:fn-id id :namespace "core.collections" :name name :collection-op (when (= name :contains?) :has-key) :lookup-mode (when (= :get name) :key)
                                  :args args :return result :effects #{}}})
         reader (host-abi native :contains? '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any} :bool)
         zip (assoc-in (host-abi zipper :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v]) [:root-entry :collection-op] :pair-lists)
@@ -1096,7 +1096,7 @@
         native (fn [name args returned]
                  (let [id (ids/fn-id "core.collections" name)]
                    {:base-fn-id id
-                    :root-entry {:fn-id id :namespace "core.collections" :name name
+                    :root-entry {:fn-id id :namespace "core.collections" :name name :collection-op (when (= name :sort) :natural-order)
                                  :args args :return returned :effects #{}}
                     :argument-paths (into {} (map (fn [key] [key [(ids/slot-id id key)]])) (keys args))}))
         sort-entry (native :sort '{:coll [:union [:list a] [:set a]]} '[:list a])
@@ -1130,7 +1130,7 @@
         getter [(first scope) [picked]]
         entry (fn [module name args return]
                 (let [id (ids/fn-id module name)]
-                  {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :lookup-mode (when (= :get name) :key) :args args :return return :effects #{}}
+                  {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :collection-op (when (= name :first) :first-item) :lookup-mode (when (= :get name) :key) :args args :return return :effects #{}}
                    :argument-paths (into {} (map (fn [arg] [arg [(ids/slot-id id arg)]])) (keys args))}))
         comparison (assoc-in (entry "core.logic" :equal? '{:a a :b a} :bool) [:root-entry :control-op] :compare-equal)
         lookup (entry "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any)
@@ -1745,7 +1745,7 @@
         address [[owner []] [(random-uuid)]]
         shape {:method :keyword :body [:union :input-stream :jsonb]}
         native {:base-fn-id pairs :argument-paths {:entries [(ids/slot-id pairs :entries)]}
-                :root-entry {:fn-id pairs :namespace "core.collections" :name :pairs->map
+                :root-entry {:fn-id pairs :namespace "core.collections" :name :pairs->map :collection-op :collect-pairs
                              :args {:entries [:list :any]} :return [:map :any :any] :effects #{}}}
         expression {:op :invoke :scope source :binding-id edge :target-id target :type shape}
         obligation {:kind :container-type :trigger :container-materialization :address address :expected-type shape}
@@ -1769,6 +1769,10 @@
                     (let [id (ids/fn-id module native)
                           source (case native
                                    :get (lookup-fixture/implementation :key)
+                                   :contains? {:base-fn-id id :root-entry {:fn-id id :namespace module :name native
+                                                                           :args (quote {:coll [:union :null [:list :any] [:map a :any]] :key :any})
+                                                                           :effects #{} :return :bool :collection-op :has-key}
+                                               :argument-paths (into {} (for [k [:coll :key]] [k [(ids/slot-id id k)]]))}
                                    :if {:base-fn-id id :root-entry {:fn-id id :namespace module :name native
                                                                     :args '{:test :any :then a :else b} :effects #{}
                                                                     :return '[:union a b] :control-op :choose}
@@ -1912,7 +1916,7 @@
         args '{:coll [:union :null [:list :any] [:map a :any]] :key :any}
         expected (variables/type-in-scope scope (:coll args))
         node {:signature-source {:base-fn-id native :argument-paths {:coll path}
-                                 :root-entry {:fn-id native :name :contains? :namespace "core.collections"
+                                 :root-entry {:fn-id native :name :contains? :collection-op :has-key :namespace "core.collections"
                                               :args args :return :bool :effects #{}}}
               :bindings {address {:expression {:kind :value :value {:effects true}}
                                   :reference {:mode :literal}}}}
@@ -3036,7 +3040,7 @@
         pure [:fn {:entry dictionary} dictionary #{} :unknown]
         args '{:m [:union :null [:map a :any]] :f [:fn {:value v} w :any :unknown]}
         abi {:base-fn-id id
-             :root-entry {:fn-id id :namespace "core.collections" :name :update-vals
+             :root-entry {:fn-id id :namespace "core.collections" :name :update-vals :collection-op :transform-values
                           :args args :return :any :effects #{}}
              :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}
         analysis {:scopes {[] {:signature-source abi}}}
@@ -3127,7 +3131,7 @@
         native (fn [module name fields result]
                  (let [id (ids/fn-id module name)]
                    {:base-fn-id id
-                    :root-entry {:fn-id id :namespace module :name name :args fields :return result :effects #{}}
+                    :root-entry {:fn-id id :namespace module :name name :collection-op (when (= name :list) :build-list) :args fields :return result :effects #{}}
                     :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys fields))}))
         receiver (assoc-in (native "core.collections" :vec '{:coll [:list a]} '[:list a]) [:root-entry :collection-op] :realize-vector)
         built (native "core.collections" :list {:items [:list :any]} [:list :any])

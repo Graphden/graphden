@@ -226,8 +226,8 @@
   "Match lookup and containment operands with a private map-key variable."
   [{module-ns :namespace :keys [fn-id name args return effects] :as entry} variable]
   (or (collection-argument entry variable)
-      (when (and (= fn-id (ids/fn-id "core.collections" :contains?))
-                 (= [module-ns name] ["core.collections" :contains?]) (= #{} effects) (= :bool return)
+      (when (and (= :has-key (:collection-op entry)) (string? module-ns) (simple-keyword? name)
+                 (= fn-id (ids/fn-id module-ns name)) (= #{} effects) (= :bool return)
                  (= {:key :any} (dissoc args :coll))
                  (contains? #{#{:null [:list :any] [:map variable :any]}
                               #{:null [:list :any] [:set :any] [:map variable :any]}}
@@ -536,18 +536,11 @@
     (types/resolve {variable :any} expected)))
 
 
-(def ^:private empty-id (ids/fn-id "core.collections" :empty?))
-(def ^:private empty-field (ids/slot-id empty-id :coll))
 (def ^:private empty-domain '[:union :null :text [:list :any] [:map a :any]])
 
 
-(def ^:private empty-producers
-  {:text [(ids/fn-id "core.strings" :str-trim) {:string :text}]
-   [:map :any :any] [(ids/fn-id "core.collections" :pairs->map) {:entries [:list :any]}]})
-
-
 (defn- supplied-empty-operand
-  [analysis expressions node scope binding source expected]
+  [analysis expressions node scope binding source expected empty-field]
   (let [[source-scope [id :as field-path]] source
         field (descriptor/find-node (:configured-contract node) field-path)
         operand (descriptor/find-node (:configured-contract node) [empty-field])
@@ -565,15 +558,18 @@
 
 
 (defn- computed-empty-operand
-  [analysis scopes node [root path :as scope] binding {:keys [target-id] child :scope} expected]
+  [analysis scopes node [root path :as scope] binding {:keys [target-id] child :scope} expected empty-field]
   (let [actual (get-in binding [:reference :actual-type])
-        [producer fields] (get empty-producers actual)
+        known? (case actual
+                 :text (domain/native? analysis scopes child (ids/fn-id "core.strings" :str-trim) {:string :text} :text #{})
+                 [:map :any :any] (domain/collection-op? analysis scopes child :collect-pairs)
+                 false)
         child-node (get-in analysis [:scopes (second child)])
         variable (variables/type-in-scope scope 'a)]
-    (when (and producer (= child [root (conj path (:binding-id binding))])
+    (when (and known? (= child [root (conj path (:binding-id binding))])
                (uuid? target-id) (= target-id (:fn-id child-node) (get-in scopes [child :target-id]))
                (= {:kind :ref :fn-id target-id} (:expression binding)) (= :value (get-in binding [:reference :mode]))
-               (= actual (get-in child-node [:signature :return])) (domain/native? analysis scopes child producer fields actual #{})
+               (= actual (get-in child-node [:signature :return]))
                (= expected (variables/type-in-scope scope empty-domain))
                (= variable (types/resolve (:substitution analysis) variable))
                (when-let [closed (independent-dictionary-domain node variable expected empty-field empty-field)]
@@ -586,13 +582,14 @@
   [analysis expressions scopes [scope field :as address] expected]
   (let [node (get-in analysis [:scopes (second scope)])
         binding (get-in node [:bindings address])
+        [empty-field] (get-in scopes [scope :argument-paths :coll])
         {:keys [op source type] :as operand} (get expressions address)]
     (when (and (= [empty-field] field) (uuid? (:binding-id binding)) (= expected type (:expected-type binding))
-               (domain/native? analysis scopes scope empty-id {:coll empty-domain} :bool #{}))
+               (domain/collection-op? analysis scopes scope :is-empty))
       (case op
         :read (when (= expected (get-in binding [:reference :actual-type]))
-                (supplied-empty-operand analysis expressions node scope binding source expected))
-        :invoke (or (computed-empty-operand analysis scopes node scope binding operand expected)
+                (supplied-empty-operand analysis expressions node scope binding source expected empty-field))
+        :invoke (or (computed-empty-operand analysis scopes node scope binding operand expected empty-field)
                     (when (and (= expected (variables/type-in-scope scope empty-domain))
                                (optional-field-lookup? analysis binding))
                       (let [variable (variables/type-in-scope scope 'a)]
@@ -694,19 +691,17 @@
 (defn- dictionary-argument
   [{{:keys [fn-id name args return] module-ns :namespace :as entry} :root-entry :as source}]
   (or (dictionary-reader-argument entry 'a)
-      (when (and (= "core.collections" module-ns) (= #{} (:effects entry))
-                 (or (and (= :count name) (= fn-id (ids/fn-id "core.collections" :count))
+      (when (and (string? module-ns) (simple-keyword? name) (= fn-id (ids/fn-id module-ns name))
+                 (= #{} (:effects entry))
+                 (or (and (= :size (:collection-op entry))
                           (contains? #{:non-negative-int [:refine :int [:>= 0]]} return))
-                     (and (= :empty? name) (= fn-id empty-id) (= :bool return)))
+                     (and (= :is-empty (:collection-op entry)) (= :bool return)))
                  (= #{:coll} (set (keys args)))
                  (= '#{:null :text [:map a :any] [:list :any]} (set (types/union-members (:coll args)))))
         {:argument :coll :path [(ids/slot-id fn-id :coll)]})
       (when (domain/association? entry)
         {:argument :map :path [(ids/slot-id fn-id :map)]})
-      (when (and (= fn-id (ids/fn-id "core.collections" :update-vals))
-                 (= [module-ns name] ["core.collections" :update-vals])
-                 (= return :any)
-                 (= args '{:m [:union :null [:map a :any]] :f [:fn {:value v} w :any :unknown]}))
+      (when (domain/collection-op? source :transform-values)
         {:argument :m :path [(ids/slot-id fn-id :m)]})
       (when (domain/collection-op? source :select-fields)
         {:argument :m :path (get-in source [:argument-paths :m])})))

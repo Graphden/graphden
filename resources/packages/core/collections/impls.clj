@@ -1038,8 +1038,8 @@
 ;; (applied centrally by the checker); entries with no
 ;; previous rule become a bare propagator.
 (def impls
-  {:first {:impl first-fn :taint-propagate? true}
-   :rest {:impl rest-fn :taint-propagate? true}
+  {:first {:collection-op :first-item :impl first-fn :taint-propagate? true}
+   :rest {:collection-op :remaining-items :impl rest-fn :taint-propagate? true}
    :cons {:impl cons-fn :taint-propagate? true}
    :conj {:impl conj-any-fn :return-type-rule conj-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
@@ -1052,9 +1052,9 @@
            :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :dissoc {:impl dissoc-fn :return-type-rule dissoc-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :count {:impl count-fn :taint-propagate? true}
-   :empty? {:impl empty?-fn :taint-propagate? true}
-   :contains? {:impl contains?-fn :taint-propagate? true}
+   :count {:collection-op :size :impl count-fn :taint-propagate? true}
+   :empty? {:collection-op :is-empty :impl empty?-fn :taint-propagate? true}
+   :contains? {:collection-op :has-key :impl contains?-fn :taint-propagate? true}
    :keys {:collection-op :map-keys :impl keys-fn :return-type-rule keys-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :vals {:collection-op :map-values :impl vals-fn :return-type-rule vals-return-rule
@@ -1069,8 +1069,8 @@
    :repeat {:impl repeat-fn :taint-propagate? true}
    :take {:collection-op :take-items :impl take-fn :taint-propagate? true}
    :drop {:impl drop-fn :taint-propagate? true}
-   :reverse {:impl reverse-fn :taint-propagate? true}
-   :sort {:impl sort-fn :taint-propagate? true}
+   :reverse {:collection-op :reverse-items :impl reverse-fn :taint-propagate? true}
+   :sort {:collection-op :natural-order :impl sort-fn :taint-propagate? true}
    :concat-operand {:impl concat-operand-fn :taint-propagate? true}
    :concat {:impl concat-fn :return-type-rule concat-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
@@ -1081,7 +1081,7 @@
                  :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :zipmap {:collection-op :pair-lists :constructor-kind :lists :impl zipmap-fn :return-type-rule zipmap-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :update-vals {:impl update-vals-fn :return-type-rule update-vals-return-rule
+   :update-vals {:collection-op :transform-values :impl update-vals-fn :return-type-rule update-vals-return-rule
                  :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :update-keys {:impl update-keys-fn :return-type-rule update-keys-return-rule
                  :local-type-rules #{:return-type-rule} :taint-propagate? true}
@@ -1091,10 +1091,10 @@
                :return-type-rule update-in-return-rule :taint-propagate? true
                :slot-types-rule update-in-slot-rule
                :nav-types-rule update-in-nav-rule}
-   :list {:constructor-kind :lists :impl list-fn :forwards-arg :items :return-type-rule list-return-rule
+   :list {:collection-op :build-list :constructor-kind :lists :impl list-fn :forwards-arg :items :return-type-rule list-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :vec {:collection-op :realize-vector :impl vec-fn :taint-propagate? true}
-   :pairs->map {:impl pairs->map-fn :return-type-rule pairs->map-return-rule
+   :pairs->map {:collection-op :collect-pairs :impl pairs->map-fn :return-type-rule pairs->map-return-rule
                 :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :position-in {:impl position-in-fn :taint-propagate? true}
    :last {:impl last-fn :taint-propagate? true}

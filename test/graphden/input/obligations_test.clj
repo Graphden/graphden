@@ -293,7 +293,7 @@
                                   :expression {:kind :projection :scope scope :path (second source)}
                                   :expected-type :jsonb}}
               :signature-source {:base-fn-id id :argument-paths {:coll [coll]}
-                                 :root-entry {:fn-id id :namespace "core.collections" :name :count
+                                 :root-entry {:fn-id id :namespace "core.collections" :name :count :collection-op :size
                                               :effects #{} :return :non-negative-int
                                               :args '{:coll [:union :null :text [:list :any] [:map a :any]]}}}}
         checks (fn [n types]

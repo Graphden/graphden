@@ -178,9 +178,7 @@
                             ;; checks. Equality must not force nested lazy sequences.
                             (and (= [:list :any] broad) (types/list-type? narrow)
                                  (vector? (get-in expected [:expression :value]))
-                                 (domain/native-source? (get-in graph [:scopes (second child) :signature-source])
-                                                        (ids/fn-id "core.collections" :list)
-                                                        {:items [:list :any]} [:list :any] #{})))
+                                 (domain/collection-op? (get-in graph [:scopes (second child) :signature-source]) :build-list)))
                         (types/subtype? narrow broad))))
       (assoc solution variable broad))))
 

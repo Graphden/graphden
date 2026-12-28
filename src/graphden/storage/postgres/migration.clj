@@ -222,7 +222,7 @@
   "Idempotently `CREATE INDEX IF NOT EXISTS` for every `:indexed? true` field
    across the whole schema. `create-ref-indexes!` only fires from the
    entity-create callback, so a flag newly added to an EXISTING table's field
-   (e.g. `:binding-version :ref-fn-id`) would never land on already-migrated
+   (e.g. `:input-binding-version :ref-fn-id`) would never land on already-migrated
    dev/prod DBs. Running this on every migration pass closes that gap."
   [tx schema]
   (doseq [entity-name (ds/entities schema)]

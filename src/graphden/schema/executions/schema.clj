@@ -20,14 +20,10 @@
    audit-correct: editing a fn after running it doesn't rewrite what
    the execution actually did.
 
-   Arg shape mirrors `:binding` + `:binding-list-item`: each slot
-   binding becomes one `:fn-execution-arg` row carrying either a
-   literal `:value` (jsonb) OR a `:ref-fn-version-id` (HOF ref,
-   frozen). List-typed args spawn `:fn-execution-arg-item` rows
-   ordered by `:position`. The XOR between `:value` and
-   `:ref-fn-version-id` is enforced in the backend write-path (the
-   declarative schema protocol exposes only `:type :unique`, not
-   CHECK-constraints)."
+   Execution arguments are audit data. Each supplied field has one
+   `:fn-execution-arg` row. Literal values include complete JSON lists.
+   A frozen reference identifies the function version used by that run.
+   Item rows preserve the order of individually recorded arguments."
   (:require
     [graphden.schema.protocol.protocol :as ds]))
 
@@ -421,7 +417,7 @@
 
       ;; -----------------------------------------------------------------
       ;; :fn-execution-arg-item — sequence content under a list-typed
-      ;; arg. Mirrors `:binding-list-item`. Order by `:position`; same
+      ;; arg. Order by `:position`; same
       ;; XOR rule on (value, ref-fn-version-id).
       ;; -----------------------------------------------------------------
       (ds/add-entity :fn-execution-arg-item fn-execution-arg-item-entity-uuid

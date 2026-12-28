@@ -219,8 +219,8 @@
 
    - `:service` writes → `service:<op>:<id>` — handled by the
      reconciler's listener callback in `system/core.clj`.
-   - fn-graph writes (`:fn` / `:slot` / `:fn-slot` / `:binding` /
-     `:binding-list-item`) → one `fn:invalidate:<seed-fn-id>|<branch-id>`
+   - fn-graph writes (`:fn` / `:slot` / `:fn-slot` /
+     `:input-binding`) → one `fn:invalidate:<seed-fn-id>|<branch-id>`
      event per affected fn-id (delta invalidation), or
      `fn:invalidate:|<branch-id>` with empty id when the change is
      cross-cutting (full clear) — handled by `:exec/compiled-registry`'s

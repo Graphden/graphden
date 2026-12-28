@@ -20,7 +20,7 @@
   "Exact physical relations understood by this source adapter, not a generic
    entity-name conversion. New producers require explicit admission."
   #{:fn :fn_version :fn_parent_ids :slot :fn_slot :fn_slot_version
-    :binding :binding_version :binding_list_item :binding_list_item_version
+    :input_binding :input_binding_version
     :ns :branch :branch_merge :ui_pref})
 
 

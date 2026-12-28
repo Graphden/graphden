@@ -514,7 +514,7 @@
         :local-type-rule-aliases {:positive-int :core.refinements/positive-int
                                   :non-negative-int :core.refinements/non-negative-int}
         :taint-propagate? true}
-   :cond {:impl cond-fn
+   :cond {:impl cond-fn :lazy-list-mode :pairs
           :return-type-rule cond-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true
           :lazy-seq-args #{:clauses}}

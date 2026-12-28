@@ -1,13 +1,13 @@
 (ns graphden.input.guarded-lookup
   "Narrow record lookups after a lazy nil guard."
   (:require
+    [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.list-builder :as lists]
     [graphden.input.list-read-domain :as domain]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
 
-(def ^:private cond-id (ids/fn-id "core.logic" :cond))
 (def ^:private nil-id (ids/fn-id "core.logic" :nil?))
 
 
@@ -50,10 +50,9 @@
       (some
         (fn [length]
           (let [root (subvec path 0 length)]
-            (when (and (= cond-id (:base-fn-id (implementation root)))
-                       (native? root cond-id {:clauses [:list :any]} :any #{})
-                       (= #{:clauses} (get-in (implementation root) [:root-entry :lazy-seq-args])))
-              (let [clauses (port root :clauses)
+            (when (and (= (:base-fn-id (implementation root)) (first (get-in scopes [root :declaration-order])))
+                       (lazy-list/pair-argument (implementation root)))
+              (let [clauses (port root (lazy-list/pair-argument (implementation root)))
                     builder (child graph root clauses)
                     generated (:generated-list (implementation builder))
                     operands (:operands generated)

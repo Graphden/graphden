@@ -8,31 +8,34 @@
     [graphden.types.validator :as validator]))
 
 
-(def ^:private consumers
-  (into {} (for [[module name argument] [["core.logic" :cond :clauses] ["core.concurrency" :do :steps]]
-                 :let [id (ids/fn-id module name)]]
-             [id {:module module :name name :argument argument :field (ids/slot-id id argument)}])))
-
-
-(defn- list-consumer
+(defn list-consumer
+  "Validate a native consumer of delayed list elements against its sole physical field."
   [{:keys [base-fn-id argument-paths root-entry]}]
-  (when-let [{:keys [module name argument field] :as consumer} (consumers base-fn-id)]
-    (when (and (= base-fn-id (:fn-id root-entry))
-               (= [module name] ((juxt :namespace :name) root-entry))
-               (= {argument [field]} argument-paths) (= {argument [:list :any]} (:args root-entry))
-               (= :any (:return root-entry)) (= #{} (:effects root-entry))
-               (= #{argument} (:lazy-seq-args root-entry))
-               (or (= :cond name) (true? (:taint-propagate? root-entry))))
-      consumer)))
+  (let [{module-name :namespace :keys [fn-id name lazy-seq-args lazy-list-mode args effects return taint-propagate?]} root-entry
+        argument (first lazy-seq-args)]
+    (when (and (uuid? fn-id) (= base-fn-id fn-id)
+               (string? module-name) (simple-keyword? name) (= fn-id (ids/fn-id module-name name))
+               (simple-keyword? argument) (= #{argument} lazy-seq-args)
+               (= {argument [:list :any]} args) (= :any return) (= #{} effects)
+               (or (= :pairs lazy-list-mode) (and (= :sequence lazy-list-mode) (true? taint-propagate?))))
+      (let [field (ids/slot-id fn-id argument)]
+        (when (= {argument [field]} argument-paths)
+          {:mode lazy-list-mode :argument argument :field field})))))
+
+
+(defn pair-argument
+  [native]
+  (let [{:keys [mode argument]} (list-consumer native)]
+    (when (= :pairs mode) argument)))
 
 
 (defn declared-result-type
   "Use the checked final step to verify an explicit return declaration."
   [native bindings-info]
-  (when (= :do (:name (list-consumer native)))
-    (let [{:keys [address list-elements]} (:steps bindings-info)]
-      (when (and address (vector? list-elements))
-        (:type (peek list-elements))))))
+  (let [{:keys [argument mode]} (list-consumer native)
+        {:keys [address list-elements]} (get bindings-info argument)]
+    (when (and (= :sequence mode) address (vector? list-elements))
+      (:type (peek list-elements)))))
 
 
 (defn empty-append?
@@ -121,14 +124,14 @@
    once so forcing the step cannot execute a delay supplied as data."
   [analysis expressions scopes consumer]
   (let [native (get scopes consumer)
-        {:keys [field name]} (list-consumer native)
+        {:keys [field mode argument]} (list-consumer native)
         {:keys [op source type]} (get expressions [consumer [field]])]
-    (when (and (= :do name) (checked-scope? analysis consumer native)
+    (when (and (= :sequence mode) (checked-scope? analysis consumer native)
                (= :any (get-in analysis [:scopes (second consumer) :signature :return]))
                (= :read op) (= consumer (first source)) (= [:list :any] type)
                (= {:op :supplied :type type} (select-keys (get expressions source) [:op :type])))
       (fn [args ctx]
-        ((:impl native) (assoc args :steps (delay (map delayed-step (runtime/resolve-arg args :steps)))) ctx)))))
+        ((:impl native) (assoc args argument (delay (map delayed-step (runtime/resolve-arg args argument)))) ctx)))))
 
 
 (defn- producer
@@ -136,7 +139,7 @@
    to this native consumer. Its optional or literal tail carries ordinary values."
   [analysis expressions scopes consumer reads check-map?]
   (let [native (get scopes consumer)
-        {:keys [field name]} (list-consumer native)
+        {:keys [field mode]} (list-consumer native)
         address [consumer [field]]
         edge (get expressions address)
         child (:scope edge)
@@ -151,13 +154,13 @@
                (cond
                  check-map?
                  (let [last-step (peek (get-in local-producer [:generated-list :operands]))]
-                   (and (= :do name)
+                   (and (= :sequence mode)
                         (let [actual (get-in analysis [:scopes (second child) :signature :resolved-bindings last-step :type])]
                           (or (and (= [:map :keyword :any] return-type) (= [:map :any :any] actual))
                               (and (= :any actual) (supplied-record? expressions consumer child local-producer return-type))))
                         (= {:op :literal :value []} (select-keys tail [:op :value]))
                         (steps-covered? analysis child local-producer tail :any)))
-                 (= :do name) (steps-covered? analysis child local-producer tail return-type)
+                 (= :sequence mode) (steps-covered? analysis child local-producer tail return-type)
                  :else (results-covered? expressions edge local-producer tail return-type)))
       child)))
 
@@ -179,9 +182,9 @@
    to this consumer, and each continuation already returns delayed elements."
   [analysis expressions scopes consumer reads]
   (let [native (get scopes consumer)
-        {:keys [field name]} (list-consumer native)
+        {:keys [field mode]} (list-consumer native)
         return-type (get-in analysis [:scopes (second consumer) :signature :return])]
-    (when (and (= :cond name) (checked-scope? analysis consumer native)
+    (when (and (= :pairs mode) (checked-scope? analysis consumer native)
                (not (contains? reads [consumer []])))
       (loop [[scope :as address] [consumer [field]] delayed []]
         (let [{child :scope :as edge} (get expressions address)

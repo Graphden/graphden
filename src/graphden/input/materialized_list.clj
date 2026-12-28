@@ -1,6 +1,7 @@
 (ns graphden.input.materialized-list
   "Check list reads after decoding data, including selections from optional records."
   (:require
+    [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
@@ -9,7 +10,6 @@
 
 
 (def ^:private branch (ids/fn-id "core.logic" :if))
-(def ^:private choice (ids/fn-id "core.logic" :cond))
 (def ^:private coalesce (ids/fn-id "core.logic" :coalesce))
 
 
@@ -28,7 +28,8 @@
    the queried key. Require a final unconditional arm and no continuation."
   [analysis expressions scopes source field]
   (let [invoke (partial domain/value-scope analysis expressions)
-        clauses (invoke (argument scopes source :clauses))
+        pairs (lazy-list/pair-argument (get scopes source))
+        clauses (when pairs (invoke (argument scopes source pairs)))
         builder (get-in analysis [:scopes (second clauses) :signature-source :generated-list])
         operands (:operands builder)
         arm (partial argument scopes clauses)
@@ -41,7 +42,7 @@
                       (and producer (domain/materialized-output? analysis scopes producer :any))
                       (and producer (types/record-type? result) (not (contains? result field))
                            (seq (zipmap/closed-record-operands analysis expressions scopes producer result))))))]
-    (and (domain/native? analysis scopes source choice {:clauses [:list :any]} :any #{})
+    (and pairs (domain/native? analysis scopes source (get-in scopes [source :base-fn-id]) {pairs [:list :any]} :any #{})
          builder (= builder (get-in scopes [clauses :generated-list]))
          (seq operands) (even? (count operands))
          (literal? expressions (arm :tail) [])

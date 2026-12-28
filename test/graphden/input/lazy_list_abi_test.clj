@@ -7,12 +7,14 @@
 
 
 (deftest empty-conditional-prefix-requires-a-sealed-empty-tail
-  (let [id (ids/fn-id "core.logic" :cond)
-        path [(ids/slot-id id :clauses)]
+  (let [id (ids/fn-id "sample" :choose)
+        path [(ids/slot-id id :options)]
         scope [(random-uuid) []]
         child [(first scope) [(random-uuid)]]
         address [scope path]
-        implementation {:base-fn-id id :root-entry {:name :cond} :argument-paths {:clauses path}}
+        implementation {:base-fn-id id :root-entry {:name :choose :namespace "sample" :fn-id id
+                                                    :effects #{} :return :any :lazy-list-mode :pairs :lazy-seq-args #{:options}
+                                                    :args {:options [:list :any]}} :argument-paths {:options path}}
         source {:generated-list {:operands [] :append-only? true :infer-return? false}}
         graph {:dependencies [{:from address :to child :mode :value}]
                :scopes {(second child) {:signature-source source

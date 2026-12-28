@@ -365,7 +365,7 @@
    loader simply hands impl-fn through."
   [fn-def impl-entry]
   (let [{:keys [impl return-type-rule slot-types-rule nav-types-rule local-type-rules local-type-rule-aliases
-                taint-propagate? lazy-seq-args compile-time-value? materialized-result? share-read? once-per-input? eager-callbacks constructor-kind lookup-mode map-key-arg map-merge-arg forwards-arg request-body-reader? decodes-type?]}
+                taint-propagate? lazy-seq-args compile-time-value? materialized-result? share-read? once-per-input? eager-callbacks constructor-kind lookup-mode map-key-arg map-merge-arg lazy-list-mode forwards-arg request-body-reader? decodes-type?]}
         (impl-entry->parts impl-entry)]
     (cond-> {:args (normalize-args (native/abi-fields fn-def))
              :return-type (:return-type fn-def)
@@ -405,6 +405,7 @@
       (#{:lists :reference} constructor-kind) (assoc :constructor-kind constructor-kind)
       (#{:key :path} lookup-mode) (assoc :lookup-mode lookup-mode)
       (simple-keyword? map-key-arg) (assoc :map-key-arg map-key-arg)
+      (#{:pairs :sequence} lazy-list-mode) (assoc :lazy-list-mode lazy-list-mode)
       (simple-keyword? map-merge-arg) (assoc :map-merge-arg map-merge-arg)
       (simple-keyword? forwards-arg) (assoc :forwards-arg forwards-arg)
       (true? once-per-input?) (assoc :once-per-input? true)

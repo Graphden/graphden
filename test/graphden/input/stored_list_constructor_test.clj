@@ -89,7 +89,7 @@
         choose (fn [args _]
                  (let [clauses (runtime/resolve-arg args :clauses)]
                    (if @(first clauses) @(second clauses) @(nth clauses 3))))
-        natives {:cond (with-meta choose {:lazy-seq-args #{:clauses}})
+        natives {:cond (with-meta choose {:lazy-seq-args #{:clauses} :lazy-list-mode :pairs})
                  :fixture-bomb (fn [_ _] (swap! calls inc) (throw (ex-info "Unselected branch forced" {})))}
         {:keys [source stored]} (fixtures/fixture "core.logic" forms :fixture-choose natives)]
     (doseq [compiled [source stored]]

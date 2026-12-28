@@ -389,7 +389,7 @@
   ;; now scanning `:elem-types`, a `:do` whose `:steps` list carries a
   ;; `[:secret …]` element is typed `[:secret :any]` → redacted.
   ;; Propagate taint from any step, even when the last step is unmarked.
-  {:do {:impl do-fn :lazy-seq-args #{:steps} :taint-propagate? true}
+  {:do {:impl do-fn :lazy-list-mode :sequence :lazy-seq-args #{:steps} :taint-propagate? true}
    :sleep sleep-fn
    :sleep-until-ms sleep-until-ms-fn
    :future future-fn

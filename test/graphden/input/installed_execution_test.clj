@@ -3,6 +3,7 @@
   (:require
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.executor.registry.core :as registry]
+    [graphden.executor.runtime :as runtime]
     [graphden.input.stored-named-types-test :as fixtures]
     [graphden.test-infra.native-packages :as packages]
     [graphden.types.core :as types]))
@@ -115,3 +116,32 @@
                                                            :items [[:value {:flag true}] [:value nil]
                                                                    [:value {"text" 42}] [:value {:flag false}]]}]}}])]
     (is (= {:value {:flag false "text" 42}} (fixtures/observe program {})))))
+
+
+(deftest native-lazy-lists-select-branch-and-final-results
+  (doseq [[module label port values expected]
+          [["logic" :cond :clauses [false 1 true false] false]
+           ["concurrency" :do :steps [nil false 3] 3]]
+          program (programs module #{label}
+                            [{:name :entry :parent label
+                              :bind {port [:list-builder {:tail :closed :items (mapv #(vector :value %) values)}]}}])]
+    (is (= {:value expected} (fixtures/observe program {})))))
+
+
+(deftest native-callbacks-read-their-own-parameters-on-every-invocation
+  (doseq [[label port result f expected] [[:map :func :int inc [2 3 4]] [:filter :pred :bool odd? [1 3]]]]
+    (let [{module-name :namespace :keys [fns]} (packages/module-source "core" "hof")
+          forms [(first (filter #(= label (:name %)) fns))
+                 {:name :step :input {:item :int} :return-type result :effects #{}}
+                 {:name :entry :parent label
+                  :bind {port [:ref :step] :coll [:value [1 2 3]]}}]
+          observed (atom [])
+          step (fn [args _]
+                 (let [item (runtime/resolve-arg args :item)]
+                   (swap! observed conj item)
+                   (f item)))
+          {:keys [source stored]} (fixtures/fixture module-name forms :entry {label (@implementations label) :step step})]
+      (doseq [program [source stored]]
+        (reset! observed [])
+        (is (= {:value expected} (fixtures/observe program {})))
+        (is (= [1 2 3] @observed))))))

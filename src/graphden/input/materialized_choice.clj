@@ -1,5 +1,6 @@
 (ns graphden.input.materialized-choice
   (:require
+    [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
@@ -9,7 +10,7 @@
 
 (def ^:private natives
   (into {} (map (fn [[ns-label name]] [(ids/fn-id ns-label name) name]))
-        [["core.logic" :if] ["core.logic" :cond] ["core.system" :try]
+        [["core.logic" :if] ["core.system" :try]
          ["core.system" :call] ["core.system" :throw]
          ["core.collections" :concat] ["core.collections" :distinct] ["core.collections" :sort]
          ["core.collections" :vec] ["core.collections" :zipmap]
@@ -19,6 +20,7 @@
 (defn- operation
   [entry]
   (cond
+    (= :pairs (:lazy-list-mode entry)) :cond
     (= :key (:lookup-mode entry)) :lookup
     (domain/association? entry) :write
     (= :reference (:constructor-kind entry)) :identity
@@ -247,7 +249,7 @@
                                       (or (not (heavy k)) (eager? (arg :value) (get output k) #{}))))
                         :zipmap (when-let [operands (zipmap/closed-record-operands analysis expressions scopes child output)]
                                   (every? #(or (not (contains? operands %)) (eager? (operands %) (get output %) #{})) heavy))
-                        :cond (when-let [clauses (generated-elements (arg :clauses))]
+                        :cond (when-let [clauses (some-> (lazy-list/pair-argument (get scopes child)) arg generated-elements)]
                                 (and (even? (count clauses)) (every? next? (take-nth 2 (rest clauses)))))
                         false)))))]
         (when (if (= :list read-kind) (eager? address expected #{}) (known? address #{}))

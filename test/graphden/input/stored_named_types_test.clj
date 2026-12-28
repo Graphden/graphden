@@ -46,7 +46,7 @@
                                [name (if (map? native)
                                        native
                                        (merge (assoc base :namespace module-name :args input :impl native)
-                                              (select-keys (meta native) [:lazy-seq-args])))]))
+                                              (select-keys (meta native) [:lazy-seq-args :lazy-list-mode])))]))
         _ (doseq [[name definition] definitions] (registry/record-rich-types! (names name) name definition))
         signatures (:by-id @registry/*rich-types-override*)
         trusted (into {} (for [[label {:keys [impl]}] definitions :let [id (names label)]]

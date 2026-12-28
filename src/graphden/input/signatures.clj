@@ -102,17 +102,13 @@
       (assoc :value (get-in (:value fact) names) :value-present true))))
 
 
-(def ^:private native-list-id (ids/fn-id "core.collections" :list))
-(def ^:private native-list-argument {:items [(ids/slot-id native-list-id :items)]})
-
-
 (defn- checked-list-elements
   "Use only the ordered operands of a verified generated builder whose tail
-   is statically empty or itself a checked list. Native list passes its
-   checked :items through unchanged. Values are never evaluated."
+   is statically empty or itself a checked list. A forwarding constructor preserves
+   its checked list elements. Values are never evaluated."
   [{:keys [signature signature-source]}]
   (let [facts (:resolved-bindings signature)
-        {:keys [base-fn-id argument-paths root-entry generated-list]} signature-source]
+        {:keys [base-fn-id root-entry generated-list]} signature-source]
     (if-let [operands (:operands generated-list)]
       (let [prefix (mapv facts operands)
             tail (:tail facts)
@@ -121,11 +117,10 @@
                             (:list-elements tail))]
         (when (and (vector? tail-elements) (every? :type prefix))
           (into (mapv #(select-keys % [:type :value-present :value :list-elements]) prefix) tail-elements)))
-      (when (and (= native-list-id base-fn-id (:fn-id root-entry))
-                 (= "core.collections" (:namespace root-entry)) (= :list (:name root-entry))
-                 (= #{} (:effects root-entry))
-                 (= native-list-argument argument-paths))
-        (get-in facts [:items :list-elements])))))
+      (let [argument (:forwards-arg root-entry)]
+        (when (and (= :lists (:constructor-kind root-entry)) (simple-keyword? argument)
+                   (domain/native-source? signature-source base-fn-id {argument [:list :any]} [:list :any] #{}))
+          (get-in facts [argument :list-elements]))))))
 
 
 (def ^:private string-join-id (ids/fn-id "core.strings" :str))
@@ -165,14 +160,12 @@
 
 (defn- empty-cond-append?
   [graph scope implementation clauses]
-  (when (and (= :cond (get-in implementation [:root-entry :name]))
-             (= (ids/fn-id "core.logic" :cond) (:base-fn-id implementation))
-             (= [] (:list-elements clauses)))
+  (when-let [argument (lazy-list/pair-argument implementation)]
     (let [address (:address clauses)
           {:keys [mode to]} (dependency-at graph address)
           child (get-in graph [:scopes (second to)])
           tail (get-in child [:signature :resolved-bindings :tail])]
-      (and (= :value mode) (= address [scope (get-in implementation [:argument-paths :clauses])])
+      (and (= [] (:list-elements clauses)) (= :value mode) (= address [scope (get-in implementation [:argument-paths argument])])
            (lazy-list/empty-append? (get-in child [:signature-source :generated-list]))
            (true? (:value-present tail)) (= [] (:value tail))))))
 
@@ -716,7 +709,7 @@
                                 (lookup-abi/literal-text-keys? graph (get-in facts [:bindings-info :map :address])))
                          (-> inferred-entry (assoc :return [:list :text]) (dissoc :return-type-rule))
                          inferred-entry)
-        inferred-entry (if (empty-cond-append? graph scope implementation (get-in facts [:bindings-info :clauses]))
+        inferred-entry (if (empty-cond-append? graph scope implementation (get-in facts [:bindings-info (lazy-list/pair-argument implementation)]))
                          (-> inferred-entry (assoc :return :null) (dissoc :return-type-rule))
                          inferred-entry)
         nullable-list (nullable-list-substitution inferred-entry (get-in facts [:bindings-info :coll :type]))

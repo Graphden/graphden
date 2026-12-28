@@ -85,9 +85,9 @@
    :description "Call the 0-arg `:func` and return its value; when it throws, wait `:delay-ms` and try again, `:attempts` tries in all — the last failure is rethrown. Three free args: bind `:func` to the callable, `:attempts` (3) and `:delay-ms` (1000) to your numbers. Composition over `:fix` + `:try` + `:sleep`."
    :parent :fix
    :input {:step {:type [:fn {:self [:fn {:arg :any} :any :any :unknown], :input :any} :any :any :unknown], :description "Step fn. Receives `:input` (the current iteration's value) and `:self` (a 1-arg callable that re-enters the step with a new input). MUST have a base case that does NOT invoke `:self`.", :required true}, :func {:type [:fn {} :any :any :unknown], :description "What to try — a 0-arg callable; its effects are the retry's.", :required true}, :input {:type :any, :description "Initial value passed to the first invocation of `:step`.", :required true}, :attempts {:type [:refine :int [:> 0]], :description "Tries in all, the first one included — 3 is the usual number.", :required true}, :delay-ms {:type [:refine :int [:>= 0]], :description "Pause between two tries, in milliseconds.", :required true}}
-   :bind {:step [:ref :core.concurrency/_retry-step], :input [:ref :core.concurrency/_retry-initial], [:step :test :coll :body :vals :item-0 :func] [:project [:func]], [:step :then :then :steps :item-0 :delay-ms] [:project [:delay-ms]], [:step :then :else :exception :coll :body :vals :item-0 :func] [:project [:func]], [:step :else :coll :body :vals :item-0 :func] [:project [:func]], [:step :then :test :attempts] [:project [:attempts]]}
+   :bind {:step [:ref :core.concurrency/_retry-step], :input [:ref :core.concurrency/_retry-initial], [:step :test :coll :body :vals :item-0 :func] [:project [:func]], [:step :then :then :steps :item-0 :delay-ms] [:project [:delay-ms]], [:step :then :test :attempts] [:project [:attempts]]}
    :alias-order [:func :attempts :delay-ms]
-   :alias-sources {:delay-ms {:path [:step :then :then :steps :item-0 :delay-ms], :type :core.refinements/non-negative-int}, :func {:path [:step :else :coll :body :vals :item-0 :func], :type [:fn {} :any]}, :attempts {:path [:step :then :test :attempts], :type :core.refinements/positive-int}}}
+   :alias-sources {:delay-ms {:path [:step :then :then :steps :item-0 :delay-ms], :type :core.refinements/non-negative-int}, :func {:path [:step :test :coll :body :vals :item-0 :func], :type [:fn {} :any]}, :attempts {:path [:step :then :test :attempts], :type :core.refinements/positive-int}}}
 
   {:name :_retry-initial
    :parent :zipmap
@@ -102,7 +102,8 @@
    :description "One attempt: run the callable behind `:try`; on an outcome that failed decide between another try and giving up, else hand back the value."
    :parent :if
    :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :input {:type :any, :description nil, :required false}, :self {:type [:fn {:arg a} b :any :unknown], :description nil, :required false}}
-   :bind {:then [:ref :core.concurrency/_retry-decide], :else [:ref :core.concurrency/_retry-value], :test [:ref :core.concurrency/_retry-failed?], [:then :then :steps :item-1 :arg :input] [:project [:input]], [:then :test :nums :item-0 :input] [:project [:input]], [:then :then :steps :item-1 :arg :value :nums :item-0 :input] [:project [:input]], [:then :then :steps :item-1 :self] [:project [:self]]}
+   ;; The test computes one outcome. Both branches read that same value.
+   :bind {[:else :coll] [:project [:test :coll]], [:then :else :exception :coll] [:project [:test :coll]], :then [:ref :core.concurrency/_retry-decide], :else [:ref :core.concurrency/_retry-value], :test [:ref :core.concurrency/_retry-failed?], [:then :then :steps :item-1 :arg :input] [:project [:input]], [:then :test :nums :item-0 :input] [:project [:input]], [:then :then :steps :item-1 :arg :value :nums :item-0 :input] [:project [:input]], [:then :then :steps :item-1 :self] [:project [:self]]}
    :alias-sources {:input {:path [:then :test :nums :item-0 :input], :shared true}}
    :shared-order [:input :self]
    :lambda-params [:input :self]}
@@ -137,12 +138,12 @@
   {:name :_retry-value
    :parent :get
    :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-   :bind {:default [:value nil], :key [:value :value], :coll [:ref :core.concurrency/_retry-outcome]}}
+   :bind {:default [:value nil], :key [:value :value]}}
 
   {:name :_retry-ex
    :parent :get
    :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-   :bind {:coll [:ref :core.concurrency/_retry-outcome], :default [:value nil], :key [:value :ex]}}
+   :bind {:default [:value nil], :key [:value :ex]}}
 
   {:name :_retry-attempt
    :parent :get

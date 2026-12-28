@@ -11,7 +11,6 @@
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.repeated-call :as repeated]
-    [graphden.input.retry-memo :as retry]
     [graphden.input.runtime :as input]
     [graphden.input.variables :as variables]
     [graphden.types.core :as types]
@@ -102,12 +101,10 @@
   "Keep checked queries in the invocation that supplies their input."
   [plan analysis]
   (let [guarded (repeated/guarded-groups plan analysis (::guarded/required analysis))
-        leaf-reads (retry/reads plan analysis)
         repeated (repeated/groups plan analysis)
         timed (captured/time-inputs plan analysis)
         nullary (constant-reads plan analysis)]
     (cond-> plan
-      (seq leaf-reads) (assoc ::leaf-reads leaf-reads)
       (seq guarded) (assoc ::guarded guarded)
       (seq repeated) (assoc ::repeated repeated)
       (seq timed) (assoc ::time-inputs timed)

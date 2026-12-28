@@ -240,10 +240,8 @@
                                                     [name (get-in frame [:cells child])])))
                               fields))))
       :invoke (let [{:keys [base-fn-id argument-paths name delayed-list? effects]} (get-in frame [:ir :scopes scope])
-                    shared-key (or (when (contains? (get-in frame [:ir ::memo/constant-reads]) scope)
-                                     (:constant-read-key frame))
-                                   (when-let [anchor (get-in frame [:ir ::memo/leaf-reads scope])]
-                                     (get-in frame [:cells anchor])))
+                    shared-key (when (contains? (get-in frame [:ir ::memo/constant-reads]) scope)
+                                 (:constant-read-key frame))
                     local-memo? (and (:invocation-local-memo? frame) (nil? shared-key))
                     clocks (get-in frame [:ir ::memo/time-inputs scope])
                     captured (when (and clocks (every? (:cells frame) clocks)) (mapv (:cells frame) clocks))]

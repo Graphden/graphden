@@ -632,8 +632,8 @@
 (defn register-linked-types!
   "Install the static output of the strict offline sweep. The compiled
    signatures do not grant any checker cache hits or storage authority."
-  [{:keys [structured-graph structured-signatures fn-defs]}]
+  [{:keys [structured-graph structured-signatures fn-defs base-fn-defs]}]
   (structured-types/verify! structured-graph (remove primitive/literal-descendant? fn-defs) structured-signatures)
-  (doseq [[id {:keys [input-types] label :name :as signature}] structured-signatures]
+  (doseq [[id {:keys [input-types] label :name :as signature}] (structured-types/linked-signatures structured-graph structured-signatures base-fn-defs)]
     (registry-core/record-rich-types-raw!
       id label (assoc (dissoc signature :input-types :browser-input) :args input-types))))

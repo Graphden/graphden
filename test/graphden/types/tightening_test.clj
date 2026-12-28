@@ -14,13 +14,14 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
-    [graphden.packages.loader :as loader]
+    [graphden.test-infra.linked-contract :as linked]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.check :as check]
     [graphden.types.core :as types]))
 
 
 ;; Load core+web so the EDN declarations populate base-fn-defs +
-;; fn-defs. `loader/load-packages` returns data only; the
+;; fn-defs. `native-packages/authored-packages` returns data only; the
 ;; `register-type-aliases!` system-init step walks fn-defs to register
 ;; every `:type` / `:refine` / `:list` / `:union` / `:variant`. Mirror
 ;; that here so the alias snapshot includes `:ring-request-shape` for
@@ -28,7 +29,7 @@
 ;; `defonce` because other tests in the suite call
 ;; `types/clear-aliases!` and we need to re-seed AFTER they run.
 (def ^:private loaded
-  (loader/load-packages ["core" "web"]))
+  (native-packages/authored-packages ["core" "web"]))
 
 
 (defn- seed-aliases!
@@ -193,45 +194,20 @@
                                        :key {:value :foo}}})))))
 
 
-;; -----------------------------------------------------------------------------
-;; :internal-request — the :pairs->map static-field-reconstruction
-;; payoff. Its five entries are `:list`-built pairs with literal keys,
-;; so the rule COMPUTES the exact `:ring-request-shape` record and the
-;; author's declared `:return-type` is verified by subtyping (it used
-;; to be deferred — the rule had no static reconstruction).
-
 (deftest internal-request-return-is-proved-ring-request-shape
-  ;; Seed the real base-fns (incl. :list / :pairs->map with their
-  ;; type-rules); names colliding with the fixture's synthetic
-  ;; :get-in / :dissoc are overridden by the real declarations.
-  (doseq [[fn-name fn-def] (:base-fn-defs loaded)]
-    (registry/record-rich-types! fn-name fn-def))
   (let [by-name (into {} (map (juxt :name identity)) (:fn-defs loaded))
-        ;; NB `:ring-request` opens the chain — a `:const` rename fn-def
-        ;; (`:parent :const`), and relying on an ambient registry entry
-        ;; for it is order-dependent across sibling test nses.
-        chain [:ring-request :ring-request-field
-               :ring-method :ring-uri :ring-query-string
-               :ring-headers :ring-body-input-stream
-               :ring-method-entry :ring-uri-entry
-               :ring-query-string-entry :ring-headers-entry
-               :ring-body-entry
-               :_ring-async-channel :ring-async-channel-entry]
-        shape (types/resolve-alias :ring-request-shape)]
-    (doseq [n chain]
-      (is (some? (by-name n)) (str n " exists in core+web fn-defs"))
-      (check/check-fn-def! (by-name n)))
-    (testing "a Ring URI without a query keeps its nullable query field"
-      (is (= [:union :null :text] (:query-string shape)))
-      (is (= [:union :null :text] (:return (registry/rich-type-of :ring-query-string)))))
-    (testing "the rule COMPUTES the record (declaration stripped — no
-              author-assertion hatch involved)"
-      (check/check-fn-def! (-> (by-name :internal-request)
-                               (dissoc :return-type)
-                               (assoc :name :internal-request-underived)))
-      (is (= shape
-             (:return (registry/rich-type-of :internal-request-underived)))
-          "computed return IS the :ring-request-shape record"))
-    (testing "the shipped declaration passes as a PROVED subtype"
-      (is (some? (check/check-fn-def! (by-name :internal-request))))
-      (is (= shape (:return (registry/rich-type-of :internal-request)))))))
+        root (by-name :internal-request)
+        entries (get-in root [:bind :entries 1 :items])
+        shape (types/resolve-alias :ring-request-shape)
+        computed (into {}
+                       (for [[op entry] entries
+                             :let [pair (by-name (keyword (name entry)))
+                                   [[key-op k] [value-op getter]] (get-in pair [:bind :items 1 :items])]]
+                         (do
+                           (is (= [:ref :list :value :ref] [op (:parent pair) key-op value-op]))
+                           [k (:return (linked/signature (keyword (name getter))))])))]
+    (is (= :pairs->map (:parent root)))
+    (is (= (count shape) (count entries)))
+    (is (= [:union :null :text] (:query-string computed)))
+    (is (= shape computed) "Derive all fields independently of the declared return type")
+    (is (= shape (:return (linked/signature :internal-request))))))

@@ -6,14 +6,15 @@
     [graphden.crud.fn-execution.persist :as persist]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
-    [graphden.packages.loader :as loader]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.linked-contract :as linked]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.test-infra.public-inputs :as public]
     [graphden.types.check :as check]
     [graphden.types.core :as types]))
 
 
-(def ^:private loaded (loader/load-packages ["core" "web" "registry"]))
+(def ^:private loaded (native-packages/authored-packages ["core" "web" "registry"]))
 
 
 (use-fixtures :once
@@ -28,14 +29,11 @@
 
 
 (deftest callbacks-preserve-their-required-input-and-computed-return-test
-  (let [by-name (into {} (map (juxt :name identity)) (:fn-defs loaded))]
-    (doseq [[fn-name expected-args expected-return]
-            public/callbacks]
-      (testing (str fn-name " is checked from its shipped definition")
-        (check/check-fn-def! (get by-name fn-name))
-        (let [rt (registry/rich-type-of fn-name)]
-          (is (= expected-args (:args rt)))
-          (is (= expected-return (:return rt))))))))
+  (doseq [[n inputs result] public/callbacks]
+    (testing (str n " is checked from its shipped definition")
+      (let [{:keys [input-types return]} (linked/signature n)]
+        (is (= inputs input-types))
+        (is (= result return))))))
 
 
 (deftest dependency-metadata-projections-preserve-secret-markers-and-redact-rows
@@ -49,7 +47,7 @@
                      :_dep-old-version :_dep-new-version :_dep-incompatible?
                      :_dep-change-row :_dep-old-index-keys :_dep-old-names-sorted :_dep-incompatible-names
                      :_dep-change-rows :incompatible-dependency-bumps]]
-      (check/check-fn-def! (get by-name fn-name)))
+      (linked/register! fn-name))
     (let [contract (registry/rich-type-of :incompatible-dependency-bumps)]
       (is (= #{:old-deps :new-deps} (set (keys (:args contract)))))
       (is (false? (types/contains-hide-result-marker? (:return contract)))))
@@ -64,19 +62,21 @@
             row-name (keyword (str "secret-dependency-row-" (name field)))
             row-id (random-uuid)
             marked-row-type (assoc {:name :text :version :text} field [:secret :text])
-            reader-def (-> (get by-name reader)
-                           (assoc :name reader-name)
-                           (assoc-in [:args :coll :type] marked-row-type))
-            projected (-> (get by-name projection)
-                          (assoc :name projected-name)
-                          (assoc-in [:args :parts 0] reader-name))
-            response (-> (get by-name :_dep-change-row)
-                         (assoc :name row-name)
-                         (assoc-in [:args :vals]
-                                   (assoc [{:value :dependency-incompatible}
+            reader-def {:name reader-name :parent (:parent (by-name reader))
+                        :args {:coll {:type marked-row-type}
+                               :key {:value (second (get-in by-name [reader :bind :key]))}
+                               :default {:value nil}}}
+            projected {:name projected-name :parent (:parent (by-name projection))
+                       :args {:parts [reader-name]}}
+            row (by-name :_dep-change-row)
+            response {:name row-name :parent (:parent row)
+                      :args {:keys (mapv (fn [[_ k]] {:value k}) (get-in row [:bind :keys 1 :items]))
+                             :vals (assoc [{:value :dependency-incompatible}
                                            {:value "private-package"}
                                            {:value "1.0.0"} {:value "2.0.0"}]
-                                          row-position projected-name)))]
+                                          row-position projected-name)}}]
+        (is (= [[:ref (keyword "app.registry" (name reader))]]
+               (get-in by-name [projection :bind :parts 1 :items])))
         (testing (str "secret dependency " field " reaches the result sink")
           (check/check-fn-def! reader-def)
           (check/check-fn-def! projected)

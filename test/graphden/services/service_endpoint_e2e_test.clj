@@ -14,14 +14,12 @@
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records :as records]
     [graphden.services.endpoint :as endpoint]
     [graphden.services.reconciler :as recon]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.execution-api :as execution-api]
-    [graphden.test-infra.type-contract :as type-contract]
-    [graphden.types.check :as types-check])
+    [graphden.test-infra.linked-contract :as linked])
   (:import
     (java.net
       ServerSocket)))
@@ -33,14 +31,7 @@
 (use-fixtures :once
   (fn [t]
     (binding [*bootstrap* (setup/bootstrap-crud-graph-from-golden!)]
-      ;; Golden bootstraps skip the package type sweep. This test asserts
-      ;; inherited effects, so check the service composition before syncing
-      ;; the consumer fn; production performs the full sweep at boot.
-      (let [{:keys [fn-defs]}
-            (type-contract/prepared-closure
-              (loader/load-packages ["web"])
-              #(= "web.service" (:namespace %)))]
-        (types-check/check-all-defs! fn-defs))
+      (linked/register! :service-endpoint)
       (t))))
 
 

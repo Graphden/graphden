@@ -1,19 +1,16 @@
 (ns graphden.types.tabulate-contract-test
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.test :refer [deftest is use-fixtures]]
-    [graphden.executor.composition.deps :as deps]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
-    [graphden.packages.loader :as loader]
-    [graphden.packages.records.parse :as records-parse]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.linked-contract :as linked]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.check :as check]
     [graphden.types.core :as types]))
 
 
-(def ^:private loaded (loader/load-packages ["core"]))
+(def ^:private loaded (native-packages/load-native ["core"]))
 
 
 (use-fixtures :once
@@ -24,15 +21,7 @@
         (fn []
           (doseq [[fn-name fn-def] (:base-fn-defs loaded)]
             (registry/record-rich-types! fn-name fn-def))
-          (let [defs (:fns (edn/read-string (slurp (io/resource "packages/app/reprs/fns.edn"))))
-                names #{:_tabulate-cell-value :_tabulate-cell-scalar? :_tabulate-cell
-                        :_tabulate-columns :_tabulate-record :_tabulate-row :_tabulate-rows :tabulate-records}
-                selected (filterv #(contains? names (:name %)) defs)
-                extra (into {} (map (fn [[n fd]] [n (assoc fd :name n)])) (:base-fn-defs loaded))
-                {:keys [fn-defs name->id]} (records-parse/prepare-module
-                                             selected (sync/compute-all-fn-name-ids loaded) extra)]
-            (doseq [fd (deps/topological-sort fn-defs (constantly false) name->id)]
-              (check/check-fn-def! (check/checker-view fd))))
+          (linked/register! :tabulate-records)
           (t))))))
 
 

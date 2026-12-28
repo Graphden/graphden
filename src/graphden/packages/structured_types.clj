@@ -59,3 +59,22 @@
                            signatures))
       (reject!))
     true))
+
+
+(defn linked-signatures
+  "Carry marker propagation from the trusted implementation through its
+   descendants. The signed declaration alone cannot opt into a native rule."
+  [{:keys [fns]} signatures native-definitions]
+  (let [roots (into #{} (keep (fn [[n {ns-name* :namespace :keys [taint-propagate?]}]]
+                                (when taint-propagate? (ids/fn-id ns-name* n)))) native-definitions)
+        children (reduce-kv (fn [index id {:keys [parent-ids]}]
+                              (reduce #(update %1 %2 (fnil conj []) id) index parent-ids))
+                            {} fns)]
+    (loop [pending (vec roots) seen #{} result signatures]
+      (if-let [id (peek pending)]
+        (if (seen id)
+          (recur (pop pending) seen result)
+          (recur (into (pop pending) (children id))
+                 (conj seen id)
+                 (cond-> result (contains? signatures id) (assoc-in [id :taint-propagate?] true))))
+        result))))

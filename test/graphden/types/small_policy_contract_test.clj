@@ -1,21 +1,18 @@
 (ns ^:ci/package-impl-consumer graphden.types.small-policy-contract-test
   "Check the shipped projection closures without a whole-package sweep."
   (:require
-    [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
-    [graphden.executor.composition.deps :as deps]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
-    [graphden.packages.loader :as loader]
-    [graphden.packages.records.parse :as records-parse]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.linked-contract :as linked]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.test-infra.public-inputs :as public]
     [graphden.types.check :as check]
-    [graphden.types.check.narrowing :as narrowing]
     [graphden.types.core :as types]))
 
 
-(def ^:private loaded (loader/load-packages ["core" "web" "app-base"]))
+(def ^:private loaded (native-packages/load-native ["core" "web" "app-base"]))
 
 
 (use-fixtures :once
@@ -30,30 +27,7 @@
 
 
 (deftest small-policy-projection-closures-retain-only-their-public-inputs
-  (let [selected (filterv
-                   (fn [{:keys [name parent]}]
-                     (and name parent
-                          (or (some #(str/starts-with? (clojure.core/name name) %)
-                                    ["_pad-" "_ui-pref-" "_live-"])
-                              (#{:str-clip :non-blank? :str-pad-left :str-pad-right
-                                 :header-get :_accept-encoding :pick-encoding :ui-prefs-read} name))))
-                   (:fn-defs loaded))
-        extra-defs (into {} (map (fn [[n fd]] [n (assoc fd :name n)])) (:base-fn-defs loaded))
-        {:keys [fn-defs name->id]} (records-parse/prepare-module
-                                     selected (sync/compute-all-fn-name-ids loaded) extra-defs)
-        sorted (mapv check/checker-view
-                     (deps/topological-sort fn-defs (constantly false) name->id))]
-    ;; Match sync's two passes: seed inferred signatures, then enforce every
-    ;; contract with caller refinements and referenced literal returns.
-    (binding [check/*ref-return-memo* (atom {})]
-      (doseq [definition sorted]
-        (try (check/check-fn-def! definition)
-             (catch clojure.lang.ExceptionInfo _))))
-    (let [caller-narrowings (narrowing/build-caller-narrowings sorted)
-          overrides (narrowing/build-ref-return-overrides sorted)]
-      (binding [check/*ref-return-memo* (atom {})]
-        (doseq [definition sorted]
-          (narrowing/check-fn-def-with-narrowings! definition caller-narrowings overrides)))))
+  (doseq [n (keys public/small-policy)] (linked/register! n))
   (doseq [[n expected-args] public/small-policy]
     (is (= expected-args (set (keys (:args (registry/rich-type-of n))))) (str n)))
   (registry/record-rich-types! :_small-policy-secret-source

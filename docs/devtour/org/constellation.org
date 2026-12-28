@@ -109,12 +109,12 @@ Adds manifest dependencies to the build basis. [[file:glossary.org::#term/semver
 :PROPERTIES:
 :CUSTOM_ID: constellation/-main
 :FILE: src/graphden/executor_runtime/core.clj
-:LINE: 187
+:LINE: 202
 :MINS: 1.2
 :END:
 
 Cloud assembly starts the same core ~-main~ rather than supplying another executor. Release checks must keep the core revision used by cloud and by tenancy identical; otherwise the assembled deployment differs from the combination tested. Documentation, translations, and organisation templates live in separate repositories without becoming runtime dependencies.
 
-- source :: [[file:../../../src/graphden/executor_runtime/core.clj::(defn -main][src/graphden/executor_runtime/core.clj:187]]
+- source :: [[file:../../../src/graphden/executor_runtime/core.clj::(defn -main][src/graphden/executor_runtime/core.clj:202]]
 - see also :: [[file:boot.org::#boot/boot!][boot!]], [[file:boot.org::#boot/read-config][read-config]]
 - same file :: [[file:boot.org::#boot/-main][-main]], [[file:boot.org::#boot/boot!][boot!]]

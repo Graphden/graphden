@@ -156,13 +156,13 @@ Exposes pre-write validation as one [[file:glossary.org::#term/base-function][ba
 :PROPERTIES:
 :CUSTOM_ID: web/form-decode
 :FILE: resources/packages/web/crud-parse/fns.edn
-:LINE: 216
+:LINE: 179
 :MINS: 1.0
 :END:
 
 Composes the native form codec with graph policy: repeated keys keep their last value, and a body without fields becomes an empty text map. The native codec avoids regex input-length limits for large values such as edited assets.
 
-- source :: [[file:../../../resources/packages/web/crud-parse/fns.edn::{:name :form-decode][resources/packages/web/crud-parse/fns.edn:216]]
+- source :: [[file:../../../resources/packages/web/crud-parse/fns.edn::{:name :form-decode][resources/packages/web/crud-parse/fns.edn:179]]
 
 * 13. hiccup-element
 :PROPERTIES:
@@ -235,13 +235,13 @@ Acquires the scoped picker rows with canonical namespace references kept separat
 :PROPERTIES:
 :CUSTOM_ID: web/all-rich-types
 :FILE: src/graphden/crud/types_api.clj
-:LINE: 759
+:LINE: 781
 :MINS: 1.1
 :END:
 
 Acquires the augmented, scoped [[file:glossary.org::#term/rich-types][rich-types registry]] snapshot. The graph's ~api-rich-types~ maps its wire projection over this single snapshot, removing metadata unused by the editor while preserving type fields.
 
-- source :: [[file:../../../src/graphden/crud/types_api.clj::(defn all-rich-types][src/graphden/crud/types_api.clj:759]]
+- source :: [[file:../../../src/graphden/crud/types_api.clj::(defn all-rich-types][src/graphden/crud/types_api.clj:781]]
 - same file :: [[file:web.org::#web/type-name-entries][type-name-entries]]
 - referenced from :: [[file:types.org::#types/record-rich-types!][record-rich-types!]]
 

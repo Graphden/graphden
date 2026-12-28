@@ -10,7 +10,6 @@
     [graphden.executor.registry.interface :as registry]
     [graphden.input.access :as input-access]
     [graphden.input.stored-rule-aliases :as rule-aliases]
-    [graphden.packages.arithmetic-input :as arithmetic]
     [graphden.packages.loader :as pkg]
     [graphden.packages.owned :as owned]
     [graphden.packages.primitive-input :as primitive]
@@ -293,7 +292,6 @@
 (defn- check-package-base-declarations!
   [packages]
   (validate-no-name-collisions! packages)
-  (arithmetic/assert-ledgers! packages)
   (validate-route-handler-shapes! packages)
   (primitive/declarations (:base-fn-defs packages)))
 
@@ -319,11 +317,9 @@
 
 
 (defn- with-package-native-metadata
-  [info {:keys [base-fn-defs fn-defs]} primitives native-signatures]
+  [info {:keys [fn-defs]} primitives native-signatures]
   (update info :base-fns vary-meta assoc
           ::owned/native-signatures (rule-aliases/with-catalog native-signatures fn-defs)
-          ::arithmetic/scalar-comparison (when (get-in primitives [:neq :in-place-definition])
-                                           (:neq base-fn-defs))
           ::owned/list-implementations (when-let [modules (seq (keep :list-module (vals primitives)))]
                                          (into {} (mapcat (requiring-resolve 'graphden.input.pinned-list-runtime/implementations)) modules))
           ::owned/primitive-input-types (primitive-input-types primitives)))

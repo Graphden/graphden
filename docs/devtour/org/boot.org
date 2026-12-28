@@ -13,13 +13,13 @@ after: storage, packages
 :PROPERTIES:
 :CUSTOM_ID: boot/-main
 :FILE: src/graphden/executor_runtime/core.clj
-:LINE: 187
+:LINE: 202
 :MINS: 1.1
 :END:
 
 The JVM entry point starts the [[file:glossary.org::#term/integrant][Integrant]] component system, installs a shutdown hook, optionally opens nREPL, then keeps the process alive. The HTTP server starts separately through service [[file:glossary.org::#term/reconciliation][reconciliation]]; ~-main~ does not itself handle requests.
 
-- source :: [[file:../../../src/graphden/executor_runtime/core.clj::(defn -main][src/graphden/executor_runtime/core.clj:187]]
+- source :: [[file:../../../src/graphden/executor_runtime/core.clj::(defn -main][src/graphden/executor_runtime/core.clj:202]]
 - see also :: [[file:boot.org::#boot/boot!][boot!]], [[file:services.org::#services/reconcile-once!][reconcile-once!]]
 - same file :: [[file:boot.org::#boot/boot!][boot!]], [[file:constellation.org::#constellation/-main][-main]]
 
@@ -27,13 +27,13 @@ The JVM entry point starts the [[file:glossary.org::#term/integrant][Integrant]]
 :PROPERTIES:
 :CUSTOM_ID: boot/boot!
 :FILE: src/graphden/executor_runtime/core.clj
-:LINE: 167
+:LINE: 182
 :MINS: 1.8
 :END:
 
 Starts the system and, on failure, halts components that already initialized before exiting with an error. [[file:glossary.org::#term/integrant][Integrant]] does not automatically halt a partially initialized system, so this cleanup prevents surviving threads from keeping a failed startup alive.
 
-- source :: [[file:../../../src/graphden/executor_runtime/core.clj::(defn boot!][src/graphden/executor_runtime/core.clj:167]]
+- source :: [[file:../../../src/graphden/executor_runtime/core.clj::(defn boot!][src/graphden/executor_runtime/core.clj:182]]
 - same file :: [[file:boot.org::#boot/-main][-main]], [[file:constellation.org::#constellation/-main][-main]]
 - referenced from :: [[file:boot.org::#boot/-main][-main]], [[file:constellation.org::#constellation/-main][-main]]
 

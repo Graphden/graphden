@@ -13,13 +13,13 @@ after: executor
 :PROPERTIES:
 :CUSTOM_ID: storage/extend-builder
 :FILE: src/graphden/schema/input/schema.clj
-:LINE: 77
+:LINE: 76
 :MINS: 0.8
 :END:
 
 Stores input bindings at stable UUID field paths. Each function points to a versioned record descriptor. The editor reads and edits these bindings through checked commands. Generic public CRUD cannot access the backing entities. See the [[file:../../../docs/STRUCTURED_INPUT_STORAGE.md][storage contract]].
 
-- source :: [[file:../../../src/graphden/schema/input/schema.clj::(defn extend-builder][src/graphden/schema/input/schema.clj:77]]
+- source :: [[file:../../../src/graphden/schema/input/schema.clj::(defn extend-builder][src/graphden/schema/input/schema.clj:76]]
 
 * 2. verified-release
 :PROPERTIES:

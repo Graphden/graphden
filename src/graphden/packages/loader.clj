@@ -50,7 +50,6 @@
     [clojure.tools.reader :as treader]
     [clojure.tools.reader.reader-types :as treader-types]
     [graphden.input.native-declaration :as native]
-    [graphden.packages.arithmetic-input :as arithmetic]
     [graphden.packages.implementation :as impl]
     [graphden.packages.loaded :as loaded]
     [graphden.packages.primitive-input :as primitive]
@@ -466,8 +465,7 @@
   [package-name module-name module-source]
   (let [{ns-path :ns-path ns-description :ns-description fns :fns}
         module-source
-        registration (some-> (:in-place module-source) arithmetic/register-module)
-        impls (if registration (:impls registration) (load-module-impls package-name module-name))
+        impls (load-module-impls package-name module-name)
 
         ;; Separate base functions from fn-defs
         {base-fns true fn-defs false} (group-by base-fn? fns)
@@ -486,9 +484,8 @@
                                                   (fn-def->base-fn-def fn-def impl-entry))]]
                              (if (:impl base-def)
                                [fn-name (cond-> (assoc base-def :namespace ns-path)
-                                          (:primitive module-source) (vary-meta assoc ::primitive/source (:primitive module-source))
-                                          registration ((:attest registration) fn-name))]
-                               (if (or registration (:primitive module-source))
+                                          (:primitive module-source) (vary-meta assoc ::primitive/source (:primitive module-source)))]
+                               (if (:primitive module-source)
                                  (throw (ex-info "Package primitive implementation missing" {:type :package-error/primitive-admission}))
                                  (do
                                    (log/warn "No impl found for base fn:" fn-name
@@ -528,9 +525,7 @@
    :meta pkg-meta
    :modules (mapv (fn [module-name]
                     [module-name (if-let [admission (get admissions [package-name module-name])]
-                                   (if (contains? admission :in-place-abi)
-                                     (arithmetic/read-module package-name module-name admission)
-                                     (primitive/read-module package-name module-name admission))
+                                   (primitive/read-module package-name module-name admission)
                                    (load-module-fns package-name module-name))])
                   (:modules pkg-meta))})
 
@@ -756,8 +751,7 @@
     (when-not (and (= (count modules) (count by-pair))
                    (= (count required) (count (set required)))
                    (every? (set required) (concat (keys by-pair) (keys admissions)))
-                   (not-any? by-pair (keys admissions))
-                   (not-any? #(contains? % :in-place-abi) (vals admissions)))
+                   (not-any? by-pair (keys admissions)))
       (throw (ex-info "Structured source set differs from package manifests" {:type :package-error/structured-modules})))
     (mapv (fn [package]
             {:package-name package :meta (metas package)
@@ -828,11 +822,8 @@
                                           (str/join "." (take (inc n) segments)))
                                         (range (count segments)))]
                          (set paths)))
-        all-namespaces (reduce into #{} (map expand-ns (into all-ns-paths fn-def-ns)))
-        in-place (for [package sources [_ source] (:modules package) :when (:in-place source)] (:in-place source))
-        combined (cond-> (assoc combined :namespaces all-namespaces)
-                   (seq in-place) (vary-meta assoc ::arithmetic/modules (vec in-place)))]
-    combined))
+        all-namespaces (reduce into #{} (map expand-ns (into all-ns-paths fn-def-ns)))]
+    (assoc combined :namespaces all-namespaces)))
 
 
 (defn- load-packages*
@@ -865,7 +856,6 @@
     ;; the loaded-package roster (packages.loaded) — recorded HERE, not in
     ;; the init-key, so every loader use (boot, the test golden bootstrap)
     ;; leaves the same read model behind
-    (arithmetic/assert-ledgers! combined)
     (when (seq admissions)
       (let [definitions (:base-fn-defs combined)]
         (primitive/check-implementations! (primitive/declarations definitions) definitions {})))
@@ -909,8 +899,7 @@
 
    The optional internal :primitive-input selects one [package module], or
    :primitive-inputs selects a vector of distinct modules. Each admission has
-   a pinned :sha256, :fn-id and independent :abi-fn-id, or the exact
-   :in-place-abi :core.arithmetic registration. The complete package
+   a pinned :sha256, :fn-id and independent :abi-fn-id. The complete package
    closure is preflighted before evaluating any implementation.
 
    Returns:

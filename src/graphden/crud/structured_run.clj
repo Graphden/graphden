@@ -3,7 +3,6 @@
   (:require
     [graphden.crud.fn-execution.lookup :as lookup]
     [graphden.crud.request :as request]
-    [graphden.crud.structured-comparison :as comparison]
     [graphden.executor.browser-server-values :as values]
     [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as executor]
@@ -109,11 +108,10 @@
 
 
 (defn- check-scopes!
-  [analysis callable-allowed? comparison?]
+  [analysis callable-allowed?]
   (doseq [[use-path {:keys [signature configured-contract]}] (:scopes analysis)]
     (check-jvm-signature! signature)
-    (when-not comparison?
-      (check-configured-fields! callable-allowed? [(:fn-id analysis) use-path] [] configured-contract))
+    (check-configured-fields! callable-allowed? [(:fn-id analysis) use-path] [] configured-contract)
     (values/contract (:return signature))))
 
 
@@ -295,25 +293,22 @@
 
 (defn- prepare-run
   "Check the separate HTTP argument and result contracts of a compiled graph."
-  [ctx frozen root {:keys [analysis invoke targets trusted]}]
-  (let [comparison? (comparison/direct-input? ctx frozen root trusted analysis)
-        surface (:public-input analysis)
+  [frozen {:keys [analysis invoke targets]}]
+  (let [surface (:public-input analysis)
         callable-allowed? (internal-callable-fields analysis)
         result-type (input/call-with-types
                       frozen
                       (fn []
-                        (when-not comparison? (check-input-contract! (get-in surface [:root :type])))
-                        (if-let [configured-return (when-not comparison? (configured-data-return analysis))]
+                        (check-input-contract! (get-in surface [:root :type]))
+                        (if-let [configured-return (configured-data-return analysis)]
                           (do (run! #(check-jvm-signature! (:signature %)) (vals (:scopes analysis)))
                               configured-return)
-                          (do (check-scopes! analysis callable-allowed? comparison?)
+                          (do (check-scopes! analysis callable-allowed?)
                               (values/contract (get-in analysis [:scopes [] :signature :return]))))))]
     {:analysis analysis :targets targets
      :declared-effects (into #{} (mapcat #(get-in % [:signature :effects])) (vals (:scopes analysis)))
-     :validate-args! (when comparison? comparison/check-args!)
      :invoke (executor/named-input-closure
                (fn [args context]
-                 (when comparison? (comparison/check-args! args))
                  (project-result result-type (invoke args context)))
                (mapv :name (get-in surface [:root :fields])))
      :surface surface
@@ -322,7 +317,7 @@
 
 (defn- prepare
   [ctx frozen root]
-  (prepare-run ctx frozen root (checked-input ctx frozen root)))
+  (prepare-run frozen (checked-input ctx frozen root)))
 
 
 (defn rejection
@@ -392,7 +387,7 @@
         {:analysis analysis :runnable nil}
         (let [compiled (assoc-in (compile/compile-prepared prepared) [:analysis :compiled-input?] true)
               runnable (try
-                         (let [run (prepare-run ctx frozen root compiled)]
+                         (let [run (prepare-run frozen compiled)]
                            {:free-slots (:free-slots run) :graph-hash (source-hash frozen)})
                          (catch clojure.lang.ExceptionInfo error (rejection error) nil))]
           {:analysis (:analysis compiled) :runnable runnable})))
@@ -449,7 +444,7 @@
           (input/call-with-types
             frozen
             (fn []
-              (check-scopes! analysis (internal-callable-fields analysis addresses) false)
+              (check-scopes! analysis (internal-callable-fields analysis addresses))
               (doseq [{:keys [address type]} leaves :when (not (addresses address))]
                 (check-input-contract! type))))
           {:analysis analysis
@@ -535,8 +530,7 @@
             supplied (clean-args args)
             graph-hash (source-hash frozen)]
         (arguments/route-values surface supplied)
-        (when-let [check! (:validate-args! prepared)] (check! supplied))
-        (assoc (dissoc prepared :analysis :surface :targets :validate-args!)
+        (assoc (dissoc prepared :analysis :surface :targets)
                :fn-version-id (lookup/resolve-fn-version-id ctx root)
                :graph-hash graph-hash
                :free-slots (if (seq refs) (free-slots public) (:free-slots prepared))

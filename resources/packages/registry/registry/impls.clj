@@ -429,7 +429,10 @@
              {:count 0 :owners #{}}
              (structured/rewrite-references! ctx module
                                              (version-qualified-ns ns-root old-version ns-root)
-                                             (version-qualified-ns ns-root old-version (:namespace (first fns)))))]
+                                             (into {} (map (fn [{:keys [namespace]}]
+                                                             [(version-qualified-ns ns-root new-version namespace)
+                                                              (version-qualified-ns ns-root old-version namespace)]))
+                                                   fns)))]
        (complete-bundle-sync! ctx owners)
        rewritten)))
 

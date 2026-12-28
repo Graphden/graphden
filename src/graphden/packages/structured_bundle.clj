@@ -1067,13 +1067,30 @@
 
 
 (defn- replacement-map
-  [ctx storage source old-path]
-  (let [definitions (registry-definitions ctx storage source)
-        owners (sp/read-entities storage :fn (mapv :fn-id definitions))]
-    (when-not (and (= (count definitions) (count owners))
-                   (complete? ctx storage definitions owners (:namespace source)))
-      (reject! :incomplete-destination))
-    (into {} (map (fn [[id owner]] [(ids/fn-id old-path (:name owner)) id])) owners)))
+  [ctx storage source previous-paths]
+  (let [previous #(or (get previous-paths %) (reject! :missing-source))]
+    (if (registry-module/module? source)
+      (do
+        (when-not (:body-present (registry-module/facts ctx storage source))
+          (reject! :incomplete-destination))
+        (into {} (map (fn [{path :namespace :keys [name]}]
+                        [(ids/fn-id (previous path) name) (ids/fn-id path name)]))
+              (:entries source)))
+      (let [definitions (registry-definitions ctx storage source)
+            owners (sp/read-entities storage :fn (mapv :fn-id definitions))
+            old-path (previous (:namespace source))]
+        (when-not (and (= (count definitions) (count owners))
+                       (complete? ctx storage definitions owners (:namespace source)))
+          (reject! :incomplete-destination))
+        (into {} (map (fn [[id owner]] [(ids/fn-id old-path (:name owner)) id])) owners)))))
+
+
+(defn- public-contract
+  [ctx storage id]
+  (let [frozen (view/collect storage id (tenancy/browser-source-policy storage))
+        analysis (run/checked-analysis (assoc ctx :storage storage) frozen id)]
+    {:fields (mapv #(select-keys % [:name :type :required-now?]) (get-in analysis [:public-input :root :fields]))
+     :result (select-keys (get-in analysis [:scopes [] :signature]) [:return :effects :execution])}))
 
 
 (defn- literal-shape
@@ -1130,8 +1147,8 @@
 
 
 (defn- reference-commands
-  [ctx source old-root old-path storage]
-  (let [replacements (replacement-map (assoc ctx :storage storage) storage source old-path)
+  [ctx source old-root previous-paths storage]
+  (let [replacements (replacement-map (assoc ctx :storage storage) storage source previous-paths)
         namespaces (ns-path/path-map (sp/query-entities storage :ns {}))
         old-namespaces (into [] (keep (fn [[id path]]
                                         (when (or (= old-root path) (str/starts-with? path (str old-root "."))) id)))
@@ -1140,7 +1157,11 @@
         targets (mapv :id (sp/query-entities storage :fn {:namespace-id old-namespaces}))
         refs (project-references storage namespaces old-root targets)]
     (doseq [old (distinct (map :ref-fn-id refs))]
-      (check-replacement! storage replacements old))
+      (if (registry-module/module? source)
+        (let [new (or (replacements old) (reject! :missing-successor))]
+          (when-not (= (public-contract ctx storage old) (public-contract ctx storage new))
+            (reject! :incompatible-successor)))
+        (check-replacement! storage replacements old)))
     (mapv (fn [{:keys [fn-id id ref-fn-id]}]
             {:fn-id fn-id :binding-id id :from ref-fn-id :ref-fn-id (replacements ref-fn-id)})
           (sort-by (comp str :fn-id) refs))))
@@ -1149,6 +1170,6 @@
 (defn rewrite-references!
   "Repoint project references to a verified materialization under the
    branch writer. Decorated storage must authorize the reverse lookup."
-  [ctx source old-root old-path]
+  [ctx source old-root previous-paths]
   (assert-authenticated!)
-  (change/retarget-references! ctx (partial reference-commands ctx source old-root old-path)))
+  (change/retarget-references! ctx (partial reference-commands ctx source old-root previous-paths)))

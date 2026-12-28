@@ -7,6 +7,7 @@
     [graphden.crud.fn-execution.persist :as persist]
     [graphden.crud.request :as request]
     [graphden.crud.structured-run :as structured-run]
+    [graphden.crud.type-check :as type-check]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.context :as context]
     [graphden.executor.registry.core :as registry]
@@ -162,6 +163,9 @@
   [ctx {:keys [id args]}]
   (let [row (authorized-row ctx id)
         epoch (context/invalidation-epoch ctx)]
+    ;; A freshly imported definition may have no entry in this branch slice yet.
+    (when (and (:input-type-fn-id row) (nil? (registry/rich-type-of-id id)))
+      (type-check/record-input-signature! ctx id nil))
     (when-not (plain-pure? id) (reject! "not-plain-pure" 422))
     (let [free (structured-run/public-free-slots ctx id)]
       (when-not (every? #(contains? free %) (keys args))

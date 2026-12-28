@@ -172,8 +172,9 @@
   [package-name version]
   (sp/create-entity (storage) :package-version
                     {:name package-name :version version :ns-root package-name
-                     :fns [{:name :pin-fixture :namespace package-name}]
-                     :dependencies [:const] :package-dependencies [] :content-hash (str package-name "-" version)}))
+                     :fns [{:name :pin-fixture :namespace package-name
+                            :parent :core.strings/str-upper :bind {:string [:value "example"]}}]
+                     :dependencies [:str-upper] :package-dependencies [] :content-hash (str package-name "-" version)}))
 
 
 (deftest package-pin-lifecycle-through-executor
@@ -582,7 +583,7 @@
       (testing "recovered module code installs into an empty namespace and replays exactly"
         (let [path "anondemo@1-0-0"
               ns-id (:namespace-id (sp/read-entity st :fn (ids/fn-id path :avg)))
-              owners (sp/query-entities st :fn {:namespace-id ns-id})
+              owners (filterv registry-module/derived-owner? (sp/query-entities st :fn {:namespace-id ns-id}))
               exported (registry-module/export-group ctx st (ns-path/path-map (sp/query-entities st :ns {})) owners [])
               destination "anondemo@2-0-0"
               copy (bundle/registry-module exported (constantly destination))

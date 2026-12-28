@@ -3,121 +3,12 @@
    (`versioning.storage.core` create/update) and the merge path
    (`versioning.storage.merge`).
 
-   Two former base-table UNIQUE keys were retired because the base
-   identity row is cross-branch and soft-deleted identities persist, so
-   uniqueness is a per-branch RESOLVED-VIEW property (a cross-branch
-   base index would wrongly block legal divergence):
-
-   - `fn(namespace-id, name)` — `check-fn-name-collisions!`
-   - `binding-list-item(binding-id, position)` —
-     `check-list-item-position-collisions!`
-
-   Both resolve candidate rows against the LIVE branch view before
-   deciding, so off-branch / tombstoned rows never collide. They live
-   here — not in `core` — so the merge path can re-run the same checks
-   over the entities a merge SURFACES onto the target without a
-   `core → merge → core` require cycle."
+   Check live function names and resource paths inside the writer transaction."
   (:require
     [clojure.string :as str]
     [graphden.storage.postgres.util :as util]
     [graphden.storage.protocol.core :as sp]
     [graphden.versioning.storage.resolution :as res]))
-
-
-(defn check-list-item-position-collisions!
-  "Per-branch resolved-view check for a WHOLE batch: throw if any item in
-   `check-seq` resolves to a `(binding-id, position)` already taken by
-   ANOTHER item on this branch. Enforces the per-branch resolved-view
-   `UNIQUE (binding-id, position)` invariant — uniqueness is a per-branch
-   resolved-view property, not a cross-branch one (a cross-branch
-   base-table index would wrongly block divergence).
-
-   Skips when `entity-name` isn't `:binding-list-item`. One version query
-   for ALL touched bindings + one resolve pass, regardless of batch size —
-   the singular `check-list-item-position-collision!` delegates here with a
-   one-element seq."
-  [base-storage branch-id entity-name check-seq]
-  (when (= :binding-list-item entity-name)
-    (let [candidates (filter #(and (:binding-id %) (some? (:position %))) check-seq)]
-      (when (seq candidates)
-        (let [chain (res/collect-branch-chain base-storage branch-id)
-              ;; Merge-aware: a collision can be introduced by a MERGE too —
-              ;; a source-branch item that resolves onto this branch at a
-              ;; position an existing item already holds. Those items live
-              ;; only on the merge SOURCE branch (never on the ancestor
-              ;; chain), so a chain-only scan never enumerates them and the
-              ;; collision slips past. Widen the scan to every branch whose
-              ;; rows can surface on the chain — the ancestor chain PLUS the
-              ;; source of every merge landing on it — mirroring the
-              ;; resolver's own reachability. `resolved-map` below already
-              ;; resolves merge-aware, so once an id is enumerated its
-              ;; winning (chain-or-merged) position is compared correctly.
-              merge-source-bids (into []
-                                      (comp (keep :source-branch-id) (distinct))
-                                      (sp/query-entities base-storage :branch-merge
-                                                         {:target-branch-id (vec chain)}))
-              scan-bids (into (vec chain) merge-source-bids)
-              ;; Every item-version on the touched bindings' reachable
-              ;; branches. The SQL WHERE narrows to those bindings so we
-              ;; don't scan the whole version table.
-              versions (sp/query-entities base-storage :binding-list-item-version
-                                          {:binding-id (vec (distinct (map :binding-id candidates)))
-                                           :branch-id scan-bids})
-              versions-by-binding (group-by :binding-id versions)
-              ;; Resolve every touched item ONCE — the collision rule
-              ;; applies to the LIVE branch view, not raw version rows.
-              ;; Items WITHOUT a version on the chain resolve to nil / a bare
-              ;; off-branch row and can't collide; only touched item-ids
-              ;; (those carrying a chain version) are considered.
-              all-touched-ids (into #{} (map :item-id) versions)
-              resolved-map (if (seq all-touched-ids)
-                             (into {} (res/resolve-entities-batch
-                                        base-storage :binding-list-item
-                                        (vals (sp/read-entities base-storage :binding-list-item
-                                                                (vec all-touched-ids)))
-                                        branch-id))
-                             {})
-              ;; The batch's OWN writes overlay the resolved view: an
-              ;; item this same batch moves elsewhere no longer holds
-              ;; its old position, so a batched permutation (declarative
-              ;; re-sync of reordered items, merge surfacing a reorder)
-              ;; checks against the POST-batch view. Without this, any
-              ;; position swap between two syncs deadlocked the sync
-              ;; forever — each item's new position "collided" with a
-              ;; sibling that was itself moving away in the same batch.
-              pending (into {} (map (juxt :id :position)) candidates)]
-          (doseq [{:keys [binding-id position id]} candidates]
-            (let [touched-ids (distinct
-                                (map :item-id (get versions-by-binding binding-id)))
-                  collisions (for [eid touched-ids
-                                   :let [row (get resolved-map eid)
-                                         eff-pos (if (contains? pending eid)
-                                                   (get pending eid)
-                                                   (:position row))]
-                                   :when (and (some? row)
-                                              (not= eid id)
-                                              (= position eff-pos))]
-                               eid)]
-              (when (seq collisions)
-                ;; Message is USER-facing: no internal branch uuid;
-                ;; carry :reason so response renderers surface the
-                ;; same text (audit-7 error honesty).
-                (let [human (str "Position " position " is already taken "
-                                 "in this binding on the current branch")]
-                  (throw (ex-info human
-                                  {:type :constraint-violation/position-collision
-                                   :reason human
-                                   :entity-name :binding-list-item
-                                   :binding-id binding-id
-                                   :position position
-                                   :branch-id branch-id
-                                   :colliding-item-ids (vec collisions)})))))))))))
-
-
-(defn check-list-item-position-collision!
-  "Singular form — delegates to `check-list-item-position-collisions!`."
-  [base-storage branch-id entity-name new-data]
-  (check-list-item-position-collisions! base-storage branch-id entity-name [new-data]))
 
 
 (defn- first-hit
@@ -234,7 +125,7 @@
    and kept the key occupied forever — delete a fn inside a namespace and
    every later create/move of a same-named fn there bounced with a
    unique-violation — while NULL `namespace_id` (root fns) was never
-   covered by the btree at all. Like list-item positions above, uniqueness
+   covered by the btree at all. Uniqueness
    is a property of the LIVE per-branch view, so enforce it against
    resolved rows (`live-key-collision` — one version query + one batch
    resolve for the whole batch)."
@@ -307,8 +198,6 @@
   "The advisory-lock key serializing writes of `row` that could collide in
    the resolved view — nil when the write can't collide:
 
-   - a `:binding-list-item` → its owning binding (`(binding-id, position)`
-     appends / moves on the same binding);
    - a named `:fn` → `(namespace, name)` (concurrent create/rename/move
      otherwise both pass `check-fn-name-collisions!` and both commit);
    - a pathed `:resource-override` → its `path`.
@@ -323,7 +212,6 @@
     ;; Offline v2 conservatively serializes all input edits: an ancestor
     ;; binding can close a descendant definition on a different owner.
     :input-binding "structured-input-bindings"
-    :binding-list-item (some->> (:binding-id row) (str "item|"))
     :fn (when (:name row)
           (str "fn-name|" (:namespace-id row) "|" (:name row)))
     :resource-override (when (:path row)
@@ -376,18 +264,18 @@
 
 (defn write-identity-lock-keys
   "The `identity-lock-keys` a create of `rows` of `entity-name` takes: the
-   rows' own ids and, for a `:fn-slot` / `:binding`, the slot each one
+   rows' own ids and, for a `:fn-slot`, the slot each one
    references — a branch delete purges the slots only its own fn-slots
    exposed, and must not do so while another branch is writing a new
    reference to one."
   [entity-name rows]
   (into (identity-lock-keys entity-name (keep :id rows))
-        (when (#{:fn-slot :binding} entity-name)
+        (when (= :fn-slot entity-name)
           (identity-lock-keys :slot (keep :slot-id rows)))))
 
 
 (defn check-referenced-slots-exist!
-  "Throw unless every slot the `:fn-slot` / `:binding` `rows` reference
+  "Throw unless every slot the `:fn-slot` `rows` reference
    still exists. The caller checked the slot before its transaction; a
    branch delete may have purged it since (it purges the slots only its
    own fn-slots exposed). Run INSIDE the write transaction, after the
@@ -396,7 +284,7 @@
    reference then keeps the slot. One batched read; a no-op for every
    other entity."
   [st entity-name rows]
-  (when (#{:fn-slot :binding} entity-name)
+  (when (= :fn-slot entity-name)
     (when-let [ids (not-empty (into [] (comp (keep :slot-id) (distinct)) rows))]
       (let [found (sp/read-entities st :slot ids)]
         (when-let [missing (not-empty (into [] (remove #(contains? found %)) ids))]

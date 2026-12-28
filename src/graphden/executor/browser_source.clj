@@ -430,6 +430,7 @@
                                                (bound-fn [] (check-snapshot!)))
             owners (:owners (projection/scope-data scope storage))
             edges (sp/read-source-projection storage {:op :source-edges :scope scope})
+            _ (when (seq (:input-bindings edges)) (projection/unavailable!))
             slot-ids (set (map :slot-id (:fn-slots edges)))
             slots (if (seq slot-ids) (vec (read-rows storage :slot slot-ids)) [])
             graph (assoc edges :fns fns :slots slots)

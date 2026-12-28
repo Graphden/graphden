@@ -267,129 +267,12 @@
 (deftest fn-name-collision-short-circuits
   (testing "non-:fn entities and anonymous fns never touch storage"
     (is (nil? (uniq/check-fn-name-collision!
-                (loud-storage) :b1 :binding {:id :x :name "whatever"})))
+                (loud-storage) :b1 :fn-slot {:id :x :name "whatever"})))
     (is (nil? (uniq/check-fn-name-collision!
                 (loud-storage) :b1 :fn {:id :x})))))
 
 
 ;; === check-list-item-position-collisions! ===
-
-(defn- list-item-db
-  "Branch b1 (root). Binding :bd1 of fn :f1 holds item :i1 at position 0
-   and :i2 at position 1 (live on b1); :i-dead is tombstoned at
-   position 5; :i-off holds position 0 but only on unrelated branch b2."
-  []
-  {:branch {:b1 {:id :b1}
-            :b2 {:id :b2}}
-   :fn {:f1 {:id :f1 :parent-ids []}}
-   :binding {:bd1 {:id :bd1 :fn-id :f1}}
-   :binding-list-item {:i1 {:id :i1 :binding-id :bd1}
-                       :i2 {:id :i2 :binding-id :bd1}
-                       :i-dead {:id :i-dead :binding-id :bd1}
-                       :i-off {:id :i-off :binding-id :bd1}}
-   :binding-list-item-version
-   {:v1 {:id :v1 :item-id :i1 :binding-id :bd1 :branch-id :b1
-         :position 0 :created-at 1}
-    :v2 {:id :v2 :item-id :i2 :binding-id :bd1 :branch-id :b1
-         :position 1 :created-at 1}
-    :v-dead-1 {:id :v-dead-1 :item-id :i-dead :binding-id :bd1 :branch-id :b1
-               :position 5 :created-at 1}
-    :v-dead-2 {:id :v-dead-2 :item-id :i-dead :binding-id :bd1 :branch-id :b1
-               :position 5 :created-at 2 :deleted-at 2}
-    :v-off {:id :v-off :item-id :i-off :binding-id :bd1 :branch-id :b2
-            :position 7 :created-at 1}}})
-
-
-(deftest position-collision-throws-on-taken-position
-  (with-isolated-chain-cache
-    (let [storage (mem-storage (list-item-db))
-          data (err-data #(uniq/check-list-item-position-collision!
-                            storage :b1 :binding-list-item
-                            {:id :i-new :binding-id :bd1 :position 0}))]
-      (is (= :constraint-violation/position-collision (:type data)))
-      (is (= [:i1] (:colliding-item-ids data)))
-      (is (zero? (:position data)))
-      (is (= :bd1 (:binding-id data)))
-      (is (string? (:reason data))))))
-
-
-(deftest position-collision-resolved-view-exemptions
-  (with-isolated-chain-cache
-    (let [storage (mem-storage (list-item-db))]
-      (testing "a free position passes"
-        (is (nil? (uniq/check-list-item-position-collision!
-                    storage :b1 :binding-list-item
-                    {:id :i-new :binding-id :bd1 :position 9}))))
-
-      (testing "a tombstoned item's position is free again"
-        (is (nil? (uniq/check-list-item-position-collision!
-                    storage :b1 :binding-list-item
-                    {:id :i-new :binding-id :bd1 :position 5}))))
-
-      (testing "a position held only on an unrelated branch is free here"
-        (is (nil? (uniq/check-list-item-position-collision!
-                    storage :b1 :binding-list-item
-                    {:id :i-new :binding-id :bd1 :position 7}))))
-
-      (testing "the item keeping its own position does not collide with itself"
-        (is (nil? (uniq/check-list-item-position-collision!
-                    storage :b1 :binding-list-item
-                    {:id :i1 :binding-id :bd1 :position 0})))))))
-
-
-(deftest position-collision-batch-swap-checks-post-batch-view
-  (with-isolated-chain-cache
-    (let [storage (mem-storage (list-item-db))]
-      (testing "a same-batch permutation passes: each item's old position is
-                vacated by the batch itself"
-        (is (nil? (uniq/check-list-item-position-collisions!
-                    storage :b1 :binding-list-item
-                    [{:id :i1 :binding-id :bd1 :position 1}
-                     {:id :i2 :binding-id :bd1 :position 0}]))))
-
-      (testing "a batch landing on a position a NON-moving sibling holds
-                still throws"
-        (is (= :constraint-violation/position-collision
-               (:type (err-data #(uniq/check-list-item-position-collisions!
-                                   storage :b1 :binding-list-item
-                                   [{:id :i-new :binding-id :bd1 :position 1}])))))))))
-
-
-(deftest position-collision-merge-surfaced-item-collides
-  ;; The documented merge case: an item versioned ONLY on a merge-source
-  ;; branch resolves onto the target via the branch-merge row, so its
-  ;; position occupies the target's resolved view.
-  (with-isolated-chain-cache
-    (let [db (-> (list-item-db)
-                 (assoc-in [:binding-list-item :i-merged]
-                           {:id :i-merged :binding-id :bd1})
-                 (assoc-in [:binding-list-item-version :v-merged]
-                           {:id :v-merged :item-id :i-merged :binding-id :bd1
-                            :branch-id :b2 :position 3 :created-at 5})
-                 (assoc :branch-merge
-                        {:m1 {:id :m1 :source-branch-id :b2 :target-branch-id :b1
-                              :source-timestamp 10 :target-timestamp 20}}))
-          storage (mem-storage db)
-          data (err-data #(uniq/check-list-item-position-collision!
-                            storage :b1 :binding-list-item
-                            {:id :i-new :binding-id :bd1 :position 3}))]
-      (is (= :constraint-violation/position-collision (:type data)))
-      (is (= [:i-merged] (:colliding-item-ids data))))))
-
-
-(deftest position-collision-short-circuits
-  (testing "non-list-item entities and position-less/binding-less writes
-            never touch storage"
-    (is (nil? (uniq/check-list-item-position-collision!
-                (loud-storage) :b1 :fn {:id :x :position 0})))
-    (is (nil? (uniq/check-list-item-position-collision!
-                (loud-storage) :b1 :binding-list-item {:id :x :binding-id :bd1})))
-    (is (nil? (uniq/check-list-item-position-collisions!
-                (loud-storage) :b1 :binding-list-item
-                [{:id :x :position nil} {:id :y :binding-id nil :position 0}])))))
-
-
-;; === check-resource-override-path-collision! ===
 
 (defn- override-db
   []
@@ -455,7 +338,7 @@
 
   (testing "anonymous fns and entities that can't collide need no lock"
     (is (nil? (uniq/collision-lock-key "b1" :fn {})))
-    (is (nil? (uniq/collision-lock-key "b1" :binding {:name "x"})))))
+    (is (nil? (uniq/collision-lock-key "b1" :fn-slot {:name "x"})))))
 
 
 (deftest collision-lock-key-resource-override-test
@@ -465,21 +348,22 @@
   (is (nil? (uniq/collision-lock-key "b1" :fn {:path "/x"}))))
 
 
-(deftest collision-lock-key-list-item-test
-  (testing "a list item serializes on its owning binding"
-    (let [bid (random-uuid)]
-      (is (= (str "item|" bid) (uniq/collision-lock-key "b1" :binding-list-item {:binding-id bid})))))
-  (is (nil? (uniq/collision-lock-key "b1" :binding-list-item {:position 0}))))
+(deftest overlapping-input-addresses-share-a-lock
+  (let [root (random-uuid)
+        parent (uniq/collision-lock-key "b1" :input-binding {:target-path [root]})
+        child (uniq/collision-lock-key "b1" :input-binding {:target-path [root (random-uuid)]})]
+    (is (some? parent))
+    (is (= parent child))))
 
 
 (deftest row-lock-keys-are-bounded-and-stable-test
   (let [ids (repeatedly 5000 random-uuid)
-        ks (uniq/row-lock-keys "b1" :binding ids)]
+        ks (uniq/row-lock-keys "b1" :fn-slot ids)]
     (testing "thousands of rows take a bounded number of locks"
       (is (<= (count ks) 256)))
     (testing "the same row always maps to the same key"
-      (is (= (uniq/row-lock-keys "b1" :binding [(first ids)])
-             (uniq/row-lock-keys "b1" :binding [(first ids)]))))
+      (is (= (uniq/row-lock-keys "b1" :fn-slot [(first ids)])
+             (uniq/row-lock-keys "b1" :fn-slot [(first ids)]))))
     (testing "keys are per branch and entity"
       (is (not= (uniq/row-lock-keys "b1" :fn [(first ids)])
                 (uniq/row-lock-keys "b2" :fn [(first ids)]))))))

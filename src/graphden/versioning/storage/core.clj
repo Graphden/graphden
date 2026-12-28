@@ -2,7 +2,7 @@
   "Storage decorator that adds Git-like versioning with branch support.
 
    Wraps any storage implementation with branch-aware CRUD:
-   - Versioned entities (fn, fn-slot, binding, binding-list-item) are
+   - Versioned entities (fn, fn-slot, input-binding) are
      intercepted: reads resolve versions on the current branch, writes
      append version records
    - Non-versioned entities (slot, namespace, branch, branch-merge,
@@ -229,20 +229,9 @@
 ;; === VersionedStorage Record ===
 
 (defn- tombstoned-natural-key-id
-  "For an entity whose identity is a NATURAL key — `:binding` and
-   `:fn-slot` are `(fn-id, slot-id)`, UNIQUE at the base table — the id
-   of the identity row that already holds that key while being DEAD on
-   this branch (tombstoned, or never versioned here), else nil. A
-   user-facing delete leaves the identity behind, so \"bind the slot
-   again\" after \"unbind it\" used to insert a second identity for the
-   same key and bounce off the UNIQUE index with a 409 (`binding already
-   exists with these fields`) — the same trap the retired `fn (namespace,
-   name)` index set for names, met one layer down. Re-using the dead
-   identity turns the create into a revival: the version written on top
-   is the new live one. A LIVE identity is left alone, so a genuine
-   duplicate still hits the index and the 409 it deserves."
+  "An immutable fn-slot identity may be revived on a branch where it is absent."
   [base-storage branch-id entity-name data]
-  (when (and (contains? #{:binding :fn-slot} entity-name)
+  (when (and (= :fn-slot entity-name)
              (:fn-id data) (:slot-id data))
     (let [rows (sp/query-entities base-storage entity-name
                                   {:fn-id (:fn-id data) :slot-id (:slot-id data)})
@@ -260,19 +249,7 @@
   ;; resolve the current version directly from `existing` instead of
   ;; calling `resolve-entity` (which would re-fetch identity).
   ;;
-  ;; `normalized` runs the same per-entity write-side rules the base
-  ;; `sp/create-entity` applies internally (notably `:binding`'s
-  ;; `:value-present true` when `:value` is present but the flag
-  ;; isn't). Without this, the BASE row gets `:value-present true`
-  ;; via the base-storage's own normalizer call, but the VERSION
-  ;; row was built off the un-normalized `data` map — every binding
-  ;; created here through CRUD landed in the version table with
-  ;; `:value-present nil`, and versioned reads (which overlay
-  ;; version-data over identity via `merge identity version`) then
-  ;; overwrote the base's `true` back to `nil`. Result: every freshly-
-  ;; created literal-bound arg disappeared from arg-overlays in the
-  ;; editor (the layout walker classifies `value-present=nil` as
-  ;; `:free`, no value-node).
+  ;; Normalize identity and version rows together.
   (let [id (or (:id data)
                (tombstoned-natural-key-id base-storage branch-id entity-name data)
                (random-uuid))
@@ -281,7 +258,6 @@
         do-create!
         (fn [st]
           (input-storage/check-collisions! st branch-id entity-name [normalized])
-          (uniq/check-list-item-position-collision! st branch-id entity-name normalized)
           (uniq/check-fn-name-collision! st branch-id entity-name normalized)
           (uniq/check-resource-override-path-collision! st branch-id entity-name normalized)
           (uniq/check-referenced-slots-exist! st entity-name [normalized])
@@ -306,18 +282,7 @@
               (when (or (nil? current-version) (not= current-data new-data))
                 (create-version-record! st entity-name id branch-id normalized))))
           normalized)
-        ;; A `:binding-list-item` append's collision check + version insert
-        ;; must be atomic w.r.t. concurrent appends to the SAME binding —
-        ;; otherwise two appends read the same used-positions, compute the
-        ;; same next position, and both insert there, corrupting the
-        ;; per-branch sequence order. (The `(binding,position)` UNIQUE index
-        ;; was dropped because uniqueness is a per-branch RESOLVED-VIEW
-        ;; property, not a base-table one.) Serialize on a per-binding
-        ;; `pg_advisory_xact_lock` (auto-released at commit/rollback): the
-        ;; loser then sees the committed position and its collision check
-        ;; fires loudly instead of silently double-inserting. Named-:fn
-        ;; creates ride the same mechanism keyed on (branch, ns, name) —
-        ;; their retired UNIQUE moved to check-fn-name-collision! too.
+        ;; Serialize the collision check and version insert on the same key.
         lock-key (uniq/collision-lock-key branch-id entity-name normalized)]
     ;; One transaction either way: off the lock path the base-row +
     ;; version-row inserts would otherwise run on autocommit as separate
@@ -345,8 +310,7 @@
      `(ns, name)`;
    - `:path?` — a `:resource-override` path RE-POINT can land on a path
      another live override holds;
-   - `:position?` — a `:binding-list-item` position / binding move can
-     land on a `(binding-id, position)` another item holds."
+   - :input? checks the structured input address."
   [entity-name data merged]
   {:input? (= :input-binding entity-name)
    :name? (boolean (and (= :fn entity-name)
@@ -355,12 +319,7 @@
                             (contains? data :namespace-id))))
    :path? (boolean (and (= :resource-override entity-name)
                         (:path merged)
-                        (contains? data :path)))
-   :position? (boolean (and (= :binding-list-item entity-name)
-                            (:binding-id merged)
-                            (some? (:position merged))
-                            (or (contains? data :position)
-                                (contains? data :binding-id))))})
+                        (contains? data :path)))})
 
 
 (defn- update-entity-versioned!
@@ -398,21 +357,18 @@
             ;; no-ops because version-data-fields-only diffing returns
             ;; equal and create-version-record! is skipped.
             non-versioned-data (apply dissoc data version-data-fields)
-            {:keys [name? path? position? input?]} (collision-writes entity-name data merged)]
+            {:keys [name? path? input?]} (collision-writes entity-name data merged)]
         ;; Serialize on (ns, name) for a rename/move, on the path for an
-        ;; override re-point and on the owning binding for a list-item
-        ;; position move — the keys the create path locks. Taken after the
+        ;; override re-point or on the input address — the keys the create path locks. Taken after the
         ;; row lock (the order every write path uses: branch → row →
         ;; collision), so no two transactions wait on each other in a cycle.
-        (when (or name? path? position? input?)
+        (when (or name? path? input?)
           (uniq/xact-lock! (tx/datasource st)
                            [(uniq/collision-lock-key branch-id entity-name merged)]))
         (when input?
           (input-storage/check-collisions! st branch-id entity-name [shape]))
         (when name?
           (uniq/check-fn-name-collision! st branch-id entity-name shape))
-        (when position?
-          (uniq/check-list-item-position-collision! st branch-id entity-name shape))
         (when path?
           (uniq/check-resource-override-path-collision! st branch-id entity-name shape))
         ;; Skip creating new version if data unchanged. (A versionless
@@ -456,8 +412,8 @@
   "Batch counterpart of the singular create/update collision protection. The
    singular paths (`create-entity-versioned!` / `update-entity-versioned!`) take
    a per-key `pg_advisory_xact_lock` and run every resolved-view uniqueness
-   check — fn `(namespace-id, name)`, list-item `(binding-id, position)`,
-   resource-override `path`. The batch paths ran ONLY the list-item check and NO
+   check — fn `(namespace-id, name)`, input address,
+   resource-override `path`. Without this
    lock, so a bundle sync (MCP `upsert-fn-defs`, package install) could land a
    duplicate live `(namespace-id, name)` — e.g. an editor-created random-id fn
    plus a same-named deterministic-id sync row — and a batch racing a singular
@@ -481,20 +437,9 @@
                       {:type :constraint-violation/fn-name-collision
                        :entity-name :fn :name (second k) :namespace-id (first k)
                        :colliding-fn-ids (mapv :id items)}))))
-  (when (= entity-name :binding-list-item)
-    (when-let [[k items] (some (fn [[k items]]
-                                 (when (and (some? (first k)) (some? (second k))
-                                            (> (count items) 1))
-                                   [k items]))
-                               (group-by (juxt :binding-id :position) shapes))]
-      (throw (ex-info "Batch contains items with duplicate (binding-id, position)"
-                      {:type :constraint-violation/position-collision
-                       :entity-name :binding-list-item :binding-id (first k) :position (second k)
-                       :colliding-item-ids (mapv :id items)}))))
   ;; Against-storage resolved-view checks, each batched over the whole
   ;; batch (and a no-op for the entity types it doesn't apply to).
   (input-storage/check-collisions! st branch-id entity-name shapes)
-  (uniq/check-list-item-position-collisions! st branch-id entity-name shapes)
   (uniq/check-fn-name-collisions! st branch-id entity-name shapes)
   (uniq/check-resource-override-path-collisions! st branch-id entity-name shapes))
 
@@ -516,8 +461,7 @@
         do-batch!
         (fn [st]
           ;; Full resolved-view collision protection (locks + fn-name +
-          ;; list-item + override), mirroring the singular create-entity — the
-          ;; batch path previously ran only the list-item check and no lock.
+          ;; structured input + override), mirroring singular creation.
           (batch-collision-guard! st branch-id entity-name data-with-ids)
           (uniq/check-referenced-slots-exist! st entity-name data-with-ids)
           (let [ids (mapv :id data-with-ids)
@@ -595,9 +539,9 @@
                                            :id (:id data)))
                                   data-seq)]
           ;; Full resolved-view collision protection (advisory locks +
-          ;; fn-name + list-item + override), mirroring the singular update.
+          ;; fn-name + structured input + override), mirroring the singular update.
           ;; Only rows whose update can MOVE a uniqueness key (rename, ns
-          ;; move, path re-point, position move) — the same rule as the
+          ;; move, path re-point, input edit) — the same rule as the
           ;; singular update (`collision-writes`). A re-sync that only
           ;; changes descriptions / values / effects locks and checks
           ;; nothing: the boot sync used to take a collision lock per fn.
@@ -1614,7 +1558,6 @@
                        [(uniq/collision-lock-key branch-id entity-name shape)])
       (uniq/check-fn-name-collision! st branch-id entity-name shape)
       (uniq/check-resource-override-path-collision! st branch-id entity-name shape)
-      (uniq/check-list-item-position-collision! st branch-id entity-name shape)
       (if (and (= entity-name :fn) (:input-type-fn-id data))
         (restore-input! st branch-id id data batch?)
         (create-version-record! st entity-name id branch-id data))

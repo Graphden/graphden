@@ -105,7 +105,7 @@
         (is (= #{"display-name" "contact-email"} (into #{} (keep :public-name) rows)))
         (is (= [{:id "1" :name "Second browser edit" :email "second@example.org"}]
                (mapv :value (filter #(= "value" (:expression-kind %)) rows))))
-        (is (empty? (sp/query-entities storage :binding {:fn-id owner})))))))
+        (is (= [1 2 2] (sort (map (comp count :target-path) rows))))))))
 
 
 (defn- check-series!
@@ -120,7 +120,7 @@
       (let [rows (sp/query-entities storage :input-binding {:fn-id owner})]
         (is (= 3 (count rows)))
         (is (= #{200 100 [10 0]} (set (map :value rows))))
-        (is (empty? (sp/query-entities storage :binding {:fn-id owner})))))))
+        (is (every? #(and (:value-present %) (= 1 (count (:target-path %)))) rows))))))
 
 
 (defn- check-router!

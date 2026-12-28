@@ -12,11 +12,9 @@
 (def ^:private configs
   {:fn-slot {:version :fn-slot-version :id-field :fn-slot-id :owner-field :fn-id
              :edges [:id :fn-slot-id :branch-id :created-at :deleted-at :fn-id :slot-id :position]}
-   :binding {:version :binding-version :id-field :binding-id :owner-field :fn-id
-             :edges [:id :binding-id :branch-id :created-at :deleted-at :fn-id :slot-id
-                     :ref-fn-id :type-override-fn-id :resolver-fn-id]}
-   :binding-list-item {:version :binding-list-item-version :id-field :item-id :owner-field :binding-id
-                       :edges [:id :item-id :branch-id :created-at :deleted-at :binding-id :position :ref-fn-id]}})
+   :input-binding {:version :input-binding-version :id-field :input-binding-id :owner-field :fn-id
+                   :edges [:id :input-binding-id :branch-id :created-at :deleted-at :fn-id
+                           :ref-fn-id :type-override-fn-id :resolver-fn-id]}})
 
 
 (defn- candidate-ids
@@ -69,7 +67,7 @@
   (doseq [row rows
           :let [permission (get-in owners [(:fn-id row) :permission])]]
     (when (or (and (= entity :fn-slot) (= :bare-type permission))
-              (and (= entity :binding)
+              (and (= entity :input-binding)
                    (or (= :bare-type permission) (:type-contract permission))))
       (projection/unavailable!))))
 
@@ -81,7 +79,7 @@
 
 
 (defn- acquire
-  [storage scope budget entity ids plan probes binding-owners where]
+  [storage scope budget entity ids plan probes where]
   (let [{:keys [version edges]} (get configs entity)
         edge-scope (projection/versions-scope scope storage (version-map entity probes))
         versions (if (seq probes)
@@ -101,7 +99,7 @@
         (projection/unavailable!)))
     (resolution/resolve-source-projection storage entity plan versions
                                           (into {} (map (juxt :id identity)) identities)
-                                          binding-owners where)))
+                                          where)))
 
 
 (defn collect-edges
@@ -111,7 +109,7 @@
         _ (when-not (= phase :owners) (projection/unavailable!))
         owner-ids (set (keys owners)) budget (atom 0) physical-budget (atom 0)
         where {:fn-id (vec owner-ids)}
-        candidates (into {} (map #(vector % (candidate-ids storage % where budget check!))) [:fn-slot :binding])
+        candidates (into {} (map #(vector % (candidate-ids storage % where budget check!))) [:fn-slot :input-binding])
         plans (into {} (map (fn [[entity ids]]
                               (check!)
                               [entity (resolution/source-projection-plan storage entity ids branch-id)])) candidates)
@@ -120,22 +118,7 @@
                                [entity (probe storage scope* physical-budget entity ids (get plans entity) owner-ids)])) candidates)
         _ (doseq [[entity rows] probes] (reject-interface-bodies! owners entity rows))
         fn-slots (acquire storage scope* physical-budget :fn-slot (:fn-slot candidates)
-                          (:fn-slot plans) (:fn-slot probes) {} where)
-        bindings (acquire storage scope* physical-budget :binding (:binding candidates)
-                          (:binding plans) (:binding probes) {} where)
-        binding-ids (set (map :id bindings))
-        raw-bindings (if (seq binding-ids)
-                       (physical storage scope* physical-budget
-                                 {:op :read-ids :entity :binding :fields [:id :org-id :fn-id] :ids (vec binding-ids)}) [])
-        _ (when (some #(and (:fn-id %) (not (contains? owner-ids (:fn-id %)))) raw-bindings)
-            (projection/unavailable!))
-        item-where {:binding-id (vec binding-ids)}
-        item-ids (if (seq binding-ids) (candidate-ids storage :binding-list-item item-where budget check!) #{})
-        _ (check!)
-        item-plan (resolution/source-projection-plan storage :binding-list-item item-ids branch-id)
-        item-scope (projection/resolution-scope scope outer storage (assoc candidates :binding-list-item item-ids)
-                                                (branches item-plan))
-        item-probes (probe storage item-scope physical-budget :binding-list-item item-ids item-plan binding-ids)
-        items (acquire storage item-scope physical-budget :binding-list-item item-ids item-plan item-probes
-                       (into {} (map (juxt :id :fn-id)) raw-bindings) item-where)]
-    {:fn-slots fn-slots :bindings bindings :list-items items :candidate-count @budget}))
+                          (:fn-slot plans) (:fn-slot probes) where)
+        inputs (acquire storage scope* physical-budget :input-binding (:input-binding candidates)
+                        (:input-binding plans) (:input-binding probes) where)]
+    {:fn-slots fn-slots :input-bindings inputs :candidate-count @budget}))

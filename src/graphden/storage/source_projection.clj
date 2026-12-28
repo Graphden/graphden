@@ -75,18 +75,15 @@
 
 (def physical-fields
   {:fn-slot #{:id :org-id :fn-id}
-   :binding #{:id :org-id :fn-id}
-   :binding-list-item #{:id :org-id :binding-id}
+   :input-binding #{:id :org-id :fn-id}
    :fn-slot-version #{:id :fn-slot-id :branch-id :created-at :deleted-at :fn-id :slot-id :position}
-   :binding-version #{:id :binding-id :branch-id :created-at :deleted-at :fn-id :slot-id
-                      :ref-fn-id :type-override-fn-id :resolver-fn-id}
-   :binding-list-item-version #{:id :item-id :branch-id :created-at :deleted-at :binding-id :position :ref-fn-id}})
+   :input-binding-version #{:id :input-binding-id :branch-id :created-at :deleted-at :fn-id
+                            :ref-fn-id :type-override-fn-id :resolver-fn-id}})
 
 
 (def version-identities
   {:fn-slot-version [:fn-slot :fn-slot-id]
-   :binding-version [:binding :binding-id]
-   :binding-list-item-version [:binding-list-item :item-id]})
+   :input-binding-version [:input-binding :input-binding-id]})
 
 
 (defn validate-physical!
@@ -96,7 +93,7 @@
         [identity-entity identity-field] (get version-identities entity)
         allowed (get physical-fields entity)
         requested (set fields)
-        owner-fields (cond-> #{:id :org-id :branch-id :created-at :deleted-at :fn-id :binding-id}
+        owner-fields (cond-> #{:id :org-id :branch-id :created-at :deleted-at :fn-id}
                        identity-field (conj identity-field))]
     (when-not (and (contains? #{:ownership :edges} phase)
                    (seq allowed) (seq requested) (every? allowed requested)

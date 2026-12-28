@@ -5,8 +5,8 @@
    Versioned entities (mutable):
      fn → fn-version
      fn-slot → fn-slot-version
-     binding → binding-version
-     binding-list-item → binding-list-item-version
+     input-binding → input-binding-version
+
 
    `slot` is intentionally NOT versioned (immutable post-create).
 
@@ -201,17 +201,6 @@
              :version-data-fields (vts/version-data-fields :fn-slot)
              :candidate-bound-keys #{:fn-id :slot-id}}
 
-   :binding {:version-entity :binding-version
-             :version-id-field :binding-id
-             :version-data-fields (vts/version-data-fields :binding)
-             :candidate-bound-keys #{:fn-id :slot-id :ref-fn-id
-                                     :type-override-fn-id}}
-
-   :binding-list-item {:version-entity :binding-list-item-version
-                       :version-id-field :item-id
-                       :version-data-fields (vts/version-data-fields :binding-list-item)
-                       :candidate-bound-keys #{:binding-id :ref-fn-id}}
-
    :resource-override {:version-entity :resource-override-version
                        :version-id-field :override-id
                        :version-data-fields (vts/version-data-fields :resource-override)
@@ -252,39 +241,13 @@
 
 ;; === Core Resolution Algorithm ===
 
-(defn- owning-fn-id
-  "Find the fn-id whose `:branch-local?` flag governs filtering for
-   a given version row. The fn itself is its own owner; `:fn-slot` +
-   `:binding` version rows carry `:fn-id` in their data fields.
-   `:binding-list-item` carries only `:binding-id`, so we read the
-   binding IDENTITY row (its `:fn-id` is immutable) to chain up —
-   otherwise an ITEM-ONLY edit on a branch-local fn's list arg
-   (`:schedule` cron / `:env` multi-value) would leak across a merge:
-   the binding itself resolves via ancestor inheritance (not filtered),
-   but the source branch's new item slipped through unfiltered. That PK
-   read only fires during MERGE-aware resolution of a list-item that
-   has a merge candidate, and `binding-fn-ids` (the merge-aware cache's
-   one batched read of those bindings) answers it without a round trip.
-   Returns nil when the entity exposes no owning fn."
-  [base-storage binding-fn-ids entity-name entity-id version-row]
-  (case entity-name
-    :fn entity-id
-    (:fn-slot :binding :input-binding) (:fn-id version-row)
-    :binding-list-item (when-let [bid (:binding-id version-row)]
-                         (if (contains? binding-fn-ids bid)
-                           (get binding-fn-ids bid)
-                           (:fn-id (sp/read-entity base-storage :binding bid))))
-    nil))
-
-
 (defn- branch-local-version?
-  "True iff `version-row` belongs to an effective-branch-local
-   owning fn. Wraps `bl/effective-branch-local?` with the
-   entity-aware owner-lookup so child-row version rows
-   (`:binding`, `:fn-slot`, `:binding-list-item`) are filtered
-   alongside `:fn` itself."
-  [base-storage binding-fn-ids entity-name entity-id version-row]
-  (when-let [fid (owning-fn-id base-storage binding-fn-ids entity-name entity-id version-row)]
+  "All function-owned rows carry the owning function directly."
+  [base-storage entity-name entity-id version-row]
+  (when-let [fid (case entity-name
+                   :fn entity-id
+                   (:fn-slot :input-binding) (:fn-id version-row)
+                   nil)]
     (bl/effective-branch-local? base-storage fid)))
 
 
@@ -591,8 +554,8 @@
 
 
 (defn- finish-cache-read
-  [base-storage {:keys [version-entity version-id-field as-of-revision
-                        branch-chain all-merges]} [chain-versions source-rows]]
+  [{:keys [version-id-field as-of-revision
+           branch-chain all-merges]} [chain-versions source-rows]]
   (let [source-versions (or source-rows [])
         _ (when (and as-of-revision
                      (or (> (count chain-versions) 10000)
@@ -608,18 +571,7 @@
                        (into chain-versions source-versions))]
     {:versions-by-id (group-by version-id-field all-versions)
      :merges-by-target (group-by :target-branch-id all-merges)
-     :branch-chain branch-chain
-     ;; A merged-in list item's branch-local filter needs the fn owning its
-     ;; binding (`owning-fn-id`); read those bindings ONCE here instead of
-     ;; once per merged item while resolving.
-     :binding-fn-ids (when (and (= :binding-list-item-version version-entity)
-                                (seq source-versions))
-                       (into {}
-                             (map (juxt :id :fn-id))
-                             (vals (sp/read-entities
-                                     base-storage :binding
-                                     (into [] (comp (keep :binding-id) (distinct))
-                                           source-versions)))))}))
+     :branch-chain branch-chain}))
 
 
 (defn- load-cache-plans
@@ -632,7 +584,7 @@
       (if-let [plan (first plans)]
         (let [n (count (:requests plan))]
           (recur (next plans) (subvec results n)
-                 (conj caches (finish-cache-read base-storage plan (subvec results 0 n)))))
+                 (conj caches (finish-cache-read plan (subvec results 0 n)))))
         caches))))
 
 
@@ -657,7 +609,7 @@
    cached per `(storage, fn-id)`.
 
    Branch-local filter: per-candidate. For `:fn` the entity-id is
-   the fn-id; for `:fn-slot` / `:binding` the version row carries
+   the fn-id; for `:fn-slot` / `:input-binding` the version row carries
    `:fn-id` in its data fields, so the same flag suppresses child
    rows whose owning fn is sticky-local.
 
@@ -672,7 +624,7 @@
    fork (a silent revert). What a sync merge keeps: its conflict
    resolutions, written as the branch's own rows, and the fork point it
    advances for the next conflict scan."
-  [base-storage binding-fn-ids entity-name entity-id versions-by-branch own-latest merges
+  [base-storage entity-name entity-id versions-by-branch own-latest merges
    above]
   (when-let [merges (seq (remove #(contains? above (:source-branch-id %)) merges))]
     (let [;; For each merge, the `:source-timestamp` of the PREVIOUS merge of the
@@ -708,7 +660,7 @@
             :when (or (nil? own-latest)
                       (pos? (compare (:target-timestamp m)
                                      (:created-at own-latest))))
-            :when (not (branch-local-version? base-storage binding-fn-ids entity-name
+            :when (not (branch-local-version? base-storage entity-name
                                               entity-id best))]
         {:version best :effective-ts (:target-timestamp m)}))))
 
@@ -727,14 +679,14 @@
    on the target after the fork is the target's change, even though the
    target owns no version row for it (`merge/detect-conflicts`)."
   [base-storage entity-name
-   {:keys [versions-by-id merges-by-target branch-chain binding-fn-ids]} entity-id]
+   {:keys [versions-by-id merges-by-target branch-chain]} entity-id]
   (when-let [versions (get versions-by-id entity-id)]
     (let [by-branch (group-by :branch-id versions)]
       (loop [chain branch-chain]
         (when-let [bid (first chain)]
           (let [own-latest (latest-by-created-at (get by-branch bid))
                 merges (get merges-by-target bid)
-                merge-cands (merge-candidates-from-cache base-storage binding-fn-ids
+                merge-cands (merge-candidates-from-cache base-storage
                                                          entity-name entity-id by-branch
                                                          own-latest merges
                                                          (set (rest chain)))
@@ -978,7 +930,7 @@
 ;; === Whole-branch load memo (scope-bound) ===
 ;;
 ;; `resolve-execution-graph-batch` answers ONE root, but it gets there by
-;; loading EVERY fn / fn-slot / binding / list-item of the branch (plus
+;; loading EVERY fn / fn-slot / input-binding of the branch (plus
 ;; their version overlays) and walking the root's closure in memory. On the
 ;; shipped graph that load is ~0.8 s — and a run pays it twice (the free-arg
 ;; surface and the graph hash both resolve the root), and a test run pays it
@@ -1173,9 +1125,9 @@
   "Use the normal winner/tombstone/branch-local resolver on projected rows.
    Ownership and tie validation must already have completed. No row acquisition
    occurs here except ordinary function metadata for branch-local decisions."
-  [base-storage entity plan versions identities binding-fn-ids where]
+  [base-storage entity plan versions identities where]
   (let [id-field (:version-id-field plan)
         cache {:versions-by-id (group-by id-field versions)
                :merges-by-target (group-by :target-branch-id (:all-merges plan))
-               :branch-chain (:branch-chain plan) :binding-fn-ids binding-fn-ids}]
+               :branch-chain (:branch-chain plan)}]
     (vec (resolve-query-rows base-storage entity cache identities where id-field))))

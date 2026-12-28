@@ -82,7 +82,10 @@
                   :root-entry {:fn-id get-id :namespace "core.collections" :name :get :lookup-mode :key :effects #{} :return :any
                                :args {:coll '[:union :null [:list :any] [:map a :any] [:set :any]]
                                       :key :any :default :any}}}
-          filter-abi {:base-fn-id filter-id :argument-paths {:coll port} :root-entry {:fn-id filter-id}}
+          filter-abi {:base-fn-id filter-id :argument-paths {:coll port :pred [(ids/slot-id filter-id :pred)]}
+                      :root-entry {:fn-id filter-id :name :filter :namespace "core.hof" :collection-op :filter-items
+                                   :args '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                                   :return '[:list a] :effects #{}}}
           scopes {producer lookup receiver filter-abi}
           key-type (variables/type-in-scope producer 'a)
           expected [:union :null [:list [:union [:list :any] [:map key-type :any] [:set :any]]]]
@@ -102,7 +105,10 @@
       (when (empty? via)
         (let [sort-id (ids/fn-id "core.hof" :sort-by)
               sort-port [(ids/slot-id sort-id :coll)]
-              sort-abi {:base-fn-id sort-id :argument-paths {:coll sort-port} :root-entry {:fn-id sort-id}}
+              sort-abi {:base-fn-id sort-id :argument-paths {:coll sort-port :key-fn [(ids/slot-id sort-id :key-fn)]}
+                        :root-entry {:fn-id sort-id :name :sort-by :namespace "core.hof" :collection-op :order-items
+                                     :args '{:key-fn [:fn {:item a} b #{} :unknown] :coll [:union :null [:list a]]}
+                                     :return '[:list a] :effects #{}}}
               field (random-uuid)
               other [receiver [field]]
               declaration {:type-id (ids/primitive-fn-id :sequence) :name :items :type '[:union :null [:list a]]}

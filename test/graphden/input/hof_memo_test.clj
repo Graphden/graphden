@@ -10,7 +10,7 @@
         operator (ids/fn-id "core.hof" :filter)
         pred [(ids/slot-id operator :pred)]
         abi {:base-fn-id operator
-             :root-entry {:fn-id operator :namespace "core.hof" :name :filter :effects #{}
+             :root-entry {:fn-id operator :namespace "core.hof" :name :filter :collection-op :filter-items :effects #{}
                           :args '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
                           :return '[:list a]}
              :argument-paths {:pred pred :coll [(ids/slot-id operator :coll)]}}

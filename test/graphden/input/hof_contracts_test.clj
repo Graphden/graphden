@@ -146,7 +146,7 @@
         field [(random-uuid)]
         source [scope field]
         native {:base-fn-id id :argument-paths paths
-                :root-entry {:fn-id id :namespace "core.hof" :name :map :effects #{}
+                :root-entry {:fn-id id :namespace "core.hof" :name :map :collection-op :transform-items :effects #{}
                              :args '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
                              :return '[:list b]}}
         node {:signature-source native

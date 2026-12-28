@@ -15,8 +15,8 @@
 
 
 (deftest projected-filter-result-validates-rows-at-sort
-  (let [sort-source (hof-source :sort-by '{:coll [:union :null [:list a]] :key-fn [:fn {:item a} b #{} :unknown]})
-        filter-source (hof-source :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]})
+  (let [sort-source (assoc-in (hof-source :sort-by '{:coll [:union :null [:list a]] :key-fn [:fn {:item a} b #{} :unknown]}) [:root-entry :collection-op] :order-items)
+        filter-source (assoc-in (hof-source :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]}) [:root-entry :collection-op] :filter-items)
         root (random-uuid)
         scope [root [(random-uuid)]]
         address [scope (get-in sort-source [:argument-paths :coll])]
@@ -60,7 +60,7 @@
 
 
 (deftest narrowed-filter-input-checks-both-branches-and-dictionary-keys
-  (let [source (hof-source :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]})
+  (let [source (assoc-in (hof-source :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]}) [:root-entry :collection-op] :filter-items)
         id (ids/fn-id "core.logic" :if)
         choice {:base-fn-id id
                 :root-entry {:fn-id id :namespace "core.logic" :name :if
@@ -109,7 +109,7 @@
 
 
 (deftest filter-rows-must-be-consumed-by-the-checked-vector
-  (let [filter-source (hof-source :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]})
+  (let [filter-source (assoc-in (hof-source :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]}) [:root-entry :collection-op] :filter-items)
         vec-source (assoc-in (consumer "core.collections" :vec '{:coll [:list a]} '[:list a]) [:root-entry :collection-op] :realize-vector)
         [root writer target] (repeatedly 3 random-uuid)
         scope [root []]
@@ -135,7 +135,7 @@
 
 
 (deftest comparison-requires-the-actual-filter-item
-  (let [filter-source (hof-source :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]})
+  (let [filter-source (assoc-in (hof-source :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]}) [:root-entry :collection-op] :filter-items)
         equal (consumer "core.logic" :equal? '{:a a :b a} :bool)
         root (random-uuid)
         owner [root []]

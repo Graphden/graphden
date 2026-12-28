@@ -15,8 +15,8 @@
 
 (deftest materialized-groups-require-a-checked-key
   (let [groups [:map :uuid [:list [:map :keyword :any]]]
-        group (native "core.hof" :group-by '{:coll [:union :null [:list a]] :key-fn [:fn {:item a} b #{} :unknown]}
-                      '[:map b [:list a]])
+        group (assoc-in (native "core.hof" :group-by '{:coll [:union :null [:list a]] :key-fn [:fn {:item a} b #{} :unknown]}
+                                '[:map b [:list a]]) [:root-entry :collection-op] :group-items)
         check (native "core.logic" :ensure-type {:type :any :value :any} :any)
         owner (random-uuid) edge (random-uuid) target (random-uuid)
         child [owner [edge]] key-scope [owner [edge (random-uuid)]]

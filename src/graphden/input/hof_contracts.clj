@@ -1,7 +1,6 @@
 (ns graphden.input.hof-contracts
   "Reconcile checked callback contracts at native unary call sites."
   (:require
-    [graphden.input.callback-input :as callbacks]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.list-read-domain :as domain]
     [graphden.packages.records.ids :as ids]
@@ -61,6 +60,9 @@
                          (= element (:asserted-type %))) (vals (:metadata-proofs node)))))))
 
 
+(def ^:private unary-callback {:transform-items :func :filter-items :pred})
+
+
 (defn specialization
   "Prove both native instantiations using the compiled callback and collection at this use."
   [graph [scope path :as address] left right]
@@ -69,9 +71,8 @@
              (= (subvec left 2) (subvec right 2)))
     (let [node (get-in graph [:scopes (second scope)])
           source (:signature-source node)
-          name (get-in source [:root-entry :name])
-          [argument args returned] (callbacks/unary-list-abis name)
-          owner (:base-fn-id source)
+          op (get-in source [:root-entry :collection-op])
+          argument (unary-callback op)
           bound (get-in node [:bindings address])
           configured (:expected-type bound)
           alternate (if (= left configured) right left)
@@ -87,8 +88,7 @@
           element (get (types/fn-args alternate) :item)
           params (:parameters plan)
           target [(first scope) (conj (second scope) (:binding-id bound))]]
-      (when (and argument (= owner (ids/fn-id "core.hof" name))
-                 (domain/native-source? source owner args returned #{})
+      (when (and argument (domain/collection-op? source op)
                  (= path (get-in source [:argument-paths argument]))
                  (= :graph-callable (get-in bound [:reference :mode])) (get-in bound [:reference :capture-resolved?])
                  (uuid? (:binding-id bound)) (= :ref (get-in bound [:expression :kind]))
@@ -107,7 +107,7 @@
 
           ;; A parent identifier can be used both as a typed lookup key and
           ;; as opaque stack data. Check it once before either reader runs.
-          (or (and (= :map name) (= :any (get (types/fn-args configured) :item))
+          (or (and (= :transform-items op) (= :any (get (types/fn-args configured) :item))
                    (= :uuid element) (= [element] (vals (types/fn-args actual)))
                    (let [typed? #(authored-list-site? graph target (first params) element %)]
                      (and (some typed? (:call-sites plan))
@@ -116,7 +116,7 @@
 
               ;; The filter passes one original item to its compiled predicate.
               ;; Its declared parameter cell can check a dynamic item on entry.
-              (and (= :filter name) (= :any (get (types/fn-args configured) :item))
+              (and (= :filter-items op) (= :any (get (types/fn-args configured) :item))
                    (contains? #{:sequence [:list :any] [:map :keyword :any]} element)
                    (= [element] (vals (types/fn-args actual)))
                    (every? #(authored-list-site? graph target (first params) element %) (:call-sites plan))))
@@ -128,11 +128,10 @@
   [analysis scopes address]
   (when (and (vector? address) (= 2 (count address)))
     (let [[scope path] address
-          source (get-in scopes [scope :root-entry])
-          name (:name source)
-          [argument args returned] (callbacks/unary-list-abis name)]
+          op (get-in scopes [scope :root-entry :collection-op])
+          argument (unary-callback op)]
       (and argument (= path (get-in scopes [scope :argument-paths argument]))
-           (domain/native? analysis scopes scope (ids/fn-id "core.hof" name) args returned #{})))))
+           (domain/collection-op? analysis scopes scope op)))))
 
 
 (defn checked-calls
@@ -183,9 +182,8 @@
   (when (and (= [:fn {:item :any} :bool #{} :unknown] expected) (types/fn-type? actual)
              (= :any (types/fn-ret actual))
              (types/subtype? (assoc actual 2 :bool) expected)
-             (= [(ids/slot-id (ids/fn-id "core.hof" :filter) :pred)] path)
-             (domain/native? graph scopes scope (ids/fn-id "core.hof" :filter)
-                             '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]} '[:list a] #{}))
+             (= path (get-in scopes [scope :argument-paths :pred]))
+             (domain/collection-op? graph scopes scope :filter-items))
     (let [predicate (:scope (expressions address))
           argument (fn [s k] [s (get-in scopes [s :argument-paths k])])
           reader (expressions (argument predicate :coll))
@@ -200,7 +198,6 @@
            (= :read (:op reader)) (empty? extra) (= [:item [] (:source reader)] ((juxt :parameter :value-path :target) site))
            (= :supplied (:op (expressions (:source reader))))
            (domain/collection-op? graph scopes vector-scope :realize-vector)
-           (domain/native? graph scopes mapper (ids/fn-id "core.hof" :map)
-                           '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{})
+           (domain/collection-op? graph scopes mapper :transform-items)
            (= :closure (:op callback))
            (boolean-field? graph expressions scopes (:scope callback) (:value key))))))

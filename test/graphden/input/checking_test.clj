@@ -218,8 +218,8 @@
         a (variables/type-in-scope scope 'a)
         b (variables/type-in-scope scope 'b)
         args '{:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]}
-        call (native-call "core.hof" :reduce args 'a
-                          {:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]})
+        call (assoc-in (native-call "core.hof" :reduce args 'a
+                                    {:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]}) [:signature-source :root-entry :collection-op] :fold-items)
         paths (get-in call [:signature-source :argument-paths])
         step [scope (paths :func)]
         expected [:fn {:pair [:list :numeric]} :numeric #{} :unknown]

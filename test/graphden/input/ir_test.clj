@@ -59,7 +59,7 @@
         native (ids/fn-id "core.hof" :filter)
         pred [(ids/slot-id native :pred)]
         abi {:base-fn-id native
-             :root-entry {:fn-id native :namespace "core.hof" :name :filter
+             :root-entry {:fn-id native :namespace "core.hof" :name :filter :collection-op :filter-items
                           :args '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
                           :return '[:list a] :effects #{}}
              :argument-paths {:pred pred :coll [(ids/slot-id native :coll)]}}
@@ -85,7 +85,7 @@
           native (ids/fn-id module op)
           argument [(ids/slot-id native slot)]
           abi {:base-fn-id native
-               :root-entry {:fn-id native :namespace module :name op :args args :return result :effects #{}}
+               :root-entry {:fn-id native :namespace module :name op :collection-op (when (= op :map) :transform-items) :args args :return result :effects #{}}
                :argument-paths {slot argument data [(ids/slot-id native data)]}}
           analysis {:scopes {[] {:signature-source abi}}}
           reader [[owner [(random-uuid)]] [(random-uuid)]]
@@ -110,7 +110,7 @@
         collection [scope [(ids/slot-id native :coll)]]
         type [:union :keyword :text [:list :any] [:map :keyword :any]]
         aliases {:id field :type type :type-id (ids/fn-id "core.refinements" :type-expression) :required false}
-        signature {:base-fn-id native :root-entry {:namespace "core.hof" :name :filter :fn-id native
+        signature {:base-fn-id native :root-entry {:namespace "core.hof" :name :filter :collection-op :filter-items :fn-id native
                                                    :args '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
                                                    :return '[:list a] :effects #{}}
                    :argument-paths {:pred (second body) :coll (second collection)}}
@@ -142,7 +142,8 @@
       (let [id (ids/fn-id ns-label native)
             argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
             signature {:base-fn-id id :argument-paths argument-paths
-                       :root-entry {:namespace ns-label :name native :fn-id id :effects #{} :args args :return returned}}
+                       :root-entry {:namespace ns-label :name native :fn-id id :effects #{} :args args :return returned
+                                    :collection-op ({:map :transform-items :filter :filter-items} native)}}
             address [parent (argument-paths arm)]
             routes {[:handler arm] {:kind :reference-inputs :reference-mode :graph-callable
                                     :result-address address :input-scope inner
@@ -823,7 +824,7 @@
                 {:base-fn-id id :root-entry {:fn-id id :namespace module :name native :args args :return returned :effects #{}}
                  :argument-paths (into {} (map (fn [name] [name [(ids/slot-id id name)]])) (keys args))}))
         scopes {scope {:argument-paths {}}
-                producer (abi "core.hof" :map '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b])
+                producer (assoc-in (abi "core.hof" :map '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b]) [:root-entry :collection-op] :transform-items)
                 serializer (abi "core.system" :to-json-string {:data :jsonb} :text)}
         binding {:binding-id binding-id :expected-type :jsonb :expression {:kind :ref :fn-id mapper-id}
                  :reference {:mode :value :actual-type list-type}}
@@ -848,7 +849,7 @@
                 {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :args args :return returned :effects #{}}
                  :argument-paths (into {} (map (fn [arg] [arg [(ids/slot-id id arg)]])) (keys args))}))
         consumer (assoc-in (abi "core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b]) [:root-entry :nil-fallback?] true)
-        prefix (abi "core.collections" :take '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a])
+        prefix (assoc-in (abi "core.collections" :take '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a]) [:root-entry :collection-op] :take-items)
         target (:base-fn-id prefix)
         reader [scope (get-in consumer [:argument-paths :value])]
         source [scope [(random-uuid)]]
@@ -919,8 +920,8 @@
               (let [id (ids/fn-id module name)]
                 {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :args args :return returned :effects #{}}
                  :argument-paths (into {} (map (fn [arg] [arg [(ids/slot-id id arg)]])) (keys args))}))
-        mapper (abi "core.hof" :map '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b])
-        prefix (abi "core.collections" :take '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a])
+        mapper (assoc-in (abi "core.hof" :map '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b]) [:root-entry :collection-op] :transform-items)
+        prefix (assoc-in (abi "core.collections" :take '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a]) [:root-entry :collection-op] :take-items)
         target (:base-fn-id prefix)
         address [scope (get-in mapper [:argument-paths :coll])]
         rows [:list {:n :int}]
@@ -961,7 +962,7 @@
                  (let [id (ids/fn-id module name)]
                    {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :lookup-mode (when (= :get name) :key) :args args :return return :effects effects}
                     :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}))
-        retained (native "core.collections" :take '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a] #{})
+        retained (assoc-in (native "core.collections" :take '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a] #{}) [:root-entry :collection-op] :take-items)
         get-row (native "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]]
                                                   :key :any :default :any} :any #{})
         load-page (update (native "app.editor" :_load-fn-change-page {:limit :int} page-type #{:db})
@@ -999,7 +1000,7 @@
         address [[owner []] [field]]
         target (ids/fn-id "core.hof" :filter)
         abi {:base-fn-id target
-             :root-entry {:fn-id target :namespace "core.hof" :name :filter :effects #{}
+             :root-entry {:fn-id target :namespace "core.hof" :name :filter :collection-op :filter-items :effects #{}
                           :args '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
                           :return '[:list a]}
              :argument-paths {:pred [(ids/slot-id target :pred)] :coll [(ids/slot-id target :coll)]}}
@@ -1509,8 +1510,8 @@
               (let [id (ids/fn-id module name)]
                 {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :args args :return result :effects #{}}
                  :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}))
-        filter-abi (abi "core.hof" :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]} '[:list a])
-        map-abi (abi "core.hof" :map '{:coll [:union :null [:list a]] :func [:fn {:item a} b :any :unknown]} '[:list b])
+        filter-abi (assoc-in (abi "core.hof" :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]} '[:list a]) [:root-entry :collection-op] :filter-items)
+        map-abi (assoc-in (abi "core.hof" :map '{:coll [:union :null [:list a]] :func [:fn {:item a} b :any :unknown]} '[:list b]) [:root-entry :collection-op] :transform-items)
         zip-abi (assoc-in (abi "core.collections" :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v]) [:root-entry :collection-op] :pair-lists)
         root [(random-uuid) []]
         rows [(first root) [(random-uuid)]]
@@ -1765,6 +1766,15 @@
                     (let [id (ids/fn-id module native)
                           source (case native
                                    :get (lookup-fixture/implementation :key)
+                                   (:map :filter)
+                                   (let [[op k callback result]
+                                         (if (= native :map)
+                                           [:transform-items :func '[:fn {:item a} b :any :unknown] '[:list b]]
+                                           [:filter-items :pred '[:fn {:item a} :bool #{} :unknown] '[:list a]])]
+                                     {:base-fn-id id :argument-paths {:coll [(ids/slot-id id :coll)] k [(ids/slot-id id k)]}
+                                      :root-entry {:fn-id id :namespace module :name native :collection-op op
+                                                   :effects #{} :return result
+                                                   :args {:coll '[:union :null [:list a]] k callback}}})
                                    :vec {:base-fn-id id :root-entry {:fn-id id :namespace module :name native
                                                                      :collection-op :realize-vector :effects #{}
                                                                      :args '{:coll [:list a]} :return '[:list a]}
@@ -2621,7 +2631,7 @@
         paths {:pred [(ids/slot-id id :pred)] :coll [(ids/slot-id id :coll)]}
         port [scope (:coll paths)]
         native {:base-fn-id id :argument-paths paths
-                :root-entry {:fn-id id :namespace "core.hof" :name :filter :effects #{}
+                :root-entry {:fn-id id :namespace "core.hof" :name :filter :collection-op :filter-items :effects #{}
                              :args '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
                              :return '[:list a]}}
         domain [:list [:list :any]]
@@ -3126,9 +3136,9 @@
                                                 'b [:list :text] [:list :text]))]
       (is (branch :else))
       (is (not (branch :test))))
-    (let [filter-entry (native "core.hof" :filter
-                               '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
-                               '[:list a])
+    (let [filter-entry (assoc-in (native "core.hof" :filter
+                                         '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                                         '[:list a]) [:root-entry :collection-op] :filter-items)
           filtered (fn [port]
                      (#'ir/inferred-list-operand? (assoc-in analysis [:scopes [] :signature-source] filter-entry)
                                                   (assoc scopes scope filter-entry)
@@ -3839,7 +3849,7 @@
         scope [owner []]
         port [scope [(ids/slot-id id :coll)]]
         native {:base-fn-id id :argument-paths {:pred [(ids/slot-id id :pred)] :coll (second port)}
-                :root-entry {:fn-id id :namespace "core.hof" :name :filter :effects #{}
+                :root-entry {:fn-id id :namespace "core.hof" :name :filter :collection-op :filter-items :effects #{}
                              :args '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
                              :return '[:list a]}}
         domain [:union :null [:list {:rule :any :fn-ids [:list :text]}]]

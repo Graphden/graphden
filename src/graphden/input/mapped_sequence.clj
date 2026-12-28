@@ -14,10 +14,6 @@
   [type])
 
 
-(def ^:private map-id (ids/fn-id "core.hof" :map))
-(def ^:private map-args '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]})
-
-
 (defn- validatable?
   [type]
   (try (= type (validator/checked-type type))
@@ -33,7 +29,7 @@
          (= result (get-in binding [:reference :actual-type])
             (get-in analysis [:scopes (second producer-scope) :signature :return]))
          (true? (get-in scopes [producer-scope :root-entry :taint-propagate?]))
-         (domain/native? analysis scopes producer-scope map-id map-args '[:list b] #{}))))
+         (domain/collection-op? analysis scopes producer-scope :transform-items))))
 
 
 (defn- read-domain-check
@@ -198,8 +194,7 @@
         (cond
           (and (= actual inner) (types/list-type? inner)
                (first? scope) (= path (get-in scopes [scope :argument-paths :coll]))
-               (native? source "core.hof" :filter
-                        '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]} '[:list a]))
+               (domain/collection-op? analysis scopes source :filter-items))
           (->ElementCheck record)
 
           (and (= expected actual) (= inner record)

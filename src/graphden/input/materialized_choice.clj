@@ -12,13 +12,16 @@
   (into {} (map (fn [[ns-label name]] [(ids/fn-id ns-label name) name]))
         [["core.logic" :if] ["core.system" :try]
          ["core.system" :call] ["core.system" :throw]
-         ["core.collections" :concat] ["core.collections" :distinct] ["core.collections" :sort]
-         ["core.hof" :filter] ["core.hof" :map] ["core.hof" :reduce]]))
+         ["core.collections" :concat] ["core.collections" :distinct] ["core.collections" :sort]]))
 
 
 (defn- operation
-  [entry]
+  [analysis scopes scope entry]
   (cond
+    (#{:transform-items :filter-items :fold-items} (:collection-op entry))
+    (when (domain/collection-op? analysis scopes scope (:collection-op entry))
+      (:collection-op entry))
+
     (= :realize-vector (:collection-op entry)) :vec
     (= :pair-lists (:collection-op entry)) :zipmap
     (= :pairs (:lazy-list-mode entry)) :cond
@@ -28,14 +31,10 @@
     :else (natives (:fn-id entry))))
 
 
-(def ^:private fold-id (ids/fn-id "core.hof" :reduce))
-(def ^:private fold-arguments '{:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]})
 (def ^:private call-arguments '{:func [:fn {:arg a} b :any :unknown] :arg a})
 (def ^:private lookup-arguments '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any})
 (def ^:private concat-arguments {:colls [:list [:list :any]]})
 (def ^:private vector-arguments '{:coll [:list a]})
-(def ^:private map-arguments '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]})
-(def ^:private filter-arguments '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]})
 
 
 (defn- flat-record?
@@ -98,17 +97,17 @@
                         address)
         producer (when (if (= :list read-kind) (checked-list-field? expected) (seq arms))
                    (source-scope value-address))
-        construct (operation (native producer))
+        construct (operation analysis scopes producer (native producer))
         result (get-in analysis [:scopes (second producer) :signature :return])]
     (when (and (if (= :list read-kind)
-                 (contains? #{:distinct :filter :lookup :sort :vec} construct)
-                 (and (seq arms) (or (seq heavy) (= :reduce construct)) (every? types/record-type? arms)
+                 (contains? #{:distinct :filter-items :lookup :sort :vec} construct)
+                 (and (seq arms) (or (seq heavy) (= :fold-items construct)) (every? types/record-type? arms)
                       (every? #(every? (fn [[k t]]
                                          (if (heavy k) (realized-field? t)
                                              (or (types/primitive? t) (= [:map :text :any] t)
                                                  (and (types/refine-type? t) (types/primitive? (types/refine-base t))
                                                       (domain/shallow-element-type? (types/refine-base t)))))) %) arms)
-                      (#{:if :try :call :reduce :zipmap :cond} construct)))
+                      (#{:if :try :call :fold-items :zipmap :cond} construct)))
                (if (= address value-address)
                  (= declared-result result)
                  (let [source-binding (get-in analysis [:scopes (second (first value-address)) :bindings value-address])]
@@ -155,7 +154,7 @@
                   (let [child (source-scope addr)
                         entry (native child)
                         visited (conj seen addr)
-                        op (operation entry)]
+                        op (operation analysis scopes child entry)]
                     (cond
                       (src addr) (constructed? (src addr) type visited)
                       (types/record-type? type)
@@ -172,13 +171,11 @@
                                         (if-let [elements (generated-elements input)]
                                           (every? #(constructed? % type visited) elements)
                                           (constructed? input [:list type] visited))))
-                            :map (let [mapper (port child :func)
-                                       element (types/list-elem type)]
-                                   (and (= map-arguments (:args entry))
-                                        (= '[:list b] (:return entry)) (= #{} (:effects entry))
-                                        (= :closure (:op (expressions mapper)))
-                                        (= element (result (source-scope mapper)))
-                                        (constructed? mapper element visited)))
+                            :transform-items (let [mapper (port child :func)
+                                                   element (types/list-elem type)]
+                                               (and (= :closure (:op (expressions mapper)))
+                                                    (= element (result (source-scope mapper)))
+                                                    (constructed? mapper element visited)))
                             false))))))
               (eager?
                 [addr type seen]
@@ -188,7 +185,7 @@
                         entry (native child)]
                     (or (realized-literal? (:value (literal addr)) type)
                         (when-let [from (src addr)] (next? from))
-                        (case (operation entry)
+                        (case (operation analysis scopes child entry)
                           :lookup (next? (lookup-field child type (conj seen addr)))
                           (:vec :distinct)
                           (and (types/list-type? type) (= vector-arguments (:args entry))
@@ -198,13 +195,11 @@
                           :sort (and (= '{:coll [:union [:list a] [:set a]]} (:args entry))
                                      (= '[:list a] (:return entry)) (= #{} (:effects entry))
                                      (domain/shallow-element-type? (types/list-elem type)))
-                          ;; core.hof/map realizes every callback before returning.
-                          :map (and (= map-arguments (:args entry)) (= '[:list b] (:return entry))
-                                    (= #{} (:effects entry)) (types/list-type? type)
-                                    (= :closure (:op (expressions (port child :func))))
-                                    (validator/shallow-type? (types/list-elem type)))
-                          :filter (and (= filter-arguments (:args entry)) (= '[:list a] (:return entry))
-                                       (= #{} (:effects entry)) (validator/shallow-type? (types/list-elem type)))
+                          ;; Every callback has run before the materialized list is returned.
+                          :transform-items (and (types/list-type? type)
+                                                (= :closure (:op (expressions (port child :func))))
+                                                (validator/shallow-type? (types/list-elem type)))
+                          :filter-items (validator/shallow-type? (types/list-elem type))
                           :identity (when-let [operand (domain/identity-path analysis scopes child)]
                                       (next? [child operand]))
                           :if (every? #(next? (port child %)) [:then :else])
@@ -213,7 +208,7 @@
                 [addr seen]
                 (when (and addr (not (seen addr)))
                   (let [e (expressions addr) child (source-scope addr) entry (native child)
-                        op (operation entry) output (result child)
+                        op (operation analysis scopes child entry) output (result child)
                         next? #(known? % (conj seen addr))
                         arg #(port child %)]
                     (cond
@@ -238,10 +233,8 @@
                                    (next? (arg :func)))
                         ;; A fold can return its unchanged seed or the value
                         ;; constructed by its authenticated reducer.
-                        :reduce (and (= fold-arguments (:args entry))
-                                     (= 'a (:return entry)) (= #{} (:effects entry))
-                                     (= :closure (:op (expressions (arg :func))))
-                                     (every? #(next? (arg %)) [:init :func]))
+                        :fold-items (and (= :closure (:op (expressions (arg :func))))
+                                         (every? #(next? (arg %)) [:init :func]))
                         :identity (when-let [operand (domain/identity-path analysis scopes child)]
                                     (next? [child operand]))
                         :throw true
@@ -283,12 +276,12 @@
    binder can carry the reducer's record type at the seed read, even when the
    checked result explicitly includes both records."
   [analysis expressions scopes [scope :as address] expected]
-  (when (domain/native? analysis scopes scope fold-id fold-arguments 'a #{})
+  (when (domain/collection-op? analysis scopes scope :fold-items)
     (let [node (get-in analysis [:scopes (second scope)])
-          init [scope [(ids/slot-id fold-id :init)]]
+          init [scope (get-in scopes [scope :argument-paths :init])]
           {:keys [op source nil-when-absent?]} (expressions init)
           projection (get-in node [:bindings init])
-          reducer [scope [(ids/slot-id fold-id :func)]]
+          reducer [scope (get-in scopes [scope :argument-paths :func])]
           step-type (get-in analysis [:scopes (second (:scope (expressions reducer))) :signature :return])
           returned (get-in node [:signature :return])
           arms (set (types/union-members returned))]

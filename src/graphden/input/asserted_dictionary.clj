@@ -134,8 +134,7 @@
   (and (types/list-type? broad) (comparable-row? (types/list-elem broad))
        (vector? literal) (seq literal) (every? map? literal)
        (or (domain/collection-op? source :realize-vector)
-           (domain/native-source? source (ids/fn-id "core.hof" :map)
-                                  '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{}))
+           (domain/collection-op? source :transform-items))
        (fits? broad literal)))
 
 

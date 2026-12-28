@@ -4,6 +4,7 @@
   (:require
     [clojure.set :as set]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.lookup-abi :as lookup]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
@@ -87,19 +88,15 @@
         (and site (empty? others)))))
 
 
-(def ^:private selection-ids (set (map (partial ids/fn-id "core.hof") [:filter :sort-by])))
-
-
 (defn- filter-input?
   [analysis scopes address [scope path :as reader]]
-  (let [filter-id (get-in scopes [scope :base-fn-id])
-        port [(ids/slot-id filter-id :coll)]
+  (let [port (get-in scopes [scope :argument-paths :coll])
         node (get-in analysis [:scopes (second scope)])
-        abi (juxt :root-entry :base-fn-id :argument-paths)
         reads? (fn [from source]
                  (let [ref (get-in node [:bindings from :reference])]
                    (and (= :projection (:mode ref)) (= source (:source ref)))))]
-    (and (selection-ids filter-id)
+    (and (or (domain/collection-op? analysis scopes scope :filter-items)
+             (domain/collection-op? analysis scopes scope :order-items))
          (or (= path (second address))
              (let [source (descriptor/find-node (get-in analysis [:scopes [] :declared-contract]) (second address))
                    target (descriptor/find-node (:declared-contract node) path)]
@@ -109,9 +106,6 @@
                        (variables/canonical-value-binders (:type target))
                        (variables/canonical-value-binders (quote [:union :null [:list a]]))))))
          (= (first scope) (ffirst address))
-         (= filter-id (get-in scopes [scope :base-fn-id]) (get-in scopes [scope :root-entry :fn-id]))
-         (= (abi (:signature-source node)) (abi (get scopes scope)))
-         (= port (get-in scopes [scope :argument-paths :coll]))
          (reads? reader address) (reads? [scope port] reader))))
 
 

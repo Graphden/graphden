@@ -257,7 +257,6 @@
     node))
 
 
-(def ^:private fold-id (ids/fn-id "core.hof" :reduce))
 (def ^:private transduce-id (ids/fn-id "core.hof" :transduce))
 
 
@@ -265,8 +264,7 @@
   "Reduce and transduce pass [accumulator item] to a pure step. A literal integer seed
    is one possible accumulator, not a restriction on later numeric results."
   [root path {:keys [signature-source configured-contract substitution bindings] :as node}]
-  (if (or (domain/native-source? signature-source fold-id
-                                 '{:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]} 'a #{})
+  (if (or (domain/collection-op? signature-source :fold-items)
           (domain/native-source? signature-source transduce-id
                                  '{:transducer :any :reducer [:fn {:pair [:list :any]} a #{} :unknown]
                                    :init a :coll [:list b]} 'a #{}))

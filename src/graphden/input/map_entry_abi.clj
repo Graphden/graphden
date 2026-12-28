@@ -9,7 +9,6 @@
 
 
 (def ^:private collector (ids/fn-id "core.collections" :into))
-(def ^:private mapper (ids/fn-id "core.hof" :map))
 (def ^:private collection-arm '[:union :null [:list :any] [:map a :any]])
 
 
@@ -57,14 +56,14 @@
   (let [to [scope [(ids/slot-id collector :to)]]
         from [scope [(ids/slot-id collector :from)]]
         {map-scope :scope map-op :op} (get expressions from)
-        func [map-scope [(ids/slot-id mapper :func)]]
+        func [map-scope (get-in scopes [map-scope :argument-paths :func])]
         {vec-scope :scope vec-op :op} (get expressions func)
         bind (fn [addr] (get-in analysis [:scopes (second (first addr)) :bindings addr :reference]))]
     (when (and (= {:op :literal :value {}} (select-keys (get expressions to) [:op :value]))
                (= {:mode :literal :actual-type :empty-map} (bind to))
                (= :invoke map-op) (= :closure vec-op)
                (domain/native? analysis scopes scope collector {:to collection-arm :from collection-arm} '[:union [:list :any] [:map a :any]] #{})
-               (domain/native? analysis scopes map-scope mapper '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{})
+               (domain/collection-op? analysis scopes map-scope :transform-items)
                (domain/collection-op? analysis scopes vec-scope :realize-vector))
       (let [{:keys [address tail result]} (entry-list analysis expressions scopes vec-scope)]
         (when (and result (= [:map :any :any] (get-in analysis [:scopes (second scope) :signature :return]))

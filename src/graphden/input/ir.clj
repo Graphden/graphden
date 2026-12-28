@@ -77,9 +77,12 @@
 
 
 (defn- collection-argument?
-  [analysis scopes [scope path] operation argument]
-  (and (= path (get-in scopes [scope :argument-paths argument]))
-       (list-domain/collection-op? analysis scopes scope operation)))
+  ([source path operation argument]
+   (and (= path (get-in source [:argument-paths argument]))
+        (list-domain/collection-op? source operation)))
+  ([analysis scopes [scope path] operation argument]
+   (and (= path (get-in scopes [scope :argument-paths argument]))
+        (list-domain/collection-op? analysis scopes scope operation))))
 
 
 (defn- write-argument?
@@ -405,9 +408,7 @@
 
           (or (and (= [:map :uuid :any] expected (:expected-type binding))
                    (types/map-type? actual) (types/list-type? (types/map-val actual))
-                   (list-domain/native? analysis scopes source (ids/fn-id "core.hof" :group-by)
-                                        '{:key-fn [:fn {:item a} b #{} :unknown] :coll [:union :null [:list a]]}
-                                        '[:map b [:list a]] #{})
+                   (list-domain/collection-op? analysis scopes source :group-items)
                    (validatable-type? expected))
 
               ;; Preserve the key check when a general map feeds a text-keyed port.
@@ -887,7 +888,6 @@
           bound (get-in analysis [:scopes use-path :bindings origin])
           producer (get-in analysis [:scopes (second child)])
           result (get-in producer [:signature :return])
-          mapper (ids/fn-id "core.hof" :map)
           serializer (ids/fn-id "core.system" :to-json-string)]
       ;; Native map returns a sequence. The JSON serializer accepts it as an
       ;; array, so this private forwarding port can retain a sequence check.
@@ -898,8 +898,7 @@
                  (= :value (get-in bound [:reference :mode]))
                  (types/list-type? result) (= result (get-in bound [:reference :actual-type]))
                  (not-any? #{path} (vals (get-in scopes [scope :argument-paths])))
-                 (list-domain/native? analysis scopes child mapper
-                                      '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{}))
+                 (list-domain/collection-op? analysis scopes child :transform-items))
         (let [[sink & others] (keep (fn [[where expression]] (when (= origin (:source expression)) where)) expressions)]
           (when (and sink (empty? others) (or (= address origin) (= address sink))
                      (= {:op :read :type :jsonb :source origin}
@@ -939,7 +938,7 @@
                         (native-argument? analysis address "core.logic" :assert-eq :actual))
                    (and (= [:map :any :any] expected expected-type) (types/map-type? actual-type))
                    (and (= :any actual-type) (= expected expected-type)
-                        (native-argument? analysis address "core.hof" :map :coll)
+                        (collection-argument? analysis scopes address :transform-items :coll)
                         (when-let [items (if (types/list-type? expected) expected (nullable-list-domain expected))]
                           (jsonb-scalar-union? (types/list-elem items))))
                    (and (= actual-type expected)
@@ -952,8 +951,8 @@
                                  ;; These native operations already realize their full input.
                                  (or (collection-argument? analysis scopes address :realize-vector :coll)
                                      (native-argument? analysis address "core.collections" :distinct :coll)
-                                     (native-argument? analysis address "core.hof" :filter :coll)
-                                     (native-argument? analysis address "core.hof" :map :coll)))))))
+                                     (collection-argument? analysis scopes address :filter-items :coll)
+                                     (collection-argument? analysis scopes address :transform-items :coll)))))))
         expected))))
 
 
@@ -1267,7 +1266,7 @@
 (defn- inferred-list-operand?
   "Check the substituted type at a polymorphic list operand. Keep the
    concrete element validator, including refinements hidden behind aliases."
-  [analysis scopes [scope :as address] producer declared expected result]
+  [analysis scopes address producer declared expected result]
   (and (or (and (types/type-var? declared)
                 (or (generated-list-source analysis address :operand)
                     (native-argument? analysis address "core.logic" :if :then)
@@ -1275,10 +1274,7 @@
            (and (= '[:list a] declared)
                 (collection-argument? analysis scopes address :realize-vector :coll))
            (and (= '[:union :null [:list a]] declared)
-                (native-argument? analysis address "core.hof" :filter :coll)
-                (list-domain/native? analysis scopes scope (ids/fn-id "core.hof" :filter)
-                                     '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
-                                     '[:list a] #{})))
+                (collection-argument? analysis scopes address :filter-items :coll)))
        (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :list)
                             {:items [:list :any]} [:list :any] #{})
        (= expected (types/resolve-alias result))))
@@ -1408,11 +1404,10 @@
   "Keep a filter's concrete item check when a supplied sequence,
    dynamic call or polymorphic sort loses the element type before the consuming read."
   [analysis expressions scopes [scope path :as address] expected]
-  (let [filter-id (ids/fn-id "core.hof" :filter)
-        binding (get-in analysis [:scopes (second scope) :bindings address])
+  (let [binding (get-in analysis [:scopes (second scope) :bindings address])
         actual (get-in binding [:reference :actual-type])
         cell (expressions address)
-        port [scope [(ids/slot-id filter-id :coll)]]
+        port [scope (get-in scopes [scope :argument-paths :coll])]
         input-alias (expressions port)]
     (when (and (or (= address port)
                    (and (= :read (:op input-alias)) (= address (:source input-alias)) (= expected (:type input-alias))
@@ -1422,9 +1417,7 @@
                (or (= expected (:type cell))
                    (and (= address port) (= :read (:op cell)) (= :sequence (:type cell))
                         (= expected [:list [:list :any]])))
-               (list-domain/native? analysis scopes scope filter-id
-                                    '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
-                                    '[:list a] #{}))
+               (list-domain/collection-op? analysis scopes scope :filter-items))
       (case (:op cell)
         :read
         (when (and (#{[:list [:map :keyword :any]] [:list [:list :any]]} expected)
@@ -2775,11 +2768,8 @@
                       (list-domain/native-source? native (:base-fn-id native) '{:func [:fn {} a :any :unknown]} 'a #{}))))
         [:fn {} :any :any :unknown]
 
-        (and (native-argument? analysis address "core.hof" :map :func)
-             (= [:item] (keys args)) (types/type-var? (:item args))
-             (list-domain/native-source? native (:base-fn-id native)
-                                         '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
-                                         '[:list b] #{}))
+        (and (collection-argument? native (second address) :transform-items :func)
+             (= [:item] (keys args)) (types/type-var? (:item args)))
         (let [coll [scope (get-in native [:argument-paths :coll])]
               expected-coll [:union :null [:list (:item args)]]
               source (checked-projection-source analysis expressions coll expected-coll #{} true)
@@ -3768,14 +3758,10 @@
 (defn- immediate-default-reader?
   [analysis expressions [scope path] [target-scope target-path :as target]]
   (let [field (descriptor/find-node (get-in analysis [:scopes (second target-scope) :configured-contract]) target-path)
-        native (get-in analysis [:scopes (second scope) :signature-source])
-        filter-id (ids/fn-id "core.hof" :filter)]
+        native (get-in analysis [:scopes (second scope) :signature-source])]
     (and (= 1 (count target-path)) (false? (:required field))
          (type-expression/type-expression-field? field) (computed-type-default? expressions target)
-         (= [(ids/slot-id filter-id :pred)] path)
-         (list-domain/native-source? native filter-id
-                                     '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
-                                     '[:list a] #{}))))
+         (collection-argument? native path :filter-items :pred))))
 
 
 (defn- synchronous-callback-argument?
@@ -3783,38 +3769,26 @@
    map and filter consume their sequences inside the caller's frame."
   [analysis [scope path]]
   (let [native (get-in analysis [:scopes (second scope) :signature-source])]
-    (case (get-in native [:root-entry :name])
-      :fix (recursion/step? (:root-entry native) [scope path] analysis)
-      ;; The loop consumes its body on the calling thread. Only the outer
-      ;; future owns the worker lifetime and may outlive its caller.
-      :loop-until-interrupted
-      (let [id (ids/fn-id "core.concurrency" :loop-until-interrupted)]
-        (and (= [(ids/slot-id id :body)] path)
-             (list-domain/native-source? native id {:body [:fn {} :any :any :unknown]} :null #{})))
-      :try (let [id (ids/fn-id "core.system" :try)]
-             (and (or (= [(ids/slot-id id :body)] path) (= [(ids/slot-id id :on-throw)] path))
-                  (list-domain/native-source? native id
-                                              '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]}
-                                              '[:union a b] #{})))
-      :map (let [id (ids/fn-id "core.hof" :map)]
-             (and (= [(ids/slot-id id :func)] path)
-                  (list-domain/native-source? native id
-                                              '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
-                                              '[:list b] #{})))
-      :filter (let [id (ids/fn-id "core.hof" :filter)]
-                (and (= [(ids/slot-id id :pred)] path)
-                     (list-domain/native-source? native id
-                                                 '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
-                                                 '[:list a] #{})))
-      :reduce (let [id (ids/fn-id "core.hof" :reduce)]
+    (if-let [operation (get-in native [:root-entry :collection-op])]
+      (when-let [argument ({:transform-items :func :filter-items :pred :fold-items :func} operation)]
+        (collection-argument? native path operation argument))
+      (case (get-in native [:root-entry :name])
+        :fix (recursion/step? (:root-entry native) [scope path] analysis)
+        ;; The loop consumes its body on the calling thread. Only the outer
+        ;; future owns the worker lifetime and may outlive its caller.
+        :loop-until-interrupted
+        (let [id (ids/fn-id "core.concurrency" :loop-until-interrupted)]
+          (and (= [(ids/slot-id id :body)] path)
+               (list-domain/native-source? native id {:body [:fn {} :any :any :unknown]} :null #{})))
+        :try (let [id (ids/fn-id "core.system" :try)]
+               (and (or (= [(ids/slot-id id :body)] path) (= [(ids/slot-id id :on-throw)] path))
+                    (list-domain/native-source? native id
+                                                '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]}
+                                                '[:union a b] #{})))
+        :call (let [id (ids/fn-id "core.system" :call)]
                 (and (= [(ids/slot-id id :func)] path)
-                     (list-domain/native-source? native id
-                                                 '{:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]}
-                                                 'a #{})))
-      :call (let [id (ids/fn-id "core.system" :call)]
-              (and (= [(ids/slot-id id :func)] path)
-                   (list-domain/native-source? native id '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})))
-      false)))
+                     (list-domain/native-source? native id '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})))
+        false))))
 
 
 (defn- external-reader-scope
@@ -4252,21 +4226,13 @@
 
 
 (defn- opaque-walk-arguments
-  [analysis scopes [scope path] callable-type parameters call-sites]
+  [analysis scopes [scope path :as address] callable-type parameters call-sites]
   (when (and (= #{} (types/fn-effects callable-type))
              (captures/direct-unary-sites? parameters call-sites))
-    (let [filter-id (ids/fn-id "core.hof" :filter)
-          map-id (ids/fn-id "core.hof" :map)
-          values-id (ids/fn-id "core.collections" :update-vals)
+    (let [values-id (ids/fn-id "core.collections" :update-vals)
           walk-id (ids/fn-id "core.collections" :postwalk)]
-      (when (or (and (= [(ids/slot-id filter-id :pred)] path)
-                     (list-domain/native? analysis scopes scope filter-id
-                                          '{:pred [:fn {:item a} :bool #{} :unknown]
-                                            :coll [:union :null [:list a]]} '[:list a] #{}))
-                (and (= [(ids/slot-id map-id :func)] path)
-                     (list-domain/native? analysis scopes scope map-id
-                                          '{:func [:fn {:item a} b :any :unknown]
-                                            :coll [:union :null [:list a]]} '[:list b] #{}))
+      (when (or (collection-argument? analysis scopes address :filter-items :pred)
+                (collection-argument? analysis scopes address :transform-items :func)
                 ;; Registry entries can contain opaque resolved bindings. A pure
                 ;; value projection uses the checked argument cell for each entry.
                 (and (= [(ids/slot-id values-id :f)] path)

@@ -113,18 +113,18 @@
   ;; a no-op for plain inputs, so the structurally-preserving fns
   ;; (`:filter`) and the fn-only forms (`:map-xf`, `:comp`) are
   ;; annotated too, matching the strings-package convention.
-  {:map        {:impl map-fn :eager-callbacks #{:func} :taint-propagate? true}
-   :filter     {:impl filter-fn :eager-callbacks #{:pred} :return-type-rule list-retaining-return-rule
+  {:map        {:collection-op :transform-items :impl map-fn :eager-callbacks #{:func} :taint-propagate? true}
+   :filter     {:collection-op :filter-items :impl filter-fn :eager-callbacks #{:pred} :return-type-rule list-retaining-return-rule
                 :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :map-xf     {:impl map-xf-fn     :taint-propagate? true}
    :filter-xf  {:impl filter-xf-fn  :taint-propagate? true}
-   :reduce     {:impl reduce-fn     :taint-propagate? true}
+   :reduce     {:collection-op :fold-items :impl reduce-fn     :taint-propagate? true}
    :some       {:impl some-fn       :taint-propagate? true}
    :every?     {:impl every?-fn     :taint-propagate? true}
    :find-first {:impl find-first    :taint-propagate? true}
-   :group-by   {:impl group-by-fn   :taint-propagate? true}
+   :group-by   {:collection-op :group-items :impl group-by-fn   :taint-propagate? true}
    :partition-by {:impl partition-by-fn :taint-propagate? true}
-   :sort-by    {:impl sort-by-fn    :return-type-rule list-retaining-return-rule
+   :sort-by    {:collection-op :order-items :impl sort-by-fn    :return-type-rule list-retaining-return-rule
                 :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :constantly {:impl constantly-fn :taint-propagate? true}
    :comp       {:impl comp-fn       :taint-propagate? true}

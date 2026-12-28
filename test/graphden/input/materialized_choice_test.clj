@@ -105,7 +105,7 @@
                    {:base-fn-id id :root-entry {:fn-id id :namespace module :name name
                                                 :args args :return result :effects #{}}
                     :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}))
-        fold-abi (native "core.hof" :reduce '{:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]} 'a)
+        fold-abi (assoc-in (native "core.hof" :reduce '{:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]} 'a) [:root-entry :collection-op] :fold-items)
         step-abi (assoc-in (native "core.logic" :const '{:value a} 'a) [:root-entry :constructor-kind] :reference)
         init [fold-scope (get-in fold-abi [:argument-paths :init])]
         reducer [fold-scope (get-in fold-abi [:argument-paths :func])]

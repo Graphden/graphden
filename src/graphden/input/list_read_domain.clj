@@ -92,6 +92,13 @@
 
 (def ^:private collection-contracts
   '{:pair-lists [{:keys [:list k] :vals [:list v]} [:map k v]]
+    :take-items [{:count [:refine :int [:>= 0]] :coll [:list a]} [:list a]]
+    :unique-items [{:coll [:list a]} [:list a]]
+    :transform-items [{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} [:list b]]
+    :filter-items [{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]} [:list a]]
+    :order-items [{:key-fn [:fn {:item a} b #{} :unknown] :coll [:union :null [:list a]]} [:list a]]
+    :group-items [{:key-fn [:fn {:item a} b #{} :unknown] :coll [:union :null [:list a]]} [:map b [:list a]]]
+    :fold-items [{:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]} a]
     :realize-vector [{:coll [:list a]} [:list a]]
     :map-keys [{:map [:map k v]} [:list k]]
     :map-values [{:map [:map k v]} [:list v]]
@@ -162,9 +169,7 @@
   (or (native-vec? analysis scopes scope)
       (native? analysis scopes scope (ids/fn-id "core.collections" :reverse)
                '{:coll [:list a]} '[:list a] #{})
-      (native? analysis scopes scope (ids/fn-id "core.hof" :sort-by)
-               '{:coll [:union :null [:list a]] :key-fn [:fn {:item a} b #{} :unknown]}
-               '[:list a] #{})))
+      (collection-op? analysis scopes scope :order-items)))
 
 
 (defn- checked-list-result-scope
@@ -223,9 +228,7 @@
 
 (defn- native-filter?
   [analysis scopes scope]
-  (native? analysis scopes scope (ids/fn-id "core.hof" :filter)
-           '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
-           '[:list a] #{}))
+  (collection-op? analysis scopes scope :filter-items))
 
 
 (defn filter-item-comparison
@@ -245,7 +248,7 @@
       (some (fn [[[owner port] {:keys [type parameters call-sites]}]]
               (when (and (= [:item] parameters) (= [:fn {:item expected} :bool #{} :unknown] type)
                          (= [[:item source]] (mapv (juxt :name :address) call-sites))
-                         (= port [(ids/slot-id (ids/fn-id "core.hof" :filter) :pred)])
+                         (= port (get-in scopes [owner :argument-paths :pred]))
                          (native-filter? analysis scopes owner))
                 expected))
             closures))))
@@ -270,7 +273,7 @@
    consuming filter's narrower key check, including nullable rows."
   [analysis expressions scopes [scope path :as address] expected]
   (when (and (= [:union :null [:list [:union :null [:map :keyword :any]]]] expected)
-             (= path [(ids/slot-id (ids/fn-id "core.hof" :filter) :coll)])
+             (= path (get-in scopes [scope :argument-paths :coll]))
              (native-filter? analysis scopes scope))
     (let [rows [:list [:union :null [:map :any :any]]]
           choice (checked-list-result-scope analysis expressions address rows expected)
@@ -305,14 +308,13 @@
 (defn projected-filter-sort-read-type
   "Retain the sort operand's row-shape guard on a local projection of an eager filter."
   [analysis expressions scopes [scope path :as address] expected]
-  (let [sort-id (ids/fn-id "core.hof" :sort-by)
-        cell (get expressions address)
+  (let [cell (get expressions address)
         [source-scope source-path :as source] (:source cell)
         bound (get-in analysis [:scopes (second scope) :bindings address])
         reference (:reference bound)
         rows [:list [:list :any]]]
     (when (and (= [:union :null rows] expected (:type cell) (:expected-type bound))
-               (= [(ids/slot-id sort-id :coll)] path)
+               (= (get-in scopes [scope :argument-paths :coll]) path)
                (= :read (:op cell)) (= scope source-scope)
                (= 1 (count source-path)) (uuid? (first source-path)) (not= address source)
                (uuid? (:binding-id bound))
@@ -321,9 +323,7 @@
                (= [:list :any] (:actual-type reference))
                (not-any? #(or (get reference %) (get cell %))
                          [:nil-when-absent? :presence-source :enclosing-projection])
-               (native? analysis scopes scope sort-id
-                        '{:coll [:union :null [:list a]] :key-fn [:fn {:item a} b #{} :unknown]}
-                        '[:list a] #{}))
+               (collection-op? analysis scopes scope :order-items))
       (when-let [child (or (checked-list-result-scope analysis expressions source rows :sequence)
                            (checked-list-result-scope analysis expressions source [:list :any] :sequence))]
         (when (native-filter? analysis scopes child)

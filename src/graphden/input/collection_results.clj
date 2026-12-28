@@ -13,21 +13,10 @@
 (def ^:private nullable-text [:union :null :text])
 
 
-(def ^:private preserving-inputs
-  {:vec '{:coll [:list a]}
-   :distinct '{:coll [:list a]}
-   :take '{:count [:refine :int [:>= 0]] :coll [:list a]}
-   :filter '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}})
-
-
 (defn- native-reader?
-  [analysis scopes scope name]
-  (when (or (= :map name) (contains? preserving-inputs name))
-    (let [hof? (#{:map :filter} name)
-          id (ids/fn-id (if hof? "core.hof" "core.collections") name)]
-      (if (= :map name)
-        (domain/native? analysis scopes scope id '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{})
-        (domain/native? analysis scopes scope id (preserving-inputs name) '[:list a] #{})))))
+  [analysis scopes scope op]
+  (and (#{:realize-vector :unique-items :take-items :filter-items :transform-items} op)
+       (domain/collection-op? analysis scopes scope op)))
 
 
 (defn- optional-native-input?
@@ -82,7 +71,7 @@
                (= expected (:type (get expressions address)) (:expected-type bound))
                (= result (get-in bound [:reference :actual-type])))
       (cond
-        (and (native-reader? analysis scopes scope :map)
+        (and (native-reader? analysis scopes scope :transform-items)
              (= #{:null list-type} (set (types/union-members expected)))
              (= [:map :keyword :any] (types/list-elem list-type))
              (types/list-type? result) (types/record-type? (types/list-elem result))
@@ -92,12 +81,12 @@
           list-type)
 
         (and (= expected list-type result) (flat-record-list? list-type)
-             (native-reader? analysis scopes scope :take))
+             (native-reader? analysis scopes scope :take-items))
         (materialized-record-list analysis expressions scopes producer list-type)
 
         (and (= #{:null list-type} (set (types/union-members expected)))
-             (native-reader? analysis scopes scope :map)
-             (native-reader? analysis scopes producer :take)
+             (native-reader? analysis scopes scope :transform-items)
+             (native-reader? analysis scopes producer :take-items)
              (or (= [:list :any] result)
                  (and (= list-type result) (flat-record-list? list-type))
                  (and (= [:list :jsonb] list-type) (types/list-type? result)
@@ -107,8 +96,7 @@
 
 (defn- grouping-source
   [analysis expressions scopes [scope path :as address]]
-  (let [group-id (ids/fn-id "core.hof" :group-by)
-        expected (get-in expressions [address :type])
+  (let [expected (get-in expressions [address :type])
         bound (get-in analysis [:scopes (second scope) :bindings address])]
     (when (and (contains? #{[:map :any [:list :any]] [:map :any [:list [:map :keyword :any]]]} expected)
                (= expected (:expected-type bound) (get-in bound [:reference :actual-type]))
@@ -116,9 +104,7 @@
                (domain/collection-op? analysis scopes scope :map-values))
       (when-let [producer (domain/value-scope analysis expressions address)]
         (when (and (= expected (get-in analysis [:scopes (second producer) :signature :return]))
-                   (domain/native? analysis scopes producer group-id
-                                   '{:key-fn [:fn {:item a} b #{} :unknown] :coll [:union :null [:list a]]}
-                                   '[:map b [:list a]] #{}))
+                   (domain/collection-op? analysis scopes producer :group-items))
           producer)))))
 
 
@@ -157,12 +143,9 @@
   [analysis expressions scopes scope parameter readers]
   (when (= [:list :any] parameter)
     (let [[{[consumer port] :from} & other] (filter #(= [:graph-callable scope] ((juxt :mode :to) %)) (:dependencies analysis))
-          map-id (ids/fn-id "core.hof" :map)
-          collection [consumer [(ids/slot-id map-id :coll)]]]
-      (when (and (empty? other) (= port [(ids/slot-id map-id :func)])
-                 (domain/native? analysis scopes consumer map-id
-                                 '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
-                                 '[:list b] #{}))
+          collection [consumer (get-in scopes [consumer :argument-paths :coll])]]
+      (when (and (empty? other) (= port (get-in scopes [consumer :argument-paths :func]))
+                 (domain/collection-op? analysis scopes consumer :transform-items))
         (when-let [enum (domain/value-scope analysis expressions collection)]
           (when-let [group (grouping-source analysis expressions scopes [enum (get-in scopes [enum :argument-paths :map])])]
             (let [group-input [group (get-in scopes [group :argument-paths :coll])]
@@ -326,9 +309,9 @@
   [analysis expressions scopes closures scope]
   (loop [current scope]
     (let [{:keys [root-entry argument-paths]} (get scopes current)
-          name (:name root-entry)]
-      (when (and current (native-reader? analysis scopes current name))
-        (if (= :map name)
+          op (:collection-op root-entry)]
+      (when (and current (native-reader? analysis scopes current op))
+        (if (= :transform-items op)
           (mapped-result analysis expressions scopes closures current)
           (when-let [child (domain/value-scope analysis expressions [current (:coll argument-paths)])]
             (recur child)))))))
@@ -356,7 +339,7 @@
               paths (get-in scopes [scope :argument-paths])]
           (if (and (= path (:pred paths)) (= [:item] parameters) (= :item name) (empty? more)
                    (= :supplied (:op input)) (arms :null) (arms :text) (types/type-any? types/type-var? declared)
-                   (native-reader? analysis scopes scope :filter)
+                   (native-reader? analysis scopes scope :filter-items)
                    (not (contains? @public param)) (= 1 (get @parameters-by-address param)))
             (let [[[site expr] & other-reads] (get @readers param)
                   bound (get-in analysis [:scopes (second (first site)) :bindings site])]
@@ -377,17 +360,14 @@
   ;; ensure-type and the retained read still validates the entire dictionary.
   [analysis expressions scopes closures address child expected bound]
   (when (and child (= expected [:map :uuid [:list [:map :keyword :any]]]))
-    (let [group (ids/fn-id "core.hof" :group-by)
-          check (ids/fn-id "core.logic" :ensure-type)
-          callback (get closures [child [(ids/slot-id group :key-fn)]])
+    (let [check (ids/fn-id "core.logic" :ensure-type)
+          callback (get closures [child (get-in scopes [child :argument-paths :key-fn])])
           key-scope (:scope callback)
           literal (get expressions [key-scope [(ids/slot-id check :type)]])]
       (and (= expected (:expected-type bound) (get-in bound [:reference :actual-type])
               (:type (get expressions address)) (get-in analysis [:scopes (second child) :signature :return])
               (validator/checked-type expected))
-           (domain/native? analysis scopes child group
-                           '{:coll [:union :null [:list a]] :key-fn [:fn {:item a} b #{} :unknown]}
-                           '[:map b [:list a]] #{})
+           (domain/collection-op? analysis scopes child :group-items)
            (= [:item] (:parameters callback))
            (= [:fn {:item [:map :keyword :any]} :uuid #{} :unknown] (:type callback))
            (= :uuid (get-in analysis [:scopes (second key-scope) :signature :return]))
@@ -426,7 +406,7 @@
       (and child (types/list-type? expected)
            (let [elements (set (types/union-members (types/list-elem expected)))]
              (and (elements :null) (elements :text)))
-           (or (and (= path (:coll argument-paths)) (native-reader? analysis scopes scope (:name root-entry)))
-               (and (= :vec (get-in scopes [child :root-entry :name])) (generated-zipmap-value?))))
+           (or (and (= path (:coll argument-paths)) (native-reader? analysis scopes scope (:collection-op root-entry)))
+               (and (domain/collection-op? analysis scopes child :realize-vector) (generated-zipmap-value?))))
       (when-let [element (element-type analysis expressions scopes closures child)]
         [:list element]))))

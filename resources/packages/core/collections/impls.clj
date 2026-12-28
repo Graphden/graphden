@@ -1067,7 +1067,7 @@
               :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :range {:impl range-fn :taint-propagate? true}
    :repeat {:impl repeat-fn :taint-propagate? true}
-   :take {:impl take-fn :taint-propagate? true}
+   :take {:collection-op :take-items :impl take-fn :taint-propagate? true}
    :drop {:impl drop-fn :taint-propagate? true}
    :reverse {:impl reverse-fn :taint-propagate? true}
    :sort {:impl sort-fn :taint-propagate? true}
@@ -1076,7 +1076,7 @@
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :flatten {:impl flatten-fn :return-type-rule flatten-return-rule
              :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :distinct {:impl distinct-fn :taint-propagate? true}
+   :distinct {:collection-op :unique-items :impl distinct-fn :taint-propagate? true}
    :select-keys {:collection-op :select-fields :impl select-keys-fn :return-type-rule select-keys-return-rule
                  :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :zipmap {:collection-op :pair-lists :constructor-kind :lists :impl zipmap-fn :return-type-rule zipmap-return-rule

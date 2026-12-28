@@ -8,11 +8,6 @@
     [graphden.types.validator :as validator]))
 
 
-(def unary-list-abis
-  {:map [:func '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b]]
-   :filter [:pred '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]} '[:list a]]})
-
-
 (defn- validatable?
   [type]
   (try (= type (validator/checked-type type))
@@ -97,15 +92,15 @@
 
 (defn- consumer
   [analysis expressions scopes closures [scope path] record]
-  (some (fn [[name [field args returned]]]
-          (let [id (ids/fn-id "core.hof" name)
-                paths (get-in scopes [scope :argument-paths])
-                callback [scope (get paths field)]]
-            (when (and (= path (:coll paths))
-                       (domain/native? analysis scopes scope id args returned #{})
-                       (= :closure (get-in expressions [callback :op]))
-                       (guarded-callback? analysis expressions closures callback record (= :map name)))
-              name))) unary-list-abis))
+  (let [paths (get-in scopes [scope :argument-paths])
+        op (get-in scopes [scope :root-entry :collection-op])
+        field ({:transform-items :func :filter-items :pred} op)
+        callback [scope (get paths field)]]
+    (when (and field (= path (:coll paths))
+               (domain/collection-op? analysis scopes scope op)
+               (= :closure (get-in expressions [callback :op]))
+               (guarded-callback? analysis expressions closures callback record (= :transform-items op)))
+      (if (= :transform-items op) :map :filter))))
 
 
 (defn- indexes

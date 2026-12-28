@@ -81,6 +81,7 @@
         plan (memo/with-original-map-callbacks plan analysis (:source-scoped-references context))
         plan (memo/with-checked-hof-keys plan analysis)
         plan (memo/with-query-read-keys plan analysis)
+        plan (memo/with-lookup-types plan)
         checks (merge-with into
                            (into {} (keep (fn [[address {:keys [op type optional-native-read? resolver-argument?]}]]
                                             (when (or resolver-argument? (and (= :supplied op) (not optional-native-read?)))

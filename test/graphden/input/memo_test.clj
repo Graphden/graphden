@@ -9,6 +9,7 @@
     [graphden.input.memo :as memo]
     [graphden.input.repeated-call :as repeated]
     [graphden.input.runtime :as input]
+    [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids])
   (:import
     (java.io
@@ -42,8 +43,12 @@
                                      [[scope (:key paths)] {:op :literal :value :name :type :keyword}]
                                      [[scope (:default paths)] {:op :literal :value nil :type :null}]]))
                           (map vector scopes '[a$first a$second :text]))
-        fixture (assoc-in (frame expressions {}) [:ir :scopes] (zipmap scopes (repeat primitive)))
-        field-keys (memo/scope-keys fixture)]
+        fixture (-> (frame expressions {})
+                    (assoc-in [:ir :scopes] (zipmap scopes (repeat primitive)))
+                    (update :ir memo/with-lookup-types))
+        field-keys (with-redefs [variables/canonical-value-binders
+                                 (fn [_] (throw (AssertionError. "Lookup type recomputed during invocation")))]
+                     (memo/scope-keys fixture))]
     (is (= (field-keys left) (field-keys right)))
     (is (not= (field-keys left) (field-keys different)))))
 

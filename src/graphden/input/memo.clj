@@ -155,13 +155,20 @@
           [other-columns json-columns])))))
 
 
-(defn- lookup-collection-type
-  [ir [scope path] type]
-  (let [source (get-in ir [:scopes scope])]
-    (if (and (= path (get-in source [:argument-paths :coll]))
-             (list-domain/key-lookup? source))
-      (variables/canonical-value-binders type)
-      type)))
+(defn with-lookup-types
+  "Normalize the checked collection type once per lookup in the compiled
+   plan. Callback items share the type, while each frame supplies its values."
+  [{:keys [scopes expressions] :as plan}]
+  (let [types (reduce-kv
+                (fn [result scope native]
+                  (if (list-domain/key-lookup? native)
+                    (let [address [scope (get-in native [:argument-paths :coll])]
+                          {:keys [memo-type type]} (get expressions address)]
+                      (assoc result address (variables/canonical-value-binders (or memo-type type))))
+                    result))
+                {} scopes)]
+    (cond-> plan
+      (seq types) (assoc ::lookup-types types))))
 
 
 (defn- empty-lookup-fallback
@@ -227,7 +234,7 @@
                                 default default-source projected-root-writer? memo-value-owner]
                          ::list-domain/keys [tail-cell?]}
                         expression
-                        type (lookup-collection-type ir address (or memo-type type))
+                        type (get (::lookup-types ir) address (or memo-type type))
                         known (if (= :supplied op) (get supplied address default) value)
                         fallback (when (and (= :invoke op) memo-value-owner (not (inside? anchor memo-value-owner)))
                                    (empty-lookup-fallback ir scope))

@@ -8,7 +8,6 @@
     [graphden.input.read-view :as read-view]
     [graphden.input.stored-named-types-test :as fixture]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]
     [graphden.storage.postgres.core :as pg]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.protocol.postgres-test-helpers :as th]
@@ -45,28 +44,29 @@
      :omitted (observed-input invoke {})}))
 
 
-(deftest migrating-a-child-preserves-the-global-slot-and-the-parent-reader
+(deftest refining-a-child-field-preserves-the-global-slot-and-the-parent-reader
   (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
             types/*type-aliases-override* (atom {})]
-    (let [{:keys [owner prepared records]} (fixture/fixture [{:name :box :type {:items [:list :text]}}] :box)
+    (let [{:keys [owner records]} (fixture/fixture [{:name :box :type {:items [:list :text]}}] :box)
+          original (:records (fixture/fixture [{:name :box :type {:items :sequence}}] :box))
           field (ids/slot-id owner :items)
           base (-> (pg/create-storage (th/get-container-config *container*))
                    (sp/initialize-with-cleanup! (schemas/full-schema)))]
       (try
         (let [main (vs/wrap-with-versioning base)
               _ (composition/sync-primitives! main)
-              _ (composition/write-records! main (parse/parse-prepared-module prepared) {})
+              _ (composition/write-records! main original {})
               before (branch-state main owner field)
               child (vs/switch-branch main (:id (vs/create-branch! main "precise")))
               _ (composition/write-records! child records {})
-              migrated (branch-state child owner field)]
+              refined (branch-state child owner field)]
           (is (= before (branch-state main owner field)))
-          (is (= (ids/primitive-fn-id :sequence) (:field before) (:field migrated)))
-          (is (= (:members before) (:members migrated)))
+          (is (= (ids/primitive-fn-id :sequence) (:field before) (:field refined)))
+          (is (= (:members before) (:members refined)))
           (is (= {:items :sequence} (:type before)))
-          (is (= {:items [:list :text]} (:type migrated)))
-          (is (= {:items ["good"]} (:valid before) (:valid migrated)))
+          (is (= {:items [:list :text]} (:type refined)))
+          (is (= {:items ["good"]} (:valid before) (:valid refined)))
           (is (= {:items [false]} (:non-text before)))
-          (is (= :execution-error/type-mismatch (:non-text migrated)))
-          (is (= {:items nil} (:omitted before) (:omitted migrated))))
+          (is (= :execution-error/type-mismatch (:non-text refined)))
+          (is (= {:items nil} (:omitted before) (:omitted refined))))
         (finally (sp/close base))))))

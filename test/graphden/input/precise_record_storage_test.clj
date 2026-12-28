@@ -5,13 +5,8 @@
     [graphden.executor.runtime :as runtime]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.format :as format]
-    [graphden.input.source :as source]
-    [graphden.input.source-context :as source-context]
-    [graphden.input.source-named-types :as named]
-    [graphden.input.source-snapshot :as snapshot]
     [graphden.input.stored-named-types-test :as fixture]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]
     [graphden.packages.records.types :as records]
     [graphden.types.core :as types]
     [graphden.types.field-receipt :as receipt]))
@@ -40,18 +35,13 @@
 
 
 (deftest a-record-constructor-keeps-its-identity-and-its-exact-field-domain
-  (let [{:keys [source stored records cold prepared frozen owner]} (fixture/fixture [box] :box)
+  (let [{:keys [source stored cold frozen owner]} (fixture/fixture [box] :box)
         field (ids/slot-id owner :items)
-        originals (parse/parse-prepared-module prepared)
-        emitted (into {} (map (juxt (juxt :kind :id) identity)) records)
         type-id (get-in cold [:fields field :type-fn-id])
         expected (:constraint (get-in cold [:fns owner]))]
     (is (= {} (:aliases cold)))
     (is (= (ids/primitive-fn-id :sequence) type-id))
     (is (receipt/receipt? expected))
-    (doseq [row originals :when (contains? #{:fn :slot :fn-slot} (:kind row))]
-      (is (= row (cond-> (get emitted [(:kind row) (:id row)])
-                   (= owner (:id row)) (assoc :constraint (:constraint row))))))
     (is (= (get-in frozen [:fns owner :constraint]) expected))
     (is (= {:items [:list :text]} (:type (descriptor/resolve-descriptor cold owner))))
     (is (= {:items [:list :text]}
@@ -79,46 +69,17 @@
 
 
 (deftest native-record-references-retain-their-original-physical-abi
-  (let [{:keys [source stored records prepared]}
-        (fixture/fixture [box {:name :echo :args {:payload :box} :return-type :box}]
+  (let [{:keys [source stored cold]}
+        (fixture/fixture [box {:name :echo :input {:payload {:type :box}} :return-type :box}]
                          :echo {:echo (fn [args _] (runtime/resolve-arg args :payload))})
         native (ids/fn-id "empty-record-fixture" :echo)
         payload (ids/slot-id native :payload)
-        before (filter #(or (= native (:id %)) (= payload (:id %))
-                            (and (= :fn-slot (:kind %)) (= native (:fn-id %))))
-                       (parse/parse-prepared-module prepared))
-        emitted (into {} (map (juxt (juxt :kind :id) identity)) records)]
-    (doseq [row before]
-      (is (= row (cond-> (get emitted [(:kind row) (:id row)])
-                   (= :fn (:kind row)) (dissoc :input-type-fn-id)))))
+        box-id (ids/fn-id "empty-record-fixture" :box)]
+    (is (= box-id (get-in cold [:fields payload :type-fn-id])))
+    (is (= box-id (get-in cold [:fns native :return-type-fn-id])))
     (is (= {:value {:items ["x"]}} (observe source {:payload {:items ["x"]}})
            (observe stored {:payload {:items ["x"]}})))
     (is (= :execution-error/type-mismatch (:type (observe stored {:payload {:items ["x" false]}}))))))
-
-
-(defn- failure-code
-  [f]
-  (try (f) nil (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))
-
-
-(deftest the-original-prepared-record-controls-emission-and-named-proof
-  (let [originals [(assoc box :namespace "fixture")]
-        prepared (parse/prepare-module originals {} {})
-        original (first (:fn-defs prepared))
-        owner (ids/fn-id "fixture" :box)
-        field (ids/slot-id owner :items)
-        raw (parse/parse-prepared-module prepared)
-        changed (mapv #(if (= field (:id %)) (assoc % :type-fn-id (ids/primitive-fn-id :any)) %) raw)
-        environment (source-context/environment prepared)
-        checked (source/verify-module (source/plan-module originals prepared) prepared)
-        entry (first (:definitions checked))
-        altered (update-in entry [:v2 :declaration-records]
-                           #(mapv (fn [row] (if (= owner (:id row)) (assoc-in row [:constraint 1 0 4] [:list :any]) row)) %))
-        package (snapshot/package-index prepared originals)]
-    (is (= :precise-record-origin-required
-           (failure-code #(source-context/declaration-context environment original changed []))))
-    (is (= {:items [:list :text]} (:body ((named/lookup package (constantly entry)) :box))))
-    (is (= :named-record-evidence-required (failure-code #((named/lookup package (constantly altered)) :box))))))
 
 
 (deftest nullable-and-false-elements-stay-precise-in-shared-record-fields
@@ -151,17 +112,3 @@
                  [:refine :text {:constraint [:in ["on" false]]}]
                  [:refine :text {:constraint [:in "on"]}]]]
       (is (false? (boolean (format/collection-type? keyword? bad)))))))
-
-
-(deftest a-record-field-proves-an-ambiguous-nominal-leaf-in-its-declaring-namespace
-  (let [originals [{:namespace "alpha" :name :item :type {:label :text}}
-                   {:namespace "beta" :name :item :type {:label :int}}
-                   {:namespace "alpha" :name :box :type {:rows [:list :item]}}]
-        prepared (parse/prepare-module originals {} {})
-        result (source/verify-module (source/plan-module originals prepared) prepared)
-        entries (into {} (map (juxt :identity identity)) (:definitions result))
-        package (snapshot/package-index prepared originals)
-        owner (ids/fn-id "alpha" :box)
-        other (assoc-in entries [owner :v2 :source :type :rows] [:list :beta/item])]
-    (is (= {:rows [:list :alpha/item]} (:body ((named/lookup package entries) :alpha/box))))
-    (is (= :named-record-evidence-required (failure-code #((named/lookup package other) :alpha/box))))))

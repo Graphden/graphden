@@ -210,7 +210,7 @@
                          independent? (get-in input [label :type])
                          :else override)]
               (when-not (and (or field independent? forwarded) (not (and forwarded (or field independent?))) (empty? more) (not (get-in dependencies [:fields slot]))
-                             (or (and field (nil? type)) (keyword? type) (and field (vector? type) (format/configuration-type? type))
+                             (or (and field (nil? type)) (keyword? type) (and (or field independent?) (vector? type) (format/configuration-type? type))
                                  (and (or forwarded field) (rich/closed-callable-shape? type))))
                 (reject! :derived-input-mismatch))
               (cond-> {:kind :slot :name (name label) :id slot
@@ -411,15 +411,22 @@
     (reject! :unsupported-derived-declaration)))
 
 
+(defn- parent-input
+  [dependencies base]
+  (if-let [input (get-in dependencies [:fns base :input-type-fn-id])]
+    [input (descriptor/resolve-contract dependencies base)]
+    (when (get-in dependencies [:fns base])
+      [base (inheritance/declaration dependencies base)])))
+
+
 (defn- derived-context
   [dependencies namespace-id names {module-ns :namespace :keys [name input return-type] :as source}]
   (let [id (ids/fn-id module-ns name)
         parent-ids (mapv names (parent-labels source))
         base (first parent-ids)
-        base-input (get-in dependencies [:fns base :input-type-fn-id])]
+        [base-input inherited] (parent-input dependencies base)]
     (validate-derived! dependencies id parent-ids base-input source)
-    (let [inherited (descriptor/resolve-contract dependencies base)
-          capture (capture/prepare dependencies names id base source inherited)
+    (let [capture (capture/prepare dependencies names id base source inherited)
           implicit (when capture (into [(:private capture)] (map #(keyword (get-in dependencies [:fields % :name]))) (:arguments capture)))
           carried (get-in dependencies [::shared base])
           private (when-not capture (capture/lexical-fields dependencies id base source (get-in dependencies [::lexical-routes id])))
@@ -469,7 +476,7 @@
       ;; A diamond must give the child the same membership origins and
       ;; field types through every path. Occupancy is checked separately.
       (doseq [other (rest parent-ids)]
-        (let [other-input (get-in dependencies [:fns other :input-type-fn-id])
+        (let [[other-input] (parent-input dependencies other)
               rows (derived-members dependencies owner other (get-in dependencies [:members other-input]) aliases)]
           (when-not (and (uuid? other-input) (= (set inherited-members) (set rows))
                          (migration/same-edn? inherited-record (inherited-input owner (get-in dependencies [:fns other-input :constraint]) rows)))
@@ -522,10 +529,11 @@
     (cond
       (and (= 1 (count types)) (first (vals types))
            (every? (into #{:namespace :name :description} (keys types)) (keys source)))
-      (let [rows (persisted/encode-rows (records/parse-fn-def source names) names module-ns)
+      (let [rows (into (vec (records/parse-fn-def source names))
+                       (types/inline-fn-type-rows-from-fn-def source))
             typed (if (map? (:type source))
                     (:declaration-records (precise/record-declaration source rows names))
-                    rows)]
+                    (persisted/encode-rows rows names module-ns))]
         {:fn-id id :origin-ledger {} :name->id names :declaration-records (resolve-owner typed)})
 
       (native/module? {:namespace module-ns :input-format 2 :fns [definition]})

@@ -29,7 +29,8 @@
       @ordered)))
 
 
-(defn- declaration
+(defn declaration
+  "Resolve the fields supplied by one callable or record parent."
   [ctx fn-id]
   (let [row (get-in ctx [:fns fn-id])]
     (if (:input-type-fn-id row)

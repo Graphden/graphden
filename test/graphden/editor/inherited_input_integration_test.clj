@@ -53,7 +53,7 @@
               child (first (filter #(= (:id row) (:id %)) (:fns graph)))]
           (is (= input (:input-type-fn-id child)))
           (is (= [parent] (:parent-ids child)))
-          (is (empty? (sp/query-entities fixed :binding {:fn-id (:id row)}))))))
+          (is (empty? (sp/query-entities fixed :input-binding {:fn-id (:id row)}))))))
     (let [fork (vs/create-branch! storage "input-edit")
           branch (vs/->VersionedStorage (vs/unwrap storage) (:id fork))
           fork-ctx {:stock-application-source installed}
@@ -148,7 +148,7 @@
                   (source/capture-nodes storage [owner] (constantly nil)))]
       (is (= (mapv :value items) (mapv :value (:list-items graph))))
       (is (= [binding-id] (mapv :id (:bindings graph))))
-      (is (empty? (query! :binding [owner])))
+      (is (= [binding-id] (mapv :id edges)))
       (is (thrown? clojure.lang.ExceptionInfo
             (browser-input/check! catalog (assoc-in graph [:list-items 0 :value] :different))))
       (is (thrown? clojure.lang.ExceptionInfo

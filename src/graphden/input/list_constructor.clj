@@ -45,9 +45,10 @@
 
 (defn implementation
   [ctx base]
-  (when-let [{:keys [builder-id owner-id target-id element-id return-id required list-type nominal-element? append-only?]}
+  (when-let [{:keys [builder-id owner-id target-id binding-id element-id return-id required list-type nominal-element? append-only?]}
              (receipt/parsed-origin ctx (get-in ctx [:fns base :constraint]))]
     (let [{:keys [parent-ids input-type-fn-id return-type-fn-id]} (get-in ctx [:fns base])
+          binding (get-in ctx [:bindings binding-id])
           fields (:fields (descriptor/resolve-contract ctx base))
           members (sort-by :position (get-in ctx [:members input-type-fn-id]))
           operands (mapv #(keyword (str "item-" %)) (range (dec (count fields))))
@@ -55,6 +56,9 @@
           tail (peek fields)
           returned (:type (descriptor/resolve-descriptor ctx return-type-fn-id))]
       (when-not (and (= base builder-id) (empty? parent-ids)
+                     ;; A direct read of the builder can omit its caller. When
+                     ;; loaded together the receipt must match the owning edge.
+                     (or (nil? binding) (= owner-id (:fn-id binding)))
                      (= input-type-fn-id (:id (migration/input-type-record {:id base})))
                      (seq fields)
                      (= return-id return-type-fn-id)

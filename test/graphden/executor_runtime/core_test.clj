@@ -10,10 +10,13 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor-runtime.core :as rt]
     [graphden.executor.interface :as exec]
+    [graphden.packages.manifest :as manifest]
     [graphden.schema.protocol.protocol :as ds]
+    [graphden.storage.postgres.core :as pg]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.protocol.postgres-test-helpers :as pth]
     [graphden.system.interface :as sys]
+    [graphden.test-infra.installed-stock :as installed]
     [integrant.core :as ig]))
 
 
@@ -118,7 +121,7 @@
         (is (some? (:db/schema system)) "Schema should be initialized")
         (is (some? (:db/postgres system)) "PostgreSQL storage should be initialized")
         (is (some? (:db/versioned system)) "Versioned storage should be initialized")
-        (is (some? (:exec/base-fns system)) "Base functions should be registered")
+        (is (not (contains? system :exec/base-fns)) "No package generation is configured")
         (is (some? (:exec/context system)) "Executor context should be created")
         (finally
           ;; Verify graceful shutdown
@@ -261,13 +264,17 @@
 
 (deftest exec-base-fns-init-test
   (testing ":exec/base-fns returns :registered"
-    (let [pg-cfg (pth/get-container-config *container*)
-          config (-> (sys/read-config :test)
-                     (update :db/postgres merge pg-cfg))
-          system (ig/init config [:db/schema :db/postgres :db/versioned :exec/base-fns])]
+    (let [system (ig/init (sys/read-config :test) [:db/schema])
+          db (pg/create-storage (pth/get-container-config *container*))]
       (try
-        (is (= :registered (:status (:exec/base-fns system))))
+        ;; A release owns all initial rows, including the built-in traits.
+        (sp/initialize db (:db/schema system))
+        (let [names ["core"]
+              runtime (installed/install! db names (installed/require-release names))]
+          (is (= :registered (:status runtime)))
+          (is (seq (:base-fns runtime))))
         (finally
+          (sp/close db)
           (ig/halt! system))))))
 
 
@@ -321,9 +328,11 @@
 ;; =============================================================================
 
 (deftest app-packages-init-test
-  (testing ":app/packages loads packages from resources"
-    (let [config {:app/packages {:package-names ["core"]}}
-          system (ig/init config [:app/packages])]
+  (testing ":app/packages loads the pinned core release"
+    (let [{:keys [directory sha256]} (installed/require-release ["core"])
+          config {:app/packages {:package-names ["core"] :structured-directory (str directory "/modules") :structured-sha256 sha256}}
+          system (with-redefs [manifest/read-manifest (constantly {:packages []})]
+                   (ig/init config [:app/packages]))]
       (try
         (let [packages (:app/packages system)]
           ;; `contains?` alone passes on an empty result — a loader that
@@ -333,14 +342,7 @@
           (is (seq (:fn-defs packages)) "core ships fn-defs")
           (let [loaded (set (map :name (:packages packages)))]
             (is (contains? loaded "core") "the requested package is there")
-            ;; NOT `= #{"core"}`: `:app/packages` also loads the operator's
-            ;; EXTERNAL manifest (resources/executor-packages.edn — `mathx`
-            ;; today), which is the point of that seam. What must hold is that
-            ;; asking for `core` does not drag the first-party bundle in behind
-            ;; it, which is what a dependency-resolution regression would do.
-            (is (not-any? loaded ["web" "app" "app-base" "registry" "mcp"])
-                (str "asking for core pulled in a first-party bundle: "
-                     (pr-str (sort loaded))))))
+            (is (= #{"core"} loaded))))
         (finally
           (ig/halt! system))))))
 

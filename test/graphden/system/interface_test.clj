@@ -59,7 +59,7 @@
       (is (contains? config :db/schema) "Config should have :db/schema")
       (is (contains? config :db/postgres) "Config should have :db/postgres")
       (is (contains? config :db/versioned) "Config should have :db/versioned")
-      (is (contains? config :exec/base-fns) "Config should have :exec/base-fns")
+      (is (not (contains? config :exec/base-fns)) "The minimal profile has no installed packages")
       (is (contains? config :exec/context) "Config should have :exec/context")))
 
   (testing "read-config returns valid config for :dev profile"

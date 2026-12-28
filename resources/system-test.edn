@@ -19,9 +19,6 @@
  :db/versioned
  {:base-storage #ig/ref :app/storage}
 
- :exec/base-fns
- {:storage #ig/ref :db/versioned}
-
  :auth/provider
  {:token #or [#env AUTH_TOKEN ""]}
 

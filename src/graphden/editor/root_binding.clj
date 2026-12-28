@@ -3,6 +3,7 @@
    protected, graph-visible personal-root resolver."
   (:require
     [graphden.editor.config-resolution :as resolution]
+    [graphden.editor.entrypoints :as entries]
     [graphden.input.read-view :as view]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
@@ -10,8 +11,8 @@
     [graphden.tenancy.context :as tenancy]))
 
 
-(def ^:private handler-id (ids/fn-id "app.editor" :_editor-handler))
-(def ^:private carrier-id (ids/fn-id "app.editor" :client-handler))
+(def ^:private handler-id entries/handler-id)
+(def ^:private carrier-id entries/carrier-id)
 (def ^:private root-slot-id (ids/slot-id carrier-id :root))
 (def ^:private selector-slot-id (ids/slot-id carrier-id :root-selector))
 
@@ -30,7 +31,7 @@
          (or (nil? expected) (= expected (:ref-fn-id row)))
          (nil? (:value row)) (not (:value-present row))
          (nil? (:resolver-fn-id row)) (nil? (:type-override-fn-id row))
-         (not (:list-append row)) (not (:list-closed row)) (not (:terminal row)))))
+         (not (:terminal row)))))
 
 
 (defn- owned-handler

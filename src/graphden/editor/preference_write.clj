@@ -2,6 +2,7 @@
   "Owner-scoped preference writes serialized across editor instances. CRUD
    stays on the decorated storage; only the transaction lock uses JDBC."
   (:require
+    [graphden.editor.entrypoints :as entries]
     [graphden.graph.metadata :as metadata]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.postgres.util :as pg]
@@ -38,7 +39,7 @@
   (when (= "components" (str key))
     (when-let [home (tenancy/current-personal-namespace)]
       (when-let [namespace-row (metadata/namespace-row storage (:namespace-path home) (tenancy/current-org))]
-        (metadata/function-row storage (:id namespace-row) "editor" (tenancy/current-org)
+        (metadata/function-row storage (:id namespace-row) (:selection entries/configuration) (tenancy/current-org)
                                (tenancy/browser-source-policy storage))))))
 
 

@@ -10,6 +10,7 @@
     [graphden.editor.config-activation :as activation]
     [graphden.editor.config-preparation :as preparation]
     [graphden.editor.config-resolution :as resolution]
+    [graphden.editor.entrypoints :as entries]
     [graphden.editor.preference-write :as preferences]
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.browser-source :as source]
@@ -151,11 +152,11 @@
       ;; The replacement tombstone frees the versioned name. Any refusal of
       ;; the following rename rolls back ALL deletions in this transaction.
       (when previous
-        (when-not (= "editor" (:name (sp/update-entity storage :fn (:id previous) {:name "editor"})))
+        (when-not (= (:selection entries/configuration) (:name (sp/update-entity storage :fn (:id previous) {:name (:selection entries/configuration)})))
           (refuse! :write-refused)))
       (when root-previous
-        (when-not (= "editor-root" (:name (sp/update-entity storage :fn (:id root-previous)
-                                                            {:name "editor-root"})))
+        (when-not (= (:selection entries/root) (:name (sp/update-entity storage :fn (:id root-previous)
+                                                                        {:name (:selection entries/root)})))
           (refuse! :write-refused)))
       {:rows (:rows deleted)
        :result (cond-> (assoc (:result deleted) :id (or (:id previous) resolution/defaults-id)

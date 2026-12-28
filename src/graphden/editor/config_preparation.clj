@@ -10,6 +10,7 @@
     [graphden.editor.components :as components]
     [graphden.editor.config-resolution :as resolution]
     [graphden.editor.config-templates :as templates]
+    [graphden.editor.entrypoints :as entries]
     [graphden.editor.preference-write :as preferences]
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.browser-source :as source]
@@ -95,7 +96,7 @@
         authorize! (tenancy/browser-source-policy storage)
         namespace-row (when home (metadata/namespace-row storage (:namespace-path home) (tenancy/current-org)))
         current (when namespace-row
-                  (metadata/function-row storage (:id namespace-row) "editor" (tenancy/current-org) authorize!))]
+                  (metadata/function-row storage (:id namespace-row) (:selection entries/configuration) (tenancy/current-org) authorize!))]
     (if current
       ;; An authored root wins. Never rewrite it from a legacy preference.
       {:id (:id current) :created false :functions [] :namespaces []}

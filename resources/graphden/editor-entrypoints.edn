@@ -1,0 +1,6 @@
+{:handler :app.editor/_editor-handler
+ :carrier :app.editor/client-handler
+ :component-root :app.ui-config/component-editor-root
+ :module "packages/app/ui-config/fns.edn"
+ :configuration :editor-resolver
+ :root :editor-root-resolver}

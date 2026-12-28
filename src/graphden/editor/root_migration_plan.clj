@@ -5,6 +5,7 @@
     [graphden.editor.component-bundle :as bundle]
     [graphden.editor.config-preparation :as preparation]
     [graphden.editor.config-resolution :as resolution]
+    [graphden.editor.entrypoints :as entries]
     [graphden.editor.root-binding :as binding]
     [graphden.editor.root-migration-parse :as migration-parse]
     [graphden.editor.root-migration-selection :as selection]
@@ -15,21 +16,20 @@
     [graphden.executor.source-contract :as contract]
     [graphden.graph.metadata :as metadata]
     [graphden.input.editor-projections :as projections]
-    [graphden.packages.records.ids :as ids]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.types.check.provenance :as provenance]))
 
 
-(def ^:private component-root-id (ids/fn-id "app.ui-config" :component-editor-root))
+(def ^:private component-root-id entries/component-root-id)
 (def ^:private migration-description "Personal UI root created by Graphden migration")
 
 
 (defn migration-owned?
   "A selector target is managed by the explicit migration in this exact home."
   [row home-id]
-  (and row (= "editor-root" (:name row))
+  (and row (= (:selection entries/root) (:name row))
        (= migration-description (:description row))
        (= home-id (:namespace-id row))))
 
@@ -42,7 +42,7 @@
 
 (defn- validate-root!
   [graph root-id]
-  (when-not (some #(and (= root-id (:id %)) (= "editor-root" (:name %))) (:fns graph))
+  (when-not (some #(and (= root-id (:id %)) (= (:selection entries/root) (:name %))) (:fns graph))
     (refuse! :invalid-root)))
 
 

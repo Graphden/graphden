@@ -2,20 +2,15 @@
   "Protected ordinary editor identity resolution. A closed packaged graph may
    use one authenticated snapshot lookup; tenant graphs receive no capability."
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.string :as str]
     [graphden.editor.component-config :as config]
-    [graphden.editor.template-compiler :as compiler]
+    [graphden.editor.entrypoints :as entries]
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.browser-source :as source]
     [graphden.executor.source-contract :as contract]
     [graphden.executor.structural-projection :as projection]
     [graphden.graph.metadata :as metadata]
-    [graphden.input.migration :as migration]
     [graphden.packages.owned :as owned]
-    [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
@@ -23,50 +18,10 @@
     [graphden.versioning.storage.core :as versioned]))
 
 
-(def ^:private path "app.ui-config")
-(def resolver-id (ids/fn-id path :editor-resolver))
-(def defaults-id (ids/fn-id path :editor-defaults))
-(def root-resolver-id (ids/fn-id path :editor-root-resolver))
-(def default-root-id (ids/fn-id path :editor-root))
-(def ^:private configuration-resolver-names #{:editor-resolver :_editor-discovery :_editor-defaults-id})
-(def ^:private root-resolver-names #{:editor-root-resolver :_editor-root-discovery :_editor-root-default-id})
-
-
-(defn- module
-  [resource]
-  (edn/read-string (slurp (io/resource resource))))
-
-
-(defn- canonical-source
-  [names-to-protect]
-  (let [definitions (:fns (module "packages/app/ui-config/fns.edn"))
-        interfaces (mapcat (fn [[resource names]]
-                             (let [{:keys [fns] namespace-path :namespace} (module resource)]
-                               (map #(assoc % :namespace namespace-path)
-                                    (filter #(contains? names (:name %)) fns))))
-                           [["packages/core/logic/fns.edn" #{:const}]
-                            ["packages/core/collections/fns.edn" #{:get}]
-                            ["packages/web/graph-metadata/fns.edn" #{:find-function}]])
-        names (reduce (fn [result {:keys [name] namespace-path :namespace}]
-                        (assoc result name (ids/fn-id namespace-path name)
-                               (keyword namespace-path (clojure.core/name name)) (ids/fn-id namespace-path name)))
-                      (ids/primitive-fn-ids)
-                      (concat interfaces (map #(assoc % :namespace path) definitions)))
-        definitions-by-name (reduce (fn [result {:keys [name] namespace-path :namespace :as definition}]
-                                      (assoc result name definition
-                                             (keyword namespace-path (clojure.core/name name)) definition))
-                                    {} interfaces)
-        records (parse/parse-module
-                  (mapv #(assoc (compiler/interface %) :namespace path) (filter #(contains? names-to-protect (:name %)) definitions))
-                  names definitions-by-name)
-        grouped (group-by :kind records)]
-    {:fns (:fn grouped) :slots (:slot grouped) :fn-slots (:fn-slot grouped)
-     :bindings (:binding grouped) :list-items (:binding-list-item grouped)}))
-
-
-(def ^:private fixed-sources
-  (delay {:configuration (canonical-source configuration-resolver-names)
-          :root (canonical-source root-resolver-names)}))
+(def resolver-id (:resolver entries/configuration))
+(def defaults-id (:default entries/configuration))
+(def root-resolver-id (:resolver entries/root))
+(def default-root-id (:default entries/root))
 
 
 (defn- public-row?
@@ -89,41 +44,18 @@
             (recur (:parent-id row) (conj seen id) (cons (:name row) segments))))))))
 
 
-(defn- expected-source
-  "An installed resolver has a generated input declaration. Derive its
-   identity independently and retain the complete structural comparison."
-  [canonical installed?]
-  (update canonical :fns
-          (fn [rows]
-            (mapv (fn [{:keys [id] :as row}]
-                    (let [input (migration/derived-id :input-type id)]
-                      (cond-> row
-                        (installed? input) (assoc :input-type-fn-id input))))
-                  rows))))
-
-
-(defn protected-fingerprints
-  "Offline compilation of the closed discovery contracts. The namespace
-   path is part of each digest, independent of the database namespace UUID."
-  [installed?]
-  (into {} (mapcat #(contract/fingerprints (expected-source % installed?))) (vals @fixed-sources)))
-
-
 (defn- matches-protected?
-  [normalized protected-ids source-kind]
-  (if-let [installed source/*installed-inputs*]
-    (let [actual (contract/fingerprints normalized)]
-      (every? (fn [id]
-                (let [expected (get-in installed [:browser-inputs id :resolver-fingerprint])]
-                  (and (string? expected) (= expected (actual id)))))
-              protected-ids))
-    (contract/matches? (expected-source (get @fixed-sources source-kind) owned/owned-fn-id?) normalized protected-ids)))
+  [normalized protected-ids]
+  (let [actual (contract/fingerprints normalized)]
+    (every? (fn [id]
+              (let [expected (get-in source/*installed-inputs* [:browser-inputs id :resolver-fingerprint])]
+                (and (string? expected) (= expected (actual id)))))
+            protected-ids)))
 
 
 (defn- assert-protected-source*
-  [{:keys [graph namespaces]} names-to-protect source-kind]
-  (let [protected-ids (set (map #(ids/fn-id path %) names-to-protect))
-        by-id (into {} (map (juxt :id identity)) namespaces)
+  [{:keys [graph namespaces]} {:keys [path] protected-ids :protected}]
+  (let [by-id (into {} (map (juxt :id identity)) namespaces)
         protected (filter #(contains? protected-ids (:id %)) (:fns graph))
         normalized (update graph :fns
                            #(mapv (fn [row]
@@ -133,7 +65,7 @@
     (when-not (and (= protected-ids (set (map :id protected)))
                    (every? #(and (public-row? %) (owned/owned-fn-id? (:id %))
                                  (= path (complete-public-path by-id (:namespace-id %)))) protected)
-                   (matches-protected? normalized protected-ids source-kind))
+                   (matches-protected? normalized protected-ids))
       (throw (ex-info "Editor resolver source is unavailable"
                       {:type :browser-plan/unsupported :reason :resolver-source-mismatch}))))
   nil)
@@ -142,13 +74,13 @@
 (defn assert-protected-source!
   "Check the closed, packaged configuration resolver before metadata discovery."
   [selected]
-  (assert-protected-source* selected configuration-resolver-names :configuration))
+  (assert-protected-source* selected entries/configuration))
 
 
 (defn assert-protected-root-source!
   "Check the closed, packaged browser-root resolver before metadata discovery."
   [selected]
-  (assert-protected-source* selected root-resolver-names :root))
+  (assert-protected-source* selected entries/root))
 
 
 (defn- resolve-protected-identity
@@ -166,14 +98,14 @@
   "Project an already source-authorized immutable configuration resolver."
   [snapshot inputs lookup-capability]
   (assert-protected-source! snapshot)
-  (resolve-protected-identity snapshot resolver-id "editor" inputs lookup-capability))
+  (resolve-protected-identity snapshot resolver-id (:selection entries/configuration) inputs lookup-capability))
 
 
 (defn resolve-root-identity
   "Project the graph-bound browser-root resolver under authenticated scope."
   [snapshot inputs lookup-capability]
   (assert-protected-root-source! snapshot)
-  (resolve-protected-identity snapshot root-resolver-id "editor-root" inputs lookup-capability))
+  (resolve-protected-identity snapshot root-resolver-id (:selection entries/root) inputs lookup-capability))
 
 
 (defn- captured-source
@@ -200,7 +132,7 @@
   ([storage authorize! policy]
    (root-choice storage authorize! policy nil))
   ([storage authorize! policy graph-hint]
-   (let [scope (current-scope storage (tenancy/current-personal-namespace) "editor-root")
+   (let [scope (current-scope storage (tenancy/current-personal-namespace) (:selection entries/root))
          resolver (captured-source storage authorize! root-resolver-id graph-hint)
          _ (assert-protected-root-source! resolver)
          _ (snapshot/validate-source! resolver root-resolver-id policy)
@@ -299,7 +231,7 @@
    (capture storage authorize! policy nil))
   ([storage authorize! policy graph-hint]
    (let [home (tenancy/current-personal-namespace)
-         scope (current-scope storage home "editor")
+         scope (current-scope storage home (:selection entries/configuration))
          resolver (captured-source storage authorize! resolver-id graph-hint)
          _ (assert-protected-source! resolver)
          _ (snapshot/validate-source! resolver resolver-id policy)

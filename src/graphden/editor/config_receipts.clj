@@ -8,6 +8,7 @@
     [graphden.editor.config-activation :as activation]
     [graphden.editor.config-resolution :as resolution]
     [graphden.editor.config-undo :as undo]
+    [graphden.editor.entrypoints :as entries]
     [graphden.editor.preference-write :as preferences]
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.browser-source :as source]
@@ -198,7 +199,7 @@
   (if previous
     (let [id (:id previous)
           restored (update-in selected [:snapshot :graph :fns]
-                              #(mapv (fn [row] (if (= id (:id row)) (assoc row :name "editor") row)) %))]
+                              #(mapv (fn [row] (if (= id (:id row)) (assoc row :name (:selection entries/configuration)) row)) %))]
       (resolution/source-revision id (:snapshot restored) scope))
     (resolution/source-revision resolution/defaults-id
                                 (:snapshot (activation/selected-source storage resolution/defaults-id authorize! policy)) scope)))
@@ -208,8 +209,8 @@
   [storage previous selected scope ordinary-previous authorize! policy]
   (if previous
     (let [id (:id previous)
-          names (cond-> {id "editor-root"}
-                  ordinary-previous (assoc (:id ordinary-previous) "editor"))
+          names (cond-> {id (:selection entries/root)}
+                  ordinary-previous (assoc (:id ordinary-previous) (:selection entries/configuration)))
           restored (update-in selected [:graph :fns]
                               #(mapv (fn [row]
                                        (if-let [restored-name (get names (:id row))]
@@ -267,9 +268,9 @@
         {:kind "editor-configuration-cleanup-review" :scope scope :request request :restore-revision restored
          :delete (into functions root-functions)
          :restore {:id (or (get-in receipt [:previous :id]) resolution/defaults-id)
-                   :name (if (:previous receipt) "editor" "Shared defaults")
+                   :name (if (:previous receipt) (:selection entries/configuration) "Shared defaults")
                    :root (when root {:id (or (get-in root [:previous :id]) resolution/default-root-id)
-                                     :name (if (:previous root) "editor-root" "Shared default")})}}))))
+                                     :name (if (:previous root) (:selection entries/root) "Shared default")})}}))))
 
 
 (defn cleanup-preview!

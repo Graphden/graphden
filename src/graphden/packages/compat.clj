@@ -3,7 +3,7 @@
    check `:publish-package` runs before it trusts the author's semver.
 
    Input is the bundle surface both sides already have: the exported
-   fn-def maps (`export/records->fn-defs` for the version being
+   fn-def maps (the checked export for the version being
    published, the stored `:package-version` row's `:fns` for the
    previous one). No graph read, no registry — pure over EDN, so the
    comparison is the same on a self-host, in the cloud and in a unit
@@ -23,7 +23,7 @@
    | `:arg-required-added`  | a new declared slot / field without `:required false`  |
    | `:arg-narrowed`        | a slot's type no longer accepts the old type           |
    | `:arg-unbound`         | a composed fn-def's binding is gone → a new free arg   |
-   | `:arg-renamed`         | an `{:as …}` public name changed                       |
+   | `:arg-renamed`         | a configured public name changed                       |
    | `:return-widened`      | the return type is not a subtype of the old one        |
    | `:effect-added`        | the `:expects-effects` contract gained an effect, or was dropped |
    | `:type-changed`        | a refine / list / union / … type-row's shape differs   |
@@ -45,13 +45,6 @@
     [clojure.string :as str]
     [graphden.packages.semver :as semver]
     [graphden.types.core :as types]))
-
-
-(def ^:private binding-marker-keys
-  "Map keys that make a composed fn-def's arg-value a BINDING (as
-   opposed to a PB' own-slot declaration, which carries only `:type` /
-   `:required` / `:description`)."
-  #{:ref :value :as :append :closed :secret-path :resolver :terminal})
 
 
 (defn- public-name?
@@ -78,14 +71,6 @@
   [:refine :list :union :map :tuple :variant :fn-type :marker])
 
 
-(def ^:private value-marker-keys
-  "Map keys that make a binding actually SUPPLY or seal the arg — what a
-   consumer relies on not having to pass. A map with none of them (a
-   no-op `{:as k}`, a `{:as k :type T}` / `{:as k :required R}` metadata
-   override, a bare `:description`) leaves the arg free."
-  (disj binding-marker-keys :as))
-
-
 (defn- effects-contract
   "The declared effect contract (`:expects-effects`, what the exporter
    writes) as a set, or nil when the fn-def declares none."
@@ -93,39 +78,40 @@
   (some-> (:expects-effects d) set))
 
 
-(defn- literal-bound-paths
+(defn- field-path
+  [field]
+  (if (vector? field) field [field]))
+
+
+(defn- bound-paths
   [prefix bindings]
   (into #{}
         (mapcat (fn [[field form]]
-                  (let [path (into prefix (if (vector? field) field [field]))]
+                  (let [path (into prefix (field-path field))]
                     (cond
-                      (map? form) (literal-bound-paths path form)
-                      (and (vector? form) (= :value (first form))) [path]))))
+                      (map? form) (bound-paths path form)
+                      (and (vector? form) (#{:value :ref} (first form))) [path]))))
         bindings))
 
 
 (defn- composed-signature
-  [d]
-  (let [args (:args d)
-        own-slot? (fn [v]
-                    (and (map? v) (contains? v :type)
-                         (not-any? #(contains? v %) binding-marker-keys)))
-        rename? (fn [k v] (and (map? v) (keyword? (:as v)) (not= (:as v) k)))
-        binds? (fn [v] (or (not (map? v)) (some #(contains? v %) value-marker-keys)))]
-    (cond-> {:role :composed
-             :parents (set (or (:parents d) (some-> (:parent d) vector)))
-             :slots (declared-slots (into {} (filter (fn [[_ v]] (own-slot? v))) args))
-             :bound (set (keep (fn [[k v]] (when (and (not (own-slot? v)) (binds? v)) k)) args))
-             :renames (into {} (keep (fn [[k v]] (when (rename? k v) [k (:as v)]))) args)
-             :effects (effects-contract d)}
-      (map? (:bind d)) (assoc :structured-bound (literal-bound-paths [] (:bind d))))))
+  [{:keys [parent parents installed-parent input bind configure] :as d}]
+  {:role :composed
+   :parents (set (or parents (some-> (or parent installed-parent) vector)))
+   :slots (declared-slots input)
+   :bound (bound-paths [] bind)
+   :renames (into {} (keep (fn [[field {:keys [public-name]}]]
+                             (let [path (field-path field)]
+                               (when (and public-name (not= public-name (name (peek path))))
+                                 [path public-name])))) configure)
+   :effects (effects-contract d)})
 
 
 (defn signature
   "The consumer-facing contract of one exported fn-def map."
   [d]
   (cond
-    (seq (or (:parents d) (some-> (:parent d) vector)))
+    (or (:parent d) (seq (:parents d)) (:installed-parent d) (contains? d :input))
     (composed-signature d)
 
     (contains? d :return-type)
@@ -166,7 +152,7 @@
         (change :arg-removed fn-name :arg k :old (:type o))
         (change :arg-narrowed fn-name :arg k :old (:type o) :new (:type n))))
     (for [[k n] (sort-by (comp str key) new-slots)
-          :when (and (not (contains? old-slots k)) (:required? n))]
+          :when (and (not (get-in old-slots [k :required?])) (:required? n))]
       (change :arg-required-added fn-name :arg k :new (:type n)))))
 
 
@@ -186,22 +172,20 @@
     [(change :role-changed fn-name :old (:role old) :new (:role new))]
     (concat
       (when (and (= :composed (:role old)) (not= (:parents old) (:parents new)))
-        [(change :parents-changed fn-name :old (vec (sort (:parents old)))
-                 :new (vec (sort (:parents new))))])
+        [(change :parents-changed fn-name :old (vec (sort-by pr-str (:parents old)))
+                 :new (vec (sort-by pr-str (:parents new))))])
       (slot-changes fn-name (:slots old) (:slots new))
       (when (= :composed (:role old))
         (concat
-          (for [k (sort-by str (:bound old))
-                :when (not (or (contains? (:bound new) k)
-                               (contains? (:slots new) k)))]
-            (change :arg-unbound fn-name :arg k))
-          (for [path (sort-by pr-str (:structured-bound old))
-                :when (not-any? #(contains? (:structured-bound new) (subvec path 0 %))
+          (for [path (sort-by pr-str (:bound old))
+                :when (not-any? #(contains? (:bound new) (subvec path 0 %))
                                 (range 1 (inc (count path))))]
             (change :arg-unbound fn-name :arg (first path) :path path))
-          (for [[k as] (sort-by (comp str key) (:renames old))
-                :when (not= as (get (:renames new) k))]
-            (change :arg-renamed fn-name :arg k :old as :new (get (:renames new) k)))))
+          (for [path (sort-by pr-str (into (set (keys (:renames old))) (keys (:renames new))))
+                :let [before (get (:renames old) path (name (peek path)))
+                      after (get (:renames new) path (name (peek path)))]
+                :when (not= before after)]
+            (change :arg-renamed fn-name :arg (first path) :path path :old before :new after))))
       (when (and (= :base-fn (:role old))
                  (not (subtype?* (:return new) (:return old))))
         [(change :return-widened fn-name :old (:return old) :new (:return new))])

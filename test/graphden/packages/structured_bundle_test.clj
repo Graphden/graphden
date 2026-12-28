@@ -188,6 +188,8 @@
         (is (= record (invoke {} ctx)))
         (is (= [consumer-id source-id] (import! graph)))
         (is (= [(:id row)] (mapv :id (sp/query-entities storage :input-binding {:fn-id consumer-id}))))))
+    (testing "dependency discovery follows the stored structured reference"
+      (is (contains? (set (:dependency-names (export/external-dep-facts storage "guests"))) :ada)))
     (testing "the exported reference uses its qualified source name"
       (let [definitions (run #(browser-source/with-read-snapshot storage
                                                                  (fn [snapshot]

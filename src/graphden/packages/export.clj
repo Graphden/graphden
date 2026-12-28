@@ -1,79 +1,12 @@
 (ns graphden.packages.export
-  "Inverse of `graphden.packages.records.parse` — turn a flat set of
-   graph records (`:fn` / `:slot` / `:fn-slot` / `:binding` /
-   `:binding-list-item`) back into fns.edn `fn-def` maps.
-
-   This is the round-trip half of the package system: `parse-module`
-   takes EDN → records, `records->fn-defs` takes records → EDN. We
-   target RECORDS equality rather than EDN equality — the parser
-   canonicalises many surface forms (a bare `10` and `{:value 10}`
-   produce the same binding row; `:parent` and a single-element
-   `:parents` produce the same parent-ids). The exporter emits ONE
-   canonical surface form per record shape.
-
-   ## Contract
-
-   1. EXACT for every clean role — type-rows (record / refine / list /
-      union / map / tuple / variant / fn-type), base-fns, and composed
-      fns whose bindings are value / ref / type-override / list-append /
-      required / PB' own-slot / scalar-rename / no-op-rename /
-      positional-rename. (Verified by the unit fixtures, which assert
-      `parse(export(parse(fns))) == parse(fns)`.)
-
-   2. FIXPOINT after one round on the full package corpus:
-
-        (= (parse-module (records->fn-defs recs))
-           (parse-module (records->fn-defs (parse-module (records->fn-defs recs)))))
-
-      i.e. the second and all later round-trips are bit-identical, and
-      the exported EDN is stable. This is the property publish / install
-      relies on — re-publishing an installed package never drifts.
-
-   The first round-trip of a real graph normalises a small tail
-   (~0.7% of records) in two behaviour-preserving ways:
-
-   - **Anon-composite identity** — an inline composite whose FIELD type
-     is structural (`{:started [:list :uuid] …}`) is keyed by a
-     `shape-hash` of the author's pre-degradation form, but storage only
-     keeps the degraded field type (`:sequence`). The anonymous fn-id is
-     thus unrecoverable from records; it re-hashes to a new (equivalent)
-     anonymous identity. Named types and inline `[:fn …]` (whose form is
-     kept in `:constraint`) are unaffected.
-   - **HOF owner-disambiguation** — `resolve-slot-owner` resolves an
-     equivalent binding (`{:coll :some-filter}`) to a different OWNER
-     fn-slot depending on the surrounding def set. The exported EDN is
-     the author's own form; the parser simply re-picks. The binding
-     still binds the same ref to the same logical arg.
-
-   ## Pure core + storage adapter
-
-   `records->fn-defs` is a pure function of records, testable with no DB.
-   Stored entities ARE records (same keyword keys), modulo transforms the
-   storage layer owns: the codec restores JSONB on read (constraint /
-   value / effects), and `namespace-id` is a UUID (parse uses the
-   dotted path). The
-   `graph->records` adapter (below) reads the live graph — resolving the
-   versioned per-branch view and reversing namespace-id — and
-   `export-graph` resolves compositions through the structured body reader.
-   Because of the codec transforms, a live-graph export matches the
-   in-memory export up to those storage normalisations, and re-parsing it
-   is a fixpoint (see the e2e test).
-
-   ## Relationship to `crud.type-check/reconstruct-fn-def`
-
-   That helper also turns stored rows into an EDN fn-def, but only for
-   COMPOSED fns and only as much as the type-checker needs (it drops the
-   list-closed distinction, PB' own-slots, type-rows, namespace, and
-   effects). This namespace is the faithful, all-roles inverse; the two
-   should eventually converge on this core."
+  "Export declarations and dependency facts from a branch snapshot.
+   Composition bodies are supplied by the structured graph exporter."
   (:require
     [clojure.string :as str]
-    [graphden.executor.compile.lookups :as compile-lookups]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.protocol.graph :as graph]
     [graphden.storage.tx :as tx]
-    [graphden.types.core :as types]
     [graphden.util.ns-path :as ns-path]
     [graphden.versioning.graph-rows :as graph-rows]
     [graphden.versioning.read-snapshot :as snapshot]))
@@ -103,8 +36,7 @@
                       (frequencies (keep :name fns)))
      :slots    (into {} (map (juxt :id identity)) (:slot by-kind))
      :fn-slots (group-by :fn-id (:fn-slot by-kind))
-     :bindings (group-by :fn-id (:binding by-kind))
-     :items    (group-by :binding-id (:binding-list-item by-kind))}))
+     :input-bindings (group-by :fn-id (:input-binding by-kind))}))
 
 
 (defn- ref-kw
@@ -127,30 +59,6 @@
       (if (contains? (:dup-names ctx) n)
         (keyword (or (:namespace-id f) "") n)
         (keyword n)))))
-
-
-(def ^:private rich-type-of-id-fn
-  (delay (requiring-resolve 'graphden.executor.registry.core/rich-type-of-id)))
-
-
-(defn- hidden-resolver?
-  "Is `resolver-fn-id` a resolver whose registered RETURN carries a
-   hide-result marker (`:vault-get` → `[:secret :text]`, or any future
-   graph-declared marker)? Keyed by ID through the registry — the old
-   name comparison (`= :vault-get (ref-kw …)`) broke the moment ANY
-   namespace defined a same-named composed fn: `ref-kw` qualifies
-   duplicated bares, the `=` missed, and the secret binding was
-   emitted as a generic resolver form that `strip-secret-paths` and
-   the `:secrets` manifest never saw — leaking vault topology into
-   shared bundles while the header claimed `:secret-paths-included?
-   false`. nil-safe: unknown/absent registry entries → false (the
-   generic resolver emission is correct for non-hidden resolvers)."
-  [resolver-fn-id]
-  (boolean
-    (when resolver-fn-id
-      (some-> (@rich-type-of-id-fn resolver-fn-id)
-              :return
-              types/contains-hide-result-marker?))))
 
 
 (defn- slots-of
@@ -239,18 +147,6 @@
                  (slots-of fn-id ctx))))
 
 
-(defn- pb-own-slot-spec
-  "Surface form for a composed fn-def's PB' own-slot declaration. Unlike
-   `arg-spec`, this ALWAYS emits the explicit `{:type T …}` map — the
-   parser's `own-slot-declaration?` only recognises an own-slot when the
-   arg-value is a map carrying `:type`; a bare keyword would re-parse as
-   a binding on a non-existent inherited slot."
-  [slot ctx]
-  (cond-> {:type (declared-type slot ctx)}
-    (false? (:required slot)) (assoc :required false)
-    (some? (:description slot)) (assoc :description (:description slot))))
-
-
 (defn- export-type-row
   "Emit the type-defining key for a non-composed fn-row, dispatching on
    the role-table discriminators. Returns a partial fn-def map (without
@@ -300,266 +196,12 @@
       :else {})))
 
 
-;; =============================================================================
-;; Composed fn-def reconstruction (parents + :args)
-;; =============================================================================
-
-(defn- meaningful-binding?
-  "True iff a binding row carries any authored field — i.e. it is NOT
-   the empty companion row that an `{:as …}` rename leaves on its
-   source slot."
-  [b]
-  (or (:value-present b)
-      (:ref-fn-id b)
-      (:type-override-fn-id b)
-      (:list-append b)
-      (:list-closed b)
-      (some? (:required b))
-      (:terminal b)
-      (some? (:description b))))
-
-
-(defn- item->edn
-  "Reverse of `parse/item->record` — a binding-list-item → its EDN
-   element. Refs become a bare keyword (canonical; `{:ref n}` and bare
-   produce the same row).
-
-   Map values are emitted BARE when they carry neither `:ref` nor
-   `:value` at top level — this is load-bearing for POSITIONAL renames
-   (`:items [… {:as :x}]`): the bare `{:as :x}` map both stores as the
-   same list-item value AND lets `collect-exposed-names` re-derive the
-   positional-rename slot. Maps that DO carry `:ref`/`:value` (and bare
-   keyword values, which would be read as a fn-ref) are wrapped in
-   `{:value …}` to survive re-parse intact. Plain scalars stay bare."
-  [item ctx]
-  (let [v (:value item)]
-    (cond
-      (:ref-fn-id item) (ref-kw (:ref-fn-id item) ctx)
-      (and (map? v) (not (contains? v :ref)) (not (contains? v :value))) v
-      (or (keyword? v) (map? v)) {:value v}
-      :else v)))
-
-
-(defn- binding-items
-  [b ctx]
-  (->> (get-in ctx [:items (:id b)])
-       (sort-by :position)
-       (mapv #(item->edn % ctx))))
-
-
-(defn- binding-field-map
-  "Binding fields in explicit MAP form (`{:ref … :value … :append … :type
-   … :required …}`). Used when an `{:as …}` rename forces the map shape
-   so the rename target and the binding fields can share one arg-value.
-   `:type` comes from the binding's OWN type-override — NOT the rename
-   slot's type, which may be an ancestor-pinned default that re-parse
-   re-derives on its own (emitting it would spuriously set a binding
-   type-override the author never wrote)."
-  [b ctx]
-  (let [type-ref (when (:type-override-fn-id b)
-                   (id->type-ref (:type-override-fn-id b) ctx))
-        ;; Hidden-resolver bindings ARE secret-paths — the dedicated
-        ;; wire key keeps the strip/manifest warn-policy seeing them.
-        secret-path? (hidden-resolver? (:resolver-fn-id b))]
-    (cond-> {}
-      (:ref-fn-id b)
-      (assoc :ref (ref-kw (:ref-fn-id b) ctx))
-      ;; A secret binding's stored `:value` is the VAULT PATH, not a
-      ;; literal — emit the dedicated `:secret-path` key so re-parse
-      ;; restores the vault-get resolver instead of degrading the
-      ;; binding to a plain literal carrying the path.
-      secret-path? (assoc :secret-path (:value b))
-      (and (:resolver-fn-id b) (not secret-path?))
-      (assoc :resolver (ref-kw (:resolver-fn-id b) ctx))
-      (and (:value-present b) (not secret-path?)) (assoc :value (:value b))
-      (:list-append b) (assoc :append (binding-items b ctx))
-      ;; A seal needs no items: `{:closed true}` alone is list-append
-      ;; false + list-closed true.
-      (:list-closed b) (assoc :closed true)
-      type-ref (assoc :type type-ref)
-      (some? (:required b)) (assoc :required (:required b))
-      (:terminal b) (assoc :terminal true)
-      (some? (:description b)) (assoc :description (:description b)))))
-
-
-(defn- binding->arg-value
-  "Reverse a binding row (+ its list items) into the EDN arg-value that
-   re-parses to the same record. Emits the canonical surface form for
-   each field combination. `arg-name` is the target slot's name — used
-   to disambiguate a type-override-only binding (which must stay a
-   binding, not become a PB' own-slot)."
-  [b arg-name ctx]
-  (let [items (binding-items b ctx)
-        type-ref (when (:type-override-fn-id b)
-                   (id->type-ref (:type-override-fn-id b) ctx))
-        term? (:terminal b)
-        desc (:description b)
-        core
-        (cond
-          ;; list binding. Bare vector only when nothing else rides on it
-          ;; (parse's bare-vector-on-sequence-slot path leaves
-          ;; list-closed nil); a seal (with or without items), a
-          ;; type-override or `:required` needs the explicit map form.
-          (or (:list-append b) (:list-closed b))
-          (if (and (:list-append b) (nil? (:list-closed b))
-                   (nil? type-ref) (nil? (:required b)))
-            items
-            (binding-field-map b ctx))
-
-          ;; Resolver binding — hidden (`{:secret-path …}`: the stored
-          ;; `:value` is the vault PATH, and the plain `{:value …}` form
-          ;; would silently turn the secret into a path-disclosing literal)
-          ;; or generic (`{:resolver <name> :value V}`, else re-parse
-          ;; degrades it to a literal). The field map carries both, plus
-          ;; any type-override / `:required` on the same binding.
-          (:resolver-fn-id b)
-          (binding-field-map b ctx)
-
-          ;; ref binding (optionally with a type-override / required marker)
-          (:ref-fn-id b)
-          (let [ref-name (ref-kw (:ref-fn-id b) ctx)]
-            (if (or type-ref (some? (:required b)))
-              (cond-> {:ref ref-name}
-                type-ref (assoc :type type-ref)
-                (some? (:required b)) (assoc :required (:required b)))
-              ref-name))
-
-          ;; literal value (value-present). Always {:value …} — safe against
-          ;; keyword/fn-name collisions, and re-parses to value-present.
-          (:value-present b)
-          (cond-> {:value (:value b)}
-            type-ref (assoc :type type-ref)
-            (some? (:required b)) (assoc :required (:required b)))
-
-          ;; metadata-only binding (type-override and/or required narrowing,
-          ;; no value/ref/append). A bare `{:type T}` would be read by the
-          ;; parser as a PB' OWN-SLOT declaration — it must carry a binding
-          ;; marker to stay a binding on the inherited slot. The no-op
-          ;; `:as <arg-name>` is exactly what authors write for this; it
-          ;; pins the override without minting a rename slot (same name →
-          ;; `collect-exposed-names` ignores it).
-          (or type-ref (some? (:required b)))
-          (cond-> {:as arg-name}
-            type-ref (assoc :type type-ref)
-            (some? (:required b)) (assoc :required (:required b)))
-
-          :else {})]
-    ;; Graft the two annotation columns the branches don't carry.
-    ;; Absent → return `core` unchanged (no round-trip regression for
-    ;; the bare-keyword / bare-vector forms). Present → force the map
-    ;; form so `:terminal` / `:description` have somewhere to live; a
-    ;; bare ref becomes `{:ref …}`, a bare list `{:append …}`.
-    (if (and (not term?) (nil? desc))
-      core
-      (let [m (cond
-                (map? core)     core
-                (keyword? core) {:ref core}
-                (vector? core)  {:append core}
-                :else           {:value core})]
-        (cond-> m
-          term?      (assoc :terminal true)
-          (some? desc) (assoc :description desc))))))
-
-
-(defn- export-composed
-  "Reconstruct a composed fn-def's `:parent`/`:parents` + `:args` map.
-   `:args` is assembled from three record sources:
-     1. rename slots (`:as`) — own slots with a `:source-slot-id` and a
-        companion empty binding on that source slot;
-     2. PB' own-slot declarations — own slots with no companion binding;
-     3. bindings on inherited slots — keyed by the target slot's name."
-  [fnr ctx]
-  (let [own-id (:id fnr)
-        lookup {:fn-map (:fns ctx) :slot-map (:slots ctx) :fn-slots-by-fn (:fn-slots ctx)}
-        active-junctions (compile-lookups/active-fn-slots (get-in ctx [:fn-slots own-id]) (:slots ctx))
-        own-slots (keep #(get-in ctx [:slots (:slot-id %)]) active-junctions)
-        owned-slot-ids (into #{} (comp (mapcat #(get-in ctx [:fn-slots %])) (map :slot-id))
-                             (compile-lookups/inheritance-chain* own-id lookup))
-        source-ids #(compile-lookups/scoped-source-slot-ids % (:slots ctx) owned-slot-ids)
-        bindings (get-in ctx [:bindings own-id])
-        binding-by-slot (into {} (map (juxt :slot-id identity)) bindings)
-        ;; rename slots: own slot whose source-slot-id has a companion
-        ;; binding on this fn — that binding pairs with the rename's
-        ;; source. PB' enrichment also sets source-slot-id but leaves NO
-        ;; binding on the source, so the binding check discriminates the
-        ;; two. `rename-by-source` maps source-slot-id → exposed name.
-        rename-slot? (fn [s]
-                       (and (:source-slot-id s)
-                            (some #(contains? binding-by-slot %) (source-ids s))))
-        rename-slots (filter rename-slot? own-slots)
-        rename-by-source (into {}
-                               (mapcat (fn [s]
-                                         (for [source (source-ids s)]
-                                           [source (keyword (:name s))])))
-                               rename-slots)
-        ;; Positional-rename slots: own slots exposed by an `{:as X}`
-        ;; INSIDE a list binding's items (source-slot-id nil — the source
-        ;; is a list position, not a single slot). Their name appears as
-        ;; `:as` in some list-item value map. They are reconstructed from
-        ;; the bare `{:as X}` list item (via `item->edn` +
-        ;; `collect-exposed-names`), NOT as a PB' own-slot declaration.
-        positional-names
-        (into #{}
-              (comp (mapcat (fn [b] (get-in ctx [:items (:id b)])))
-                    (keep (fn [it]
-                            (let [v (:value it)]
-                              (when (and (map? v) (:as v))
-                                (some-> (:as v) keyword))))))
-              bindings)
-        positional-rename? (fn [s]
-                             (and (nil? (:source-slot-id s))
-                                  (contains? positional-names (keyword (:name s)))))
-        ;; PB' own-slots = own slots that are neither scalar- nor
-        ;; positional-rename slots.
-        pb-args
-        (into {}
-              (map (fn [s] [(keyword (:name s)) (pb-own-slot-spec s ctx)]))
-              (remove (some-fn rename-slot? positional-rename?) own-slots))
-        ;; One arg-value per binding, keyed by the (source) slot's name.
-        ;; When the slot is a rename source, force the map form and graft
-        ;; `:as <exposed>` on top of the binding's fields — so a rename
-        ;; that ALSO carries a ref / value / type round-trips as a single
-        ;; `{:as … :ref …}` entry instead of two clobbering ones.
-        binding-args
-        (into {}
-              (keep (fn [b]
-                      (when-let [slot (get-in ctx [:slots (:slot-id b)])]
-                        (let [arg-name (or (some #(compile-lookups/chain-rename-for-slot % (:slot-id b) lookup)
-                                                 (:parent-ids fnr))
-                                           (keyword (:name slot)))]
-                          (if-let [exposed (get rename-by-source (:slot-id b))]
-                            [arg-name (assoc (binding-field-map b ctx) :as exposed)]
-                            ;; A non-meaningful binding is the empty row a
-                            ;; no-op `{:as <same-name>}` leaves on an
-                            ;; inherited slot (an explicit free-arg
-                            ;; re-exposure). Reproduce it with the same
-                            ;; no-op `:as` so the empty binding round-trips.
-                            [arg-name (if (meaningful-binding? b)
-                                        (binding->arg-value b arg-name ctx)
-                                        {:as arg-name})]))))
-                    bindings))
-        parent-names (mapv #(ref-kw % ctx) (:parent-ids fnr))
-        args (merge pb-args binding-args)]
-    (cond-> (if (= 1 (count parent-names))
-              {:parent (first parent-names)}
-              {:parents parent-names})
-      (seq args) (assoc :args args)
-      (:return-type-fn-id fnr)
-      (assoc :return-type (id->type-ref (:return-type-fn-id fnr) ctx)))))
-
-
-;; =============================================================================
-;; Top-level
-;; =============================================================================
-
 (defn- fn-row->fn-def
   "One stored fn-row → its fns.edn fn-def map. Anonymous rows (no name)
    are NOT emitted as top-level defs — they are inlined into type refs
    by `id->type-ref`."
   [fnr ctx]
-  (let [body (if (seq (:parent-ids fnr))
-               (export-composed fnr ctx)
-               (export-type-row fnr ctx))]
+  (let [body (export-type-row fnr ctx)]
     (cond-> (assoc body :name (keyword (:name fnr)))
       (:namespace-id fnr) (assoc :namespace (:namespace-id fnr))
       (:description fnr)   (assoc :description (:description fnr))
@@ -575,15 +217,13 @@
 
 
 (defn records->fn-defs
-  "Convert a flat record seq back into a vector of fns.edn fn-def maps.
-   Inverse of `records.parse/parse-module` at the records level:
-
-     (= (parse-module (records->fn-defs (parse-module fns)))
-        (parse-module fns))
-
-   Skips primitive rows and anonymous (name-less) rows — the former are
-   boot data, the latter are reconstructed inline at their use sites."
+  "Reconstruct independent type and native declarations from their rows.
+   A composition needs its checked body and cannot be exported here."
   [records]
+  (when-not (every? #(and (#{:fn :fn-slot :slot} (:kind %))
+                          (empty? (:parent-ids %)) (nil? (:input-type-fn-id %))) records)
+    (throw (ex-info "Expected standalone declarations"
+                    {:type :package-error/input-format :code :expected-declarations})))
   (let [ctx (index-records records)]
     (->> (vals (:fns ctx))
          (remove #(contains? prim-id->kw (:id %)))
@@ -596,21 +236,6 @@
          (sort-by (juxt #(str (:namespace %)) #(str (:name %))))
          vec)))
 
-
-;; =============================================================================
-;; Storage adapter — live graph → records
-;; =============================================================================
-;;
-;; `records->fn-defs` is a pure function of records. Stored entities ARE
-;; records (same keyword keys) once we (a) tag each with its `:kind` and
-;; (b) reverse `namespace-id` from a UUID back to the dotted path the
-;; parser keys fn-ids on. The storage codec already restores `:constraint`
-;; / `:value` / `:expects-effects` from JSONB on read, so no decode work
-;; is needed here.
-;;
-;; Layering note: the 5-table read is `versioning.graph-rows/read-all`,
-;; the one below-crud definition `layout.data` and `crud.types-api` share
-;; — no dependency up into the editor/layout layer.
 
 (defn- ns-id->path-map
   "Map every `:ns` row id → its dotted path (`core.arithmetic`), walking
@@ -636,9 +261,9 @@
 
 
 (defn- rows->records
-  "Tag the five raw-row tables into the flat record shape and reverse
+  "Tag the raw graph tables into the flat record shape and reverse
    each fn-row's `namespace-id` to its dotted path via `ns-path`."
-  [{:keys [fns slots fn-slots bindings list-items]} ns-path]
+  [{:keys [fns slots fn-slots input-bindings]} ns-path]
   (vec
     (concat
       (map (fn [f]
@@ -646,13 +271,12 @@
                     :namespace-id (get ns-path (:namespace-id f)))) fns)
       (map #(assoc % :kind :slot) slots)
       (map #(assoc % :kind :fn-slot) fn-slots)
-      (map #(assoc % :kind :binding) bindings)
-      (map #(assoc % :kind :binding-list-item) list-items))))
+      (map #(assoc % :kind :input-binding) input-bindings))))
 
 
 (defn graph->records
   "Read the live graph from `storage` into the flat, `:kind`-tagged
-   record shape `records->fn-defs` consumes. Reverses each fn-row's
+   records used for dependency analysis. Reverses each fn-row's
    `namespace-id` UUID to its dotted path so re-parse re-derives the same
    deterministic fn-ids. A caller already holding the namespace rows for
    the same snapshot can supply them instead of reading them again."
@@ -663,28 +287,17 @@
 
 
 (defn- without-concealed-fns
-  "`seen` (the view-impl-concealed dump of `raw`) minus every fn whose
-   composition the concealment actually stripped — blanked parent-ids or
-   dropped bindings. A whole-graph export is a RE-LOADABLE bundle, so a
-   signature-only fn-def must not ride in it (re-importing it would
-   overwrite the real fn with an empty one); a fn with nothing to strip
-   exports exactly as it is either way. Identity when nothing was hidden."
+  "Exclude signature-only compositions from reloadable exports."
   [raw seen]
   (if (identical? raw seen)
     raw
-    (let [kept-bindings (into #{} (map :id) (:bindings seen))
-          seen-parents (into {} (map (juxt :id :parent-ids)) (:fns seen))
-          stripped (into (into #{}
-                               (keep (fn [r]
-                                       (when (and (seq (:parent-ids r))
-                                                  (empty? (get seen-parents (:id r))))
-                                         (:id r))))
-                               (:fns raw))
-                         (comp (remove (comp kept-bindings :id)) (map :fn-id))
-                         (:bindings raw))]
+    (let [parents (into {} (map (juxt :id :parent-ids)) (:fns seen))
+          stripped (into #{} (keep (fn [{:keys [id parent-ids]}]
+                                     (when (and (seq parent-ids) (empty? (parents id))) id)))
+                         (:fns raw))]
       (-> seen
-          (update :fns (fn [fs] (filterv #(not (contains? stripped (:id %))) fs)))
-          (update :fn-slots (fn [xs] (filterv #(not (contains? stripped (:fn-id %))) xs)))))))
+          (update :fns #(filterv (complement (comp stripped :id)) %))
+          (update :fn-slots #(filterv (complement (comp stripped :fn-id)) %))))))
 
 
 (defn export-graph
@@ -853,10 +466,6 @@
                            (comp (filter #(under-ns? (:namespace-id %) root))
                                  (map :id))
                            (vals (:fns ctx)))
-        structured (filter #(get-in ctx [:fns % :input-type-fn-id]) owned-fn-ids)
-        edges (mapcat #(sp/query-entities storage :input-binding {:fn-id (vec %)})
-                      (partition-all 256 structured))
-        ctx (assoc ctx :input-bindings (group-by :fn-id edges))
         ;; name index for resolving constraint type-name keywords → ns(s).
         ;; A name can be defined in SEVERAL namespaces (ADR-identity-model
         ;; stage 5: names are per-namespace), so key to the SET of defining

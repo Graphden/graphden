@@ -6,19 +6,16 @@
   (:require
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing]]
-    [graphden.executor.composition.deps :as deps]
-    [graphden.packages.export :as export]
     [graphden.packages.git-format :as gf]
-    [graphden.packages.loader :as loader]
-    [graphden.packages.records.parse :as parse]))
+    [graphden.packages.loader :as loader]))
 
 
 (def ^:private fixture
-  [{:name :alpha :namespace "acme.demo" :parent :add :args {:nums [1 2]}}
+  [{:name :alpha :namespace "acme.demo" :parent :add :bind {:nums [:value [1 2]]}}
    {:name :beta :namespace "acme.demo" :parent :alpha
-    :args {:nums {:append [3]}} :description "extends alpha"}
-   {:name :gamma :namespace "acme.other" :parent :const :args {:value "s"}}
-   {:name :rooty :parent :const :args {:value 42}}])
+    :bind {:nums [:value [1 2 3]]} :description "extends alpha"}
+   {:name :gamma :namespace "acme.other" :parent :const :bind {:value [:value "s"]}}
+   {:name :rooty :parent :const :bind {:value [:value 42]}}])
 
 
 (deftest lays-out-one-module-file-per-namespace-plus-manifest
@@ -68,22 +65,13 @@
 
 
 (deftest corpus-text-fixpoint
-  ;; The whole first-party corpus survives graph → text files → graph:
-  ;; parse(files->bundle(bundle->files(export))) == parse(export). This is
-  ;; the property the git storage story rests on.
-  (let [packages (loader/load-packages ["core" "web" "app" "registry" "mcp"])
-        all-defs (vec (concat (map (fn [[nm d]] (assoc d :name nm)) (:base-fn-defs packages))
-                              (:fn-defs packages)))
-        sorted (deps/topological-sort all-defs)
-        bundle (export/records->fn-defs (parse/parse-module sorted))
+  (let [packages (loader/read-declarations ["core" "web" "app" "registry" "mcp"])
+        bundle (into (:fn-defs packages) (vals (:base-fn-defs packages)))
         files (gf/bundle->files bundle)
         back (gf/files->bundle files)]
     (testing "nothing gained or lost through the text layout"
       (is (= (count bundle) (count back)))
       (is (= (set bundle) (set back))
           "the text layout is lossless at the def level"))
-    (testing "the corpus re-parses identically after the text round-trip"
-      (is (= (set (parse/parse-module (vec bundle)))
-             (set (parse/parse-module (vec back))))))
     (testing "byte stability on the full corpus"
       (is (= files (gf/bundle->files bundle))))))

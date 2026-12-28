@@ -16,8 +16,8 @@
 (def ^:private base
   [{:name :greet :namespace "pkg" :args {:who :text :loud {:type :bool :required false}} :return-type :text}
    {:name :user :namespace "pkg" :type {:id :uuid :nick :text}}
-   {:name :hello :namespace "pkg" :parent :greet :args {:who {:value "world"} :loud {:as :shout}}}
-   {:name :_helper :namespace "pkg" :parent :greet :args {:who {:value "x"}}}])
+   {:name :hello :namespace "pkg" :parent :greet :bind {:who [:value "world"]} :configure {[:loud] {:public-name "shout"}}}
+   {:name :_helper :namespace "pkg" :parent :greet :bind {:who [:value "x"]}}])
 
 
 (deftest identical-and-additive-versions-are-compatible
@@ -29,8 +29,8 @@
                 :return-type [:refine :text [:matches "\\S"]]}
                {:name :user :namespace "pkg" :type {:id :uuid :nick :text :bio {:type :text :required false}}}
                {:name :hello :namespace "pkg" :parent :greet
-                :args {:who {:value "world"} :loud {:as :shout} :suffix {:value "!"}}}
-               {:name :wave :namespace "pkg" :parent :greet :args {:who {:value "hi"}}}]]
+                :bind {:who [:value "world"] :suffix [:value "!"]} :configure {[:loud] {:public-name "shout"}}}
+               {:name :wave :namespace "pkg" :parent :greet :bind {:who [:value "hi"]}}]]
       (is (= [] (compat/breaking-changes base new)))))
   (testing "private fn-defs never count"
     (is (= [] (compat/breaking-changes base (remove #(= :_helper (:name %)) base))))))
@@ -60,28 +60,26 @@
 (deftest composed-fn-def-contract-changes-are-breaking
   (testing "parents changed"
     (is (= [[:parents-changed :hello nil]]
-           (kinds [{:name :hello :namespace "pkg" :parent :greet :args {:who {:value "w"}}}]
-                  [{:name :hello :namespace "pkg" :parent :shout :args {:who {:value "w"}}}]))))
+           (kinds [{:name :hello :namespace "pkg" :parent :greet :bind {:who [:value "w"]}}]
+                  [{:name :hello :namespace "pkg" :parent :shout :bind {:who [:value "w"]}}]))))
   (testing "a binding dropped → the consumer now has to supply the arg"
     (is (= [[:arg-unbound :hello :who]]
-           (kinds [{:name :hello :namespace "pkg" :parent :greet :args {:who {:value "w"} :loud {:value true}}}]
-                  [{:name :hello :namespace "pkg" :parent :greet :args {:loud {:value true}}}]))))
+           (kinds [{:name :hello :namespace "pkg" :parent :greet :bind {:who [:value "w"] :loud [:value true]}}]
+                  [{:name :hello :namespace "pkg" :parent :greet :bind {:loud [:value true]}}]))))
   (testing "a rename's public name changed"
     (is (= [[:arg-renamed :hello :loud]]
-           (kinds [{:name :hello :namespace "pkg" :parent :greet :args {:loud {:as :shout}}}]
-                  [{:name :hello :namespace "pkg" :parent :greet :args {:loud {:as :yell}}}]))))
-  (testing "an own-slot declaration narrowed; a metadata-only `{:as k …}` override is not a rename"
+           (kinds [{:name :hello :namespace "pkg" :parent :greet :configure {[:loud] {:public-name "shout"}}}]
+                  [{:name :hello :namespace "pkg" :parent :greet :configure {[:loud] {:public-name "yell"}}}]))))
+  (testing "an input narrowed"
     (is (= [[:arg-narrowed :hello :n]]
-           (kinds [{:name :hello :namespace "pkg" :parent :greet :args {:n {:type :int} :loud {:as :loud :required false}}}]
-                  [{:name :hello :namespace "pkg" :parent :greet :args {:n {:type [:refine :int [:> 0]]} :loud {:as :loud}}}]))))
-  (testing "dropping a no-op `{:as k}` / metadata-only override leaves the arg as free as before"
-    (is (= [] (compat/breaking-changes
-                [{:name :hello :namespace "pkg" :parent :greet
-                  :args {:who {:as :who} :loud {:as :loud :type :bool} :n {:as :n :required true}}}]
-                [{:name :hello :namespace "pkg" :parent :greet :args {}}]))))
+           (kinds [{:name :hello :parent :greet :input {:n :int}}]
+                  [{:name :hello :parent :greet :input {:n [:refine :int [:> 0]]}}]))))
+  (testing "removing an unchanged public name preserves the contract"
+    (is (empty? (kinds [{:name :hello :parent :greet :configure {[:n] {:public-name "n"}}}]
+                       [{:name :hello :parent :greet}]))))
   (testing "role flip"
     (is (= [[:role-changed :hello nil]]
-           (kinds [{:name :hello :namespace "pkg" :parent :greet :args {}}]
+           (kinds [{:name :hello :namespace "pkg" :parent :greet :bind {}}]
                   [{:name :hello :namespace "pkg" :args {:x :int} :return-type :int}])))))
 
 
@@ -112,14 +110,14 @@
                 [{:name :fetch :namespace "pkg" :args {:u :text} :return-type :text :expects-effects [:network]}]))))
   (testing "a composed fn-def's contract grows, or is dropped altogether"
     (is (= [[:effect-added :hello nil]]
-           (kinds [{:name :hello :namespace "pkg" :parent :greet :args {} :expects-effects []}]
-                  [{:name :hello :namespace "pkg" :parent :greet :args {} :expects-effects [:network]}])))
+           (kinds [{:name :hello :namespace "pkg" :parent :greet :bind {} :expects-effects []}]
+                  [{:name :hello :namespace "pkg" :parent :greet :bind {} :expects-effects [:network]}])))
     (is (= [[:effect-added :hello nil]]
-           (kinds [{:name :hello :namespace "pkg" :parent :greet :args {} :expects-effects []}]
-                  [{:name :hello :namespace "pkg" :parent :greet :args {}}])))
+           (kinds [{:name :hello :namespace "pkg" :parent :greet :bind {} :expects-effects []}]
+                  [{:name :hello :namespace "pkg" :parent :greet :bind {}}])))
     (is (= [] (compat/breaking-changes
-                [{:name :hello :namespace "pkg" :parent :greet :args {}}]
-                [{:name :hello :namespace "pkg" :parent :greet :args {} :expects-effects [:network]}]))
+                [{:name :hello :namespace "pkg" :parent :greet :bind {}}]
+                [{:name :hello :namespace "pkg" :parent :greet :bind {} :expects-effects [:network]}]))
         "no contract before → nothing was promised"))
   (testing "effect-added works on a real export round trip"
     (let [old [{:name :fetch :namespace "pkg" :args {:u :text} :return-type :text :expects-effects [:network]}]
@@ -135,3 +133,13 @@
            (compat/incompatible-dependency-bumps [{:name "util" :version "0.3.1"}] [{:name "util" :version "0.4.0"}]))
         "below 1.0 the minor is the compatibility line")
     (is (= [] (compat/incompatible-dependency-bumps [{:name "lib" :version "1.2.0"}] [{:name "lib" :version "1.9.3"}])))))
+
+
+(deftest nested-input-change-preserves-its-full-path
+  (let [old {:name :sample :parent :lib/base :bind {:profile {:name [:ref :lib/name]}}}
+        path [:profile :name]]
+    (is (empty? (compat/fn-def-changes old (assoc old :bind {:profile [:value {:name "Sam"}]}))))
+    (is (= [path] (mapv :path (compat/fn-def-changes old (dissoc old :bind)))))
+    (is (= [{:kind :arg-renamed :fn :sample :arg :profile :path path :old "name" :new "display"}]
+           (compat/fn-def-changes (dissoc old :bind)
+                                  (assoc (dissoc old :bind) :configure {path {:public-name "display"}}))))))

@@ -14,6 +14,7 @@
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.execution-api :as execution-api]
     [graphden.test-infra.impls :as impls]
+    [graphden.test-infra.queue-graph :as queue]
     [graphden.test-infra.wait :as wait]))
 
 
@@ -41,21 +42,24 @@
   (let [{:keys [ctx storage]} *bootstrap*
         _ (setup/sync-and-invalidate!
             ctx storage
-            [;; The handler parses the payload as JSON: a JSON string returns
-             ;; (→ ack), anything else throws (→ nack). The message arrives
-             ;; under `message`; `:to-str` keeps the slot type honest.
-             {:name :_qe-payload-text :parent :to-str
-              :args {:value {:parent :get :args {:coll {:as :message} :key {:value :payload} :default nil}}}}
-             {:name :qe-handle :parent :parse-json
-              :args {:string :_qe-payload-text :keywordize true}}
-             ;; A fast-failing nack so the test sees the retry at once.
-             {:name :_qe-nack :parent :queue-nack
-              :args {:retry-ms 0 :max-attempts 2}}
-             {:name :_qe-take :parent :queue-take
-              :args {:batch 10 :visibility-ms 30000 :wait-ms 300}}
-             {:name :qe-worker :parent :pg-queue-consumer
-              :args {:queue "qe-orders" :handler :qe-handle
-                     :take :_qe-take :nack :_qe-nack}}])
+            [(queue/payload-reader :_qe-payload)
+             {:name :_qe-payload-text :parent :core.strings/to-str
+              :bind {:value [:ref :_qe-payload]}}
+             (queue/handler [:string :value :message]
+                            {:name :qe-handle :parent :core.system/parse-json
+                             :bind {:string [:ref :_qe-payload-text]
+                                    :keywordize [:value true]}})
+             {:name :_qe-nack :parent :storage.queue/queue-nack
+              :bind {:retry-ms [:value 0] :max-attempts [:value 2]}}
+             {:name :_qe-take :parent :storage.queue/queue-take
+              :bind {:queue [:value "qe-orders"] :batch [:value 10]
+                     :visibility-ms [:value 30000] :wait-ms [:value 300]}}
+             {:name :_qe-extend :parent :storage.queue/queue-extend
+              :bind {:visibility-ms [:value 30000]}}
+             {:name :qe-worker :parent :storage.queue/queue-consumer
+              :bind {:handler [:ref :qe-handle] :take [:ref :_qe-take]
+                     :ack [:ref :storage.queue/queue-ack]
+                     :nack [:ref :_qe-nack] :extend [:ref :_qe-extend]}}])
         worker-id (records/fn-id nil :qe-worker)
         svc (sp/create-entity storage :service
                               {:fn-id worker-id :enabled? true
@@ -69,6 +73,7 @@
       (let [good (mapv #(publish! (str "{\"order\":" % "}")) [1 2 3])
             bad (publish! "not json at all")]
         (recon/reconcile-once! ctx running)
+        (when-not (get @running (:id svc)) (throw (ex-info "Queue worker failed to start" {})))
         (testing "the consumer is running with an instance row"
           (is (map? (get @running (:id svc))))
           (is (= 1 (count (sp/query-entities storage :service-instance {:service-id (:id svc)})))))
@@ -127,20 +132,25 @@
   (let [{:keys [ctx storage]} *bootstrap*
         _ (setup/sync-and-invalidate!
             ctx storage
-            [{:name :_qs-payload :parent :get
-              :args {:coll {:as :message} :key {:value :payload} :default nil}}
-             {:name :_qs-report :parent :queue-publish
-              :args {:queue "qs-done" :payload :_qs-payload}}
+            [(queue/payload-reader :_qs-payload)
+             {:name :_qs-report :parent :storage.queue/queue-publish
+              :bind {:queue [:value "qs-done"] :payload [:ref :_qs-payload]}}
              ;; 1.5 s of work against a 600 ms claim.
-             {:name :qs-slow-handle :parent :do
-              :args {:steps [{:parent :sleep :args {:ms 1500}} :_qs-report]}}
-             {:name :_qs-take :parent :queue-take
-              :args {:batch 1 :visibility-ms 600 :wait-ms 200}}
-             {:name :_qs-extend :parent :queue-extend
-              :args {:visibility-ms 600}}
-             {:name :qs-worker :parent :pg-queue-consumer
-              :args {:queue "qs-orders" :handler :qs-slow-handle
-                     :take :_qs-take :extend :_qs-extend :lease-every-ms 200}}])
+             {:name :_qs-sleep :parent :core.concurrency/sleep
+              :bind {:ms [:value 1500]}}
+             (queue/handler [:steps :item-1 :payload :message]
+                            {:name :qs-slow-handle :parent :core.concurrency/do
+                             :bind {:steps [:list-builder {:tail :append-only
+                                                           :items [[:ref :_qs-sleep] [:ref :_qs-report]]}]}})
+             {:name :_qs-take :parent :storage.queue/queue-take
+              :bind {:queue [:value "qs-orders"] :batch [:value 1]
+                     :visibility-ms [:value 600] :wait-ms [:value 200]}}
+             {:name :_qs-extend :parent :storage.queue/queue-extend
+              :bind {:visibility-ms [:value 600]}}
+             {:name :qs-worker :parent :storage.queue/queue-consumer
+              :bind {:handler [:ref :qs-slow-handle] :take [:ref :_qs-take]
+                     :ack [:ref :storage.queue/queue-ack] :nack [:ref :storage.queue/_pg-queue-nack]
+                     :extend [:ref :_qs-extend] :lease-every-ms [:value 200]}}])
         worker-id (records/fn-id nil :qs-worker)
         svc (sp/create-entity storage :service
                               {:fn-id worker-id :enabled? true
@@ -151,6 +161,7 @@
       (let [id ((impls/impl-of :queue-publish)
                 {:queue "qs-orders" :payload {:n 1} :delay-ms 0} ctx)]
         (recon/reconcile-once! ctx running)
+        (when-not (get @running (:id svc)) (throw (ex-info "Queue worker failed to start" {})))
         (wait/wait-for drain-ms #(nil? (sp/read-entity storage :queue-message id)))
         (Thread/sleep 1500)
         (is (nil? (sp/read-entity storage :queue-message id)) "handled and acked")

@@ -4,23 +4,33 @@
   (:require
     [cheshire.core :as json]
     [clojure.test :refer [deftest is use-fixtures]]
-    [graphden.crud.entities :as entities]
-    [graphden.executor.interface :as exec]
+    [graphden.auth.provider :as auth]
+    [graphden.crud.structured-input :as structured]
+    [graphden.crud.structured-input-bind :as bind]
+    [graphden.crud.structured-input-change :as change]
+    [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.test-setup :as setup]
-    [graphden.layout.data :as data]
-    [graphden.layout.graph :as graph]
+    [graphden.input.authoring-principal :as principal]
     [graphden.packages.records :as records]
     [graphden.services.reconciler :as recon]
     [graphden.storage.protocol.core :as sp]
-    [graphden.test-infra.graph-harness :refer [form-req]]
+    [graphden.test-infra.graph-harness :as harness]
     [graphden.test-infra.impls :as impls]
+    [graphden.test-infra.installed-stock :as installed]
+    [graphden.test-infra.queue-graph :as queue]
     [graphden.test-infra.wait :as wait]))
 
 
-(defn- free-arg-entries
+(defn- free-input-names
   [ctx fn-id]
-  (exec/execute-with-named-args ctx (records/fn-id "web.crud" :free-arg-entries)
-                                {:fn-id fn-id}))
+  (runtime/free-arg-ext-names (installed/prepare-branch-local ctx fn-id) fn-id))
+
+
+(defn- bind-field!
+  [ctx owner field expression]
+  (let [command (merge {:fn-id owner :path [field]} expression)
+        preview (bind/preview ctx command)]
+    (is (:committed (bind/bind! ctx (assoc command :expected-state (:expected-state preview)))))))
 
 
 (def ^:dynamic *bootstrap* nil)
@@ -29,7 +39,10 @@
 (use-fixtures :once
   (fn [test-fn]
     (binding [*bootstrap* (setup/bootstrap-crud-graph-from-golden!)]
-      (test-fn)))
+      (principal/with-standalone-request
+        {:auth-provider (auth/single-token-provider "queue-fixture")}
+        {:headers {"authorization" "Bearer queue-fixture"}}
+        test-fn)))
   (impls/impls-fixture "storage" "queue"))
 
 
@@ -38,20 +51,20 @@
         queue (str "lifecycle-" (random-uuid))
         _ (setup/sync-and-invalidate!
             ctx storage
-            [{:name :queue-lifecycle-handler :parent :parse-json
-              :args {:string "not JSON" :keywordize true}}
-             {:name :queue-lifecycle-worker :parent :pg-queue-consumer}])
+            [(queue/payload-reader :_queue-lifecycle-payload)
+             {:name :_queue-lifecycle-json :parent :core.system/parse-json
+              :bind {:string [:value "not JSON"] :keywordize [:value true]}}
+             (queue/handler [:steps :item-0 :message]
+                            {:name :queue-lifecycle-handler :parent :core.concurrency/do
+                             :bind {:steps [:list-builder {:tail :append-only
+                                                           :items [[:ref :_queue-lifecycle-payload]
+                                                                   [:ref :_queue-lifecycle-json]]}]}})
+             {:name :queue-lifecycle-worker :parent :storage.queue/pg-queue-consumer :bind {}}])
         handler-id (records/fn-id nil :queue-lifecycle-handler)
+        parser-id (records/fn-id nil :_queue-lifecycle-json)
         worker-id (records/fn-id nil :queue-lifecycle-worker)
-        slots (into {} (map (juxt :name :slot-id))
-                    (free-arg-entries ctx worker-id))
-        _ (doseq [[name field] [[:queue (str "value=%22" queue "%22")]
-                                [:handler (str "ref-fn-id=" handler-id)]]]
-            (is (= 200 (:status (setup/via-graph
-                                  *bootstrap* :process-create-entity
-                                  (form-req "/api/entities/binding"
-                                            (str "fn-id=" worker-id "&slot-id=" (slots name)
-                                                 "&" field)))))))
+        _ (bind-field! ctx worker-id :queue {:value queue})
+        _ (bind-field! ctx worker-id :handler {:ref-fn-id handler-id})
         service (sp/create-entity storage :service
                                   {:fn-id worker-id
                                    :enabled? true :restart-policy :always :cardinality :singleton})
@@ -61,6 +74,7 @@
     (try
       (recon/reconcile-once! ctx running)
       (is (= 1 (count (instances))))
+      (when-not (get @running (:id service)) (throw (ex-info "Queue worker failed to start" {})))
       ;; Use production retry/attempt defaults, without rebinding a final
       ;; inherited nack reference merely to make a faster fixture.
       (wait/wait-for 60000 #(= "dead" (:state (sp/read-entity storage :queue-message message-id))))
@@ -77,9 +91,12 @@
              (select-keys (sp/read-entity storage :queue-message message-id)
                           [:id :state :attempts :error :payload])))
       (let [literal (first (filter #(= "not JSON" (:value %))
-                                   (sp/query-entities storage :binding {:fn-id handler-id})))]
-        (is (some? literal))
-        (entities/update-entity :binding (:id literal) {:value "{}"} ctx))
+                                   (sp/query-entities storage :input-binding {:fn-id parser-id})))
+            _ (is (some? literal))
+            command {:fn-id parser-id :binding-id (:id literal) :value "{}"}
+            preview (change/preview ctx :edit command)]
+        (is (:committed (change/apply! ctx :edit
+                                       (merge command (select-keys preview [:expected-state :expected-version]))))))
       (sp/update-entity storage :service (:id service) {:enabled? true})
       (recon/reconcile-once! ctx running)
       (wait/wait-for 60000 #(nil? (sp/read-entity storage :queue-message message-id)))
@@ -101,9 +118,10 @@
         message-id ((impls/impl-of :queue-publish)
                     {:queue (str (random-uuid)) :payload {:private "not in state reply"} :delay-ms 0} ctx)
         response (fn [id]
-                   (setup/via-graph *bootstrap* :_partial-queue-message-handler
-                                    {:uri "/partials/queues/message" :request-method :get
-                                     :query-params {"message-id" (str id)}}))]
+                   (binding [harness/*graph* *bootstrap*]
+                     (harness/via-route :partial-queue-message :_partial-queue-message-handler
+                                        {:uri "/partials/queues/message" :request-method :get
+                                         :query-string (str "message-id=" id)})))]
     (try
       (is (= {:id (str message-id) :state "pending" :attempts 0}
              (json/parse-string (:body (response message-id)) true)))
@@ -116,83 +134,69 @@
   (let [{:keys [ctx storage]} *bootstrap*
         _ (setup/sync-and-invalidate!
             ctx storage
-            [{:name :surface-queue-child :parent :pg-queue-consumer}
-             {:name :surface-queue-handler :parent :const :args {:value true}}])
+            [{:name :surface-queue-child :parent :storage.queue/pg-queue-consumer :bind {}}
+             (queue/payload-reader :surface-queue-handler)])
         child (records/fn-id nil :surface-queue-child)
-        entries (free-arg-entries ctx child)
-        slots (into {} (map (juxt :name :slot-id)) entries)
-        lookups (data/build-lookups (data/load-graph-entities-uncached storage))
-        layout (graph/build-graph-elements child {} lookups)
-        holes (filter #(get-in % [:data :isPlaceholder]) (:nodes layout))]
-    (is (= #{:queue :handler} (set (keys slots))))
-    (is (every? (comp not :optional?) entries))
-    (is (= #{"queue" "handler"}
-           (into #{} (comp (filter #(get-in % [:data :isUnset]))
-                           (map #(get-in % [:data :argName])))
-                 (:edges layout))))
-    (is (= 2 (count holes)))
-    (is (= (set (map str (vals slots))) (set (map #(get-in % [:data :slotId]) holes))))
-    (is (every? #(= (str child) (get-in % [:data :fnId])) holes)
-        "The ordinary binder edits the child, never a package's captured function")
-    (is (every? #(nil? (get-in % [:data :bindingId])) holes))
-    (entities/create-entity :binding {:fn-id child :slot-id (:queue slots)
-                                      :value "surface-isolated-queue" :value-present true} ctx)
-    (is (= [:handler] (mapv :name (free-arg-entries ctx child))))
-    (entities/create-entity :binding {:fn-id child :slot-id (:handler slots)
-                                      :ref-fn-id (records/fn-id nil :surface-queue-handler)} ctx)
-    (is (empty? (free-arg-entries ctx child)))
-    (is (empty? (filter #(get-in % [:data :isPlaceholder])
-                        (:nodes (graph/build-graph-elements
-                                  child {} (data/build-lookups
-                                             (data/load-graph-entities-uncached storage)))))))))
+        input (structured/read-input storage child true ctx)]
+    (is (= :available (:status input)))
+    (is (= #{:lease-every-ms :queue :handler} (set (free-input-names ctx child))))
+    (is (= #{[:queue] [:handler]} (into #{} (keep :bind-path) (filter :required-now? (:fields input)))))
+    (is (= [[:lease-every-ms]] (mapv :bind-path (remove :required-now? (:fields input)))))
+    (bind-field! ctx child :queue {:value "surface-isolated-queue"})
+    (is (= #{:lease-every-ms :handler} (set (free-input-names ctx child))))
+    (bind-field! ctx child :handler {:ref-fn-id (records/fn-id nil :surface-queue-handler)})
+    (is (= [:lease-every-ms] (free-input-names ctx child)))
+    (let [bound (structured/read-input storage child true ctx)]
+      (is (= :available (:status bound)))
+      (is (= [[:lease-every-ms]] (mapv :bind-path (:fields bound))))
+      (is (not-any? :required-now? (:fields bound))))
+    (is (= 2 (count (sp/query-entities storage :input-binding {:fn-id child})))
+        "Both input writes belong to the child")))
 
 
 (deftest crud-captured-handler-reaches-traced-call
   (let [{:keys [ctx storage]} *bootstrap*
         _ (setup/sync-and-invalidate!
             ctx storage
-            [{:name :captured-queue-handler :parent :parse-json
-              :args {:string "{}" :keywordize true}}
-             {:name :captured-queue-call :parent :do
-              :args {:steps [:storage.queue/_queue-run-handler]
-                     :item {:value {:id (random-uuid) :trace-id nil
-                                    :parent-execution-id nil}}}}])
+            [(queue/payload-reader :captured-queue-handler)
+             {:name :captured-queue-call :parent :storage.queue/_queue-run-handler
+              :bind {[:trace-id :item] [:project [:item]]
+                     [:parent-execution-id :item] [:project [:item]]
+                     :item [:value {:id (random-uuid) :queue "captured-queue" :payload {}
+                                    :attempts 1 :trace-id nil :parent-execution-id nil}]}}])
         caller (records/fn-id nil :captured-queue-call)
-        handler (records/fn-id nil :captured-queue-handler)
-        entry (first (filter #(= :handler (:name %))
-                             (free-arg-entries ctx caller)))]
-    (is (some? entry))
-    (is (= 200 (:status (setup/via-graph
-                          *bootstrap* :process-create-entity
-                          (form-req "/api/entities/binding"
-                                    (str "fn-id=" caller "&slot-id=" (:slot-id entry)
-                                         "&ref-fn-id=" handler))))))
-    (is (empty? (free-arg-entries ctx caller)))
-    (is (= {} (exec/execute ctx caller {}))
-        "A CRUD binding on the exposed handler view reaches the same callable as a package binding")))
+        handler (records/fn-id nil :captured-queue-handler)]
+    (is (= [:handler] (free-input-names ctx caller)))
+    (bind-field! ctx caller :handler {:ref-fn-id handler})
+    (is (empty? (free-input-names ctx caller)))
+    (is (= {} (installed/execute-branch-local ctx caller {}))
+        "The stored input reaches the traced callable")))
 
 
 (deftest crud-bindings-preserve-independent-renamed-readers
   (let [{:keys [ctx storage]} *bootstrap*
         _ (setup/sync-and-invalidate!
             ctx storage
-            [{:name :queue-capture-left :parent :str-upper
-              :args {:string {:as :left}}}
-             {:name :queue-capture-right :parent :str-upper
-              :args {:string {:as :right}}}
-             {:name :queue-capture-pair :parent :str
-              :args {:parts [:queue-capture-left :queue-capture-right]}}])
-        caller (records/fn-id nil :queue-capture-pair)
-        slots (into {} (map (juxt :name :slot-id))
-                    (free-arg-entries ctx caller))
-        bind! (fn [name value]
-                (setup/via-graph *bootstrap* :process-create-entity
-                                 (form-req "/api/entities/binding"
-                                           (str "fn-id=" caller "&slot-id=" (slots name)
-                                                "&value=%22" value "%22"))))]
-    (is (= #{:left :right} (set (keys slots))))
-    (is (= 200 (:status (bind! :left "l"))))
-    (is (= [:right] (mapv :name (free-arg-entries ctx caller)))
+            [{:name :queue-left-reader :parent :core.strings/str-upper
+              :input {:left {:type :text :required false :description nil}}
+              :bind {:string [:project [:left]]}}
+             {:name :queue-right-reader :parent :core.strings/str-upper
+              :input {:right {:type :text :required false :description nil}}
+              :bind {:string [:project [:right]]}}
+             {:name :queue-capture-pair :parent :core.strings/str
+              :input {:left {:type :text :required false :description nil}
+                      :right {:type :text :required false :description nil}}
+              :alias-sources {:left {:path [:parts :item-0 :left] :type :text}
+                              :right {:path [:parts :item-1 :right] :type :text}}
+              :bind {[:parts :item-0 :left] [:project [:left]]
+                     [:parts :item-1 :right] [:project [:right]]
+                     :parts [:list-builder {:tail :append-only
+                                            :items [[:ref :queue-left-reader]
+                                                    [:ref :queue-right-reader]]}]}}])
+        caller (records/fn-id nil :queue-capture-pair)]
+    (is (= #{:left :right} (set (free-input-names ctx caller))))
+    (bind-field! ctx caller :left {:value "l"})
+    (is (= [:right] (free-input-names ctx caller))
         "Binding one view cannot close its sibling's reader of the same primitive slot")
-    (is (= 200 (:status (bind! :right "r"))))
-    (is (= "LR" (exec/execute ctx caller {})))))
+    (bind-field! ctx caller :right {:value "r"})
+    (is (= "LR" (installed/execute-branch-local ctx caller {})))))

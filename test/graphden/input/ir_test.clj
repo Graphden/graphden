@@ -4399,3 +4399,17 @@
     (is (thrown? clojure.lang.ExceptionInfo (validator/validate! domain {:count "2"})))
     (is (nil? (check (assoc-in binding [:reference :source] address) expressions)))
     (is (nil? (check binding (assoc-in expressions [source :type] :text))))))
+
+
+(deftest callback-cells-allocate-only-on-first-read-and-preserve-lexical-identity
+  (let [created (atom [])
+        fresh (fn [address] (swap! created conj address) (input/value-cell nil))
+        parent (#'frame/callback-cells #{:outer :unused} {} fresh)
+        local (#'frame/callback-cells #{:inner :unused} parent fresh)]
+    (is (= :missing (get local :unknown :missing)))
+    (is (empty? @created))
+    (is (identical? (get local :outer) (parent :outer)))
+    (is (identical? (local :inner) (get local :inner)))
+    (is (nil? @(local :inner)))
+    (is (= [:outer :inner] @created))
+    (is (not (identical? (local :inner) ((#'frame/callback-cells #{:inner} parent fresh) :inner))))))

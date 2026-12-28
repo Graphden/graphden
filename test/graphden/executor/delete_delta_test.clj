@@ -13,7 +13,7 @@
 
 (defn- graph
   [fns]
-  {:fns fns :slots [] :fn-slots [] :bindings [] :list-items []})
+  {:fns fns :slots [] :fn-slots [] :input-edges []})
 
 
 (defn- fixture
@@ -45,7 +45,7 @@
         deleted (graph [{:id :stay}])
         typed (assoc plain :slots [{:id :slot :type-fn-id :gone}]
                      :fn-slots [{:id :junction :fn-id :stay :slot-id :slot}])
-        resolver (assoc plain :bindings [{:id :binding :fn-id :stay :resolver-fn-id :gone}])]
+        resolver (assoc plain :input-edges [{:fn-id :stay :targets #{:gone}}])]
     (doseq [[label before after prior package?]
             [["type row" (graph [{:id :gone :element-fn-id :base} {:id :stay}]) deleted true false]
              ["typed dependent" typed (update typed :fns #(filterv (fn [f] (not= :gone (:id f))) %)) true false]

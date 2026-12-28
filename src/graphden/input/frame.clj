@@ -17,6 +17,7 @@
     (clojure.lang
       MapEntry)
     (java.util
+      HashMap
       IdentityHashMap)))
 
 
@@ -162,8 +163,9 @@
         ;; root literals. A detached invocation owns its lifetime and memo.
         retained (into (or external-addresses #{}) literal-addresses)
         external (when (and detachable? (seq retained))
-                   (update-vals (select-keys frame [:cells :present :input-sources :supplied])
-                                #(select-keys % retained)))
+                   (assoc (update-vals (select-keys frame [:present :input-sources :supplied])
+                                       #(select-keys % retained))
+                          :cells (into {} (keep (fn [a] (when-let [cell (get (:cells frame) a)] [a cell]))) retained)))
         group (when original-mapped-callback? (Object.))
         ;; Only active callbacks access this invocation's table. The
         ;; lifetime check confines them to the owning thread.
@@ -297,6 +299,30 @@
   (if check (input/field-cell #(check value)) (input/value-cell value)))
 
 
+(defn- callback-cells
+  "Allocate a field cell only on its first lookup. Active callbacks run on
+   their owning thread. Detached callers copy the retained cells explicitly."
+  [addresses inherited create]
+  (let [local (HashMap.)
+        lookup (fn [address missing]
+                 (or (HashMap/.get local address)
+                     (if (contains? addresses address)
+                       (let [cell (create address)]
+                         (HashMap/.put local address cell)
+                         cell)
+                       (get inherited address missing))))]
+    (reify
+      clojure.lang.ILookup
+      (valAt [_ address] (lookup address nil))
+
+      (valAt [_ address missing] (lookup address missing))
+
+
+      clojure.lang.IFn
+
+      (invoke [_ address] (lookup address nil)))))
+
+
 (defn- instantiate-frame
   [ir validators scope supplied input-sources parent external ctx]
   (when-not (map? supplied) (ir/reject! :address-map-required {}))
@@ -316,18 +342,20 @@
         supplied (if resolver-values (into supplied resolver-values) supplied)
         present (entry-presence layout supplied (:present inherited {}) (::entries parent))
         frozen (volatile! nil)
-        cell (fn [cells {:keys [address]}]
+        cell (fn [address]
                (let [check (get validators address)]
                  (if (and parent (< 1 (count (second address))) (contains? supplied address)
                           (not (contains? input-sources address))
                           (= :supplied (get-in ir [:expressions address :op])))
-                   (assoc! cells address (supplied-field (get supplied address) check))
+                   (supplied-field (get supplied address) check)
                    (let [read-value (fn []
                                       (when parent (check-callback-lifetime! (:lifetime parent) scope))
                                       (let [value (resolve-expression @frozen address ctx)]
                                         (if check (check value) value)))]
-                     (assoc! cells address (input/field-cell read-value))))))
-        cells (persistent! (reduce cell (transient (:cells inherited {})) presence-program))
+                     (input/field-cell read-value)))))
+        cells (if-let [addresses (and parent (::cell-addresses layout))]
+                (callback-cells addresses (:cells inherited) cell)
+                (into (:cells inherited {}) (map (fn [{:keys [address]}] [address (cell address)])) presence-program))
         frame (cond-> {:ir ir :validators validators :supplied (into (:supplied inherited {}) supplied)
                        :input-sources (into (:input-sources inherited {}) input-sources)
                        :present present :cells cells :scopes scopes :invocation-key (when parent (or (::callback-group parent) (Object.)))
@@ -420,6 +448,14 @@
   "Identify one-shot body readers and typed form outputs once per plan."
   [plan analysis]
   (cond-> (form-boundaries (tuple-keys plan analysis) analysis)
+    (seq (:closures plan))
+    (update :frame-layouts
+            (fn [layouts]
+              (reduce-kv (fn [m scope layout]
+                           (if (= scope (:root-scope plan))
+                             m
+                             (assoc-in m [scope ::cell-addresses] (into #{} (map :address) (:presence-program layout)))))
+                         layouts layouts)))
     (some #(get-in % [:root-entry :request-body-reader?]) (vals (:scopes plan)))
     (assoc ::body-readers true)
     (= hiccup (get-in analysis [:scopes [] :signature :return]))

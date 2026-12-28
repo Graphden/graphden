@@ -51,6 +51,16 @@
                 :append-only? (append-only? descriptor-receipt)})))))
 
 
+(defn linked-builder?
+  "Check the owner, field and exact occurrence before exposing list operands."
+  [link builder]
+  (when-let [origin (identities (:constraint builder))]
+    (and (= [] (:scope-path link))
+         (= (:id builder) (:ref-fn-id link) (:builder-id origin))
+         (= [(:target-id origin)] (:target-path link))
+         (= (:id link) (:binding-id origin)) (= (:fn-id link) (:owner-id origin)))))
+
+
 (defn dependency-ids
   "Follow explicit descriptor FKs even for an empty prefix. Does not read EDN,
    resolve names or require the dependent types to have been loaded already."

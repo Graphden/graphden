@@ -5,9 +5,14 @@
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.crud.value-form :as vf]
+    [graphden.executor.composition.core :as composition]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.access :as access]
+    [graphden.input.list-builder :as builder]
+    [graphden.input.list-records :as lists]
+    [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.types.core :as types]))
 
@@ -98,20 +103,30 @@
     (is (nil? (item-key {:value 0})))))
 
 
+(defn- literal!
+  [storage owner field value]
+  (setup/create-input! storage owner [field] {:expression-kind "value" :value-present true :value value}))
+
+
+(defn- list!
+  [storage owner field values]
+  (let [origin (builder/origin owner field)
+        form [:list-builder {:tail :closed :items (mapv #(vector :value %) values)}]
+        fragment (merge origin (builder/parse-fragment (:binding-id origin) form {} owner))
+        records (lists/materialize-chain [fragment] {:type [:list :any] :type-id (ids/primitive-fn-id :sequence)} {})]
+    (binding [access/*package-input-types* (into {} (keep #(when (:input-type-fn-id %) [(:id %) (:input-type-fn-id %)])) records)]
+      (composition/write-records! storage (remove #(= :input-binding (:kind %)) records) {}))
+    (doseq [{:keys [fn-id id] :as row} records :when (= :input-binding (:kind row))]
+      (access/with-binding-write fn-id id #(sp/create-entity storage :input-binding (dissoc row :kind))))
+    (into [{:id (:binding-id fragment)}] (:items fragment))))
+
+
 (deftest nav-item-type-test
   (let [storage (setup/create-test-storage)]
     (try
       (let [slot (setup/create-slot! storage "path" :sequence)
             fr   (setup/create-base-fn! storage "nav-owner")
-            bnd  (sp/create-entity storage :binding
-                                   {:fn-id (:id fr) :slot-id (:id slot)
-                                    :list-append true})
-            i0   (sp/create-entity storage :binding-list-item
-                                   {:binding-id (:id bnd) :position 0
-                                    :value :user :literal true})
-            i1   (sp/create-entity storage :binding-list-item
-                                   {:binding-id (:id bnd) :position 1
-                                    :value :name :literal true})
+            [bnd i0 i1] (list! storage (:id fr) (:id slot) [:user :name])
             nav  {:user {:name :text :age :int}}]
         (testing "the first segment keys into the root structure"
           (is (= [:refine :keyword [:in [:user]]]
@@ -137,16 +152,16 @@
       (testing "with a binding-id, reads the literal on the binding row"
         (let [slot (setup/create-slot! storage "cv1" :int)
               fr   (setup/create-base-fn! storage "cv-owner-1")
-              b    (setup/bind-value! storage (:id fr) (:id slot) 42)]
+              b    (literal! storage (:id fr) (:id slot) 42)]
           (is (= 42 (current-value storage {:binding-id (:id b)})))))
-      (testing "with an item-id, reads the list-item row — not the binding"
+      (testing "a list operand belongs to one exact binding"
         (let [slot (setup/create-slot! storage "cv2" :sequence)
               fr   (setup/create-base-fn! storage "cv-owner-2")
-              b    (sp/create-entity storage :binding
-                                     {:fn-id (:id fr) :slot-id (:id slot)
-                                      :list-append true})
-              it   (sp/create-entity storage :binding-list-item
-                                     {:binding-id (:id b) :position 0 :value 7})]
+              [b it] (list! storage (:id fr) (:id slot) [7])
+              other (setup/create-base-fn! storage "cv-owner-3")
+              [link item] (list! storage (:id other) (:id slot) [false])]
+          (is (false? (current-value storage {:binding-id (:id link) :item-id (:id item)})))
+          (is (nil? (current-value storage {:binding-id (:id b) :item-id (:id item)})))
           (is (= 7 (current-value storage {:binding-id (:id b)
                                            :item-id (:id it)})))))
       (testing "an unbound free-arg (no ids) has no current value"
@@ -164,19 +179,17 @@
       (testing "a primitive-typed slot resolves to its primitive"
         (let [slot (setup/create-slot! storage "n" :int)
               fr   (setup/create-base-fn! storage "owner-1")
-              b    (setup/bind-value! storage (:id fr) (:id slot) 5)]
+              b    (literal! storage (:id fr) (:id slot) 5)]
           (is (= :int (vf/resolve-slot-effective-type
                         storage {:binding-id (:id b)})))))
 
       (testing "an explicit type-override pin wins over the slot's type"
         (let [slot (setup/create-slot! storage "n2" :int)
               fr   (setup/create-base-fn! storage "owner-2")
-              b    (sp/create-entity storage :binding
-                                     {:fn-id (:id fr)
-                                      :slot-id (:id slot)
-                                      :value 5
-                                      :type-override-fn-id
-                                      (get setup/primitive-fn-ids :text)})]
+              b    (setup/create-input! storage (:id fr) [(:id slot)]
+                                        {:expression-kind "value" :value-present true :value 5
+                                         :type-override-fn-id
+                                         (get setup/primitive-fn-ids :text)})]
           (is (= :text (vf/resolve-slot-effective-type
                          storage {:binding-id (:id b)})))))
 
@@ -191,18 +204,20 @@
               parent (setup/create-base-fn! storage "pinned-parent")
               child (sp/create-entity storage :fn
                                       {:name "pinned-child" :parent-ids [(:id parent)]})
-              _ (sp/create-entity storage :binding
-                                  {:fn-id (:id parent) :slot-id (:id slot)
-                                   :type-override-fn-id (get setup/primitive-fn-ids :text)})
-              binding (setup/bind-value! storage (:id child) (:id slot) "hello")]
+              _ (setup/create-input! storage (:id parent) [(:id slot)]
+                                     {:value-present false
+                                      :type-override-fn-id (get setup/primitive-fn-ids :text)})
+              binding (literal! storage (:id child) (:id slot) "hello")]
           (is (= :text (vf/resolve-slot-effective-type storage {:binding-id (:id binding)})))
           (let [provenance (vf/slot-type-provenance storage {:binding-id (:id binding)})]
             (is (= :override (:winner provenance)))
             (is (= (:id parent) (get-in provenance [:tiers 0 :source :fn-id]))))
-          (sp/update-entity storage :binding (:id binding)
-                            {:type-override-fn-id (get setup/primitive-fn-ids :int)})
-          (is (= :int (vf/resolve-slot-effective-type storage {:binding-id (:id binding)})))
-          (sp/update-entity storage :binding (:id binding) {:type-override-fn-id nil})
+          (let [pin! (fn [id]
+                       (access/with-binding-write (:id child) (:id binding)
+                                                  #(sp/update-entity storage :input-binding (:id binding) {:type-override-fn-id id})))]
+            (pin! (get setup/primitive-fn-ids :int))
+            (is (= :int (vf/resolve-slot-effective-type storage {:binding-id (:id binding)})))
+            (pin! nil))
           (is (= :text (vf/resolve-slot-effective-type storage {:binding-id (:id binding)})))))
 
       (testing "a list-item resolves to the list's element type"
@@ -211,7 +226,7 @@
                                          :element-fn-id (get setup/primitive-fn-ids :int)})
               slot    (setup/create-slot! storage "items" (:id list-fn))
               fr      (setup/create-base-fn! storage "owner-4")
-              b       (setup/bind-value! storage (:id fr) (:id slot) [])]
+              b       (literal! storage (:id fr) (:id slot) [])]
           (is (= :int (vf/resolve-slot-effective-type
                         storage {:binding-id (:id b)
                                  :item-id (random-uuid)})))))
@@ -225,9 +240,7 @@
                      :owner-5 {:return :any
                                :args {:children [:list :hiccup-node]}
                                :effects #{}})
-              b    (sp/create-entity storage :binding
-                                     {:fn-id (:id fr) :slot-id (:id slot)
-                                      :list-append true})]
+              [b] (list! storage (:id fr) (:id slot) [])]
           (binding [types/*type-aliases-override* (atom {})]
             (let [resolve-item #(vf/resolve-slot-effective-type storage {:binding-id (:id b) :item-id (random-uuid)})]
               (is (= :hiccup-node (resolve-item)) "Preserve an unregistered element alias")
@@ -280,36 +293,17 @@
 ;; ============================================================================
 
 (defn- forms-ctx
-  "Seed `storage` with a minimal value-form forms package — the
-   `vf-const` identity base-fn, the leaf form-fn `:const` rows, and the
-   `_value-form-registry` dispatch list — and return an executor ctx
-   over it. Enough to drive the ctx-backed stages without loading the
-   real `app.forms` package. The 2-arity overrides the registry row's
-   value so parse-shape tests can seed non-default entries."
+  "Read registry values through the executor and the stored V2 literal."
   ([storage]
    (forms-ctx storage
               [["text" "_form-text"] ["int" "_form-number"]
                ["numeric" "_form-number"] ["any" "_form-json"]]))
   ([storage registry-value]
-   (exec/register-base-fn! :vf-const (setup/fn-impl [value] value))
-   (let [const (setup/create-base-fn! storage "vf-const")
-         vslot (setup/create-slot! storage "value" :any)
-         _     (setup/attach-slot! storage (:id const) (:id vslot) 0)
-         form! (fn [nm hiccup]
-                 (let [f (setup/create-composed-fn! storage nm (:id const))]
-                   (setup/bind-value! storage (:id f) (:id vslot) hiccup)
-                   f))]
-     (form! "_form-text"
-            ["input" {"type" "text" "class" "arg-value-edit-input"
-                      "data-form-field" "" "data-field-kind" "text"}])
-     (form! "_form-number"
-            ["input" {"type" "number" "class" "arg-value-edit-input"
-                      "data-form-field" "" "data-field-kind" "number"}])
-     (form! "_form-json"
-            ["textarea" {"class" "arg-value-edit-input"
-                         "data-form-field" "" "data-field-kind" "json"}])
-     (form! "_value-form-registry" registry-value)
-     (exec/create-context {:storage storage}))))
+   (let [owner (setup/create-base-fn! storage "_value-form-registry")
+         slot (setup/create-slot! storage "value" :any)
+         row (literal! storage (:id owner) (:id slot) registry-value)
+         read! (fn [_ _] (vf/current-value storage {:binding-id (:id row)}))]
+     (assoc (exec/create-context {:storage storage}) :compiled-registry (atom {(:id owner) read!})))))
 
 
 (deftest registry-pairs-test

@@ -10,6 +10,8 @@
     [graphden.crud.type-check :as tc]
     [graphden.executor.interface :as executor]
     [graphden.executor.registry.core :as registry]
+    [graphden.input.list-constructor-receipt :as receipt]
+    [graphden.input.rows :as rows]
     [graphden.storage.protocol.core :as sp]
     [graphden.types.core :as types]))
 
@@ -68,16 +70,38 @@
     (when (and (nil? (:ref-fn-id item)) (keyword? v)) v)))
 
 
+(declare composition-visible?)
+
+
+(defn- input-row
+  [storage id]
+  (when id
+    (some-> (sp/read-entity storage :input-binding id) rows/normalize)))
+
+
+(defn- list-operands
+  [storage binding-id]
+  (let [link (input-row storage binding-id)
+        builder (:ref-fn-id link)]
+    (when (and (= "ref" (:expression-kind link)) (composition-visible? storage (:fn-id link))
+               (composition-visible? storage builder))
+      (when-let [input (let [row (sp/read-entity storage :fn builder)]
+                         (when (receipt/linked-builder? link row) (:input-type-fn-id row)))]
+        (let [fields (sort-by :position (sp/query-entities storage :fn-slot {:fn-id input}))
+              operands (into {} (keep (fn [edge]
+                                        (let [row (rows/normalize edge)]
+                                          (when (empty? (:scope-path row)) [(:target-path row) row]))))
+                             (sp/query-entities storage :input-binding {:fn-id builder}))]
+          (mapv #(get operands [(:slot-id %)]) (butlast fields)))))))
+
+
 (defn- nav-item-type
   "Per-position type of a nav-typed sequence item: walk `nav-type`
    along the keys of the items BEFORE `item-id`, then take the key
    type of the structure reached. nil when not resolvable."
   [storage binding-id item-id nav-type]
   (when binding-id
-    (let [items  (->> (sp/query-entities storage :binding-list-item
-                                         {:binding-id binding-id})
-                      (sort-by :position)
-                      vec)
+    (let [items  (or (list-operands storage binding-id) [])
           idx    (or (first (keep-indexed
                               (fn [i it] (when (= (:id it) item-id) i))
                               items))
@@ -204,14 +228,14 @@
    is intentionally NOT mirrored: a ref binding carries no literal
    value to form-edit, so the value-form is never opened on one."
   [storage {:keys [binding-id fn-id slot-id item-id]}]
-  (let [bnd       (when binding-id (sp/read-entity storage :binding binding-id))
+  (let [bnd       (input-row storage binding-id)
         fn-id     (or fn-id (:fn-id bnd))
-        slot-id   (or slot-id (:slot-id bnd))
+        slot-id   (or slot-id (peek (:target-path bnd)))
         slot      (when slot-id (sp/read-entity storage :slot slot-id))
         owning    (when fn-id (sp/read-entity storage :fn fn-id))
         inherited (when (and fn-id slot-id (nil? (:type-override-fn-id bnd)))
                     (first (find-binding-override-chain
-                             storage (inheritance-chain-info storage fn-id) slot-id)))
+                             storage (inheritance-chain-info storage fn-id) slot-id bnd)))
         slot-type (or (type-fn-rich storage (:type-override-fn-id bnd))
                       (type-fn-rich storage (:override-fn-id inherited))
                       (backward-unified-slot-type owning slot)
@@ -295,11 +319,12 @@
    instead of one query per ancestor (~N round-trips → 1)."
   [storage chain-info slot-id]
   (let [{:keys [ids fn-map]} chain-info
+        input-id #(or (:input-type-fn-id (fn-map %)) %)
         fn-slot-rows (sp/query-entities storage :fn-slot
-                                        {:fn-id ids :slot-id slot-id})
+                                        {:fn-id (mapv input-id ids) :slot-id slot-id})
         owning-fn-ids (set (map :fn-id fn-slot-rows))]
     (some (fn [fid]
-            (when (contains? owning-fn-ids fid)
+            (when (contains? owning-fn-ids (input-id fid))
               {:fn-id fid :fn-name (:name (get fn-map fid))}))
           (reverse ids))))
 
@@ -309,12 +334,15 @@
    binding for this slot WITH `:type-override-fn-id`. Returns the list
    in closer-wins order (the first entry is the override actually
    applied; later entries are shadowed siblings the editor surfaces as
-   `(also by)` rows). Single batched `query-entities` over `:binding`
+   `(also by)` rows). Single batched `query-entities` over `:input-binding`
    with `:fn-id` IN ancestor-ids replaces the per-ancestor N+1."
-  [storage chain-info slot-id]
+  [storage chain-info slot-id bnd]
   (let [{:keys [ids fn-map]} chain-info
-        binding-rows (sp/query-entities storage :binding
-                                        {:fn-id ids :slot-id slot-id})
+        scope (or (:scope-path bnd) [])
+        path (or (:target-path bnd) [slot-id])
+        binding-rows (->> (sp/query-entities storage :input-binding {:fn-id ids})
+                          (map rows/normalize)
+                          (filter #(and (= scope (:scope-path %)) (= path (:target-path %)))))
         by-fn (into {} (map (juxt :fn-id identity)) binding-rows)]
     (vec (keep (fn [fid]
                  (let [bnd (get by-fn fid)
@@ -379,9 +407,9 @@
    batched ancestry lookup; the caller may order facts for presentation."
   [storage {:keys [fn-id slot-id binding-id item-id]}]
   (when-not item-id
-    (let [bnd      (when binding-id (sp/read-entity storage :binding binding-id))
+    (let [bnd      (input-row storage binding-id)
           fn-id    (or fn-id (:fn-id bnd))
-          slot-id  (or slot-id (:slot-id bnd))]
+          slot-id  (or slot-id (peek (:target-path bnd)))]
       ;; The chain names the fn's ancestors and its override — nothing
       ;; to show for a fn (or a binding of one) the viewer may not see
       ;; the composition of.
@@ -397,7 +425,7 @@
             ;; a 5-deep chain).
             (let [chain-info   (when fn-id (inheritance-chain-info storage fn-id))
                   chain        (when chain-info
-                                 (find-binding-override-chain storage chain-info slot-id))
+                                 (find-binding-override-chain storage chain-info slot-id bnd))
                   override     (first chain)
                   override-fid (or (:type-override-fn-id bnd) (:override-fn-id override))
                   own-fn       (when fn-id (get-in chain-info [:fn-map fn-id]))
@@ -532,14 +560,11 @@
 ;; =============================================================================
 
 (defn current-value
-  "The literal currently bound at this site — from the list-item row
-   when editing a sequence element, else from the binding row. nil
-   for an unbound free-arg, and nil when the binding belongs to a fn
-   whose composition the viewer may not see (`composition-visible?` —
-   binding / item ids are derivable, so the id is no barrier)."
+  "Read a literal from the visible owner or one of its ordered operands."
   [storage {:keys [binding-id item-id]}]
-  (let [item (when item-id (sp/read-entity storage :binding-list-item item-id))
-        bnd (some->> (or (:binding-id item) (when-not item-id binding-id))
-                     (sp/read-entity storage :binding))]
-    (when (composition-visible? storage (:fn-id bnd))
-      (if item-id (:value item) (:value bnd)))))
+  (let [row (if item-id
+              (some #(when (= item-id (:id %)) %) (list-operands storage binding-id))
+              (input-row storage binding-id))]
+    (when (and (= "value" (:expression-kind row)) (:value-present row)
+               (composition-visible? storage (:fn-id row)))
+      (:value row))))

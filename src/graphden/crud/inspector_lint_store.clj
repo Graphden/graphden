@@ -77,7 +77,7 @@
             (when (package-guard/write-rejection storage :fn {:id (:id current)})
               (values/unavailable!)))
         frozen (when current (values/snapshot storage current))
-        {:keys [structured legacy] :as row} (when current (values/store-row storage current frozen))
+        row (when current (values/store-row current frozen))
         before (values/stored-entries row)
         after (case action
                 :suppress (vec (distinct (conj before entry)))
@@ -86,9 +86,9 @@
       {:values before}
       (let [input-type (constant-input! ctx storage)
             owner (or current (create-owner! storage input-type))]
-        (when (or legacy (not= input-type (:input-type-fn-id owner)))
+        (when (not= input-type (:input-type-fn-id owner))
           (values/unavailable!))
-        (write-entries! ctx storage owner (or frozen (values/snapshot storage owner)) structured after)
+        (write-entries! ctx storage owner (or frozen (values/snapshot storage owner)) row after)
         {:owner owner :values after}))))
 
 

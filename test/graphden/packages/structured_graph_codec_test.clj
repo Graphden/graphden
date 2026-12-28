@@ -1190,7 +1190,7 @@
             body (assoc module :fns [dual pair])
             records (:records (parse body))
             slot (ids/slot-id source :last)]
-        (is (= 0 (some #(when (= slot (:slot-id %)) (:position %)) records)))
+        (is (zero? (some #(when (= slot (:slot-id %)) (:position %)) records)))
         (doseq [order [[:first :first] [:first] [:last :other]]]
           (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in body [:fns 0 :alias-order] order)))))))
     (testing "a nested reference shares the exact public slot across declarations"

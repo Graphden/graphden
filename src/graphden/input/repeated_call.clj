@@ -254,5 +254,5 @@
           by-program (group-by (fn [[address pair]] (verify address pair)) reads)]
       (into {} (mapcat (fn [[[_ captures] pairs]]
                          (let [key {:token (Object.) :captures (vec captures)}]
-                           (map #(vector % key) (mapcat second pairs)))))
+                           (for [address (mapcat second pairs)] [address key]))))
             by-program))))

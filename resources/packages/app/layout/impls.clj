@@ -69,9 +69,9 @@
   (let [body (:body request)
         ^java.util.IdentityHashMap bodies (:graphden.executor.compile-runtime/request-bodies ctx)]
     (if (and bodies (instance? java.io.InputStream body))
-      (force (or (.get bodies body)
+      (force (or (java.util.IdentityHashMap/.get bodies body)
                  (let [decoded (delay (request/read-json-body request))]
-                   (.put bodies body decoded)
+                   (java.util.IdentityHashMap/.put bodies body decoded)
                    decoded)))
       (request/read-json-body request))))
 

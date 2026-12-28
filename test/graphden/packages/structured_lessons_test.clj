@@ -36,7 +36,7 @@
         {:keys [primitive-inputs extra-package-names]} (:app/packages (config/read-config :test ["system-structured-lessons.edn"]))
         packages (native-packages/lesson-packages (into ["core"] extra-package-names) {:primitive-inputs primitive-inputs})
         linked (assoc packages :structured-graph {:fns {(:id root) root} :members {} :fields {} :bindings {}})
-        release {:structured-directory "release" :structured-sha256 (apply str (repeat 64 "a"))}
+        release {:structured-directory "release" :structured-sha256 (String/.repeat "a" 64)}
         install (fn [digest]
                   (with-redefs [loader/load-structured-directory
                                 (fn [names pins opts]

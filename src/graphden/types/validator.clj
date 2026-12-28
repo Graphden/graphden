@@ -131,7 +131,7 @@
     (fn [value p]
       (cond
         (not (matches? value)) (error p :type-mismatch)
-        (or (nil? check) (identical? value (.get ^WeakReference @last-valid))) []
+        (or (nil? check) (identical? value (WeakReference/.get @last-valid))) []
         :else
         (let [errors (into [] (mapcat (fn [[i v]] (check v (conj p i)))) (map-indexed vector value))]
           (when (and reusable? (empty? errors) (= PersistentVector (class value))
@@ -148,7 +148,7 @@
   (let [stable? (every? #{:keyword :text :uuid} (or (types/union-members key-type) [key-type]))
         last-valid (volatile! (WeakReference. nil))]
     (fn [value p]
-      (if (identical? value (.get ^WeakReference @last-valid))
+      (if (identical? value (WeakReference/.get @last-valid))
         []
         (let [errors (into [] (mapcat (fn [[i key]] (check key (conj p i :key))))
                            (map-indexed vector (keys value)))]

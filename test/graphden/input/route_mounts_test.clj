@@ -241,7 +241,7 @@
         select (fn [parent writers]
                  (#'mounts/application-port handler (port current)
                                             {:fns {handler {:parent-ids [parent]}}
-                                             :detached-bindings (into {} (map #(vector (ids/binding-id handler (port %)) {}) writers))}))]
+                                             :detached-bindings (into {} (for [writer writers] [(ids/binding-id handler (port writer)) {}]))}))]
     (doseq [parent [current result]]
       (is (= (port parent) (select parent [parent])))
       (is (thrown? clojure.lang.ExceptionInfo (select parent [current result])))

@@ -877,18 +877,17 @@
     (fn [storage]
       (let [paths (ns-path/path-map (sp/query-entities storage :ns {}))
             ctx (assoc ctx :storage storage)]
-        (cond
-          (some #(contains? % :installed) definitions) (export-reference-subset ctx paths definitions)
-          (some registry-entry? definitions)
+        (condp some definitions
+          #(contains? % :installed) (export-reference-subset ctx paths definitions)
+          registry-entry?
           (do
             (when-not (:body-present (registry-module/facts ctx storage (registry-module/registry-source definitions nil)))
               (reject! :body-mismatch))
             definitions)
-          (some #(contains? % :installed-parent) definitions)
+          #(contains? % :installed-parent)
           (do
             (doseq [group (group-by :namespace definitions)] (reference-group ctx storage group))
             definitions)
-          :else
           (let [owners (export-owners storage definitions paths)]
             (if (seq owners)
               (export-children ctx definitions owners paths nil)

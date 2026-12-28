@@ -69,7 +69,7 @@
 (defn- find-clj-files
   [root]
   (->> (file-seq (io/file root))
-       (filter #(and (.isFile %) (str/ends-with? (.getName %) ".clj")))))
+       (filter #(and (java.io.File/.isFile %) (str/ends-with? (java.io.File/.getName %) ".clj")))))
 
 
 (def ^:private registry-file
@@ -110,11 +110,11 @@
         siblings (for [up ["../" "../../"]
                        repo ["graphden-cloud" "graphden-tenancy"]
                        :let [d (io/file (str up repo "/resources/packages"))]
-                       :when (.isDirectory d)]
+                       :when (java.io.File/.isDirectory d)]
                    d)
         scanned (for [d siblings
                       f (file-seq d)
-                      :when (and (.isFile f) (= "fns.edn" (.getName f)))
+                      :when (and (java.io.File/.isFile f) (= "fns.edn" (java.io.File/.getName f)))
                       [_ n] (re-seq #":((?:app|web|core|storage|registry|mcp)\.[a-z.-]+/[a-z0-9?!_-]+)" (slurp f))]
                   (keyword n))]
     (into #{} (filter #(contains? fn-defs-by-name %)) (concat listed scanned))))
@@ -203,8 +203,8 @@
         ;; Match both bare and colon-prefixed back-ticked names.
         pattern #"`:?([a-zA-Z_][a-zA-Z0-9_-]*[a-zA-Z0-9_?!])`"
         md-files (->> (file-seq (io/file "docs"))
-                      (filter #(and (.isFile %)
-                                    (str/ends-with? (.getName %) ".md"))))]
+                      (filter #(and (java.io.File/.isFile %)
+                                    (str/ends-with? (java.io.File/.getName %) ".md"))))]
     (into #{}
           (mapcat (fn [f]
                     (let [src (slurp f)]

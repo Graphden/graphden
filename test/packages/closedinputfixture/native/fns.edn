@@ -2,5 +2,5 @@
  :namespace "closedinputfixture.native"
  :fns [{:name :closed-apply-text
         :input {:payload {:type {:item :text :callback [:fn {:string :text} :text #{}]}
-                         :required true}}
+                          :required true}}
         :return-type :text}]}

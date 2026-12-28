@@ -74,10 +74,11 @@
         members (if (types/union-type? base) (map types/resolve-alias (types/union-members base)) [base])
         present (remove #{:null} members)]
     (when (seq present)
-      (cond
-        (every? #{:uuid} present) :uuid
-        (every? types/list-type? present) :list
-        (every? types/set-type? present) :set))))
+      (condp every? present
+        #{:uuid} :uuid
+        types/list-type? :list
+        types/set-type? :set
+        nil))))
 
 
 (defn argument-formats

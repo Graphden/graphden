@@ -46,7 +46,7 @@
 (defn select-release
   [manifest packages]
   (let [{:keys [directory sha256 image-fingerprint installation-digest] :as entry} (get manifest packages)]
-    (when-not (and (map? manifest) (string? directory) (.isAbsolute (io/file directory))
+    (when-not (and (map? manifest) (string? directory) (java.io.File/.isAbsolute (io/file directory))
                    (every? #(and (string? %) (re-matches #"[0-9a-f]{64}" %))
                            [sha256 image-fingerprint installation-digest]))
       (throw (ex-info "Missing or incomplete test release" {:packages packages})))

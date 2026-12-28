@@ -223,12 +223,12 @@
 (defn- public-surface
   [ctx storage root authorize!]
   (authorize-dependencies! ctx [root])
-  (let [frozen (try (view/collect storage root authorize!)
-                    (catch clojure.lang.ExceptionInfo error
-                      (when-not (and (= :stored-input-function-limit (:code (ex-data error)))
-                                     (closed-declaration? ctx (view/collect-declaration storage root authorize!) root))
-                        (throw error))))]
-    (when frozen (get-in (checked-input ctx frozen root) [:analysis :public-input]))))
+  (when-let [frozen (try (view/collect storage root authorize!)
+                         (catch clojure.lang.ExceptionInfo error
+                           (when-not (and (= :stored-input-function-limit (:code (ex-data error)))
+                                          (closed-declaration? ctx (view/collect-declaration storage root authorize!) root))
+                             (throw error))))]
+    (get-in (checked-input ctx frozen root) [:analysis :public-input])))
 
 
 (defn- project-public-input

@@ -171,7 +171,7 @@
         path [(ids/slot-id id :value)]
         address [scope path]
         reader {:base-fn-id id :argument-paths {:value path}
-                :root-entry {:fn-id id :namespace "core.logic" :name :const :args '{:value a} :return 'a :effects #{}}}
+                :root-entry {:fn-id id :namespace "core.logic" :name :const :constructor-kind :reference :args '{:value a} :return 'a :effects #{}}}
         analysis {:scopes {[] {:signature-source reader
                                :bindings {address {:binding-id edge :expression {:kind :ref :fn-id target}
                                                    :reference {:mode :value :actual-type expected}}}}

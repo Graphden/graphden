@@ -101,7 +101,7 @@
 
 
 (deftest structured-package-selection-cannot-fall-back-to-classpath-modules
-  (let [pin (apply str (repeat 64 "a"))
+  (let [pin (String/.repeat "a" 64)
         selection {:structured-directory "release" :structured-sha256 pin}
         names ["core"]
         reads (atom [])
@@ -128,7 +128,7 @@
         graph {:fns {id {:name "child" :parent-ids [(random-uuid)]}
                      helper {:name "_private" :parent-ids [(random-uuid)]}}}
         field (random-uuid)
-        proof {:fields [field] :fingerprint (apply str (repeat 64 "b"))}
+        proof {:fields [field] :fingerprint (String/.repeat "b" 64)}
         signatures {id (assoc signature :browser-input proof) helper (assoc signature :name :_private)}
         packages {:fn-defs [{:namespace "app.example" :name :child}]
                   :structured-graph graph :structured-signatures signatures}
@@ -164,7 +164,7 @@
 
 
 (deftest partial-releases-fail-before-evaluating-packages
-  (let [pin (apply str (repeat 64 "a"))
+  (let [pin (String/.repeat "a" 64)
         release {:app/packages {:structured-directory "release" :structured-sha256 pin}
                  :exec/base-fns {:stock-receipt "receipt" :stock-digest pin}}
         check #'config/check-release]
@@ -181,7 +181,7 @@
 
 (deftest pinned-additions-follow-the-entire-stock-manifest
   (let [release {:package-names ["core" "app"] :extra-package-names ["lessons"]
-                 :structured-directory "release" :structured-sha256 (apply str (repeat 64 "a"))}]
+                 :structured-directory "release" :structured-sha256 (String/.repeat "a" 64)}]
     (with-redefs [manifest/read-manifest (constantly {})
                   manifest/package-names (constantly ["mathx"])
                   loader/load-structured-directory (fn [names _ _] {:packages names})]

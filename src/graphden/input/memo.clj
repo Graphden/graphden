@@ -246,18 +246,17 @@
                                                  (host-read-key ir address type source-key)
                                                  ;; An unchecked hop to the same external invocation cell
                                                  ;; cannot distinguish two reads of one computed scalar.
-                                                 (and (= :cell (first source-key))
-                                                      (#{:invoke :read} (get-in ir [:expressions source :op]))
-                                                      (= type (second source-key) (get-in ir [:expressions source :type]))
-                                                      (#{:text :int :bool :keyword :uuid [:union :null :uuid] [:union :null :text]} type)
-                                                      (not (:nil-when-absent? expression))
-                                                      (not (seq (get-in ir [:value-obligations address])))
-                                                      (not (seq (get-in ir [:container-obligations address]))))
-                                                 source-key
-                                                 ;; A projection of the same cell adds no new read contract.
-                                                 (and (= ::writer-cell (first source-key)) (= type (second source-key))
-                                                      (not (get-in ir [:container-obligations address]))
-                                                      (every? (set (get-in ir [:value-obligations source])) (get-in ir [:value-obligations address])))
+                                                 (or (and (= :cell (first source-key))
+                                                          (#{:invoke :read} (get-in ir [:expressions source :op]))
+                                                          (= type (second source-key) (get-in ir [:expressions source :type]))
+                                                          (#{:text :int :bool :keyword :uuid [:union :null :uuid] [:union :null :text]} type)
+                                                          (not (:nil-when-absent? expression))
+                                                          (not (seq (get-in ir [:value-obligations address])))
+                                                          (not (seq (get-in ir [:container-obligations address]))))
+                                                     ;; A projection of the same cell adds no new read contract.
+                                                     (and (= ::writer-cell (first source-key)) (= type (second source-key))
+                                                          (not (get-in ir [:container-obligations address]))
+                                                          (every? (set (get-in ir [:value-obligations source])) (get-in ir [:value-obligations address]))))
                                                  source-key
                                                  :else [:read type source-key]))
                                 (and (= :record op) default-source

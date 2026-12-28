@@ -33,7 +33,7 @@
                  (= :projection (:mode reference)) (= source (:source reference))
                  (= :any (:actual-type reference) (:type field-info) (:type (expressions source)))
                  (supplied-any? expressions source)
-                 (= false (:required field-info)) (= (ids/primitive-fn-id :any) (:type-id field-info))
+                 (false? (:required field-info)) (= (ids/primitive-fn-id :any) (:type-id field-info))
                  (= target-id origin-fn-id) (package-identity/known? target-id)
                  (= field (ids/slot-id target-id (:name field-info)))
                  (= binding-id (ids/binding-id target-id collection-field))

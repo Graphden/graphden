@@ -13,8 +13,8 @@
     [clojure.test :refer [deftest is testing]]
     [graphden.crud.debug-capture :as dbg]
     [graphden.crud.fn-execution.lookup :as lookup]
-    [graphden.crud.structured-run :as structured-run]
     [graphden.crud.fn-execution.persist :as persist]
+    [graphden.crud.structured-run :as structured-run]
     [graphden.executor.compile-runtime :as cr]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tc]))

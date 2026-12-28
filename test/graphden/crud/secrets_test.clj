@@ -38,6 +38,24 @@
       (is (thrown? clojure.lang.ExceptionInfo (secret/resolver-id ctx))))))
 
 
+(defn- query-storage
+  [latest query]
+  (reify sp/StorageCRUD
+    (query-latest-per-group [_ entity where cols] (latest entity where cols))
+
+    (query-entities [_ entity where] (query entity where))
+
+    (query-entities [_ _ _ _] (throw (UnsupportedOperationException.)))
+
+    (create-entity [_ _ _] (throw (UnsupportedOperationException.)))
+
+    (read-entity [_ _ _] (throw (UnsupportedOperationException.)))
+
+    (update-entity [_ _ _ _] (throw (UnsupportedOperationException.)))
+
+    (delete-entity [_ _ _] (throw (UnsupportedOperationException.)))))
+
+
 (deftest retention-reads-input-versions-across-branches
   (let [owner (random-uuid)
         id (random-uuid)
@@ -46,20 +64,17 @@
                   {:input-binding-id id :fn-id owner :value "moved" :resolver-fn-id resolver}
                   {:input-binding-id id :fn-id owner :value "literal"}]
         visible? (atom true)
-        storage (reify sp/StorageCRUD
-                  (query-latest-per-group
-                    [_ entity where cols]
+        storage (query-storage
+                  (fn [entity where cols]
                     (is (= [:input-binding-version {} [:resolver-fn-id]] [entity where cols]))
                     [(last versions) (second versions)])
 
-                  (query-entities
-                    [_ entity where]
+                  (fn [entity where]
                     (case entity
                       :input-binding (do (is (= [id] (:id where))) (when @visible? [{:id id :org-id "a"}]))
                       :input-binding-version
                       (cond
-                        (= {:fn-id owner} where) versions
-                        (= {:input-binding-id id} where) versions
+                        (or (= {:fn-id owner} where) (= {:input-binding-id id} where)) versions
                         (= {:resolver-fn-id [resolver]} where) (filterv :resolver-fn-id versions)))))
         expected #{{:path "////////////shared" :org "a"} {:path "moved" :org "a"}}]
     (is (= expected (secrets/secret-paths-of storage :fn owner)))
@@ -76,14 +91,12 @@
   (let [resolver (random-uuid)
         reads (atom [])
         deleted (atom [])
-        storage (reify sp/StorageCRUD
-                  (query-latest-per-group
-                    [_ entity where cols]
+        storage (query-storage
+                  (fn [entity where cols]
                     (swap! reads conj [entity where cols])
                     [{:resolver-fn-id resolver}])
 
-                  (query-entities
-                    [_ entity where]
+                  (fn [entity where]
                     (swap! reads conj [entity where])
                     [{:value "/shared" :resolver-fn-id resolver}]))]
     (with-redefs [vault/active-client (atom {:address "fixture"})]

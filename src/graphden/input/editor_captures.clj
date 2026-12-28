@@ -24,7 +24,7 @@
    argument key. Rebind only when both native declarations prove the exact
    parser identities and the callee itself supplies the borrowed argument."
   [installed owners records]
-  (let [bound (into #{} (for [r records :when (= :binding (:kind r))] [(:fn-id r) (:slot-id r)]))]
+  (let [bound (set (for [r records :when (= :binding (:kind r))] [(:fn-id r) (:slot-id r)]))]
     (mapv
       (fn [{:keys [kind fn-id slot-id ref-fn-id] :as edge}]
         (if (and (= :binding kind) ref-fn-id (bound [ref-fn-id slot-id]))

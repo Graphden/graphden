@@ -19,10 +19,10 @@
         sha (System/getenv "GRAPHDEN_STRUCTURED_SHA256")
         digest (System/getenv "GRAPHDEN_STOCK_DIGEST")
         image (System/getenv "GRAPHDEN_STOCK_IMAGE_FINGERPRINT")]
-    (when-not (and (seq dir) (.isAbsolute (io/file dir))
-                   (.isDirectory (io/file dir "modules"))
-                   (.isFile (io/file dir "receipt.edn"))
-                   (.isFile (io/file dir "image.edn"))
+    (when-not (and (seq dir) (java.io.File/.isAbsolute (io/file dir))
+                   (java.io.File/.isDirectory (io/file dir "modules"))
+                   (java.io.File/.isFile (io/file dir "receipt.edn"))
+                   (java.io.File/.isFile (io/file dir "image.edn"))
                    (every? #(and (string? %) (re-matches #"[0-9a-f]{64}" %)) [sha digest image]))
       (throw (ex-info "Set GRAPHDEN_RELEASE_DIR and the three production release pins for container tests"
                       {:code :missing-test-release})))

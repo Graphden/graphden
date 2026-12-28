@@ -98,16 +98,16 @@
   [storage ids visit!]
   ;; Independent siblings may jointly exceed the budget for a single source
   ;; view. Split that read only, retaining the per-root execution limits.
-  (let [frozen (try (collect storage ids)
-                    (catch clojure.lang.ExceptionInfo error
-                      (let [{:keys [code type]} (ex-data error)]
-                        (when-not (and (next ids)
-                                       (or (= :stored-input-function-limit code)
-                                           (= :storage-error/candidate-limit type)))
-                          (throw error)))))]
-    (if frozen (visit! frozen ids)
-        (doseq [part (split-at (quot (count ids) 2) ids)]
-          (visit-group! storage part visit!)))))
+  (if-let [frozen (try (collect storage ids)
+                       (catch clojure.lang.ExceptionInfo error
+                         (let [{:keys [code type]} (ex-data error)]
+                           (when-not (and (next ids)
+                                          (or (= :stored-input-function-limit code)
+                                              (= :storage-error/candidate-limit type)))
+                             (throw error)))))]
+    (visit! frozen ids)
+    (doseq [part (split-at (quot (count ids) 2) ids)]
+      (visit-group! storage part visit!))))
 
 
 (defn visit-descendants!

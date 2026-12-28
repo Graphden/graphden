@@ -4,6 +4,7 @@
    the translation is pure, and `lint-branch` is one memoised call
    around it (pinned by the crud graph test)."
   (:require
+    [clojure.string :as str]
     [clojure.test :refer [deftest is testing]]
     [graphden.input.read-view :as input-view]
     [graphden.lint.core :as lint]
@@ -198,7 +199,7 @@
       (reset! value "private-literal")
       (swap! cache assoc :revision 2)
       (is (= [[(uid 62) (uid 63)]] (mapv :fn-ids (dups))))
-      (is (not (.contains (pr-str (dups)) "private-literal")))
+      (is (not (str/includes? (pr-str (dups)) "private-literal")))
       (reset! value false)
       (swap! cache assoc :revision 3)
       (is (empty? (dups))))))

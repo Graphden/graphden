@@ -242,11 +242,11 @@
   "Read only regular files in the staged tree. No symbolic links, fallback
    resources or self-supplied admission. Return bytes for load-sources."
   [directory]
-  (let [root (.toPath ^java.io.File (io/file directory))
+  (let [root (java.io.File/.toPath (io/file directory))
         options (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
     (when-not (Files/isDirectory root options) (reject! :module-paths))
     (with-open [stream (Files/walk root (make-array FileVisitOption 0))]
-      (let [contents (into {} (for [file (iterator-seq (.iterator stream))
+      (let [contents (into {} (for [file (iterator-seq (java.util.stream.Stream/.iterator stream))
                                     :when (not (Files/isDirectory file options))]
                                 (do
                                   (when-not (Files/isRegularFile file options) (reject! :module-paths))

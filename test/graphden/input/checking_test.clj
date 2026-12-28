@@ -92,7 +92,7 @@
                 {:base-fn-id id :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys args))
                  :root-entry {:fn-id id :namespace module :name name :args args :return result :effects #{}}}))
         equality (abi "core.logic" :equal? '{:a a :b a} :bool)
-        getter (abi "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any)
+        getter (assoc-in (abi "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any) [:root-entry :lookup-mode] :key)
         variable (variables/type-in-scope scope 'a)
         source (fn [field] [target-scope (get-in getter [:argument-paths field])])
         literal (fn [t v] {:reference {:mode :literal :actual-type t} :expression {:kind :value :value v}})

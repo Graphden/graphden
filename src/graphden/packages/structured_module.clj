@@ -132,20 +132,20 @@
    between two declarations with the same structural schema."
   [graph id {:keys [input bind]} contract]
   (let [base (set (map :name (:fields contract)))]
-    (into []
-          (for [label (sort (remove base (keys input)))
-                :let [{:keys [type required description]} (input label)]
-                :when (and (map? type)
-                           (some (fn [[path form]] (and (vector? path) (= [:project [label]] form))) bind)
-                           (not-any? (fn [[path form]] (and (keyword? path) (= [:project [label]] form))) bind))
-                :let [[match & more] (filter #(migration/same-edn? type (:type (descriptor/resolve-descriptor graph %)))
-                                             (get (::local-records graph) (set (keys type))))
-                      slot (ids/slot-id id label)]]
-            (do
-              (when-not (and match (empty? more) (not (get-in graph [:fields slot])))
-                (reject! :derived-input-mismatch))
-              (cond-> {:kind :slot :name (name label) :id slot :type-fn-id match :required required}
-                (contains? (input label) :description) (assoc :description description)))))))
+    (vec
+      (for [label (sort (remove base (keys input)))
+            :let [{:keys [type required description]} (input label)]
+            :when (and (map? type)
+                       (some (fn [[path form]] (and (vector? path) (= [:project [label]] form))) bind)
+                       (not-any? (fn [[path form]] (and (keyword? path) (= [:project [label]] form))) bind))
+            :let [[match & more] (filter #(migration/same-edn? type (:type (descriptor/resolve-descriptor graph %)))
+                                         (get (::local-records graph) (set (keys type))))
+                  slot (ids/slot-id id label)]]
+        (do
+          (when-not (and match (empty? more) (not (get-in graph [:fields slot])))
+            (reject! :derived-input-mismatch))
+          (cond-> {:kind :slot :name (name label) :id slot :type-fn-id match :required required}
+            (contains? (input label) :description) (assoc :description description)))))))
 
 
 (defn- default-alias-order
@@ -665,7 +665,7 @@
       (if (next labels)
         (let [[{:keys [id fn-id ref-fn-id expression-kind]} & more] writers]
           (when-not (and (= "ref" expression-kind) (empty? more) (uuid? ref-fn-id)
-                         (not (some #{id} prefix)))
+                         (not-any? #{id} prefix))
             (reject! :unverified-scoped-input))
           (recur ref-fn-id (conj prefix id)
                  (conj edges (codec/reference-edge (assoc graph :by-owner (::by-owner graph)) (peek edges)

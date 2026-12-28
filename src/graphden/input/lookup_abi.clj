@@ -140,7 +140,7 @@
                    (= (count names) (count (set names))))
           (let [values (direct-argument graph producer :vals)
                 operands (fixed-operands graph values)
-                operand (get operands (.indexOf ^java.util.List names (:value key)))
+                operand (get operands (java.util.List/.indexOf names (:value key)))
                 selected (get-in graph [:scopes (second values) :signature :resolved-bindings operand :type])]
             (when (and operand (= (count names) (count operands))
                        (types/list-type? selected) (some #{selected} (types/union-members result)))
@@ -161,7 +161,7 @@
                         (fixed-operands analysis ks))
             fields (mapv :value names)
             values (fixed-operands analysis vs)
-            position (.indexOf ^java.util.List fields key)]
+            position (java.util.List/.indexOf fields key)]
         (when (and (seq values) (every? :value-present names) (every? keyword? fields)
                    (= (count fields) (count (set fields))) (<= 0 position))
           (if (< position (count values))

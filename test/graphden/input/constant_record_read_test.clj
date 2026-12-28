@@ -25,7 +25,7 @@
           path [(ids/slot-id native :value)]
           address [scope path]
           abi {:base-fn-id native :argument-paths {:value path}
-               :root-entry {:fn-id native :namespace "core.logic" :name :const
+               :root-entry {:fn-id native :namespace "core.logic" :name :const :constructor-kind :reference
                             :args '{:value a} :return 'a :effects #{}}}
           binding {:binding-id writer :origin-fn-id owner :expected-type type
                    :expression {:kind :value :value value} :reference {:mode :literal :actual-type type}}

@@ -85,4 +85,4 @@
     (is (= org (get-in result [:context :fns record :org-id])))
     (is (= {:value nil} (:input-default projected)))
     (is (not= member (:id projected)))
-    (is (= 0 (:position projected)))))
+    (is (zero? (:position projected)))))

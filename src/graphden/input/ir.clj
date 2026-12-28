@@ -353,14 +353,14 @@
       (when (and source (= expected (get-in expressions [address :type]))
                  (= actual (get-in analysis [:scopes (second source) :signature :return])))
         (cond
-          (and (= expected actual (:expected-type binding))
-               (delegated-record? analysis address expected)) expected
+          (or (and (= expected actual (:expected-type binding))
+                   (delegated-record? analysis address expected))
 
-          (and (= expected actual) (types/union-type? expected)
-               (or (validator/shallow-type? expected)
-                   (and (= expected (:expected-type binding))
-                        (every? #(or (= :null %) (nontraversing-record? %)) (types/union-members expected))))
-               (validatable-type? expected)) expected
+              (and (= expected actual) (types/union-type? expected)
+                   (or (validator/shallow-type? expected)
+                       (and (= expected (:expected-type binding))
+                            (every? #(or (= :null %) (nontraversing-record? %)) (types/union-members expected))))
+                   (validatable-type? expected))) expected
 
           (and (= expected actual (:expected-type binding)) (types/union-type? expected)
                (or (native-argument? analysis address "core.logic" :if :then)
@@ -4032,7 +4032,7 @@
                                    (and (= [:arg] parameters) (#{[:request :default] [:request :default :target-fn-id]} raw-envelope-parameters)
                                         (= 2 (count external-captures))))
                                (every? supplied external-captures))
-                      (map #(vector (:target %) scope) external-captures)))))
+                      (for [capture external-captures] [(:target capture) scope])))))
         (:closures analysis)))
 
 

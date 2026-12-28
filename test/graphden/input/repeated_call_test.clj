@@ -79,7 +79,7 @@
         calls [left right]
         addresses (mapv #(vector % [optional]) calls)
         routes (zipmap [[:first] [:second]]
-                       (map #(hash-map :address % :kind :input-field :required false) addresses))
+                       (for [a addresses] {:address a :kind :input-field :required false}))
         nodes (zipmap addresses (repeat {:op :supplied :type :any}))
         groups (repeated/groups (update plan :expressions merge nodes) (assoc-in analysis [:public-input :routes] routes))
         model {:ir {::memo/repeated groups} ::memo/frame-key (Object.) :input-keys identity}

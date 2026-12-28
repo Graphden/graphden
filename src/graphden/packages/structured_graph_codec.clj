@@ -133,7 +133,7 @@
                                             (and usage (= :sequence (:type field)) (not= [:list :any] (get-in usage [:field :type]))))
                                         (assoc :type (get-in usage [:field :type])))]))) (:fields contract))]
     (when-not (and (vector? parent-ids) (seq parent-ids) (= (count parent-ids) (count (set parent-ids)))
-                   (not (some #{owner} parent-ids))
+                   (not-any? #{owner} parent-ids)
                    (not-any? some? (vals (apply dissoc (fns owner) declaration-keys)))
                    ;; Occurrence defaults below a record need their own path in EDN.
                    (not-any? #(contains? % :default)
@@ -421,7 +421,7 @@
                   candidate)]
     (when-not (and (= link (:id row)) (= "ref" (:expression-kind row))
                    (uuid? child) (= 1 (count via)) (single-writer? ctx caller prefix link writers)
-                   (not (some #{link} prefix)))
+                   (not-any? #{link} prefix))
       (reject! :unsupported-export-scope))
     (let [input (if (and (empty? prefix) (= owner origin)) contract (call-contract ctx caller via))
           [through] (field-path input via)

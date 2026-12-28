@@ -26,7 +26,7 @@
          (= [:request :next-handler] (:parameters plan) (:parameters closure))
          (map? (:request args)) (= :any (:next-handler args))
          (empty? (:captures plan)) (empty? (:external-captures plan))
-         (= (conj (set (map #(vector :request [%]) (keys (:request args)))) [:next-handler []])
+         (= (conj (set (for [field (keys (:request args))] [:request [field]])) [:next-handler []])
             (set (map (juxt :parameter :value-path) sites)))
          (= (mapv :target sites) (mapv :address (:call-sites closure)))
          (= (mapv #(or (first (:value-path %)) (:parameter %)) sites)

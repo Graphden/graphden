@@ -193,7 +193,7 @@
                            (forwarded-call? reads fields)
                            (and (= [true false] (mapv :required fields))
                                 (nil? (second sources))
-                                (not (some #{(first sources)} slots))))]
+                                (not-any? #{(first sources)} slots)))]
       (and independent?
            (every? (fn [{:keys [kind address name]}]
                      (let [[[owner path] [slot :as target-path]] address
@@ -338,7 +338,7 @@
                       (let [ports (get-in scopes [path :remaining-contract :fields])]
                         (or (when (and callable? (seq path) (>= (count ports) (count inputs)))
                               (forwarded-call-addresses inputs links scope ports))
-                            (map #(vector scope [(:id %)]) ports))))]
+                            (for [port ports] [scope [(:id port)]]))))]
       (when (every? (fn [[from source]]
                       (or (not (children source)) (some #{from} (addresses (first from)))))
                     links)

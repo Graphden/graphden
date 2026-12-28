@@ -9,7 +9,7 @@
 
 
 (deftest release-selection-follows-the-exact-resolved-package-set
-  (let [pin (apply str (repeat 64 "b"))
+  (let [pin (String/.repeat "b" 64)
         release {:directory "/test/release" :sha256 pin :image-fingerprint pin :installation-digest pin}
         names ["core" "storage" "web"]]
     (is (= release (installed/select-release {names release} names)))

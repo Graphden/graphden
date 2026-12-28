@@ -45,7 +45,7 @@
         :when (and (simple-keyword? via) (not= via label) (vector? ref) (= :ref (first ref)))
         :let [id (get names (second ref))]
         :when (and (get-in definitions [id :input label])
-                   (not (some #(= [:project [label]] %) (vals bind))))]
+                   (not-any? #(= [:project [label]] %) (vals bind)))]
     [[via label] id]))
 
 

@@ -363,13 +363,12 @@
     (cond
       ;; The mapper shares an untyped lookup with identity comparison. Validate
       ;; the full type expression only when a typed consumer demands it.
-      (and (= declared expected type) (type-expression-domain? expected)
-           (or (candidate-read? analysis expressions scopes address)
-               (identity-comparison? analysis expressions scopes address)))
-      expected
+      (or (and (= declared expected type) (type-expression-domain? expected)
+               (or (candidate-read? analysis expressions scopes address)
+                   (identity-comparison? analysis expressions scopes address)))
 
-      (and (nullable-type-expression? declared expected)
-           (asserted-constant? analysis expressions scopes address expected))
+          (and (nullable-type-expression? declared expected)
+               (asserted-constant? analysis expressions scopes address expected)))
       expected
 
       (encoder-input? analysis address expected)

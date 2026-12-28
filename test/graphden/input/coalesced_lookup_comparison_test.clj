@@ -53,9 +53,9 @@
         optional [:union :null :text]
         scopes {root (native "core.logic" :equal? '{:a a :b a} :bool)
                 first-choice choice second-choice choice
-                by-path (native "core.collections" :get-in
-                                '{:map [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]] :default :any} :any)
-                by-key (native "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any)
+                by-path (assoc-in (native "core.collections" :get-in
+                                '{:map [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]] :default :any} :any) [:root-entry :lookup-mode] :path)
+                by-key (assoc-in (native "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any) [:root-entry :lookup-mode] :key)
                 fallback (native "web.crud" :_query-param-raw {:query-string optional :param-name :text} optional)}
         address (operand scopes root :a)
         analysis {:substitution {(variables/type-in-scope root 'a) :text}

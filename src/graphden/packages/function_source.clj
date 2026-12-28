@@ -82,8 +82,8 @@
         paths (ns-path/path-map (sp/query-entities storage :ns {}))]
     (cond
       (not (:name visible)) []
-      (and (seq (:parent-ids row)) (empty? (:parent-ids visible))) [(header paths visible)]
-      (nil? (:input-type-fn-id row)) [(header paths visible)]
+      (or (and (seq (:parent-ids row)) (empty? (:parent-ids visible)))
+          (nil? (:input-type-fn-id row))) [(header paths visible)]
       :else
       (let [[graph complete?] (read-closure storage root authorize!)
             read-body (indexed-reader graph paths)

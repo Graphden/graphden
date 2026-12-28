@@ -140,8 +140,7 @@
     (cond
       (and (= :value op) (nil? source)) routes
       (not (and (= :project op) (vector? source))) (unsupported!)
-      (= source [target]) routes
-      (= source [(first path) target]) routes
+      (or (= source [target]) (= source [(first path) target])) routes
       (and (= 1 (count source)) (lexical? (first source))
            (= target (get routes (first source) target)))
       (assoc routes (first source) target)
@@ -180,8 +179,8 @@
           routes (reduce (fn [m [path form]]
                            (when-not (vector? path) (unsupported!))
                            (route m path form)) {} scoped)
-          defaults (into #{} (for [[path policy] configure :when (not= 1 (count path))]
-                               (default-source local path policy)))
+          defaults (set (for [[path policy] configure :when (not= 1 (count path))]
+                          (default-source local path policy)))
           readers (mapv (partial inline-reader local) (keys local))
           sources (into #{} (keep (fn [[field source]] (when (not= field source) source))) readers)
           calls (into {} (for [[field source] readers :when (not (or (sources field) (defaults field)))]

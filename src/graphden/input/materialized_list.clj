@@ -108,8 +108,8 @@
         (when (and producer (or direct? (and (= nullable expected)
                                              (defaulted-list? analysis expressions scopes scope address nullable))))
           (cond
-            (domain/materialized-output? analysis scopes producer items) expected
-            (decoded-branch? analysis expressions scopes producer) expected
+            (or (domain/materialized-output? analysis scopes producer items)
+                (decoded-branch? analysis expressions scopes producer)) expected
             :else
             (when-let [[source key] (lookup-source analysis expressions scopes producer)]
               (when (and (data-field? analysis expressions scopes source key)

@@ -164,6 +164,21 @@
   (System/exit code))
 
 
+(defn- boot-failure
+  "Integrant exceptions contain the partially built system, including the
+   installed graph and credentials. Log only diagnostic tags and stack sites."
+  [error]
+  (mapv (fn [^Throwable cause]
+          (let [data (ex-data cause)]
+            (into {:exception (.getName (class cause))
+                   :frames (mapv str (take 5 (.getStackTrace cause)))}
+                  (for [tag [:key :reason :type :code]
+                        :let [value (get data tag)]
+                        :when (keyword? value)]
+                    [tag value]))))
+        (take-while some? (take 12 (iterate ex-cause error)))))
+
+
 (defn boot!
   "Start the system, or HALT the partial system and exit non-zero on a
    boot failure. Integrant does NOT auto-halt when an init-key throws —
@@ -177,10 +192,10 @@
   (try
     (start! :prod)
     (catch clojure.lang.ExceptionInfo e
-      (log/error e "boot failed — halting the partial system and exiting")
+      (log/error "boot failed — halting the partial system and exiting" (boot-failure e))
       (when-let [partial-system (:system (ex-data e))]
         (try (ig/halt! partial-system)
-             (catch Exception t (log/warn t "partial-system halt failed"))))
+             (catch Exception t (log/warn "partial-system halt failed" (boot-failure t)))))
       (exit! 1))))
 
 

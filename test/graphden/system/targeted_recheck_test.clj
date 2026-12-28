@@ -161,7 +161,7 @@
 
 
 (deftest import-orders-references-across-projection-batches
-  (let [ids (vec (repeatedly 129 random-uuid))
+  (let [ids (vec (repeatedly (inc source/witness-batch-size) random-uuid))
         consumer (first ids)
         producer (peek ids)
         captures (atom 0)

@@ -441,6 +441,18 @@
         (is @blocked? "block step reached")))))
 
 
+(deftest boot-diagnostics-exclude-system-and-cause-payloads
+  (let [payload (lazy-seq (throw (ex-info "Unexpected system traversal" {})))
+        cause (ex-info "sensitive" {:code :invalid-source :details payload})
+        failure (ex-info "sensitive" {:key :exec/branch-router :system payload} cause)
+        report (#'rt/boot-failure failure)]
+    (is (= [{:key :exec/branch-router} {:code :invalid-source}]
+           (mapv #(dissoc % :exception :frames) report)))
+    (is (every? #(seq (:frames %)) report))
+    (is (not (re-find #"sensitive" (pr-str report))))
+    (is (not (realized? payload)))))
+
+
 (deftest boot-halts-partial-system-and-exits-on-failure
   ;; F8 regression: a boot failure must halt the partial system and
   ;; exit non-zero — not leave a half-alive JVM whose /health passes.

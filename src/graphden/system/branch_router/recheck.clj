@@ -19,7 +19,6 @@
    editor-authored fns ASYNCHRONOUSLY so the store repopulates without
    blocking the request that triggered the build."
   (:require
-    [clojure.string :as str]
     [clojure.tools.logging :as log]
     [graphden.crud.type-check :as type-check]
     [graphden.executor.browser-source :as source]
@@ -64,7 +63,6 @@
                 (when (and (:name row)
                            (seq (:parent-ids row))
                            (nil? (:anonymous-hash row))
-                           (not (str/starts-with? (:name row) "_anon-"))
                            (not (owned/owned-fn-id? (:id row))))
                   (:id row))))
         rows))

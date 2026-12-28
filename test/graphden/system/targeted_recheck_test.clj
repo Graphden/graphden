@@ -206,3 +206,9 @@
       (is (thrown? clojure.lang.ExceptionInfo (record! child)))
       (is (= [[child :local {:namespace "test.space" :args {:default :text} :return :int :effects #{:time}}]]
              @calls)))))
+
+
+(deftest user-functions-cannot-skip-rechecking-through-a-name-prefix
+  (let [row {:id (random-uuid) :name "_anon-0123456789abcdef" :parent-ids [(random-uuid)]}]
+    (is (= [(:id row)] (#'recheck/user-authored-fn-ids [row])))
+    (is (empty? (#'recheck/user-authored-fn-ids [(assoc row :anonymous-hash "generated")])))))

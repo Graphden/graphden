@@ -26,9 +26,8 @@ reuse an existing branch with either name.
 1. Switch to `main`, open the branch chip, enter `tutorial-vendor`,
    and click **Create**.
 2. Click **New namespace**, type `tutorial-greetings`, and press Enter.
-   On its row click **+** → **New graph…**, name it `greet`, Enter.
-3. On the new card choose **set parent…** → `core.logic.const`.
-   On `:value`, **+** → **Bind literal**, enter `1`, **Save**.
+3. Extend `core.logic.const` as `greet` in `tutorial-greetings`.
+   Under **Remaining inputs**, bind `value` to the number `1`. Confirm **Bind**.
 4. Hover `tutorial-greetings`, click **⬆**, enter package name
    `tutorial-greet` and version `1.0.0`, then **Publish**. Keep the
    release private: both roles use your current organization.
@@ -43,10 +42,11 @@ later changes neither that version nor any consumer's pin.
 2. Open **packages** → **+ Install a package** and click **Install**
    on `tutorial-greet 1.0.0`. The branch gets a pin and the Explorer
    gains `tutorial-greetings@1-0-0`. Close the panel with **×**.
-3. Create namespace `tutorial-shop` and graph `welcome` within it.
-   Set its parent to `core.strings.to-str`.
-4. On `:value`, **+** → **Bind fn-ref**, type `greet`, and choose
-   `tutorial-greetings@1-0-0.greet`.
+3. Create namespace `tutorial-shop`. Extend `core.strings.to-str` as
+   `welcome` in that namespace.
+4. Under **Remaining inputs**, select **Bind** for `value`, then **Choose
+   function**. Search for `greet`, select `tutorial-greetings@1-0-0.greet`
+   and confirm **Bind**.
 5. Select `tutorial-shop.welcome`, click **▶ Run** on its card, then
    **Run** in the Inspector. The displayed result is `1`, a string
    produced by `to-str`.
@@ -61,7 +61,8 @@ See [the parent-set identity decision](../adr/ADR-parent-set-identity.md).
 ## Publish an edit, then follow it
 
 1. Switch to `tutorial-vendor`; select `tutorial-greetings.greet`.
-   Change its bound `:value` to `2`, **Save**.
+   Under **Bound inputs**, choose **Edit** for `value`, enter the number `2`
+   and click **Save**.
 2. Clear the Explorer filter if needed, hover the source namespace,
    click **⬆**, and publish `tutorial-greet 1.0.1`. Close the form.
 3. Switch to `tutorial-site`; select `tutorial-shop.welcome` and run
@@ -125,14 +126,16 @@ Sending the fix back depends on access to the author:
 | Reachable hub | Owner-stamped branch push and compare, [Lesson 34](34-offline-and-push.md) |
 | Someone who can receive a file | An EDN bundle applied to a fresh review branch |
 
-For example, the author can import a received bundle into a new branch:
+For example, the author can import a received bundle into a fresh namespace
+on a review branch. If a definition already exists with different bindings,
+inspect the conflict and edit the existing binding separately.
 
 ```bash
 curl -X POST "http://localhost:9002/api/import/graph?target=contrib/greet&create=true" \
   -H "Authorization: Bearer $AUTH_TOKEN" \
   -H "Content-Type: application/edn" \
-  --data-binary '{:fns [{:name :greet :namespace "tutorial-greetings"
-                         :parent :const :args {:value 2}}]}'
+  --data-binary '{:fns [{:name :greet :namespace "contrib.greetings"
+                         :parent :core.logic/const :bind {:value [:value 2]}}]}'
 ```
 
 Inspect the import's `skipped-owned` and `adopted` results, compare, and

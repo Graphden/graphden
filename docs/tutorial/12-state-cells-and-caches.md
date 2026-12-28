@@ -3,7 +3,7 @@
 **Goal**: by the end of this lesson you can hold mutable state
 *inside the graph* — a counter, an accumulator, a cache — that
 survives across calls, built entirely from fn-defs with no Clojure.
-You'll know when state lives for one call versus forever, and the
+You'll know when state lives for one call or for a compiled graph, and the
 one scope limit to plan around.
 
 **Concepts introduced**: `:atom`, `:cell`, `:swap`, `:reset`,
@@ -54,79 +54,62 @@ write. That's what turns three primitives into a cache.
 
 ### Try it: a hit counter
 
-Three fn-defs. The middle one is the update function `:swap` will
-apply — a plain `(current + 1)` where `:current` is the box's value,
-supplied per-swap.
+Count hits by recording one item per hit. The guided exercise linked
+below uses a list cell and `core.concurrency/swap-conj`. Read its `:bind`
+map first.
 
 ```edn
-;; The persistent box, starting at 0.
-{:name :hit-count
- :parent :cell
- :args  {:initial-value 0}}
-
-;; The 1-arg update: :current in, :current + 1 out.
-;; :add takes a :nums list; {:as :current} keeps that slot free so
-;; :swap can feed the box's value into it each call.
-{:name :_bump-one
- :parent :add
- :args  {:nums [{:as :current} 1]}}
-
-;; Increment the cell and return the new count.
-{:name :count-a-hit
- :parent :swap
- :args  {:a :hit-count :func :_bump-one}}
+{:func [:ref :core.concurrency/_conj-into]}
 ```
 
-`:swap`'s `:func` slot is `[:fn {:current a} a #{}]` — a 1-arg callable
-`a → a` that must be **pure** (the trailing `#{}`: a CAS retry may call
-it again, so the picker ✗-marks an effectful callback). `:_bump-one` fits: it reads `:current` and returns a number
-of the same type. Now `▶ Run` (via `⋯`) on `:count-a-hit` (lesson 15) returns `1`,
-then `2`, then `3` — it remembers. Writing a cell is the `:state`
-effect, so the Run pane first asks you to tick the side-effects
-acknowledgement before Run enables.
+The parent, `swap`, supplies the current contents of the box to the
+callback. The callback also needs the item from the caller. Here is the
+binding map from `_conj-into`.
 
-Swap `:cell` for `:atom` in `:hit-count` and it returns `1` every
-time: a fresh box per call.
+```edn
+{:coll [:project [:current]]
+ :item [:project [:value]]}
+```
+
+The two fields arrive at different times. The caller supplies `:value`
+once. A concurrent write may cause `swap` to retry the callback with a
+new `:current`. Its callback type `[:fn {:current a} a #{}]` requires a
+pure update, so a retry won't repeat an external action.
+
+Trace two calls using an initially empty vector and the text `tick`.
+The box holds `["tick"]` after the first call and `["tick" "tick"]` after
+the second. The hit count is the length of that vector. A fresh `atom`
+on each call would give you one item each time. For a real counter,
+store the count itself so the box doesn't grow with every request.
 
 ### Try it: a graph-native cache
 
-A cache is a `:cell` holding a map, a read that `:deref`s + `:get`s,
-and a write that `:reset`s the map with one more entry. This is
-exactly how the editor's own response cache is built.
+Find `response-cache-cell` in `web.http`. It inherits `cell` and starts
+with `{:initial-value [:value {}]}`. Read these three `:bind` maps in
+the same package. You can trace the cache without changing any live
+entries.
 
 ```edn
-;; The persistent map.
-{:name :my-cache
- :parent :cell
- :args  {:initial-value {}}}
+;; _response-cache-current, a child of deref
+{:a [:ref :web.http/response-cache-cell]}
 
-;; Snapshot the current map (used by both read and write).
-{:name :_my-cache-now
- :parent :deref
- :args  {:a :my-cache}}
+;; response-cache-get, a child of get
+{:coll [:ref :web.http/_response-cache-current]
+ :default [:value nil]}
 
-;; READ: (get @cell key) — nil on miss.
-{:name :my-cache-get
- :parent :get
- :args  {:coll :_my-cache-now :key {:as :key} :default nil}}
-
-;; The next map: current + one entry.
-{:name :_my-cache-updated
- :parent :assoc
- :args  {:map :_my-cache-now :key {:as :key} :value {:as :value}}}
-
-;; WRITE: install it. :reset returns the value it stored.
-{:name :my-cache-put
- :parent :reset
- :args  {:a :my-cache :v :_my-cache-updated}}
+;; _response-cache-store, a child of reset
+{:a [:ref :web.http/response-cache-cell]
+ :v [:ref :web.http/_cache-updated]}
 ```
 
-`▶` on `:my-cache-get` with `key = "a"` → `nil`. `▶` on
-`:my-cache-put` with `key = "a"`, `value = 1`. Then `:my-cache-get`
-with `key = "a"` → `1`, in a *later* call — the write persisted.
+The lookup leaves `:key` open. An absent key returns the explicit
+default `nil`. The writer replaces the contents of the **same cell**.
+Open `_cache-updated` to see how it chooses between associating an entry
+into the current map and starting fresh when the cache is full.
 
-> Keys come back as **strings**, not keywords, after the JSONB
-> round-trip — `(get m "a")`, not `(get m :a)`.
+Try tracing the key `"a"` through an empty cache on paper. The first
+read returns `nil`. If the writer stores `{"a" 1}`, the next read returns
+`1`. The keyword `:a` would look up a different entry.
 
 ## `:swap` vs `:reset` — which write
 
@@ -179,9 +162,7 @@ falls back to `:atom` behaviour — fresh each call.
 > Prefer to be shown? This lesson exists as a guided in-editor tour:
 > [open the demo with the tour running](https://app.graphden.dev/?demo=1&tutorial=12)
 > (no sign-up), or pick “Interactive tutorial” in the editor's
-> account menu. The tour builds a lighter variant — a list cell plus
-> `:swap-conj`, under its own names — rather than the counter above,
-> and runs it TWICE. In the Run pane, enter `tick` in the required
+> account menu. The tour uses a list cell and `:swap-conj` and runs the graph twice. In the Run pane, enter `tick` in the required
 > `value` field, acknowledge the side effects, then click Run again
 > with the same value: one row after the first run, two after the
 > second, with nothing in the graph changed in between.

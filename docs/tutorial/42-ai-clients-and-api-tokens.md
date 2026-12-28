@@ -6,7 +6,7 @@ on a branch of its own, and you know how to hand it exactly the rights
 it needs and take them back.
 
 **Concepts introduced**: the **`/mcp` endpoint** (JSON-RPC over HTTP),
-the ten **tools** and the one **resource** an agent gets, **branch
+the eleven **tools** and the one **resource** an agent gets, **branch
 scoping** for every call, the **agent cycle** (branch → upsert →
 execute → test → diff → your review), **API tokens** with **scopes**
 and an **expiry**, and what a token can never do.
@@ -45,11 +45,11 @@ curl -s https://<your-org>.graphden.dev/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-Ten tools come back — `list-namespaces`, `search-fns`, `read-fn`,
+The tools include `list-namespaces`, `search-fns`, `read-fn`,
 `describe-fn`, `execute-fn`, `create-branch`, `upsert-fn-defs`,
-`run-tests`, `list-branches`, `diff-branch` — and one resource,
-`graphden://ai-context`: the authoring guide for AI clients (the entity
-model, composition patterns, naming rules). Tell your agent to read it
+`configure-input`, `run-tests`, `list-branches` and `diff-branch`. The resource
+list includes `graphden://ai-context`, the guide to composing functions,
+editing bindings and checking the result. Tell your agent to read it
 before it writes anything.
 
 ## Connecting a client
@@ -81,11 +81,13 @@ The loop an agent runs, and what each turn gives you back:
 
 1. **`create-branch`** `ai/<feature>` — its sandbox, an ordinary
    branch ([Lesson 23](23-branches.md)).
-2. **`upsert-fn-defs`** with `fn-defs` as **EDN text** in exactly the
-   `fns.edn` shape ([Lesson 31](31-packages.md)) — one string inside
-   the JSON call, because only EDN keeps `:other-fn` (a reference) and
-   `"other-fn"` (a string) apart. A refused def comes back as a
-   `-32602` naming what was wrong.
+2. **`upsert-fn-defs`** receives a string containing an EDN vector of
+   declarations. For a direct child, choose an installed primitive that
+   supports authoring. Give its qualified parent, a name, your namespace
+   and a `:bind` map. Use `[:value "hello"]` for text or
+   `[:ref :demo.labels/greeting]` for a compatible named result.
+   A package module ([Lesson 31](31-packages.md)) also declares the input
+   contract. An upsert of a direct child inherits it.
 3. **`execute-fn`** / **`run-tests`** on that branch — the same
    pipeline as the editor's Run pane and the tests runner
    ([Lesson 15](15-executing-a-fn.md), [Lesson 17](17-tests.md)).
@@ -98,11 +100,18 @@ The loop an agent runs, and what each turn gives you back:
    main, and land it through the review cycle you already know —
    propose, approve, merge ([Lesson 24](24-review.md)).
 
-`read-fn` returns a subtree as `fns.edn` text — the same syntax
-`upsert-fn-defs` takes, so an agent can read, edit and write back
-without translating. `describe-fn` is the computed contract on the
-branch: free args, effects, return type, whether the fn could be a
-service.
+Use `read-fn` to inspect the saved graph and `describe-fn` to check its
+remaining input, return type, effects and eligibility for execution.
+A repeated identical proposal is safe. If an existing function has changed,
+reread it before editing. Keep the full input contract and binding pairs
+intact when replaying an exported declaration.
+
+For an existing binding, use `configure-input` with the branch, function ID,
+`action: "edit"`, binding ID, replacement value and `phase: "preview"`.
+Review the preview, then repeat with `phase: "apply"` and the returned
+`expected-state` and `expected-version`. Check `committed`. A stale preview
+requires a new read and preview. Use `bind` for an open field, `remove`
+to clear a binding and `rename` to change a public name.
 
 **What the agent cannot do through this door.** `upsert-fn-defs`
 refuses fn-defs whose identity is package-owned — the platform's own
@@ -157,7 +166,7 @@ You need a token (cloud: mint one with the default scopes; self-host:
    curl -s $BASE/mcp -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
      -d '{"jsonrpc":"2.0","id":2,"method":"tools/call",
           "params":{"name":"upsert-fn-defs","arguments":{"branch":"ai/tutorial-42",
-          "fn-defs":"[{:name :shout :namespace \"ai-demo\" :parent :str-upper :args {:string {:value \"hello from mcp\"}}}]"}}}'
+          "fn-defs":"[{:name :shout :namespace \"ai-demo\" :parent :core.strings/str-upper :bind {:string [:value \"hello from mcp\"]}}]"}}}'
    # → {"ok":true,"branch":"ai/tutorial-42","fn-ids":["…"]}
    ```
 
@@ -171,8 +180,8 @@ You need a token (cloud: mint one with the default scopes; self-host:
    # → {"status":"succeeded","result":"HELLO FROM MCP",…}
    ```
 
-4. Read it back as `fns.edn` (`read-fn` with `"branch":"ai/tutorial-42"`)
-   — the text you get is the text you sent, plus its parent's row.
+4. Call `read-fn` with `"branch":"ai/tutorial-42"` and the function name
+   `shout`. Check its parent and the literal bound to `string`.
 5. Open the editor, switch to `ai/tutorial-42` in the branch chip:
    `ai-demo.shout` sits in the Explorer like anything you clicked
    together. Press **Δ** on `main` — one added fn. That is the review
@@ -194,7 +203,6 @@ You need a token (cloud: mint one with the default scopes; self-host:
 
 ## Next
 
-This is the last lesson. The written docs continue where the tutorial
-stops: [docs/MCP_CLIENTS.md](../MCP_CLIENTS.md) for the agent workflow,
-[docs/SECURITY_MODEL.md](../SECURITY_MODEL.md) for what each principal
-may do.
+Continue with [Lesson 43](43-structured-input.md) to bind part of a record.
+See [docs/MCP_CLIENTS.md](../MCP_CLIENTS.md) for the agent workflow and
+[docs/SECURITY_MODEL.md](../SECURITY_MODEL.md) for what each principal may do.

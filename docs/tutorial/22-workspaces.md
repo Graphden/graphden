@@ -122,15 +122,15 @@ leaves it.
 
 ## A view saved in the graph
 
-**Save in graph** turns the active set into an ordinary fn:
+Choose **Save in graph** to save the filters as a child of
+`app.views/explorer-view`. For example, name the view `api-surface` and
+select the following conditions.
 
-```clojure
-{:name :api-surface
- :parent :explorer-view
- :args {:namespaces ["web" "app"]
-        :effects ["network"]
-        :uses :http-server}}
-```
+| Filter | Selection |
+|---|---|
+| Namespaces | `web` and `app` |
+| Effects | `network` |
+| Uses | The installed `web.http/http-server` function |
 
 `explorer-view` runs a query over the current branch. Its conditions include
 `name`, `uses`, `effects`, `kinds`, `problems`, `namespaces`, `exclude`,

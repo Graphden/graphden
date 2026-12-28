@@ -1,10 +1,9 @@
 # Lesson 11 — The `:custom-script` escape hatch
 
-**Goal**: by the end of this lesson you can express interactive
-behaviour the platform components don't cover — a custom hover
-effect, a one-off DOM tweak, integration with a 3rd-party JS
-library — without leaving the graph editor and without
-modifying any Clojure code.
+**Goal** — Follow a JavaScript body from a saved graph binding to a
+browser click, and decide whether a page needs a script tag or a handler.
+Use only trusted source on an origin you control. Never splice form data
+or other untrusted text into executable JavaScript.
 
 **Concepts introduced**: `:js-source` type alias,
 `:custom-script`, `:wrap-custom-script`, `:dispatch-custom`,
@@ -30,57 +29,35 @@ Two shapes, picked by where you need the JS to live:
 
 ## Page-level inline JS
 
-`:wrap-custom-script` renders a JS body as
-`<script>body</script>` for inclusion in a page's `:scripts`
-list. Free arg `:body` is typed `:js-source`, which is what
-gives it a code editor in the value form (see "Editor widget"
-below).
+`web.components/wrap-custom-script` constructs a script tag for a page's
+scripts list. Open its package declaration. Its `:bind` map contains
+one projection.
 
-Worked example — a script that decorates every `[data-tip]`
-element on the page with its tooltip text:
-
-```clojure
-{:name :my-tooltip-script
- :parent :wrap-custom-script
- :args {:body "document.querySelectorAll('[data-tip]').forEach(e => { e.title = e.dataset.tip; });"}}
+```edn
+{:body [:project [:content]]}
 ```
 
-Then in your page route (the `:html-page-route` template from
-Lesson 10 — `:html-page` alone gives you hiccup, not a route):
+Read this from right to left. The template takes the value of `:content`
+and supplies it to the wrapper's `:body`. The configured type on the
+target is `:js-source`. The projection matters when you follow the body
+through more than one declaration.
 
-```clojure
-{:name :my-page
- :parent :html-page-route
- :args {:path "/tips"
-        :title "Tips demo"
-        :body :my-page-body
-        :head :graphden-page-head
-        :scripts [:graphden-runtime-script-tag :my-tooltip-script]}}
+For example, the following script adds browser tooltips to elements
+carrying a `data-tip` attribute. Place the script after the elements
+when serving your own page.
+
+```javascript
+document.querySelectorAll('[data-tip]').forEach(element => {
+  element.title = element.dataset.tip;
+});
 ```
-
-Mount it (Lesson 10), open `/tips`, hover over any `[data-tip]`
-element — the browser tooltip appears.
 
 ### When to use `:custom-script` instead
 
-`:wrap-custom-script` takes the JS body inline as `:body`. If
-the SAME body needs to appear both as a `<script>` AND as a
-button's inline handler (a rare case), pull it into a named
-`:custom-script` and reference it from both:
-
-```clojure
-{:name :tooltip-init-body
- :parent :custom-script
- :args {:body "document.querySelectorAll('[data-tip]').forEach(e => { e.title = e.dataset.tip; });"}}
-
-{:name :my-tooltip-script-tag
- :parent :wrap-custom-script
- :args {:body :tooltip-init-body}}
-```
-
-For the 90% case where the body is used once, skip the
-intermediate `:custom-script` — bind `:body` directly on
-`:wrap-custom-script` / `:dispatch-custom`.
+`web.components/custom-script` returns the source text itself. Its
+`:bind` map is `{:value [:project [:body]]}`. Use a named source when
+more than one caller needs that text. A caller that needs a tag must
+still wrap it. The click handler below takes the text directly.
 
 ## Per-click inline handlers
 
@@ -101,27 +78,21 @@ So your JS body has three bindings in scope:
 | `event` | The click event (`event.target`, `event.preventDefault()`, …) |
 | `host` | The dispatch host element (the root the dispatcher was bound to) |
 
-Worked example — a "Wave at me" button that toggles a result
-panel's emoji content with no server roundtrip (this is the
-button shipped on `/demo/contact`):
+On `/demo/contact`, **Wave at me** toggles the result panel without
+a server request. In `app.contact-demo/_contact-demo-custom-button`,
+the `:bind` map shows exactly where the text goes.
 
-```clojure
-{:name :my-wave-button
- :parent :custom-button
- :args {:label "Wave at me"
-        :body "var t = document.getElementById('contact-result'); t.textContent = (t.textContent.trim() === '👋') ? '' : '👋';"
-        :extras {:value {:type "button"}}}}
+```edn
+{:label [:value "Wave at me"]
+ [:attrs :extras] [:value {:type "button"}]
+ [:attrs :maps :item-0 :maps :item-1 :body]
+ [:value "var t = document.getElementById('contact-result'); t.textContent = (t.textContent.trim() === '👋') ? '' : '👋';"]}
 ```
 
-`:custom-button` (in `web.components`, Lesson 10) is the
-convenience template — its `:body` slot is `:js-source`-typed,
-so the value form gives you the code editor instead of a
-single-line input.
-
-If you'd rather see the underlying composition, the raw shape
-is `:button` with `:attrs` built from
-`:dispatch-custom` + `:extras` via `:merge`. The template just
-packages it.
+The longer key reaches the handler through two lists of maps. The
+shorter one sets the button type so the click won't submit the form.
+These paths describe this particular package composition. Follow the
+fields of the selected function if you use a different template.
 
 ## What happens on parse / runtime error
 
@@ -141,54 +112,39 @@ time — the runtime JS parser is the only validator.
 
 ## Editor widget
 
-A slot typed `:js-source` (which `:body` is, on all three
-escape-hatch entries) resolves through `/api/value-form` to a
-multi-line `<textarea rows="8">` that skips JSON.parse, so the
-value round-trips as a plain string. The textarea is upgraded
-in place to a CodeMirror 6 editor (`editor-code.js`) with JS
-syntax highlighting, line numbers and search — the same widget
-backs the `:css-source`, hiccup-EDN and JSON fields. The
-underlying textarea stays in the DOM and receives every edit, so
-form serialization is unchanged.
+The input panel shows the fields the selected function exposes.
+Look for the text value and check its path. A JS body is a string.
+When editing a text field, enter the JavaScript itself, without the
+double quotes used around a string in EDN. The editor checks the input
+contract. Only the browser running that script can check its behavior
+against the page's actual DOM.
 
 ## Try it: a script fn, in the editor
 
-The smallest version needs no page at all. Select
-`:wrap-custom-script`, ⋯ → "Extend", name the child — its card
-shows one dashed `body` edge. Click its `+`, "Bind literal", and the value
-form opens a **code editor** (syntax highlighting, bracket
-matching) rather than a text box: the slot's type is
-`:js-source`, and the form picks its widget from the type like
-everywhere else. Type `document.title = 'Graphden';`, Save, then
-run the fn. The result pane shows **`‹script› tag`** with your JS
-source under it — the same type-driven dispatch again, on the way
-OUT this time: the fn's return type is `:script-tag` — a
-refinement (Lesson 08) of `[:list :any]` whose first element must
-be `"script"` — so the editor knows the value
-is a page asset, not a visual component, and shows its source
-instead of trying to render it. The value itself is ordinary
-hiccup — `["script" {} "document.title = 'Graphden';"]` — ready
-to sit in a page's `:scripts` list. The JS runs in the browser
-when a page carrying that tag loads — running the fn only builds
-the tag.
+1. Open `web.components/custom-script` in the Explorer. Follow `:body`
+   through the projection to `:value`.
+2. Open `wrap-custom-script` and compare its return type. The wrapper
+   builds a tag, while `custom-script` supplies source text.
+3. In the contact demo, inspect **Wave at me** in the browser's
+   Elements panel and find `data-custom-handler`. Match its value to
+   the binding above. Keep the Network panel open while clicking it
+   twice. The emoji appears and disappears without a form POST.
 
 ## Try it: extend `/demo/contact`
 
-The contact-form demo already ships one escape-hatch button.
-Add a second that, on click, fills the message textarea with a
-canned template:
+Try a new handler locally in the loaded demo's DOM before putting it
+in your own package. Select the **Wave at me** button in the browser's
+Elements panel. Replace only the value of `data-custom-handler` with
+the following text.
 
-```clojure
-{:name :_contact-demo-fill-template-button
- :parent :custom-button
- :args {:label "Use template"
-        :body "document.querySelector('textarea[name=message]').value = 'Hi, I\\'d like to know more about ...';"
-        :extras {:value {:type "button"}}}}
+```javascript
+document.querySelector('textarea[name=message]').value = "Hi, I'd like to know more about ...";
 ```
 
-Append it to `:_contact-demo-page-body`'s `:children`, run
-`bb rebuild`, reload `/demo/contact`. Click "Use template" —
-the textarea fills.
+Click the button. The message field fills with the template. Reload
+the page to discard the local change. To keep it in a copy of the demo,
+change the source string in the binding for the handler body and the
+label to `Use template`. Leave the separate button type binding intact.
 
 ## Next
 

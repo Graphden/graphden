@@ -27,22 +27,22 @@ with a 400):
 
 | Capability | Lets the subject… |
 |---|---|
-| `read` | discover a fn + see its SIGNATURE (slots, types, return) |
+| `read` | discover a fn and see its input fields and return type |
 | `view-impl` | see a fn's INTERNAL COMPOSITION (parent chain + bindings) — withhold it and the fn stays executable but its impl is hidden |
 | `write` | create / move / edit fns there — and run them |
 | `execute` | run fns there (and nothing else) |
 | `admin` | everything above, within the scope |
-| `bind-args` | edit only a binding's VALUE (not structure) |
-| `append-list` | append items to list-typed bindings |
+| `bind-args` | narrow grant for value changes, insufficient alone for structured edits |
+| `append-list` | narrow grant for list additions, insufficient alone for structured edits |
 
 Implication: `admin` implies all of them; `write` implies
 `execute` (a writer can run what they may edit — which is why
 the org-wide `write` a new member gets in Lesson 27 is a working
 membership), `view-impl` (you can't edit a fn you can't see) and
 the two narrow edit caps (`bind-args`, `append-list`). `execute`
-on its own is a run-only grant. The narrow caps exist so you can
-hand someone "tune the parameters of my app" without handing them
-"restructure my app".
+on its own is a run-only grant. Saving a structured input creates a new binding
+version. That write requires `write` even when the change affects just
+one literal or one list item.
 
 One freebie needs no grant row at all: every user implicitly
 holds `admin` over their **personal namespace**
@@ -54,8 +54,8 @@ Three enforcement layers read the same grant table:
 
 - **Write gate** — creating a fn or moving it into a namespace
   needs `write` there (a fn created outside any namespace needs a
-  root grant — blank namespace); a value-only binding edit passes
-  with `bind-args`; appending a list item with `append-list`.
+  root grant — blank namespace). Editing input bindings on a versioned
+  function also requires `write` on its namespace.
   Namespaces are gated too: creating, renaming, moving or deleting
   one needs `write` on its *parent* namespace — on both the old
   and the new parent for a move — so a grant on `acme.team` cannot
@@ -154,11 +154,11 @@ instance.)
    other broader grant supplies `write` or `admin` over `acme.settings`.
    Use a namespace outside carol’s personal namespace: its implicit admin
    permission would also invalidate this narrow-access exercise.
-2. In **Grants**, grant `carol` / `bind-args` / `acme.settings`. As
-   carol: editing a binding VALUE under `acme.settings` works;
-   renaming the fn or changing its parent is denied — that needs
-   `write`.
-3. Replace it with `write` on `acme` — now structural edits pass
+2. In **Grants**, give `carol` the `read` and `view-impl` grants on
+   `acme.settings`. Add `bind-args` on the same namespace. As Carol,
+   inspect a function there. You can see its bindings but cannot save a
+   new binding version or rename the function.
+3. Replace `bind-args` with `write` on `acme` — now structural edits pass
    anywhere under `acme`, including `acme.settings` (parent-path
    coverage).
 4. Remove carol (Lesson 27) and watch her grant rows vanish with

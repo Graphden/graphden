@@ -8,11 +8,13 @@ users can take this lesson; it creates no persistent service or listener port.
 
 ## Try it
 
-1. Extend `text-ok-response` as `tutorial-contract-answer` and bind its `:body`
-   to `hello`. Choose **⋯ → HTTP → Publish for 30 minutes**.
-2. Extend `service-endpoint` as `tutorial-http-address`. Bind its `:service` slot
-   with **Bind fn-ref** to `tutorial-contract-answer`. This stores the handler
-   UUID without executing it.
+1. Start with a response you own as in lesson 35. For this exercise use
+   `tutorial-contract-answer` with `body` bound to `hello`. Choose
+   **⋯ → HTTP → Publish for 30 minutes**.
+2. Open a prepared child of `service-endpoint` named `tutorial-http-address`.
+   Inspect its remaining input for the `service` field. Bind the identity
+   of `tutorial-contract-answer` at each required occurrence. This stores
+   the handler UUID without executing it.
 3. **Run** the address function and confirm the database effect if requested.
    Read its result: `host`, `port`, and `url`. Keep the whole URL, including any
    publication path. On a deployment behind TLS this is an HTTPS URL.
@@ -62,25 +64,27 @@ promise persistent-service tracing.
 
 ## The contract lives in the graph
 
-For a larger application, define a path once, then reference it from both the
-producer and consumer:
+For a larger application, define a path once. The producer's team
+can give a child of `core.logic/const` named `svc-orders.api/orders-path`
+the binding `:bind {:value [:value "/orders"]}`. Use
+`[:ref :svc-orders.api/orders-path]` for the path on both sides.
+
+- On the producer, use the path on a GET route with your `orders-ok`
+  handler. The `orders-service` listener serves the route through
+  its Ring handler, `orders-ring`.
+- On the consumer, derive `fetch-orders` from `web.service/service-get-json`.
+  It parses the body of a GET response. The two paths below identify the
+  fields inside that request, through the parser's `string` input and
+  the body reader's `coll` input.
 
 ```edn
-;; svc-orders.api — shared path, owned by the producer's team
-{:name :orders-path :parent :const :args {:value "/orders"}}
-
-;; the producer's route, built from the contract
-{:name :orders-route :parent :get-route
- :args {:path :orders-path :handler :orders-ok}}
-
-;; the consumer, built from the same contract
-{:name :fetch-orders :parent :service-get-json
- :args {:service :orders-service :path :orders-path}}
+{:bind {[:string :coll :service] [:ref :svc-orders.api/orders-service]
+        [:string :coll :path] [:ref :svc-orders.api/orders-path]}}
 ```
 
-Change the path constant's value and both the route and consumer use the new
-path. `orders-ok` and `orders-service` stand for your existing producer
-handler and service.
+This is the binding part of a package composition. The `service` field
+uses the listener's identity, while `path` uses the result of the path
+function. Edit that constant once and both functions use the new path.
 
 Sharing a response shape requires another explicit connection: declare a
 type such as `{:name :orders-shape :type {:orders [:list :int]}}` and use it

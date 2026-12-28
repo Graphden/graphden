@@ -93,9 +93,9 @@ the right-hand **Inspector** panel shows it. Four tabs:
   a link — click it and the editor jumps to that caller. When an
   edit is refused with "In use — detach those first", this is the
   list it means.
-- **Bindings** — the resolved slot/binding table: every slot the
-  fn exposes, what binds it, where each binding was inherited
-  from (the provenance story from Lesson 04).
+- **Bindings** — the selected function's input fields, saved values
+  and references. Expand a record to see the path of a nested field.
+  Check which function owns a binding before changing it.
 - **Runs** — this fn's own execution history, live. There is no
   separate "Run page" — running is always the ▶ action on the
   row or node, and its history lands here (Lesson 15).
@@ -112,8 +112,7 @@ Two more reading affordances live outside the Inspector:
 - **Peek** — a named fn on the canvas is a closed card (names are
   abstraction boundaries), and before peek the only way to read one
   was to navigate to it and lose your place. Now its **⋯ → 👁 Peek
-  bindings** opens the same slot/binding table the Inspector's
-  Bindings tab shows, in a floating panel right where you are —
+  bindings** opens a floating panel of binding information —
   **Open** jumps, **Esc** or **×** closes and the canvas is
   untouched.
 - **Recent** — the Explorer keeps your navigation trail: the last
@@ -128,9 +127,25 @@ cards**. *Compact* hides the type / effect strips on every card until
 you reveal them — the same facts stay one click away in the Inspector,
 and a large graph gets noticeably calmer.
 
-The Inspector is the "read" side of the editor: popovers are for
-*acting* (edit a binding, run, publish), the Inspector is for
-*understanding* what's in front of you.
+When you open **Bindings**, look at the heading.
+
+| Heading | What to check |
+|---|---|
+| **Remaining inputs** | Fields that can still receive values. Check which ones are required now. |
+| **Structured inputs** | Both open fields and existing bindings. A record can contain a mix of the two. |
+| **Declared inputs (read-only)** | The function's declaration. These rows describe its input contract. |
+| **Direct inputs (read-only)** | A limited view of direct values and references. Editing is unavailable here. |
+
+On an editable function, **Bind** supplies a value or a compatible
+function reference. **Edit** changes an occupied field. **Remove**
+clears its local binding. **Rename**, where available, changes the
+name a caller uses. Each action checks the selected function and its
+current version. If the editor reports a change, reopen the function
+and inspect the latest value before retrying.
+
+The card and the Inspector share the input editor. Changing a field
+in either place changes the saved graph. To try a different value for
+one call, supply an open field in **Run**.
 
 ## Try it
 
@@ -144,15 +159,16 @@ The Inspector is the "read" side of the editor: popovers are for
 2. Press **🔒 secrets** — the **+ New secret** button appears
    under the chips (signed-in only).
 3. Select any fn and walk the Inspector tabs: **Bindings** shows
-   the same slot table you'd assemble by hand from Lesson 04;
+   its remaining input or a read-only description. Compare the
+   heading with the card.
    **Runs** fills after you hit ▶ once.
 4. Select `const` (core.logic) and open **Overview**: the Used-by
    section lists the crowd of fns that pin constants through it,
    "Extended by" first. Click a row — the editor jumps there.
 5. Reload the page — your chips stick, and the chip top-left counts
    them.
-6. Build Lesson 19's duplicate pair (`tutorial-page-attrs` /
-   `tutorial-row-attrs`) and click **⚐ lint**: the tree collapses to
+6. Build Lesson 19's duplicate pair (`tutorial-prefix` /
+   `tutorial-short-label`) and click **⚐ lint**: the tree collapses to
    the two rows, each with `⚐1`, their namespace row with `⚐ 2`, the
    chip with `1` — one finding, two members. Delete one of the pair
    and the chip reads nothing.

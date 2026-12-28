@@ -4,8 +4,8 @@
 response over HTTP, and revoke the URL. Then distinguish this finite handler
 from a persistent service on a self-hosted or dedicated executor.
 
-The interactive lesson needs an authenticated owner and a configured public
-HTTP origin. It is available to ordinary cloud users; it does not require a
+The interactive lesson needs an authenticated owner, an editable
+response handler and a configured public HTTP origin. It is available to ordinary cloud users; it does not require a
 service allowance. A self-hosted installation without authentication must
 configure accounts or a static token before publishing.
 
@@ -23,10 +23,13 @@ domain, so you choose no port and install no certificate for the lesson.
 
 ## Try it: publish, request, stop
 
-1. Find `text-ok-response` in `web.response`. Use **⋯ → Extend** to create
-   `tutorial-http-answer`.
-2. On the child, bind `:body` to the text `hello HTTP`. The status and
-   `text/plain` header are already inherited.
+1. Use a response handler you own. For this exercise, the graph
+   `tutorial-http-answer` should inherit the status and `text/plain` header
+   from `web.response/text-ok-response`. If the installed composition is
+   read-only, use a prepared lesson child in your branch.
+2. On that child, locate `body` under **Remaining inputs**. Choose **Bind**,
+   enter `hello HTTP` and confirm **Bind**. If the child already supplies
+   this field, use **Edit** beside its path under **Bound inputs**.
 3. Choose **⋯ → HTTP**, then **Publish for 30 minutes**. The handler may have
    an unbound `request`; its other inputs must be bound. Publication checks
    the handler's types without invoking it.
@@ -56,9 +59,12 @@ settings** remains the existing control for deployments that support it.
 
 For an actual listener on an executor you control:
 
-1. Keep a fully bound response such as `tutorial-http-answer` above.
-2. Extend `http-server` as `tutorial-daemon`. Bind its callable `:handler` to
-   that response, and bind `:port` to an available port on your executor.
+1. Prepare a Ring handler in your branch. For example, a child of
+   `web.http/encode-stringify-wrap` can use the lesson's text response
+   as its `base-handler`. The wrapper prepares the response for the server.
+2. On a child of `web.http/http-server` called `tutorial-daemon`, bind
+   `handler` to that callable and `port` to an available port on your
+   executor. Check the handler's type before starting the service.
 3. Choose **⋯ → ⚙ Service settings**, select its branch, keep **Enabled**
    checked, and create/reconcile the service. Confirm a running instance is
    reported. This starts a real listener; its address and exposure depend on
@@ -66,21 +72,21 @@ For an actual listener on an executor you control:
 4. Delete the service row to stop the listener. Delete the lesson functions
    separately when no longer needed.
 
-The corresponding ordinary function definitions are:
+Here is the listener's binding map, assuming the prepared Ring handler
+is called `tutorial.http/answer-ring`. The snippets in this lesson show
+parts of package definitions. Each needs its surrounding input contract
+and the functions it references. They are not standalone imports.
 
 ```edn
-{:name :tutorial-http-answer :parent :text-ok-response
- :args {:body "hello HTTP"}}
-
-{:name :tutorial-daemon :parent :http-server
- :args {:port 9101 :handler :tutorial-http-answer}}
+{:bind {:port [:value 9101]
+        :handler [:ref :tutorial.http/answer-ring]}}
 ```
 
-Use a port that is free on **your** executor; this is not a way to open a port
-on a shared cloud pod. `http-server` carries `:process` and the inherited
-branch-local protection for listener configuration. Services need all inputs
-bound. Other persistent templates include `schedule` and `interval`.
-A `future` of a constant ends immediately; it is not a long-lived daemon.
+Use a free port on your executor. The listener carries `:process` and
+inherits branch-local protection. Supply all inputs required **at startup**.
+The server passes each request to the handler later. Optional fields can
+keep their defaults. Other persistent templates include `schedule` and
+`interval`. A `future` of a constant ends immediately.
 
 The remaining sections describe persistent services, not temporary publications.
 
@@ -207,19 +213,35 @@ row, started and stopped together. There is no "schedules" table for
 that: a trigger list is a graph list, like the migrations list in the
 appendix at the end of this lesson.
 
-`:interval` is the fixed-period sibling of `:schedule` (bind
-`:every-ms` and `:fn`; `:interval-now` is the same loop that also fires
-once at start), and `:start-all` takes a list of either:
+Use `core.concurrency/schedule` for the nightly rebuild and
+`core.concurrency/interval` for the five-minute poll. The latter waits
+one period before firing. Choose `interval-now` to fire at startup too.
+Here are the binding maps for `jobs/nightly` and `jobs/poll`. Each path
+addresses one occurrence inside the installed template.
 
 ```edn
-{:name :_nightly :parent :schedule :args {:cron "0 0 3 * * ?" :fn :rebuild-index}}
-{:name :_poll    :parent :interval :args {:every-ms 300000 :fn :poll-inbox}}
-{:name :jobs     :parent :start-all :args {:triggers [:_nightly :_poll]}}
+;; jobs/nightly, derived from schedule
+{:bind {[:body :body :steps :item-0 :target-ms :cron] [:value "0 0 3 * * ?"]
+        [:body :body :steps :item-1 :fn] [:ref :jobs/rebuild-index]}}
+
+;; jobs/poll, derived from interval
+{:bind {[:body :body :steps :item-0 :every-ms] [:value 300000]
+        [:body :body :steps :item-1 :fn] [:ref :jobs/poll-inbox]}}
 ```
 
-`:jobs` has no free args and carries the `:process` effect, so it is
-service-eligible — make it a `:singleton` service the way you did with
-`:web-server`. Each trigger runs in its own daemon thread; the one
+In a child of `core.concurrency/start-all` called `jobs`, use an ordered
+list of expressions for the triggers. A list of literal names would only
+supply data.
+
+```edn
+{:bind {:triggers [:list-builder
+                   {:tail :append-only
+                    :items [[:ref :jobs/nightly] [:ref :jobs/poll]]}]}}
+```
+
+If both jobs are ready to start and the graph carries `:process`, check
+the service eligibility of `jobs`. When it is eligible, create a
+`:singleton` service. Each trigger runs in its own daemon thread. The one
 stopper the reconciler holds stops them all, and the service reads as
 alive while any trigger runs. If one trigger's thread dies with a
 throw, the whole set counts as failed for the restart policy: under
@@ -229,14 +251,11 @@ handle is one thing.
 Adding a third trigger is an edit to the list, which restarts the
 service like any other closure change — no row to create. Listing the
 same trigger twice is refused; a job that should run on two cadences
-gets two derived fn-defs. To see each
-fire on the target's **Runs** tab, point the trigger at a
-`:traced-call` wrapper instead of the target itself:
-
-```edn
-{:name :_poll-traced :parent :traced-call :args {:fn :poll-inbox}}
-{:name :_poll :parent :interval :args {:every-ms 300000 :fn :_poll-traced}}
-```
+gets two derived fn-defs. To see each fire on the target's **Runs** tab,
+create a wrapper called `jobs/poll-traced` from `core.system/traced-call`
+with `:bind {:fn [:ref :jobs/poll-inbox]}`. In the poll's binding map,
+change the expression at `[:body :body :steps :item-1 :fn]` to
+`[:ref :jobs/poll-traced]`.
 
 Every fire then lands as an execution of `:poll-inbox` with its own
 trace id, the same way a queue consumer's handling does.
@@ -249,25 +268,16 @@ branch's `ExecutionContext`, and starts the service against
 THAT ctx. So **the same fn can run with branch-specific bindings
 on dev and prod at the same time**.
 
-Worked example:
+For example, suppose both branches have an application handler called
+`app-handler`. Give each listener a distinct port. A service row records
+the actual function and branch UUIDs for that listener.
 
-```edn
-;; on `main`:
-{:name :prod-server :parent :http-server
- :args {:handler :app-handler :port 8080}}
+| Branch | Child of `web.http/http-server` | `handler` reference | `port` |
+|---|---|---|---|
+| `main` | `prod-server` | `app-handler` on main | 8080 |
+| `dev` | `dev-server` | `app-handler` on dev | 9001 |
 
-;; on `dev` (after forking from main):
-{:name :dev-server  :parent :http-server
- :args {:handler :app-handler :port 9001}}
-```
-
-Both `:http-server`, both branch-local (so they don't
-cross-merge — see lesson 23). Two `:service` rows:
-
-```edn
-{:fn-id :prod-server  :branch-id main :enabled? true}
-{:fn-id :dev-server   :branch-id dev  :enabled? true}
-```
+These listener settings are branch-local (lesson 23).
 
 The reconciler starts both. Port 8080 is the production server
 on `main`'s graph, port 9001 is the development server on
@@ -276,10 +286,10 @@ affects port 9001 without touching port 8080.
 
 ### Try it (per-branch edition)
 
-1. Pre-req: complete the per-branch web-server walk-through in
-   lesson 23. You should have a copy of `:web-server` on
-   `feat-dev-server` parented from `:http-server` with `:port 9001`
-   (call it `:dev-server`).
+1. On an isolated executor with an application handler serving `/version`
+   on port 8080, fork `feat-dev-server` from `main`. Prepare a second
+   listener called `dev-server` on that branch. Use the same handler
+   reference and a free port such as 9001.
 2. Stay on `feat-dev-server`. Click `⚙` on `:dev-server`. The
    branch picker defaults to `feat-dev-server`. Hit
    `Create & reconcile`.
@@ -406,44 +416,41 @@ see [docs/FLEET_DEPLOY.md § Dedicated tenant shard](../FLEET_DEPLOY.md).
 
 ## Appendix — migrations as a service
 
-A separate recipe, for when a service owns a table. Because a service is just a no-arg fn, "run this before the listener
-starts" is `:do` — sequencing, not a service setting. `storage/pg`
-ships the classic migration shape as two templates you derive from:
+If a service owns a table, run migrations before starting the listener.
+Use a disposable database for this exercise. Branches share the physical
+database, so a change made here can affect every branch.
+
+A child of `storage.pg/migration` pairs a stable ID with one DDL operation.
+For example, the following values create the notes table and then add a
+timestamp. Each row describes a separate migration.
+
+| Function | ID | DDL value |
+|---|---|---|
+| `m-001` | `001-notes` | `{:create-table [:notes :if-not-exists] :with-columns [[:id :bigserial [:primary-key]] [:body :text]]}` |
+| `m-002` | `002-notes-created-at` | `{:alter-table :notes :add-column [:created_at :timestamptz]}` |
+
+Use a literal expression for each DDL map. For example, the second value
+is `[:value {:alter-table :notes :add-column [:created_at :timestamptz]}]`.
+Supply the migrations in order to a child of `storage.pg/migrate` named
+`notes-migrate`. The first run records the IDs in `schema_migrations`.
+A second run skips both. Add a new migration with a fresh ID for the
+next schema change.
+
+Put the migrator first and the listener last in the `steps` field of
+`core.concurrency/do`. The last step returns the listener's stopper.
+For example, with both functions in the `notes` namespace, the binding
+is as follows.
 
 ```edn
-{:name :m-001 :parent :migration
- :args {:id "001-notes"
-        :ddl {:value {:create-table [:notes :if-not-exists]
-                      :with-columns [[:id :bigserial [:primary-key]]
-                                     [:body :text]]}}}}
-
-{:name :m-002 :parent :migration
- :args {:id "002-notes-created-at"
-        :ddl {:value {:alter-table :notes :add-column [:created_at :timestamptz]}}}}
-
-{:name :notes-migrate :parent :migrate :args {:migrations [:m-001 :m-002]}}
-```
-
-Run `:notes-migrate` from the Run pane: the first run creates the
-`schema_migrations` journal and the `notes` table, returns `1`, and
-the second run returns nothing — both ids are journaled, so nothing is
-pending. Add a third migration later with
-`{:migrations {:append [:m-003]}}` on a derived fn-def: only the new id
-runs.
-
-Put the migrator first in the service's steps and the listener last —
-`:do` returns the listener's stopper, and the fn inherits its
-`:process` effect, so it is service-eligible:
-
-```edn
-{:name :notes-service :parent :do :args {:steps [:notes-migrate :web-server]}}
+{:bind {:steps [:list-builder
+                {:tail :append-only
+                 :items [[:ref :notes/notes-migrate]
+                         [:ref :notes/web-server]]}]}}
 ```
 
 Editing the migration list restarts the service (its closure changed),
 and a merge does the same on the target branch, so a migration added on
-a feature branch applies when `main`'s service next starts. Mind that
-branches version the graph, not the database: the journal table lives
-in the one Postgres graphden itself uses. The full contract, including
+a feature branch applies when `main`'s service next starts. The full contract, including
 the advisory lock that lets several pods start at once, is in
 [docs/SERVICES.md § Startup steps](../SERVICES.md#startup-steps--schema-migrations).
 

@@ -1,162 +1,98 @@
 # Lesson 02 — Reading a card
 
-**Goal**: by the end of this lesson you can open any fn in the editor
-and read what the canvas shows — which cards it drew and why, what the
-rows on a card are, how to unfold and fold, and where to find what a
-namespace, a fn, or a slot is *for*.
+**Goal** — Follow an operation back to its parent, find the source of a
+value and work out which inputs a caller can supply.
 
-**Concepts introduced**: `card`, `ancestor rows`, `level`,
-`closed card`, `unfold / fold`, `hover preview`, `description`
-(namespace / fn / slot), `↖ provenance`.
+**Concepts introduced** — card, ancestor rows, levels, closed cards,
+hover preview, descriptions and provenance.
 
 ## The card is the fn's ancestry
 
-Open a composed fn and its card is a stack of rows. The top row is
-the fn itself; each row below is an ancestor — parent, grandparent,
-… — down to the base function whose Clojure impl finally runs. For
-`app.routes/health` (the fn behind `GET /health` on every graphden):
+The top row names the selected function. Read down the card to see
+where its behavior comes from. For example, the `one-plus-one` you made
+in lesson 01 has a short chain.
 
 ```text
-health         ← the fn you opened
-get-route      ← its parent: pins the HTTP method
-route          ← the generic reitit route
-list           ← the base function: [path method-data]
+one-plus-one      supplies nums
+add               sums the numbers
 ```
 
-The card is a chain visualizer: click a row's name and you have
-walked one hop up the inheritance. (Two names sharing one row is a fn
-with two parents — [Lesson 03](03-parents-and-inheritance.md).)
+A row can have two parents. [Lesson 03](03-parents-and-inheritance.md)
+shows how to read that case.
 
 ## What the canvas draws when you open a fn
 
-Only what the fn **itself** binds, plus every slot still free:
+Separate three questions as you read a card.
 
-- a **literal** becomes a small value node — `path` → `"/health"`;
-- a **reference** to a named fn becomes a second card — `handler` →
-  `health-handler`;
-- a **free** slot becomes a `+` placeholder (lesson 01's `:nums`).
+- **Which operation runs?** Follow the parent rows.
+- **Where does a value come from?** A binding can hold a literal or
+  refer to another function. A reference can lead to another card.
+- **What can I supply?** Open **Structured inputs**. Check **Remaining
+  inputs** and **Bound inputs**. Expand a record to see individual
+  paths. A binding can fill one field while leaving its siblings open.
 
-The second card is **closed**. A named fn is a boundary: its own
-bindings — what it is built from — are not drawn until you ask. That
-is why opening a fn that wires ten named pieces together still fits on
-one screen: you see the composition, one hop deep.
-
-What you do *not* see at first: bindings made by the fn's ancestors.
-`get-route` pins `method` to `"get"`, but `health` inherits that
-already decided, so no `method` edge is drawn — it is not `health`'s
-input. Which brings us to the rows.
+In lesson 01, `one-plus-one` has a list value saved at `nums`. The
+installed `add` still has a free `nums` field. Select each function in
+turn to compare them.
 
 ## Unfolding: rows are levels
 
-Each row is a level. **Clicking a row draws what that ancestor bound**
-— and every ancestor above it. Click `get-route` on the `health` card
-and a `method` → `"get"` edge appears; the value node carries a `↖`
-that names where it came from (*Inherited from get-route ← route*)
-and jumps there.
-
-Levels are set, not toggled:
-
-- clicking a **deeper** row unfolds down to it (the rows in between
-  come along);
-- clicking a **shallower** row folds back up to it;
-- clicking the **top row** — the fn's own name — folds everything.
-
-Two rows that add nothing of their own (`route` and `list` here — the
-route's items are `path` and a method-map whose inputs are the `method`
-and `handler` you already see) unfold together as one block.
-
-**Hover before you click.** Pointing at a row previews the unfold:
-the canvas draws what the click would add, and puts it away when the
-pointer leaves. It costs nothing, so use it to read a card — click only
-when you want the layout to stay.
-
-**A card with two parents on one row** (multiple inheritance,
-lesson 03) treats each half as its own switch: click one parent's name
-to unfold just that parent's bindings, click it again to fold it;
-once both halves are unfolded the row is simply "expanded to this
-level" like any other.
+Point at an ancestor row to preview its contribution. Click the row
+to keep it unfolded, then click a shallower row to fold back. On a
+row with two parents, inspect each parent separately. An inherited
+value belongs to the ancestor that supplied it. Unfolding a row changes
+what you see without changing the saved input.
 
 ## Opening a closed card
 
-A card that arrived as a value — the fn bound into some slot — is
-drawn closed. Unfold it the same way: click the row **under its
-name** (its first parent) and its own bindings appear. On `health`'s
-canvas, click `json-ok-response` on the `health-handler` card and
-`body` → `health-json-body` appears — closed in turn. Each hop is one
-click. Reopen `health` later and the closed cards are back: the
-unfolding is your reading position, not part of the graph.
+A function displayed as a reference can start folded. Open it to
+inspect its own parent chain. For example, the `quiet` declaration
+from lesson 01 uses `greeting` for its text. Following that reference
+takes you to the uppercase operation. Following the parent of `quiet`
+takes you to the lowercase operation.
 
-If you want to read a closed card without changing the canvas at all,
-its `⋯` → `👁 Peek` opens its bindings in a floating panel
+You can also use **Peek** where offered to inspect a function while
+keeping your place on the canvas
 ([Lesson 20](20-explorer-and-inspector.md)).
 
 ## Descriptions live at three levels
 
-Anything that can be named can be described, and one glyph — `i` —
-marks the description everywhere:
+| Level | Question to ask |
+|---|---|
+| Namespace | What do these functions have in common? |
+| Function | What does this operation do? |
+| Input field | What should I supply here? |
 
-| Level | Where to read it | Where to write it |
-|---|---|---|
-| **Namespace** | the `i` at the right end of its row in the Explorer | same `i` — click to pin, then **✎ Edit** |
-| **fn** | the Inspector's head when the fn is selected; `⋯` → `i` on any card row; the `i` on its Explorer row | `⋯` → `i` → **✎ Edit** |
-| **Slot** | the `i` after the type chip on the edge label | same `i` → **✎ Edit**, signed in |
-
-A slot description is written where the slot was **declared**
-(`route` declares `method`: *"HTTP method literal — e.g. "GET" /
-"POST"…"*) and travels with the slot to every fn that inherits it.
-A slot nobody described says so — `(no description)` — which is the
-same `i` you would click to add one.
-
-In `fns.edn` the three are `:description` on the namespace map, on
-the fn-def, and inside an arg's spec:
+Look for the information icon in the Explorer and read the selected
+function's Inspector. A field description belongs with the field
+declaration. For instance, this fragment of the installed `str-upper`
+declaration explains both the type and the purpose of its only input.
 
 ```edn
-{:name :route
- :description "Generic reitit route — `[path method-data]`. …"
- :parent :list
- :args {:items  [{:as :path} :method-map]
-        :method {:type :keyword-or-text
-                 :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. …"}}}
+{:input {:string {:type :text :description "String to upper-case."}}}
 ```
 
 ## Try it
 
-> Prefer to be shown? This lesson exists as a guided in-editor tour:
-> [open the demo with the tour running](https://app.graphden.dev/?demo=1&tutorial=02)
-> (no sign-up), or pick “Interactive tutorial” in the editor's
-> account menu.
+[Open the demo with lesson 02 selected](https://app.graphden.dev/?demo=1&tutorial=02).
+The following reading exercise needs no edits.
 
-In the running editor (nothing is created in this lesson):
-
-1. Type `health` in the Explorer filter and click the `health` row
-   (in `app.routes`). The Inspector's head shows its description:
-   *GET /health — current health status as JSON.*
-2. Read the card: four rows — `health`, `get-route`, `route`, `list`.
-   To its right, `path` → `"/health"` and `handler` → the closed
-   `health-handler` card. No `method` edge.
-3. Hover `get-route` on the `health` card — the `method` → `"get"`
-   edge is previewed. Click the row to keep it. Hover the value's `↖`:
-   *Inherited from get-route ← route*.
-4. Hover the `i` after `method` on the edge label: the slot's
-   description. Compare with the `i` after `path`: *(no description)*.
-5. Click the `health` row (the top one): the card folds back.
-6. Click `json-ok-response` on the `health-handler` card — the row
-   under its name. Its own binding appears: `body` →
-   `health-json-body`, closed in turn.
-7. In the Explorer, hover the `routes` row and its `i` at the right
-   end: the namespace's description.
+1. Find `health` in `app.routes`. Its description identifies the
+   `GET /health` endpoint.
+2. Find its parent `get-route`. Inspect the parent to see where the
+   HTTP method comes from.
+3. Look for the literal path `"/health"` and the reference to
+   `app.server/_health-handler`. Which one would you follow to find
+   out how the response gets built?
+4. Find `_health-handler` in the Explorer. Read the parent rows and
+   compare the function's description with the route's description.
 
 ## What we glossed over
 
-- **Why `route` and `list` add nothing when unfolded** — the list's
-  items *are* `path` and the method-map, already on the canvas as
-  `path` and `handler`; how a slot travels up through references is
-  [Lesson 05](05-free-arguments.md).
-- **What the rows mean at the data level** — `parent-ids` and slot
-  inheritance, [Lesson 03](03-parents-and-inheritance.md) and
-  [Lesson 04](04-slots-and-bindings.md).
-- **Reading the other panels** — the Inspector's Bindings table, kind
-  filters, Peek: [Lesson 20](20-explorer-and-inspector.md).
+- A reference can expose more inputs. See [Lesson 05](05-free-arguments.md).
+- For inheritance and field identity, see [Lesson 03](03-parents-and-inheritance.md)
+  and [Lesson 04](04-slots-and-bindings.md).
+- For the rest of the Inspector, see [Lesson 20](20-explorer-and-inspector.md).
 
 ## Next
 

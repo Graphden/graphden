@@ -7,8 +7,8 @@ and know why those are three different kinds of problem.
 **Concepts**: the Explorer's **✕ failed**, **⚠ type errors** and
 **⚐ lint** filters (with counts on the chip, the namespace and the
 fn), the Inspector's **Runs** / **Bindings** / **Lint** details,
-runtime failure vs static diagnostic vs lint finding, error-tolerant
-writes, marking a finding as not an issue.
+runtime failure vs static diagnostic vs lint finding, rejected input
+edits, marking a finding as not an issue.
 
 > Prefer to be shown? This lesson exists as a guided in-editor tour:
 > [open the demo with the tour running](https://app.graphden.dev/?demo=1&tutorial=19)
@@ -27,11 +27,11 @@ Graphden separates them on purpose, and each has its own filter chip:
 | Cleared by | fixing the fn, a clean re-run, or ✕ (dismiss) | fixing the binding | removing the copy, or **Not an issue** |
 | Detail in the Inspector | **Runs** — message and ✕ | **Bindings** — the message under the argument | **Lint** — the finding, Not an issue / Restore |
 
-A type error is not a failed run: the write **succeeded**, the fn is in
-the graph, and the diagnostic rides alongside it (lesson 08 — "a
-diagnostic, not a wall"). A failed run means execution was attempted and
-threw. It may already have produced side effects; failure does not promise
-a rollback of everything the graph called.
+A failed run means execution was attempted and threw. It may already
+have produced side effects. A recorded type diagnostic describes a
+problem in the saved graph. You can also see an error **before** a
+binding is saved. When an input preview refuses an edit, the graph
+keeps its previous value and the attempted edit creates no failed run.
 
 A lint finding is neither: nothing failed and nothing is mistyped —
 the graph simply already contains what you just built, or holds a
@@ -96,35 +96,21 @@ not sitting in the Inspector waiting to be shown to a teammate.
 
 ## ⚠ type errors — what the checker recorded
 
-The **⚠ type errors** chip focuses on fns with diagnostics recorded for
-the branch you are on; the chip counts the diagnostics, the fn row
-carries `⚠2`, the card its ⚠ badge. Select the fn: in the Inspector's
-**Bindings** tab the message sits right under the argument it objects
-to:
+The **⚠ type errors** chip focuses on functions with diagnostics
+recorded for the current branch. Select a marked function and look
+for the affected field in **Bindings**. Compare the expected type,
+the supplied value and the path. Two nested fields can have the same
+name, so follow the full path.
 
-```text
-port   = "oops"   :int…                   ← the binding
-Type-check failed in fn-def :tprobe
-  arg :port ← (literal "oops")
-  parent :web.http/http-server expects: [:refine :int [:and [:>= 1] [:<= 65535]]]
-  actual:                :text
-  hint: the literal value classifies as :text
-```
+For example, a port expects an integer in range. The text `"oops"`
+cannot satisfy that contract. The input editor can reject a proposed
+value before it reaches storage. Correct the draft in that case.
+Refreshing the type-error filter won't show a draft that never saved.
 
-That is the same text lesson 08 showed you on a single card's badge.
-The ⚠ type errors filter is the branch-wide view of it: every mismatch that survived a
-write, marked where it lives, including the ones on fns you are not
-currently looking at.
-
-Why the writes were allowed at all is lesson 08's point, worth
-restating here: an editor that refuses a half-finished edit forces you
-to construct changes in an order the type-checker approves of. Graphden
-takes the diagnostic instead — so this filter is a **worklist**, and it
-is expected to be non-empty while you are mid-change.
-
-Marks leave when the mismatch is fixed. Nothing to acknowledge, no
-state to clear: the next write re-checks the fn and the diagnostic
-either re-records or does not.
+If the problem is already in the graph, find the binding that supplies
+the field. An inherited value may require a change at the owner.
+After the correction, check the fresh diagnostic and the remaining
+inputs before running the function.
 
 ## ⚐ lint — what the graph already has
 
@@ -162,7 +148,7 @@ should not act on would be a wrong recommendation.
 
 ```text
 Lint
-duplicate-definition   tutorial-row-attrs  tutorial-page-attrs   ← rule · the fns, as links
+duplicate-definition   tutorial-short-label  tutorial-prefix   ← rule · the fns, as links
                        2 fn-defs are the same definition (3 bound values)
                        [ Not an issue ]                          ← your say
 ```
@@ -194,64 +180,52 @@ The ✕ failed filter answers *what broke and where*, the trace tree *why*, ⚐
 
 ## Try it
 
-1. Build something that will fail at run time. `:parse-json` is the
-   shortest honest example:
+1. On a working branch, create a child of `core.strings/subs` with its
+   input open. The equivalent direct-child declaration for
+   `upsert-fn-defs` is below. Use a namespace you can write.
 
    ```edn
-   {:name :tutorial-bad-json
-    :parent :parse-json}
+   [{:name :tutorial-slice
+     :namespace "tutorial.diagnostics"
+     :parent :core.strings/subs
+     :bind {}}]
    ```
 
-2. Run it (⋯ → ▶) with `string` = `not json at all`, and **tick “Save
-   to history”** before pressing Run. The result pane shows
-   `Malformed JSON.`
-3. Click the **✕ failed** chip under the Explorer's filter. The tree
-   narrows to `tutorial-bad-json`, `✕1` on its row and on its card,
-   the chip reads `1`, and **✕ Dismiss all** appears next to the chips
-   (the Recent trail steps aside while any filter is on). Select the fn
-   and open the Inspector's **Runs** tab: the failure is at the top
-   with `Malformed JSON.` and its own **✕ Dismiss**.
-4. Watch the mark resolve itself: run `tutorial-bad-json` again, this
-   time with `string` = `{}` (valid JSON), "Save to history" ticked.
-   The chip reads nothing and the Runs tab's failures block is gone:
-   the same version ran to success, so there is nothing left to fix.
-   (The ✕ on a failure does the same by hand, for failures that no
-   re-run will outrun.)
-5. Now make a static mistake. Extend `:http-server` and bind its
-   `port` to the literal `"oops"` (a string). The write SUCCEEDS, with
-   a warning, and the card grows a red type-error badge.
-6. Click **⚠ type errors**. The tree narrows to your fn, `⚠1` on its
-   row; in the Inspector's **Bindings** tab the message sits under
-   `port`, with the expected refinement and the actual `:text`.
-7. Fix the binding — bind `8080` instead. The mark is gone; you did
-   not have to dismiss it.
-8. Now build the same thing twice: find `assoc`, `⋯` → **Extend** →
-   `tutorial-page-attrs`, bind `map` to `{:class "page"}`, `key` to
-   `title` and `value` to the fn-ref `tutorial-bad-json`; then extend
-   `assoc` again as `tutorial-row-attrs` with the same three bindings.
-   As fn-defs, the two read:
+2. Choose **▶ Run**, enter `abc` in `string` and `5` in `start`.
+   Leave `end` out and tick **Save to history**. Run the function.
+   Both inputs have the right type, but index 5 exceeds the length
+   of this particular string.
+3. Click **✕ failed** and look for `tutorial-slice`. Select it to
+   inspect the failed run in **Runs**. The saved graph still has
+   its original open fields.
+4. Run the same version again with `abc` and `1`. Save this run too.
+   The result is `bc`. Check the filter again. The successful run
+   resolves the earlier failure for this version.
+5. Try a rejected edit separately. Extend `core.strings/subs` as
+   `tutorial-prefix`. In **Bindings**, choose **Bind** for `start`.
+   Try a non-number. The integer field requires a valid number.
+   Cancel and confirm that the field is still open.
+6. Bind `start` to `0` and `end` to `4`. Bind `string` to `Graphden`
+   and run. The end index is exclusive, so the result is `Grap`.
+7. Make the same definition again under another name. If you prefer
+   MCP, the following vector creates both functions on a fresh
+   branch. Use it **instead of** creating them by hand.
 
    ```edn
-   {:name :tutorial-page-attrs
-    :parent :assoc
-    :args {:map {:class "page"} :key "title" :value :tutorial-bad-json}}
+   [{:namespace "tutorial.diagnostics" :name :tutorial-prefix
+     :parent :core.strings/subs
+     :bind {:string [:value "Graphden"] :start [:value 0] :end [:value 4]}}
+    {:namespace "tutorial.diagnostics" :name :tutorial-short-label
+     :parent :core.strings/subs
+     :bind {:string [:value "Graphden"] :start [:value 0] :end [:value 4]}}]
    ```
 
-   ```edn
-   {:name :tutorial-row-attrs
-    :parent :assoc
-    :args {:map {:class "page"} :key "title" :value :tutorial-bad-json}}
-   ```
-
-   Click **⚐ lint**. Both fns, `⚐1` each, the chip reading `1` — one
-   finding, two members. Select either: the Inspector's **Lint**
-   section shows `duplicate-definition`, both names as links, "2
-   fn-defs are the same definition (3 bound values)".
-9. Decide. Delete `tutorial-row-attrs` and the mark leaves on its own —
-   or click **Not an issue** and watch the section swap to its hidden
-   entry, while a new fn `lint-suppressions` appears at the root of
-   the Explorer. Open it: the value is your decision, spelled out.
-   **Restore** puts the finding back.
+8. Click **⚐ lint**. Look for `duplicate-definition` in the Inspector
+   and follow its links. You supplied three identical values to the
+   same parent. The two names make one duplicate group.
+9. Delete `tutorial-short-label` if you no longer need it. If you
+   deliberately want to keep both, choose **Not an issue**. The
+   Inspector offers **Restore** to bring the finding back.
 
 ## Report a problem
 

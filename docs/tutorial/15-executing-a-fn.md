@@ -28,34 +28,35 @@ builds the request body for you.
 
 ## The free-arg form
 
-If the fn has any FREE arguments (slots that no ancestor binds —
-see lesson 05), the Run pane shows a form to supply
-them. Field types match the slot's declared type:
+Run asks for the **remaining input** of the selected function. A saved
+binding supplies its field on every call. If you bind one field of a
+record, the form can still ask for its siblings. A function reference
+can also introduce fields of its own.
 
-- `:text` slot → text input
-- `:int` slot → number input
-- `:bool` slot → checkbox
-- `:port` slot → number input + the refinement's range hint
-- Record / list slots → nested form (see lesson 08)
-- `:fn`-typed slot → not entered here: the pane says *this argument is a
-  function, resolved from the graph at run time*
+- Text fields accept plain text. Use Shift+Enter for another line.
+- Numbers and booleans have typed controls. Choosing `false` supplies a
+  value, even when the field is optional.
+- Expand a nested record to supply its fields. In a JSON list field,
+  enter an array such as `[2, 2]`. An empty array `[]` is a value.
+- Use **Use null** only when the field accepts it. Omitting a field
+  lets a default apply, while supplying null explicitly can replace it.
+- A callable input can offer a function picker. Use a compatible
+  reference when the form offers one.
 
-Live validation runs as you type — a `✓` or `✗ <reason>` marker
-next to the input. The marker is advice, not a lock: the server
-re-checks the args on submit and rejects a mismatch outright.
+The form checks the supplied input before submitting and focuses the
+field that needs attention. The server checks the request again. If the
+form says **No remaining inputs**, you can run without entering data.
+**Structured inputs are unavailable for this function** means the
+editor cannot build a Run form for the selected function.
 
 ### Try it
 
-1. Open `:str-len` in the editor. It has one free arg
-   `:string` (declared :text). Click `▶`.
-2. The Run pane opens in the right panel's **Runs** tab, with one
-   field named after the free slot, `:string`. Type `hello`.
-3. Click `Run`. Result `5` appears.
-
-If you create a tutorial fn-def with multiple free args, the
-form lists them all — the optional ones folded under an **N optional**
-row you unfold when you want them. The placeholder `+` edges on the
-card mirror the form so you can see what's needed at a glance.
+1. Open `core.strings/str-len` and choose **▶ Run**.
+2. In the Inspector's **Runs** tab enter `hello` in `string` and run.
+   The result is `5`.
+3. Run again with `world!`. The result is `6`. Open **Bindings** and
+   check that `string` is still open. Running with a value never saves
+   a binding to the graph.
 
 ## Typed result representations
 
@@ -88,16 +89,13 @@ returning `[3 1 4]` sparklines.
    `12`, leave `start`/`step` at their defaults.
 2. Run. Instead of twelve bullet rows you get a rising sparkline
    and the caption `12 values`.
-3. Create a component fn-def: **New graph…** → name `hello-card`,
-   parent `:wrap-element`, bind `:tag` to `div` and `:content` to
-   `hello from a card`.
-4. Click `▶` → Run on `hello-card`. The pane shows **Component
-   preview** — your `<div>` rendered as markup in a sandboxed
-   frame, because the fn's inferred return type is `:hiccup-node`.
-5. **Self-host only:** open `/preview` with no parameters — the
-   **components gallery**: every `:hiccup-node`-returning fn as a
-   card, pure zero-arg components rendered live, the rest one click
-   away.
+3. On a self-hosted installation, open `/preview` to see your own
+   components. Use `/preview?all=1` to include installed components.
+4. Compare a component that can render immediately with one that still
+   needs input. The gallery can render a pure component with all its
+   required values supplied.
+5. Where **Component preview** is available in Run, inspect the
+   sandboxed markup before opening an interactive page.
 6. **Self-host only:** the preview caption also carries **"Open
    interactive preview ↗"** — it opens `/preview?fn-id=…` in a new
    tab, where the component runs as a REAL page: htmx swaps fire,
@@ -135,20 +133,17 @@ side effects: [network] [db]
 The gate prevents accidental side effects: Run stays disabled
 until you tick the acknowledgement. For pure fns (no effects
 in the registry) neither the banner nor the checkbox appears —
-the pane opens straight to the form (or the "No free
-arguments" note) with Run enabled.
+the pane opens straight to the form (or the "No remaining
+inputs" note) with Run enabled.
 
 ## The type-error gate
 
-The effect gate's sibling: a fn whose current branch carries
-recorded TYPE diagnostics (the ⚠ badge / the Explorer's ⚠ type
-errors filter — Lesson 04) is refused at submit. The run comes back rejected
-with a clear message — "Execution refused: fn '…' has unresolved
-type errors — …" — naming the fn and the first error. There's
-nothing to acknowledge away here: fix the fn or its bindings
-(the fixing save clears the diagnostic), then run. This is the
-flip side of type errors not blocking saves: you can keep a
-half-typed sketch in the graph, but it won't execute.
+A function with unresolved type diagnostics can be refused at submit.
+Open **Bindings** and compare the expected type with the value or
+reference. Correct the input and run again. A separate check happens
+when you save a binding. If the preview rejects the proposed value,
+the existing binding stays in place. See Lesson 19 for the difference
+between a rejected edit and a stored diagnostic.
 
 ## The persist toggle
 
@@ -160,11 +155,13 @@ in the pane and the run writes a `:fn-execution` row.
 Effectful runs don't get a choice: the checkbox comes
 pre-ticked and locked (*"Automatically saved — runs that
 produce side effects are always persisted for audit trail"*).
-The persisted row carries:
+A saved run records the selected function version and the supplied inputs.
 
-- `:fn-id` + `:fn-version-id` (frozen at start time so the
-  audit trail survives later fn-def edits)
-- `:args` (the resolved free-arg values, capped at 256 KB)
+- `:fn-version-id` identifies the version that ran. Later edits leave
+  that historical link intact.
+- Each supplied field has a `:fn-execution-arg` row. A literal list can
+  be stored as one value. A saved function reference identifies the
+  specific function version used for that execution.
 - `:result` (capped at 5 MB; an oversize result is stored as `nil`
   with `:result-truncated? true`)
 - `:effects` (the actual effect set the runtime saw, NOT the
@@ -184,8 +181,9 @@ leaves no row, so it never appears there). Each row shows:
 - The status (`succeeded` / `failed` / `cancelled` / `pending` —
   a still-running persisted row is `pending` until it resolves)
 - The result (truncated to a one-liner)
-- A `Repeat` button — re-fills the form with the same args so
-  you can re-run
+- **Repeat** for reusable input. The editor checks the function, branch,
+  graph version and current form before restoring values. A failed run,
+  a sensitive result or a saved function reference can prevent reuse.
 
 History is per fn, for the version the current branch resolves —
 the one `▶` would run now. `Save to history` is what decides

@@ -31,9 +31,10 @@ Neither takes a message — the *test's name* is the label of the
 invariant, and a failed `:assert-eq` carries both operands in its
 error data.
 
-One more rule: a test must have **all free args bound** — the runner
-executes it with no arguments. A test with unbound args shows up as
-`not-runnable` instead of running.
+The runner supplies no input. Bind every required field before running
+the test. A default can satisfy an optional field. Check the remaining
+input after adding a reference, because that reference may introduce
+new requirements.
 
 ## Try it
 
@@ -42,37 +43,41 @@ executes it with no arguments. A test with unbound args shows up as
 > (no sign-up), or pick “Interactive tutorial” in the editor's
 > account menu.
 
-The tour builds the smallest honest example — a fn that computes
-`2 + 2`, a test that pins its answer, then a deliberate lie. In the
-running editor:
+Open `core.tests/add-sums-every-number` in the Explorer. The function
+inherits `assert-eq`. Follow `:actual` to the child of `add` and look
+at its `:nums` binding.
 
-1. Something to test: filter `add`, `⋯ → Extend`, name the child
-   `tutorial-sum`. Click the `+` on `:nums`, **Append literal**, `2`;
-   click it again, append a second `2`. `tutorial-sum` now computes
-   `2 + 2` (run it: `4`). In `fns.edn` terms:
-   `{:name :tutorial-sum :parent :add :args {:nums [2 2]}}`.
-2. Create a namespace `tests` (or `myproj.tests` under your project's
-   root — that keeps it inside a namespace filter you may have on).
-3. Click `+` in it to add a new fn. Name it `two-plus-two` — the
-   name states the invariant.
-4. Set its parent to `:assert-eq`. The editor shows two free args.
-5. `:actual` wants a ref to the fn under test: click its `+`, choose
-   **Bind fn-ref** and pick `tutorial-sum`. Then the `+` on
-   `:expected`, **Bind literal**, `4`.
-6. With every free arg bound the write itself triggers the auto-run
-   (see below), so the status dot is green by the time you look.
-   Open the row's `⋯` actions popover and ▶ Run it once anyway to
-   see the result — a passing test returns its `:actual` value; a
-   failing one errors with `assert-eq failed` and both operands in
-   the error data.
-7. Now lie to it: click the bound `4` on `:expected`, change it to
-   `5`, **Save**. The auto-run turns the dot RED — it compared `4`
-   with `5` and the assertion threw. Change it back to `4` and the
-   next run turns it green again.
+```edn
+{:nums [:list-builder
+        {:tail :append-only
+         :items [[:value 1] [:value 2] [:value 3] [:value 4]]}]}
+```
 
-Any fn of your own works as the subject — `slugify` extended as
-`slugify-hello` with its `:s` pinned to `Hello World`, expected
-`hello-world`, is the same shape.
+The binding builds the input list in order. Compare the sum with the
+test's `:expected` binding, `[:value 10]`. This is an installed test.
+Inspect it without changing the package.
+
+To try a smaller case, use a branch where you can create functions.
+
+1. Extend `core.arithmetic/add` as `tutorial-sum`. In the Inspector's
+   **Bindings** tab choose **Bind** for `nums`. Enter the JSON array
+   `[2, 2]` and confirm. This supplies a whole list in one binding.
+   Its EDN representation is `{:nums [:value [2 2]]}`. Run it and
+   check that the result is `4`.
+2. For the assertion, use a namespace with a `tests` segment, such
+   as `myproj.tests`. Keep `tutorial-sum` outside it.
+3. Create `two-plus-two` as a child of `core.logic/assert-eq` in that
+   test namespace. Open **Bindings** and find `actual` and `expected`.
+4. Where the editor offers **Choose function**, bind `actual` to
+   `tutorial-sum`. Bind `expected` to the number `4`. A text value
+   containing the character `4` would be a different value.
+5. Check that the test has no required input left and run it.
+   A passing assertion returns its actual value. A failing assertion
+   reports the two operands.
+6. On your own test, choose **Edit** for the saved `expected` binding,
+   change it to `5` and save. Run the test to see the failure.
+7. Change the expectation back to `4` and rerun. Check the result
+   before trusting the status dot.
 
 Now the surfaces:
 

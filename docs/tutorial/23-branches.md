@@ -12,11 +12,12 @@ changed, merge back — and understand why some fn-defs are
 
 The fn-graph stored in graphden's database has TWO faces:
 
-1. **Identity rows** — `:fn` entities. One row per fn. Shared
-   across every branch.
-2. **Version rows** — `:fn-version`, `:binding-version`,
-   `:fn-slot-version`, `:binding-list-item-version`. One row per
-   (entity-id, branch-id) where someone made an edit.
+1. **Identity rows** give functions, input fields and bindings stable
+   identifiers across branches.
+2. **Version rows** record edits to those identities on a branch.
+   A function has `:fn-version` rows, field membership uses
+   `:fn-slot-version`, and each input binding has its own
+   `:input-binding-version` history.
 
 A branch is just a name + a `:base-branch-id` pointer to its
 parent. When you ask "what's the value of `:my-fn` on branch
@@ -38,8 +39,9 @@ branch shows:
   edited the same entity itself. Only what you touched is pinned.
 - **A merge carries a branch's own changes onto the target, and from
   then on they count as the target's.** Merging `feat` into `main`
-  writes one merge record; nothing is copied. The source cannot be
-  deleted while a surviving target still reads through that merge.
+  records which changes reached the target. An installation can
+  also write the selected input versions on the target. The source
+  cannot be deleted while a surviving target reads through the merge.
 - **A conflict is one entity edited on both sides since the fork, to
   different content.** Identical edits on both sides are not a
   conflict; a change that reached `main` through someone else's
@@ -48,14 +50,14 @@ branch shows:
 
 ## A removable tutorial sandbox
 
-The guided tour keeps tutorial functions off your real `main`. Create
+For a manual exercise that keeps changes off `main`, create
 `tutorial-sandbox` first and extend `str-upper` into `branch-demo` there.
 Bind `base version`, try the branch-local toggle, then turn it off again:
 this demonstration needs transferable versions.
 
 Fork `tutorial-branch` from that sandbox. Change the existing function's
 binding to `branch version`, set its description to `source draft`, and
-extend it into the new child `branch-added`. Return to the common sandbox
+extend `str-upper` as a second function called `branch-added`. Return to the sandbox
 and create `tutorial-merge-target`: source and target are siblings.
 
 Compare the source from the target. The existing UUID has a field edit
@@ -63,11 +65,11 @@ and a binding replacement; the child is an addition. Merge the source,
 then change its value to `second branch version`. The target still reads
 the first merge until you merge the source again.
 
-Finish and choose **Delete created entities**. Cleanup returns to `main`,
-deletes the merged target first, then the source, then their common base.
-The tour retains the actual creation UUIDs across reloads and cancellation;
-a same-named replacement is never claimed as a tutorial branch. No archive
-is needed to keep these practice branches hidden.
+When finished, return to `main` and delete the test branches in this
+order. First remove the merged target, then the source and finally their
+common base. If you are following the in-editor tour instead, follow its
+prompts and use **Delete created entities**. Tour cleanup uses the
+recorded identities, so it leaves a same-named replacement alone.
 
 ## The fork → edit → diff → merge loop
 
@@ -149,13 +151,13 @@ approvals on the target, comment threads and suggestions — is
 > account menu.
 
 1. Make something to change: find `str-upper` (core.strings), `⋯` →
-   **Extend**, name it `branch-demo`. Click the `+` on its `:string`
-   slot, **Bind literal**, type `main version`, **Save**.
+   **Extend**, name it `branch-demo`. Under **Remaining inputs**,
+   choose **Bind** for `string`, type `main version` and confirm **Bind**.
 2. Click the branch chip. In the create row, type `tutorial-branch`
    and click **Create**. The editor reloads on `tutorial-branch`;
    the URL gets `?branch=tutorial-branch`.
-3. Still looking at `branch-demo`, click its value and change it to
-   `branch version`.
+3. In **Bound inputs** on `branch-demo`, choose **Edit** beside `string`,
+   enter `branch version` and click **Save**.
 4. Switch back to `main` (branch chip → the `main` row). `branch-demo`
    reads `main version` again — your edit lives only on
    `tutorial-branch`.
@@ -172,9 +174,8 @@ approvals on the target, comment threads and suggestions — is
      the change is written ON the node: the value the other branch
      holds appears as a separate read-only literal node, connected to
      the current value by a dashed **replacement** link. The counterpart
-     names the compared branch; list items keep their own occurrence UUID.
-     a renamed fn shows its other name on the card; an arg you bound
-     here only rings green.
+     names the compared branch. Check the full field path when two inputs
+     share a name. A renamed fn shows its other name on the card.
    - **The inspector.** Selecting a changed fn shows its exact
      `old → new` fields in the **diff panel** — with 💬 anchors for
      line-comments.
@@ -212,23 +213,17 @@ approvals on the target, comment threads and suggestions — is
    diff chip is on, the chip turns dashed and counts
    `visible/total` (say `· 1/3`) — a reminder that "no badges"
    means "hidden by the chip", not "no changes".
-8. The diff isn't only about values — it shows the graph's SHAPE
-   changing too. Each entry kind reads differently:
+8. Compare a change in structure with a change in a saved value. On
+   `tutorial-branch`, extend `str-upper` again, this time as `branch-added`.
+   Inspect the two functions in the diff panel.
 
-   | You did (on the branch) | The diff row says |
+   | Change | What to look for |
    |---|---|
-   | edited a bound value | `± arg port` · `8080 → 9090` |
-   | renamed / re-described the fn | `± fn` · `description: old → new` |
-   | exposed a new arg (extended structure) | `+ slot retries` · `at position 2` |
-   | bound an arg to another fn (an edge!) | `+ arg handler` · `ref → :my-handler` |
-   | re-aimed an existing edge | `± arg handler` · `ref-fn-id: :a → :b` |
-   | added/edited a list element | `± item 0 of nums` · `1 → 2` |
-   | created a whole fn | a `−` ghost row here ("only on <branch>"), a `+` group in ITS branch's view |
+   | Edited a bound value | The field path and the earlier and later values |
+   | Changed a description | A change on the function itself |
+   | Replaced a reference | The old and new target functions |
+   | Added a function | A function that exists only on the source branch |
 
-   Try one: on `tutorial-branch`, extend some fn with a new child (or
-   ⋯-bind an arg to a different fn), then compare again — the
-   structural rows appear in that fn's inspector diff panel, and the
-   same args ring on the canvas.
 9. Exit compare mode: click the lit `Δ` again (or the chip's `×`).
 10. From `main`, click `⇢` next to `tutorial-branch`. Confirm. The
     page reloads and `main` now sees your edit. (The guided tour
@@ -302,16 +297,9 @@ defaults:
 | `:env` | Env-var indirection is per-deployment |
 | `:deploy-config` | A deployment setting is per-instance by definition |
 
-Any fn-def parented from one of those inherits the flag. So this
-fn-def…
-
-```edn
-{:name :my-web-server
- :parent :http-server
- :args {:handler :my-handler :port 8080}}
-```
-
-…is effectively branch-local because `:http-server` is. On a
+A child inherits the flag. For example, a listener called `my-web-server`
+derived from `web.http/http-server` is branch-local even if its own inputs
+only bind the handler to `my-handler` and the port to `8080`. On a
 merge, the resolver filters out its version rows on the target
 branch; compare mode and the Review dialog mark such rows with
 `📍 branch-local` (the inspector's diff panel carries it too), and
@@ -329,7 +317,7 @@ The merge API surfaces the same list as `:skipped {:branch-local
 ```json
 {
   "ok": true,
-  "merge": { "id": "...", "source-branch-id": "...", ... },
+  "merge": { "id": "...", "source-branch-id": "..." },
   "skipped": {
     "branch-local": [
       {"entity-name": "fn", "entity-id": "uuid", "fn-name": "my-web-server"}

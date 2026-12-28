@@ -74,8 +74,9 @@ selected graphs and uses the shared catalogue view.
 
 1. Choose **Personalize account menu**, then **Menu view** to open your own
    `account-menu-view` child.
-2. On the root's free `theme` input, choose **+ → Bind literal**. Set `accent`
-   to `#7c3aed` and `canvas-background` to `#f5f3ff`, then save the record.
+2. Expand `theme` under **Remaining inputs**. Bind `theme.accent` to
+   `#7c3aed` and `theme.canvas-background` to `#f5f3ff`. Confirm each with
+   **Bind**. Leave the other theme fields open.
 3. Open the account menu and inspect the changed colors. The binding belongs
    to your view; the referenced shared helpers and the selected Theme preference
    remain unchanged. Already-filled ancestor bindings stay sealed.

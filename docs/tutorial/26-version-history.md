@@ -52,30 +52,24 @@ Each row carries:
 - **switch** — move the editor to that row's branch (only on rows
   whose branch is not the current one).
 
-The heading says **field versions**. Restore is disabled when the fields
-it would write already match the current branch, even on an older row.
-Hover over the button for its scope; argument bindings are separate.
-
-This timeline does not reconstruct an entire earlier composition on the
-canvas. Parent identities, argument bindings and list items have different
-storage rules; restoring a fn's fields does not restore those rows. Use
-branch comparison to inspect the composition available on another branch.
+Under **field versions**, restore is disabled when the fields it would
+write already match the current branch. Hover over the button to see
+its scope. The field version only covers the function's own properties.
+Use branch comparison to inspect another branch's composition.
 
 Click a row to expand it: the executions recorded against that exact
 version load underneath (lesson 15's history, sliced by version rather
 than by fn). That is how you answer "did this break when I renamed it /
 changed its declared type?" — the runs sit on either side of the edit.
 
-One caveat worth carrying: only edits to the fn's OWN fields cut a new
-`:fn-version`. Rebinding a slot writes a `:binding-version` and leaves
-the fn's version id unchanged, so binding-only edits all land in the
-same bucket here. The timeline is per-fn-row, not per-behaviour —
-[VERSIONING.md § `:fn-version` ≠ "functional behaviour"](../VERSIONING.md)
-is explicit about the trade.
+Binding edits have their own history. Editing a bound field writes a
+`:input-binding-version` and leaves the function's `:fn-version` unchanged.
+Runs on either side of that edit can appear in the same bucket here.
+See [version history](../VERSIONING.md).
 
 ## Restore is an edit, not a rewind
 
-Click **restore** on an older row with different fields. The confirm names the branch and the
+Under **field versions**, click **restore** on an older row with different fields. The confirm names the branch and the
 timestamp you are restoring from, and says what will happen:
 
 > This writes a new version row with the historic fn-level fields
@@ -99,21 +93,19 @@ which you have lost work by pressing this button.
 
 ## What restore does NOT touch
 
-Fn-level fields only — description, return type, constraint, expected
-effects. The **name** stays as it is (it is not among the fields restore
-carries, so undoing a rename means renaming back), and **bindings are
-not restored.** A binding is its own entity with its own version rows
-(lesson 04), so:
+The **field versions** action restores the description, return type,
+constraint and expected effects. It leaves the function name and input
+bindings alone. To undo a rename, rename the function back. To restore
+a single literal, locate its path under **Bound inputs**, choose **Edit**,
+enter the previous value and click **Save**.
 
-- restoring a fn after you rebound one of its slots leaves the new
-  binding in place;
-- a value you want back comes from that binding's own history, edited
-  the same way you edited it in the first place.
-
-This is a deliberate line, not an omission: bindings are what a fn
-means, and silently reverting them from a fn-level action would undo
-edits the reader never named. See
-[VERSIONING.md § Subtleties](../VERSIONING.md).
+A separate **graph revision** restore can include field membership and
+the function's own input bindings. Where that action is available,
+preview the changes on the current branch. Parent and namespace
+relationships stay as they are. Confirming writes a new revision. If
+someone edits the graph after your preview, review a fresh preview.
+A missing reference or a changed secret binding can prevent the restore.
+See [VERSIONING.md § Subtleties](../VERSIONING.md).
 
 ## Deletion is a version too
 
@@ -139,9 +131,9 @@ for as long as you can reach its id.
 4. Click **restore** on the middle row and confirm. The Inspector's
    description changes back — and a FOURTH row appears at the top of
    the popover. Nothing was removed.
-5. Now bind a value on the fn (lesson 04), restore an older version
-   again, and note the binding is untouched. Fn-level fields and
-   binding values have separate histories.
+5. Bind a value on the fn (lesson 04). Under **field versions**, restore
+   another description. Inspect **Bound inputs** and confirm the value
+   is unchanged.
 
 ## Where this shows up next
 

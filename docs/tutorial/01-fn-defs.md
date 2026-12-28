@@ -1,146 +1,107 @@
 # Lesson 01 — Anatomy of a fn-def
 
-**Goal**: by the end of this lesson you can write a fn-def by hand
-and explain each part of it.
+**Goal** — Write a function declaration, identify the input it inherits
+and predict what happens when you run it.
 
-**Concepts introduced**: `fn-def`, `:name`, `:parent`, `:args`,
-`base function`, `fns.edn`.
+**Concepts introduced** — `fn-def`, `:namespace`, `:name`, `:parent`,
+`:bind`, base functions and `fns.edn`.
 
-A **fn-def** is the source declaration of a graph function: a stored
-computation identified by an ID, with a name within a namespace. An
-**argument slot** identifies one named, typed input; a **binding** supplies
-that input for a function. See [slots and bindings](04-slots-and-bindings.md).
-A **type** describes allowed values. Types also use function rows, but have
-no executable implementation; [Lesson 08](08-types.md) explains that role.
+A **fn-def** describes a computation in the graph. A **slot** identifies
+a named, typed field. A **binding** supplies a value for a field in a
+particular function. See [slots and bindings](04-slots-and-bindings.md).
+A **type** describes the allowed values. [Lesson 08](08-types.md) explains
+how the graph represents types.
 
 ## The smallest meaningful fn-def
 
+Here is a complete proposal for the MCP tool `upsert-fn-defs`. Pass this
+vector as the EDN string in `fn-defs` on your own branch.
+
 ```edn
-{:name :hello-handler
- :parent :const
- :args  {:value {:status 200 :body "Hello from Graphden!"}}}
+[{:namespace "tutorial.labels"
+  :name :greeting
+  :parent :core.strings/str-upper
+  :bind {:string [:value "hello"]}}]
 ```
 
-That's a complete fn-def. Three keys:
+- **`:namespace`** and **`:name`** together give you the qualified
+  reference `:tutorial.labels/greeting`. Another namespace can have its
+  own `greeting`.
+- **`:parent`** selects the installed uppercase function. It accepts a
+  record with one text field, `string`.
+- **`:bind`** tells Graphden how to fill fields. The expression
+  `[:value "hello"]` supplies literal text.
 
-- **`:name`** — what you'll call this fn elsewhere. Names are
-  unique **per namespace** (like vars in a Clojure ns): two
-  namespaces may each define `:get-user`, and a bare reference
-  resolves to your own namespace's fn first; referencing a
-  same-named fn elsewhere uses the qualified form
-  (`:other.ns/get-user`).
-- **`:parent`** — the fn this one inherits from. Here `:const`
-  is a base function (a built-in primitive) that returns its
-  `:value` argument unchanged when executed.
-- **`:args`** — values that fill in the parent's slots. `:const`
-  exposes one slot called `:value`; we bind it to a map.
-
-Executing `:hello-handler` returns the map `{:status 200 :body "Hello from Graphden!"}`.
+Run `greeting` with an empty input record. You get `"HELLO"`. With
+`:bind {}` the field would stay open and you could choose a different
+string on each run.
 
 ## Where fn-defs live
 
-Two places:
+The editor and MCP both work with the graph on the selected branch.
+In the editor you can extend an eligible function and use **Bind**.
+For MCP, start with [the authoring guide](../AI_CONTEXT.md). A direct
+child proposal needs an eligible installed parent and a qualified name
+for that parent.
 
-1. **`resources/packages/<pkg>/<module>/fns.edn`** — a module map with
-   `:namespace` and a `:fns` vector of definitions, loaded at startup.
-   This is the package source form. See [PACKAGES.md](../PACKAGES.md).
-2. **Inside the running editor** — when you click `+` in a
-   namespace, the editor creates a fn entity directly via
-   `POST /api/entities/fn`. The editor writes entity fields and bindings;
-   the package loader translates source keys such as `:parent` and `:args`
-   into those stored entities. The source map is not that endpoint's
-   request shape.
-
-For this lesson assume you're typing into the editor. The
-`fns.edn` form is what you'd write for code review.
+Package authors keep declarations in
+`resources/packages/<pkg>/<module>/fns.edn`. The module declares
+`:input-format 2` and a namespace. A package composition can carry a full
+`:input` contract and bindings at nested paths. See
+[PACKAGES.md](../PACKAGES.md). Keep exported definitions intact when
+round-tripping them.
 
 ## Two kinds of fn
 
-Look at the `:parent` field. There are two kinds of executable fn you can
-parent to (type rows can also contribute argument structure; see Lesson 08):
+| Kind | Where its behavior comes from | Example |
+|---|---|---|
+| Base function | An installed implementation with a declared input and result | `:core.strings/str-upper` |
+| Composition | Parents and bindings in the graph | `:tutorial.labels/greeting` |
 
-| Kind | What it is | Example | How to spot one |
-|---|---|---|---|
-| **Base function** | A focused native implementation | `:const`, `:add`, `:render-hiccup`, `:pg-query` | Has a `:return-type-fn-id`, no `:parent-ids` |
-| **fn-def** | A graph composition using parents and bindings | `:hello-handler`, `:web-server`, `:get-route` | Has at least one `:parent-ids` |
-
-You can parent a new fn-def to either kind. Inheritance works
-the same way for both.
+Being able to inspect a function does not guarantee permission to extend
+it or run it. Check the actions on its card.
 
 ## A fn-def that uses a fn-def
 
-Now let's compose two:
+After saving `greeting`, create a second function on the same branch.
 
 ```edn
-{:name :hello-handler
- :parent :const
- :args  {:value {:status 200 :body "Hello!"}}}
-
-{:name :hello-route
- :parent :assoc
- :args  {:map {} :key "handler" :value :hello-handler}}
+[{:namespace "tutorial.labels"
+  :name :quiet
+  :parent :core.strings/str-lower
+  :bind {:string [:ref :tutorial.labels/greeting]}}]
 ```
 
-`:hello-route` parents to `:assoc` — a base function that returns
-`{key value}` merged into `map`. The interesting part: `:value` is
-bound to `:hello-handler` (the keyword form of its name). When
-`:hello-route` runs:
-
-1. The executor sees the ref `:hello-handler` in slot `:value`.
-2. It looks at `:assoc`'s slot type for `:value` — not `:fn`-typed.
-3. So it **executes** `:hello-handler` (gets the response map)
-   and uses that as the value of `:value`.
-
-The same syntax in a `:fn`-typed slot would behave differently —
-the executor prepares a callable for the parent to invoke. If the
-reference returns a callable, the executor first evaluates that constructor.
-[Lesson 09](09-higher-order-functions.md) explains both cases.
+The parent tells you which operation runs. The reference tells you
+where its text comes from. When `quiet` needs the text, Graphden
+evaluates `greeting`, gets `"HELLO"` and converts it to `"hello"`.
+A callable field can instead ask Graphden to prepare a function for
+later use. [Lesson 09](09-higher-order-functions.md) explains the difference.
 
 ## Try it
 
-> Prefer to be shown? This lesson exists as a guided in-editor tour:
-> [open the demo with the tour running](https://app.graphden.dev/?demo=1&tutorial=01)
-> (no sign-up), or pick “Interactive tutorial” in the editor's
-> account menu.
+[Open the demo with lesson 01 selected](https://app.graphden.dev/?demo=1&tutorial=01).
+You can also do this exercise independently on a scratch branch with
+editing enabled.
 
-In the running editor:
+1. Find `add` under `core.arithmetic` in the Explorer. Its input has
+   one field, `nums`, which accepts a list of numbers.
+2. Choose **Extend** from its **⋯** menu. Name the child `one-plus-one`
+   and save it.
+3. On the child, open **Structured inputs**. Find `nums` under
+   **Remaining inputs**. Choose **Bind**, enter `[1, 1]` and confirm.
+4. Choose **Run** on the child and submit the form. Check that the
+   result is `2`. Under **Bound inputs**, choose **Edit** beside `nums`,
+   change it to `[1, 2]` and save. Run again to get `3`.
 
-1. At the bottom of the Explorer click **New namespace**, type
-   `tutorial` and press Enter.
-2. Expand the `tutorial` row, hover it and click its **+**. Choose
-   **New graph…**, type `one-plus-one` and press Enter. The new fn
-   opens on the canvas.
-3. On the card click **set parent…**, type `add` in the picker and
-   pick `core.arithmetic.add` — the primitive that sums the numbers
-   in its `:nums` list. Inheriting it exposes `:nums` as a `+`
-   placeholder.
-4. `:nums` is a LIST, so the `+` offers **Append literal** rather
-   than a single value: append `1`, **Save**. Look at the edge now:
-   one `:nums` label, and after its type chip the line fans out — a
-   branch to the `1` and a branch to a fresh `+`, the list's next
-   free slot (a plain argument splits off *before* its chip; a list
-   element *after* it). Click that `+` and append a second `1`. The
-   card now reads `1, 1` — the whole input of your function, as data
-   on the card. (In `fns.edn` you'd write `:args {:nums [1 1]}`.)
-5. Click the `⋯` button on the card's top row, then **▶ Run**, then
-   **Run** in the Run pane that opens in the right panel: `2`.
-   Nothing was built or deployed — the card IS the program, the pane
-   is its output. Change a number and run again; the answer follows.
-
-The value form takes JSON: a map, a bare number, or plain text. When
-the slot's type is already known it renders one field per key instead,
-and its `{} raw` button switches back to the raw editor.
+In a direct child proposal, the first binding would be
+`:bind {:nums [:value [1 1]]}`. The editor accepts the list itself as JSON.
 
 ## What we glossed over
 
-- **What "slot" actually is** as a database entity — Lesson 04.
-- **What "inheritance" really means in the data layer** — Lesson 03.
-- **`:fn`-typed slots and higher-order functions** — Lesson 09.
-- **Why `:parent` is singular here but the docs mention "multiple
-  parents" (MI)** — Lesson 03.
-
-Each of these is built on the same `fn-def` shape; we just keep
-peeling layers.
+Lesson 03 explains how a function can have several parents. Lesson 04
+shows how a binding identifies a field. Lesson 06 covers the difference
+between a list value and a list built from expressions.
 
 ## Next
 

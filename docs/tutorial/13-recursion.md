@@ -1,7 +1,7 @@
 # Lesson 13 — Recursion: loops without cycles
 
-**Goal**: write a fn that repeats itself in a graph where a fn is
-structurally forbidden from referring to itself.
+**Goal** — Trace a recursive calculation and identify where it stops,
+without adding a cycle to the graph.
 
 **Concepts**: the cycle constraint, `:fix`, the step fn, `:self` and
 `:input`, the base case, `:invoke`, `*max-recursion-depth*`.
@@ -9,8 +9,7 @@ structurally forbidden from referring to itself.
 > Prefer to be shown? This lesson exists as a guided in-editor tour:
 > [open the demo with the tour running](https://app.graphden.dev/?demo=1&tutorial=13)
 > (no sign-up), or pick “Interactive tutorial” in the editor's
-> account menu. The tour READS a recursion that already exists in your
-> graph; the build-it-yourself version is below.
+> account menu. The tour follows the branch walk explained below.
 
 ## The problem this solves
 
@@ -58,92 +57,60 @@ stack.
 
 ## The shape, in one worked example
 
-Sum `1 + 2 + … + n`. The state we carry each iteration is a map:
-`{:n <counter> :acc <running total>}`.
+Sum `1 + 2 + … + n`. Pass the step a record with `:n` (the counter) and
+`:acc` (the running total). When the counter reaches zero, return
+`:acc`. Otherwise call `:self` with the counter decreased by one and the
+old counter added to the total.
 
-```edn
-;; --- the two fields of the current state -------------------------------
-{:name :_sum-n
- :parent :get
- :args  {:coll {:as :input} :key {:value :n} :default {:value 0}}}
+| Input to the step | Action |
+|---|---|
+| `{:n 4 :acc 0}` | Call `:self` with `{:n 3 :acc 4}` |
+| `{:n 3 :acc 4}` | Call `:self` with `{:n 2 :acc 7}` |
+| `{:n 2 :acc 7}` | Call `:self` with `{:n 1 :acc 9}` |
+| `{:n 1 :acc 9}` | Call `:self` with `{:n 0 :acc 10}` |
+| `{:n 0 :acc 10}` | Return `10` |
 
-{:name :_sum-acc
- :parent :get
- :args  {:coll {:as :input} :key {:value :acc} :default {:value 0}}}
-
-;; --- the base case: n reached 0 ----------------------------------------
-{:name :_sum-done?
- :parent :equal?
- :args  {:a :_sum-n :b {:value 0}}}
-
-;; --- the next state: n-1, acc+n ----------------------------------------
-{:name :_sum-next
- :parent :zipmap
- :args  {:keys [{:value :n} {:value :acc}]
-         :vals [{:parent :sub :args {:nums [:_sum-n {:value 1}]}}
-                {:parent :add :args {:nums [:_sum-acc :_sum-n]}}]}}
-
-;; --- the recursive arm: call :self with the next state ------------------
-{:name :_sum-recurse
- :parent :invoke
- :args  {:func {:as :self} :arg :_sum-next}}
-
-;; --- the step: base case or recurse ------------------------------------
-{:name :_sum-step
- :parent :if
- :args  {:test :_sum-done? :then :_sum-acc :else :_sum-recurse}}
-
-;; --- the entry point ---------------------------------------------------
-{:name :_sum-initial
- :parent :zipmap
- :args  {:keys [{:value :n} {:value :acc}]
-         :vals [{:as :n} {:value 0}]}}
-
-{:name :sum-to
- :description "Sum 1..n."
- :parent :fix
- :args  {:step :_sum-step :input :_sum-initial}}
-```
-
-Run `:sum-to` with `n = 4` → `10`.
-
-Four things in that listing are the whole technique:
-
-1. **`{:as :input}` and `{:as :self}`** are how the step reads its
-   call-site args. They are free args (lesson 05) filled by `:fix` at
-   each iteration, not bindings you set.
-2. **The base case comes first.** `:if` is lazy — only the taken arm
-   is forced: when `:_sum-done?` is true, `:_sum-recurse` is
-   never forced, so the recursion stops rather than running one extra
-   level and discarding it.
-3. **State is one value.** `:self` takes exactly one argument, so
-   anything you need next iteration goes into that map. Two counters,
-   an accumulator and a list — all one `:zipmap`.
-4. **`:input` is renamed at the entry point.** `:sum-to` inherits
-   `:fix`'s slots; `:_sum-initial` builds the starting state from a
-   friendlier free arg `:n`, so the caller writes `:n 4` rather than
-   constructing `{:n 4 :acc 0}` by hand.
+Both fields travel as one value. A lazy `:if` evaluates only the chosen
+arm, so returning the accumulator never evaluates another recursive
+call. The table shows the calculation. To see the actual graph wiring,
+follow the installed example next.
 
 ## Reading a real one
 
-Recursion is not a curiosity here — the branch chain your reads resolve
-through is itself a `:fix` composition. Find `:branch-chain`
-(`storage.branches`) in the Explorer and expand it:
+Find `storage.branches/branch-chain`. It inherits `:fix` and
+`:BranchChainInput`. Its input starts with a branch identifier. Two
+entries in the package's `:bind` map choose the starting state and the
+step.
 
-- its parents are `:fix` and `:BranchChainInput` (the type row of its
-  input, lesson 08);
-- `:step` → `:_branch-chain-step`, an `:if` whose `:test` asks *has a
-  parent?*;
-- the `:then` arm is `:_branch-chain-recurse` — an `:invoke` whose
-  `:func` is `{:as :self}`;
-- the `:else` arm, `:_branch-chain-result`, returns the chain built so
-  far.
+```edn
+{:input [:ref :storage.branches/_branch-chain-initial-state]
+ :step [:ref :storage.branches/_branch-chain-step]}
+```
 
-Before `:fix` shipped, that walk lived in Clojure as a carve-out. It is
-now graph like everything else, which means you can reparent a step of
-it — cap the depth, stop at a tagged branch — without rebuilding the
-server. That is the practical argument for the primitive: the platform
-uses it for its own work.
+The state contains `:cur`, the branch to inspect, and `:chain`, the
+identifiers collected so far. `_branch-chain-step` inherits `:if`.
+Read its three bindings.
+
+```edn
+{:test [:ref :storage.branches/_branch-chain-has-parent?]
+ :then [:ref :storage.branches/_branch-chain-recurse]
+ :else [:ref :storage.branches/_branch-chain-result]}
+```
+
+Follow `:then` to the `:invoke` child. Its binding map shows the
+difference between an input supplied by the step and a function
+reference.
+
+```edn
+{:func [:project [:self]]
+ :arg [:ref :storage.branches/_branch-chain-next-state]}
+```
+
+The projection reads the callable from the current invocation. The
+reference computes one new state. In the other arm,
+`_branch-chain-result` reads `:chain` from `:input` and the walk stops.
+These are package excerpts. Keep the complete input declarations and
+other bindings when reading or exporting the package.
 
 ## When NOT to reach for it
 
@@ -158,20 +125,20 @@ uses it for its own work.
 
 ## Try it
 
-1. Build the `:sum-to` chain above. Eight named fn-defs; the fastest way is
-   the editor's `+` on each slot, but pasting the block through the
-   MCP endpoint ([docs/MCP_CLIENTS.md](../MCP_CLIENTS.md)) is
-   legitimate too.
-2. Run `:sum-to` with `n = 4`. Expect `10`.
-3. Break the base case deliberately: change `:_sum-done?` to compare
-   against `5` and run again with `n = 4`. The counter only decreases,
-   so it never reaches `5`; the bound trips, and you get
-   `:recursion-error/max-depth-exceeded` — a typed error naming the
-   limit, not a crash.
-4. Put it back, then run with `n = 0`. The base case fires on the
-   first iteration and returns `0` without ever invoking `:self`.
-5. Open `:branch-chain` and find the same four parts in a fn the
-   platform runs on every versioned read.
+1. Trace the table again with `{:n 0 :acc 7}`. The first step returns
+   `7` without invoking `:self`.
+2. Suppose the test compared the counter with `5` instead. Starting
+   from `4`, the counter can only decrease. Identify the missing stop
+   condition before running a recursive calculation.
+3. In the Explorer, open `branch-chain` and find the three branches of
+   `_branch-chain-step` shown above. Which branch reads `:chain`?
+4. Imagine a review branch whose parent is the root. The first step
+   adds the parent and moves `:cur` to the root. The second returns the
+   two IDs in child-to-root order. Compare that with starting at the
+   root itself.
+5. For a graph you own, inspect the saved input and references with
+   `describe-fn` over [MCP](../MCP_CLIENTS.md). A callable supplied by
+   the step stays inside that invocation.
 
 ## Where this shows up next
 

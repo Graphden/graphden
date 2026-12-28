@@ -11,8 +11,9 @@ message's shape as a contract in the graph.
 as swappable backend slots, visibility timeout, retry, dead letter,
 the `NOTIFY` wake.
 
-**You need:** permission to manage persistent services, a self-hosted or dedicated
-executor, and an available service slot. A shared cloud plan can publish queue
+**You need:** an editable worker and handler as described below, permission
+to manage persistent services, a self-hosted or dedicated executor and an
+available service slot. A shared cloud plan can publish queue
 messages but cannot start this consumer. Lesson 35's temporary HTTP publication
 does not grant background-process permission or service quota.
 
@@ -29,25 +30,27 @@ an effect and die before acknowledging the message.
 
 ## Try it: publish, fail, requeue, repair, acknowledge
 
-Choose a fresh queue name such as `tutorial-39-<fresh UUID>` and use that exact
-text in both definitions below. Queue messages and service rows are not
-versioned graph data; deleting the lesson branch does not remove them.
+Use an isolated branch with an editable worker derived from
+`storage.queue/pg-queue-consumer` and a handler that accepts a queue
+message. The binding fragments below show the setup a package author can
+provide. Choose a fresh queue name such as `tutorial-39-<fresh UUID>` and
+use that exact text on both sides. Deleting a branch does not remove queue
+messages or service rows.
 
-1. Extend `queue-publish` as `tutorial-queue-publish`. Bind `:queue` to the new
-   queue name and `:delay-ms` to `0`. Leave `:payload` free.
+1. On a child of `storage.queue/queue-publish` named `tutorial-queue-publish`,
+   bind `queue` to the new name and `delay-ms` to `0`. Leave `payload` open.
 2. **Run** it with payload `"sample"`, with **Save to history** enabled. Record
    the execution ID and the returned message UUID. Operate → Queues now shows
    one pending message on this queue. Publishing alone does not run a consumer.
-3. Extend `parse-json` as `tutorial-queue-handler`. Bind `:string` to the text
-   `not JSON`. On `:keywordize`, choose **Bind literal**, check the checkbox
-   and **Save** an own `true` binding. The inherited default still leaves an
-   optional callable argument; this explicit binding closes it. This
-   deliberately failing handler now has no free arguments; it ignores the
-   supplied message and demonstrates failure and acknowledgement without an
-   external side effect.
-4. Extend `pg-queue-consumer` as `tutorial-queue-worker`. Bind `:queue` to the
-   same unique name, and bind its callable `:handler` slot to
-   `tutorial-queue-handler`.
+3. Inspect the prepared handler. It reads `message.payload`, then calls a
+   local child of `core.system/parse-json` called `tutorial-queue-parser`.
+   On the parser, bind `string` to the text `not JSON` and `keywordize` to
+   the boolean `true`. This intentionally fails every time the handler
+   runs, without contacting any external service.
+4. Under **Remaining inputs** on the worker, bind `queue` to the same
+   name. For `handler`, use **Choose function** to select
+   `tutorial-queue-handler`. Confirm **Bind**. Leave the optional
+   `lease-every-ms` at its default.
 5. Open **⋯ → Service settings** on the worker. Select the lesson's exact branch,
    keep **Enabled** on and use **singleton**. Choose **Create & reconcile**.
    Record this service's UUID. Verify that its running instance appears; a
@@ -61,7 +64,8 @@ versioned graph data; deleting the lesson branch does not remove them.
 8. In Operate → Queues, find this unique queue's dead message and choose
    **Requeue**. The same UUID becomes pending, with attempts reset to zero and
    the error cleared. It remains pending while the consumer is stopped.
-9. Edit `tutorial-queue-handler`'s own `:string` literal to `{}`. Enable the
+9. On `tutorial-queue-parser`, choose **Edit** beside `string` in **Bound
+   inputs**. Enter the two characters `{}` and click **Save**. Enable the
    existing worker again on the same branch. The corrected graph returns
    successfully, so the consumer ACKs the message: that exact message row
    disappears. Inspect its handling execution to distinguish success from a
@@ -70,24 +74,34 @@ versioned graph data; deleting the lesson branch does not remove them.
     instance remains, then **Delete service**. Remove any remaining message by its recorded UUID. Only
     then delete the lesson functions or branch.
 
-The ordinary graph for this exercise is:
+The handler has one input called `message`. The queue supplies its
+`id`, `queue`, `payload`, `attempts`, `trace-id` and `parent-execution-id`.
+In the following binding fragments, the payload reader takes the message
+as its collection. The handler passes its input through to that reader
+and runs the parser second. Only the parser's saved literal changes during
+the repair.
 
 ```edn
-{:name :tutorial-queue-publish :parent :queue-publish
- :args {:queue "tutorial-39-<fresh UUID>" :delay-ms 0}}
+;; tutorial.queue/payload, derived from core.collections/get
+{:configure {[:coll] {:type :storage.queue/queue-message-shape}}
+ :bind {:coll [:project [:message]]
+        :key [:value :payload]
+        :default [:value nil]}}
 
-{:name :tutorial-queue-handler :parent :parse-json
- :args {:string "not JSON" :keywordize true}}
-
-{:name :tutorial-queue-worker :parent :pg-queue-consumer
- :args {:queue "tutorial-39-<fresh UUID>" :handler :tutorial-queue-handler}}
+;; tutorial.queue/tutorial-queue-handler, derived from core.concurrency/do
+{:alias-sources {:message {:path [:steps :item-0 :message]
+                           :type :storage.queue/queue-message-shape}}
+ :bind {:steps [:list-builder
+                {:tail :append-only
+                 :items [[:ref :tutorial.queue/payload]
+                         [:ref :tutorial.queue/tutorial-queue-parser]]}]
+        [:steps :item-0 :message] [:project [:message]]}}
 ```
 
-The handler's literal is an own binding, so editing it does not change a shared
-ancestor. The worker's callable reference stays fixed through repair. A real
-handler can instead expose a `:message` input receiving
-`{id, queue, payload, attempts, trace-id, parent-execution-id}` and read its
-payload through ordinary graph composition.
+These fragments assume the message record has been declared in each
+input contract. They illustrate the connections within the package.
+For a real handler, process the actual payload instead of parsing a
+fixed string.
 
 If a publish response is lost, do not blindly run it again: it may already have
 queued a message. Stop the known worker before recovery. A known persisted
@@ -108,22 +122,25 @@ batches of 10, a 30-second visibility timeout, a five-second empty wait,
 a five-second retry delay, and five attempts. Its ancestor `queue-consumer`
 also sets a ten-second heartbeat period.
 
-Those inherited bound references cannot be replaced by adding a binding on an
-intermediate child. To choose different backend parameters, derive the earlier
-`queue-consumer` ancestor, where `:take`, `:ack`, `:nack`, and `:extend` remain
-open, and supply ordinary configured callables:
+To change backend parameters, start a package composition at the earlier
+`storage.queue/queue-consumer` ancestor, where the backend fields are
+open. For example, prepare these children in an `orders` namespace.
+
+| Child | Parent in `storage.queue` | Saved values |
+|---|---|---|
+| `take` | `queue-take` | `queue` = `"orders"`, `batch` = 10, `visibility-ms` = 30000, `wait-ms` = 5000 |
+| `nack` | `queue-nack` | `retry-ms` = 500, `max-attempts` = 3 |
+| `extend` | `queue-extend` | `visibility-ms` = 30000 |
+
+Keep the message-specific fields open. With a handler named
+`orders/ship-order`, the worker's binding map is as follows.
 
 ```edn
-{:name :orders-take :parent :queue-take
- :args {:queue "orders" :batch 10 :visibility-ms 30000 :wait-ms 5000}}
-{:name :orders-nack :parent :queue-nack
- :args {:retry-ms 500 :max-attempts 3}}
-{:name :orders-extend :parent :queue-extend
- :args {:visibility-ms 30000}}
-
-{:name :orders-worker :parent :queue-consumer
- :args {:take :orders-take :ack :queue-ack :nack :orders-nack
-        :extend :orders-extend :handler :ship-order}}
+{:bind {:take [:ref :orders/take]
+        :ack [:ref :storage.queue/queue-ack]
+        :nack [:ref :orders/nack]
+        :extend [:ref :orders/extend]
+        :handler [:ref :orders/ship-order]}}
 ```
 
 The loop, try/ack/nack, heartbeat, and handler call are graph composition. A
@@ -133,35 +150,25 @@ which supplies its existing no-op extension callable.
 
 ## The contract lives in the graph
 
-As with HTTP (lesson 38), put the message's shape in a type-row both
-sides reference:
+As with HTTP (lesson 38), distinguish the transport envelope from the
+application data. The queue checks the envelope, but a JSON payload
+can carry many shapes. For example, an order might require a text
+`sku` and an integer `qty`.
 
-```edn
-;; orders.api
-{:name :order-shape :type {:sku :text :qty :int}}
-
-;; producer — the payload slot narrowed to the contract
-{:name :order-placed :parent :queue-publish
- :args {:queue "orders" :delay-ms 0 :payload {:as :payload :type :order-shape}}}
-
-;; consumer handler — read the untrusted message payload
-{:name :_order-payload :parent :get
- :args {:coll {:as :message} :key {:value :payload} :default nil}}
-
-;; validate the payload at the consumer boundary
-{:name :checked-order :parent :ensure-type
- :args {:value :_order-payload
-        :type {:value :order-shape}}}
+```json
+{"sku":"A42","qty":3}
 ```
 
-Bind your worker’s handler to a composition that consumes `checked-order`.
-The literal type argument selects the same named contract; validation rejects
-a malformed stored payload before the consumer relies on its shape. Merely
-reading `:payload` would not connect the consumer to `order-shape`.
+Define the record `{:sku :text :qty :int}` in a shared contract.
+Check the producer's payload against it before publishing. In the
+consumer, extract `message.payload` and check its shape again before
+shipping the order. The `payload` reader above extracts the value
+without validating it.
 
-After changing `:order-shape`, inspect the affected compositions' type
-diagnostics. Shared types expose incompatible producer or consumer shapes;
-this does not promise that every editing endpoint rejects an incomplete graph.
+Test with a valid order and one with `"qty":"three"`. The second
+message should fail before shipment. A thrown validation error triggers
+the worker's retry policy, so plan for malformed orders in the dead
+letter queue.
 
 ## What we glossed over
 

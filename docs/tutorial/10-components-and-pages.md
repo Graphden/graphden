@@ -1,10 +1,15 @@
 # Lesson 10 — Composing pages from components
 
-**Goal**: by the end of this lesson you can build a working
-HTML page — header, form, submit button, response panel —
-and mount it as a route, entirely by composing fn-defs from
-the platform's `web.components` library and the `app.page`
-templates.
+**Goal** — Follow a component from its input fields to a rendered page.
+Use the working contact form to see how a button, a handler and a route
+fit together, then design a fourth form control.
+
+The EDN excerpts in this lesson show **binding maps** from package
+source. A key names a field, or a path through a particular reference.
+`[:value x]` supplies data and `[:ref :namespace/name]` uses another
+function. These excerpts belong inside a package declaration. For
+standalone declarations that you can send to MCP, see
+[Create a function](../AI_CONTEXT.md#create-a-function).
 
 **Concepts introduced**: `web.components`, `:button`, `:input`,
 `:textarea`, `:select`, `:option`, `:checkbox`, `:form`,
@@ -22,9 +27,9 @@ templates.
 
 ## The starter component library
 
-`web.components` is a namespace of thin fn-defs over `:hiccup`:
-each pins the variable bits (label, content, children) as slots
-and inherits an optional `:attrs` map you can extend. The ten
+`web.components` builds on `:hiccup`. Each component exposes fields
+such as label, content or children.
+The optional `:attrs` map carries HTML attributes. The ten
 form primitives are `:button`, `:input`, `:textarea`, `:select`,
 `:option`, `:checkbox`, `:form`, `:link`, `:image` and `:card`;
 a text/layout set (`:heading`, `:paragraph`, `:stack`, `:row`,
@@ -32,29 +37,25 @@ a text/layout set (`:heading`, `:paragraph`, `:stack`, `:row`,
 page. Browse the namespace in the Explorer — each row's
 description says what it renders and which slots it takes.
 
-For example, a two-level page skeleton:
+Open `app.contact-demo/_contact-demo-form`. Its `:children` input builds a
+list of three components. Here is that part of its `:bind` map.
 
-```clojure
-{:name :my-about-body
- :parent :stack
- :args {:children [{:parent :heading
-                    :args {:level 1 :content "About us"}}
-                   {:parent :paragraph
-                    :args {:children ["We build things."]}}]}}
+```edn
+{:children
+ [:list-builder
+  {:tail :append-only
+   :items [[:ref :app.contact-demo/_contact-demo-email-input]
+           [:ref :app.contact-demo/_contact-demo-message-textarea]
+           [:ref :app.contact-demo/_contact-demo-submit-button]]}]}
 ```
 
-You don't have to type these compositions by hand: on any
-hiccup `:children` chain, the `+` button's **Append fn-ref** opens
-the picker filtered by the chain's element type — the component
-library is its Compatible section. Append the component itself,
-then `⋯ → + Extend` on its card: a named instance (with the
-component as its parent) takes the component's place in the chain,
-you stay on the page's canvas, and the instance's free args show on
-its card ready to bind (extend in place, lesson 03). The same two
-moves work on ANY slot, not just a list.
+Read the items in order. Each reference contributes one rendered child.
+A literal list would supply the same data every time. The builder lets
+each component compute its own result. Its tail policy permits adding
+items at the end and protects the existing prefix.
 
-`:attrs` is the inherited slot from `:hiccup`. Bind it to a
-keyword-map to add `:class` / `:id` / `:placeholder` / etc.
+`:attrs` comes from `:hiccup`. A map can supply `:class`, `:id` or
+`:placeholder`.
 Components with a platform shape pre-merge it, in two directions:
 `:link` and `:image` put their required `:href` / `:src` + `:alt`
 on top of your `:attrs`, so you can't lose the shape; `:card` and
@@ -65,52 +66,37 @@ two `:merge` orders).
 
 ## Try it: the smallest example
 
-Create this fn-def (the click-by-click editor version follows):
+Open `/demo/contact` on an installation with the contact demo. Find
+**Send**, inspect the button in your browser and look for
+`data-action="submit-form"` and `data-target="#contact-result"`.
 
-```clojure
-{:name :my-run-button
- :parent :button
- :args {:label "Run"}}
+Now find `_contact-demo-submit-button` under `app.contact-demo` in the
+Explorer. It inherits `web.components/submit-button`. Its entire `:bind`
+map fits on two lines.
+
+```edn
+{:label [:value "Send"]
+ [:attrs :extras] [:value {:data-target "#contact-result"}]}
 ```
 
-Run it (⋯ → ▶ Run). The Run pane recognises hiccup and renders the
-component in a small frame — a live `<button>`, in the same
-stylesheet a served page loads (`/assets/graphden-components.css`).
-Click it: nothing happens yet, because no handler is bound — that
-comes below. **Raw** under the frame shows the value itself:
-`["button", "Run"]`, keywords come back as strings — which as a
-value is `[:button "Run"]`. You just built your first component
-composition.
+`:label` supplies the visible text. The vector key reaches the `:extras`
+field of the function that builds `:attrs`. It leaves the submit action
+and button type in place. A single literal binding on `:attrs` would
+occupy that whole field. A parent binding and a binding beneath it
+cannot both supply the same part of a record.
 
-In the editor the same thing is two clicks. Select `:button`,
-⋯ → "Extend", name the child — and look at the two lighter,
-dashed edges hanging off its card: `label` and `attrs`. A
-component's inputs reach a descendant as propagated *free* args
-(Lesson 05); there is no hiccup literal anywhere with a label
-inside it — the structure IS the composition, and the varying
-positions in it are these edges. They bind exactly like any other
-argument: click the `+` at the end of the `label` edge, "Bind
-literal", type `Run`. The dashed edge becomes a bound value. A
-list-typed input (`children` on any container) opens the *append*
-flow instead, because a container holds items rather than one
-value. The lighter/dashed rendering is provenance, not a
-different mechanism: the deeper an input comes from, the lighter
-its edge — hover it to see where it lives.
+Compare the button with `_contact-demo-email-input`. That component
+supplies its whole attribute map in one binding.
 
-Now extend it with caller attrs:
-
-```clojure
-{:name :my-styled-button
- :parent :button
- :args {:label "Save"
-        :attrs {:class "primary" :data-cy "save"}}}
+```edn
+{:attrs [:value {:name "email" :type "email" :required true
+                 :placeholder "you@example.com"}]}
 ```
 
-Execute. Result: `[:button {:class "primary" :data-cy "save"} "Save"]` —
-and in the frame, the stylesheet's primary look: `button.primary` is
-the same blue as a form's submit button (`graphden-components.css`
-styles it since 2026-09-13; before that the class was data with no
-visible effect).
+The input's `name` is the key the server will read on submission. Try
+submitting an invalid email address and then a valid example such as
+`reader@example.org` with a short message. Watch when the browser
+actually sends a request.
 
 ## Data and its view
 
@@ -133,107 +119,83 @@ extract a form's input value. See
 
 Click behaviour rides on `data-action="X"` attributes that a
 small JS dispatcher routes to a registered handler. The platform
-pre-registers three handlers:
+provides these handlers.
 
 | `data-action` | Behaviour |
 |---|---|
 | `navigate` | Reads `data-href`, sets `window.location.href`. |
 | `submit-form` | Finds the nearest `<form>` ancestor, POSTs its fields, swaps the response into `data-target` (CSS selector) or back into the form. |
 
-The third, `custom`, evaluates an inline JS body — that escape
-hatch is [Lesson 11](11-custom-script-escape-hatch.md)'s.
+The third handler, `custom`, evaluates an inline JS body. See
+[Lesson 11](11-custom-script-escape-hatch.md).
 
 Four convenience templates cover the common cases — each pre-
 wires the matching `data-action` so you only think about the
 visible bits:
 
-| Template | Free args | Renders |
+| Template | Values used | Renders |
 |---|---|---|
 | `:submit-button` | `:label`, `:extras` | `<button data-action="submit-form" type="submit">label</button>` |
 | `:navigate-button` | `:label`, `:href`, `:extras` | `<button data-action="navigate" data-href="...">label</button>` |
 | `:click-button` | `:label`, `:action`, `:extras` | `<button data-action="<your-action>">label</button>` |
 | `:custom-button` | `:label`, `:body`, `:extras` | `<button data-action="custom" data-custom-handler="...">label</button>` |
 
-Example — a button that takes the user to `/about`:
+For a navigation button the browser needs the destination in
+`data-href`. The rendered Hiccup value for an About link looks like this.
 
-```clojure
-{:name :goto-about
- :parent :navigate-button
- :args {:label "About"
-        :href "/about"
-        :extras {:value {}}}}
-```
-
-Result hiccup:
-
-```clojure
+```edn
 [:button {:data-action "navigate" :data-href "/about"} "About"]
 ```
 
-`:extras` is the catch-all for extra attrs (`:class`, `:id`,
-`:type "button"`, per-handler `data-*` payloads). Caller's
-`:extras` win on conflict (Clojure `merge` semantics) so you
-can always override platform defaults.
+When reading a template, follow its `:attrs` reference to see where
+`:href` and `:extras` enter the composition. The table describes the
+values a template uses. The exact paths depend on the references in
+the selected function.
 
 ### The raw form
 
-The convenience templates are sugar over a `:merge` +
-`:dispatch-action` chain on `:button`'s `:attrs`. If you need
-something the four templates don't cover (a handler that needs
-multiple `data-*` attrs the template doesn't expose, a button
-that combines two action sources), build it yourself:
+Open `web.runtime/dispatch-action`. Its `:bind` map starts with an empty
+map and writes the caller's action under `:data-action`.
 
-```clojure
-{:name :my-fancy-button
- :parent :button
- :args {:label "Save"
-        :attrs {:parent :merge
-                :args {:maps [{:parent :dispatch-action
-                               :args {:action "submit-form"}}
-                              {:value {:type "submit"
-                                       :data-target "#result"
-                                       :data-tracking-id "save-cta"}}]}}}}
+```edn
+{:map [:value {}]
+ :key [:value :data-action]
+ :value [:project [:action]]}
 ```
 
-The `:dispatch-action` atom (in `web.runtime`) builds the
-`{:data-action <name>}` half; the literal map adds the rest.
-Templates package this pattern.
+`[:project [:action]]` reads the caller's field. Follow the merge inside
+`:submit-button` to see how the component combines the action, its
+button type and the caller's extra attributes.
 
 ## Adding a page route
 
-Components give you HICCUP. To serve a hiccup tree as an HTML
-page at a URL you need: an `<html>`/`<head>`/`<body>` wrapper,
-a hiccup-to-string render, a 200 OK response with `text/html`
-content-type, and a route binding. The `app.page` module
-collapses this 4-step chain into one template:
+A page route combines a path with a handler. In `app.page/html-page-route`
+look for the following binding.
 
-```clojure
-{:name :my-about-page
- :parent :html-page-route
- :args {:path "/about"
-        :title "About"
-        :body :my-about-body              ; a fn-def returning hiccup
-        :head :graphden-page-head          ; default stylesheet
-        :scripts {:value []}}}             ; no JS needed for this page
+```edn
+{[:items :item-1 :value :handler] [:ref :app.page/html-page-handler]}
 ```
 
-Five pins — `:path`, `:title`, `:body`, `:head`, `:scripts` —
-get you a working reitit-shaped route entry. The template
-(`:html-page-route` in `app/page/fns.edn`) wraps `:html-page`
-→ `:render-hiccup` → `:html-ok-response` → `:get-route` so you
-don't have to know that chain exists.
+The vector follows the route's list and method entry to the handler.
+`html-page-handler` uses `html-page-rendered` to produce the response
+body. Follow that reference to see the title, head, body and scripts
+going into the page.
 
-`:graphden-page-head` is a drop-in `:head` bundle that includes
-the components stylesheet `<link>` (default styling for
-`button`/`input`/`form`/etc — see the styling appendix at the
-end of this lesson).
-Pass `{:value []}` if you want no stylesheet.
+In `app.contact-demo/_contact-demo-page-handler`, two of those bindings
+look like this.
 
-To mount it, edit `resources/packages/app/route-groups/fns.edn`
-and append `:my-about-page` to `:all`'s `:items`. Run
-`bb rebuild`, then visit `http://localhost:9002/about`. Contributor agents
-use their claimed worktree's `bb wt up` and its printed URL. A routine
-package edit does not require truncating the database.
+```edn
+{[:body :title] [:value "Contact (Graphden demo)"]
+ [:body :body] [:ref :app.contact-demo/_contact-demo-page-body]}
+```
+
+The first `:body` in each path selects the response body. The second
+`:body` in the last path selects the content of the HTML document.
+The path tells you which occurrence you're configuring. Use the
+current definition when reading a different template.
+
+Serving a new route also requires registering it with a router. The
+contact demo below shows how the installed application does this.
 
 ### When the simple template isn't enough
 
@@ -243,29 +205,21 @@ package edit does not require truncating the database.
   `/contact`): use `:html-page-handler` (just the Ring
   handler — no route wrap) on the GET side of a method-map
   merge. The contact-form demo (`app/contact-demo/fns.edn`)
-  does this; copy `:_demo-contact-{get,post}-data` +
-  `:_demo-contact-methods` + `:demo-contact`.
+  does this. Follow `:_demo-contact-get-data` and
+  `:_demo-contact-post-data` to `:_demo-contact-methods` and
+  `:demo-contact`.
 - **Non-Ring sinks** (write the rendered HTML to a file,
   return it as an email body): use `:html-page-rendered`
   which returns the raw text.
 
-All three templates expose the same `:title` / `:body` /
-`:head` / `:scripts` free args — pick the layer you need.
+Choose the layer that returns the value your caller needs. A rendered
+string, a callable handler and a route entry play different roles.
 
 ## Wiring the runtime
 
-If your page has any `data-action="..."` buttons (a form
-submit, a `navigate`, an inline `custom` handler), bind
-`:scripts` to `:graphden-runtime-scripts`:
-
-```clojure
-{:name :my-contact-page
- :parent :html-page-route
- :args {:path "/contact"
-        :title "Contact us"
-        :body :my-contact-body
-        :scripts :graphden-runtime-scripts}}    ; ← that's it
-```
+A button with `data-action` needs the browser dispatcher. Inspect the
+scripts binding in `_contact-demo-page-handler` and follow the reference
+to `app.editor/graphden-runtime-scripts`.
 
 `:graphden-runtime-scripts` (in `app/editor/fns.edn`) is a
 two-element list:
@@ -277,7 +231,7 @@ two-element list:
    `bindActionDispatch(document.body)` on `DOMContentLoaded`
    so the runtime starts routing clicks.
 
-After this any button in `:my-contact-body` whose `:attrs`
+After this any button in the page body whose `:attrs`
 were built with `:dispatch-action` / `:dispatch-custom` /
 `submit-form` will work — no extra wiring.
 
@@ -319,46 +273,41 @@ shape:
    bound to a literal `{:type "email" :name "email" ...}`.
 2. `:_contact-demo-message-textarea` — same shape for textarea.
 3. `:_contact-demo-submit-button` — `:parent :submit-button`,
-   `:label "Send"`, `:extras {:data-target "#contact-result"}`.
+   `:label` bound to `"Send"` and `[:attrs :extras]` supplying the target.
 4. `:_contact-demo-result-panel` — empty `<div id="contact-result">`.
-5. `:_contact-demo-form` — `:parent :form`, children = the four
+5. `:_contact-demo-form` — `:parent :form`, children = the first three
    items above in order.
 6. `:_contact-demo-page-body` — header + intro + form + result
    panel wrapped in a sized `<div>`. Plus an outside-the-form
    `:_contact-demo-custom-button` (`:parent :custom-button`)
-   demonstrating the escape hatch.
+   demonstrating the escape hatch, and a live clock (Lesson 14).
 7. `:_contact-demo-page-handler` — one fn-def with
-   `:parent :html-page-handler` pinning `:title` /
-   `:body` / `:head` / `:scripts`. That's the WHOLE
-   page handler.
+   `:parent :html-page-handler` configuring title, body, head and
+   scripts under the response body.
 8. `:_demo-contact-{get,post}-data`, `:_demo-contact-methods`,
    `:demo-contact` — the method-map merge so GET and POST
    share the `/demo/contact` path.
 
 ## Try it: extend the demo
 
-Add a name field. Edit `:_contact-demo-form`'s `:children`
-list to prepend an extra input:
+Design a name field for a copy of the demo. Start with the email
+component's `:attrs` binding and change four values.
 
-```clojure
-{:name :_contact-demo-name-input
- :parent :input
- :args {:attrs {:value {:type "text" :name "name"
-                        :placeholder "Your name" :required true}}}}
+```edn
+{:attrs [:value {:type "text" :name "name"
+                 :placeholder "Your name" :required true}]}
 ```
 
-No inline `:style` — the components stylesheet already styles
-`input`.
+In a package you maintain, give this input its own declaration and add a
+qualified reference to it in your form's `:children` builder. To put the
+name first, define the order in your own builder. Appending to the
+existing list places it last. Keep the result panel outside the form.
 
-Then update `:_contact-demo-form` `:children` to
-`[:_contact-demo-name-input
-  :_contact-demo-email-input
-  :_contact-demo-message-textarea
-  :_contact-demo-submit-button]`.
-
-`bb rebuild` and reload `/demo/contact` — the name field
-appears above the email, submit still works, the server's
-thanks partial swaps in.
+Predict what changes in the submission. The browser sends `name` with
+`email` and `message`, but `_contact-demo-email-from-form` still reads
+only `"email"`. To greet the user by name, the response must also read
+the new key. Check your prediction in the browser's Network panel when
+you serve your copy.
 
 ## What's next
 
@@ -369,9 +318,8 @@ escape hatch for the 20% of behaviour the components don't
 cover (a custom hover effect, a one-off computed style) is
 Lesson 11's `:custom-script` block.
 
-Editing the `:all` list needs a rebuild; to mount a page without
-one — and on the cloud, where the EDN isn't yours to edit —
-publish the fn as an app ([Lesson 30](30-apps.md)).
+To publish a handler on a configured app host, see
+[Lesson 30](30-apps.md).
 
 ## Appendix: styling
 
@@ -384,33 +332,13 @@ defaults — padding, focus rings, primary-button color for
 `type="submit"`, form gap — without any inline `:style` attrs at
 the call site. CSS design tokens (`--gd-primary-bg`,
 `--gd-radius`, etc.) live at the top of the file; re-theme by
-overriding them in your own stylesheet appended to `:head`. Pass
-`:head {:value []}` and the page gets no styling beyond browser
-defaults.
+overriding them in your own stylesheet appended to `:head`. An empty head list leaves the page with browser defaults unless
+another asset supplies styles.
 
-Two ways to add your own CSS without leaving the editor:
-
-- **Inline** — a `:custom-stylesheet` const wrapped in
-  `:wrap-custom-style`, appended to the page's `:head` list:
-
-  ```clojure
-  {:name :my-theme
-   :parent :custom-stylesheet
-   :args {:body ".card { border-width: 2px; }"}}
-
-  {:name :my-theme-style-tag
-   :parent :wrap-custom-style
-   :args {:body :my-theme}}
-  ```
-
-- **Served** — mount the same body at its own URL with
-  `:stylesheet-route` and `<link>` it from any number of pages:
-
-  ```clojure
-  {:name :my-styles-route
-   :parent :stylesheet-route
-   :args {:path "/styles.css" :css :my-theme}}
-  ```
-
-  The route serves `text/css` with no cache directives, so an
-  edit in the editor shows on the next reload.
+For inline styles, follow `web.components/wrap-custom-style`. Its
+binding `{:body [:project [:content]]}` passes CSS text into the
+style tag. To serve a stylesheet separately, inspect
+`app.page/stylesheet-route` and its referenced handler. Check the
+response's `Content-Type` and the page's `<link>` URL in the Network
+panel. A page that never requests your stylesheet cannot pick up edits
+to it.

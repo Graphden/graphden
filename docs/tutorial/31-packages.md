@@ -1,9 +1,8 @@
 # Lesson 31 — Packages: namespaces, fns.edn, impls.clj, deps
 
-**Goal**: by the end of this lesson you can write your own
-package — namespaces, base-fns, and fn-defs — that loads
-alongside graphden at startup, and you understand how the
-first-party packages are layered.
+**Goal**: read a package from its manifest through the implementation,
+write a module that reuses a primitive and understand how a release
+makes the package available at startup.
 
 **Concepts introduced**: `package`, `module`, `fns.edn`,
 `impls.clj`, `package.edn`, `:dependencies`, `:package-names`,
@@ -15,8 +14,8 @@ an **external package pulled by git coord** (`executor-packages.edn`).
 The interactive lesson uses the already loaded `core.strings.str-upper`.
 Find it in the Explorer, extend it as `tutorial-package-upper` in the
 lesson’s scratch branch, bind your child's `:string` to `package reuse`,
-and Run it to obtain `PACKAGE REUSE`. Return to `str-upper`: its slot
-remains free. Your child reuses the package implementation; its input
+and Run it to obtain `PACKAGE REUSE`. Return to `str-upper`. Its `string` field
+remains open. Your child reuses the package implementation; its input
 belongs to your child.
 
 This exercise does not install source files or publish a registry version.
@@ -40,9 +39,8 @@ packages are LAYERED — each depends only on the ones below it:
 | `mcp` | The `/mcp` JSON-RPC AI endpoint — **optional** | `core` `web` `app` |
 
 `tenancy-admin` is a further package loaded only when the
-multi-tenant addon is active. You can add your own — say
-`mycorp` — and add it to the startup `:package-names` list; the loader
-then picks it up without changing the loader's code.
+multi-tenant addon is active. Operators can add their own packages to the
+startup selection. The linked release must include that selection.
 
 ## The shape on disk
 
@@ -88,39 +86,33 @@ The loader fails fast on a missing dependency.
 
 ## `fns.edn` — declaration
 
-Each module's `fns.edn` is a map with a `:namespace`, a
-`:description`, and a `:fns` vector:
+A module declares `:input-format 2` and its full namespace path. The
+following fragment introduces one native primitive.
 
 ```edn
-{:namespace "mycorp.auth"
- :description "Authentication primitives — bearer tokens, password hashes."
- :fns
- [{:name :hash-password
-   :description "Argon2 hash of the password. Slow on purpose."
-   :args {:password {:type :text} :salt {:type :text}}
-   :return-type :text
-   :effects #{}}
-
-  ;; A fn-def composing the base-fn above
-  {:name :login-route
-   :parent :json-handler
-   :args  {:data :build-login-response}}]}
+{:input-format 2
+ :namespace "mycorp.auth"
+ :description "Authentication primitives."
+ :fns [{:name :hash-password
+        :description "Argon2 hash of the password."
+        :input {:password {:type :text} :salt {:type :text}}
+        :return-type :text
+        :effects #{}}]}
 ```
 
-`:namespace` is a STRING and is the FULL namespace path — it does
-NOT have to match the package name. Identity is
-`uuid-v5(:namespace, :name)`, so the namespace, not the directory,
-is a fn's stable identity. (That's how `app-base` can hold fns
-whose namespace is `app.routes.auth`: the routing vocabulary
-moved packages without changing any fn's id.)
+The namespace is a string and may differ from the package name.
+The namespace path and function name determine the function's stable
+identity. A module can move between directories and keep its identity.
 
-Inside `:fns`, each map is either:
+The `:fns` vector can include several kinds of declarations.
 
-- a **base-fn declaration** — `:args` + `:return-type`, impl in
-  `impls.clj`, or
-- a **fn-def** — `:parent` / `:parents` + `:args` binding the
-  parent's slots. Pure composition, no Clojure. (Lessons
-  [01](01-fn-defs.md)–[05](05-free-arguments.md).)
+- A **base function** declares its `:input` fields and `:return-type`.
+  Its implementation lives in `impls.clj`.
+- A **composition** names its `:parent` or `:parents`, declares its
+  input and uses `:bind` to supply values or references. An unbound
+  field can remain available to callers. See lessons
+  [01](01-fn-defs.md)–[05](05-free-arguments.md).
+- A **type declaration** defines a type other functions can share.
 
 ## `impls.clj` — Clojure code
 
@@ -152,9 +144,8 @@ common mistake:
    implementation. Follow the
    [package decision matrix](../PACKAGES.md#5-base-function-vs-fn-def-decision-matrix).
 2. The `impls` map (read by the loader) links the fn-def's
-   `:name` keyword to the impl. Without an entry, the fn-def in
-   `fns.edn` loads with no impl and its consumers fail with a
-   silent `unknown-parent` at sync.
+   `:name` keyword to the impl. Check that the implementation, declared
+   input fields and result agree before building the release.
 
 ### Side note: `:effects` on base-fns
 
@@ -165,32 +156,25 @@ strips show the full set. See [Lesson 16](16-effects-and-secrets.md).
 
 ## Sync at startup
 
-When graphden boots, `packages.loader/load-packages` reads every
-`package.edn`, topo-sorts by `:dependencies`, and for each
-package reads its modules' `fns.edn` + `impls.clj`, wiring each
-declaration to its impl by name. Then `graphden.packages.sync`
-writes every fn-def to the DB (idempotent, deterministic UUIDs),
-runs the topological type-check sweep, and reconciles declared
-`:services`. You write no code for any of this.
+The loader resolves the packages listed in `:package-names` and their
+dependencies. A release supplies the linked declarations, their matching
+installation receipt and independent digests. The executor checks the
+installed graph and implementations against that release. Changing a
+file on disk alone does not update a running graph. See
+[provisioning a new database](../STRUCTURED_INPUT_STORAGE.md#provisioning-a-new-database-directly-from-v2).
 
-Which packages load is the `:package-names` list in
-`resources/system-*.edn` (deps are pulled in transitively, so
-listing `"app"` also loads `core`/`web`/`storage`/`app-base`).
-Because `registry` and `mcp` are OPTIONAL, dropping either from
-`:package-names` omits it — the app still boots, the editor hides
-its packages affordances (the **packages** chip on the Build
-surface, the per-namespace **⬆** publish action, and the
-governance section on **Organization**), and `/mcp` 404s. (Full distribution flow —
-publish / install / update / fork — is [Lesson 32](32-distributing-packages.md).)
+The `registry` package provides package distribution, and `mcp` supplies
+the `/mcp` endpoint. An operator can omit either from the release. See
+[Lesson 32](32-distributing-packages.md) for registry operations.
 
 ## Try it
 
 For a source-checkout exercise, first read the
 [worktree contract](../../dev/wtq/AGENT.md), run
 `bb wt claim tutorial-package "Build the tutorial package"`, and change to
-the printed WORKTREE directory. Make the following edits there.
+the printed WORKTREE directory. Use it to draft a composition.
 
-1. Create `resources/packages/mycorp/package.edn`:
+1. Create `resources/packages/mycorp/package.edn`.
 
    ```edn
    {:name "mycorp"
@@ -200,30 +184,31 @@ the printed WORKTREE directory. Make the following edits there.
     :modules ["hello"]}
    ```
 
-2. Create `resources/packages/mycorp/hello/fns.edn`:
+2. Create `resources/packages/mycorp/hello/fns.edn`. The `string`
+   declaration follows the parent in `core/strings/fns.edn`.
 
    ```edn
-   {:namespace "mycorp.hello"
-    :description "Tutorial hello fns."
-    :fns
-    [{:name :greet
-      :parent :str-join
-      :args {:coll [{:value "Hello, "} {:as :name} {:value "!"}]
-             :separator {:value ""}}}]}
+   {:input-format 2
+    :namespace "mycorp.hello"
+    :description "Tutorial hello functions."
+    :fns [{:name :greet
+           :parent :core.strings/str-upper
+           :input {:string {:type :text
+                            :description "String to upper-case."
+                            :required true}}
+           :bind {:string [:value "Hello, world!"]}}]}
    ```
 
-3. Add `"mycorp"` to `:package-names` in
-   `resources/system-dev.edn`, then run `bb wt up`. Open the isolated
-   instance at the URL it prints; the editor's explorer shows
-   `mycorp.hello.greet`.
-   Open `⋯` → `▶ Run`, supply `:name = "world"`, get
-   `"Hello, world!"`.
+3. Check the same behavior on a scratch branch in your editor. Extend
+   `core.strings/str-upper`, choose **Bind** beside `string`, enter
+   `Hello, world!` and confirm. **Run** needs no additional input and
+   returns `HELLO, WORLD!`. Remove the binding and Run asks for a
+   string again. The equivalent module change is `:bind {}`.
 
-   No `impls.clj` needed — `:greet` is a pure fn-def parented from
-   `:str-join` (a `core` base-fn, brought into scope by
-   `:dependencies ["core"]`). `{:as :name}` is a free arg
-   (Lesson 05); the `{:value …}` items are literal strings joined
-   with an empty separator.
+This exercise checks the composition. To install the source package,
+include `mycorp` in the operator's release build and provision the
+matching graph. The draft uses only a dependency on `core` and needs
+no additional `impls.clj`.
 
 ## An external package from its own git repo
 
@@ -255,12 +240,11 @@ whole job is one `:gcd` base-fn plus a `:gcd-with-12` fn-def):
               :git/sha "8337147…"}}]}
    ```
 
-3. **`bb rebuild` pulls it in.** The build clones the repo at that sha,
-   bundles its `packages/mathx/` resources into the uberjar, and the
-   loader syncs it at boot alongside `core` / `web` / `app` — you'll see
-   `Loading package: mathx` in the logs. Its base-fn (`:gcd`) and fn-def
-   (`:gcd-with-12`) are then first-class: `POST /api/execute` of
-   `:gcd-with-12 {b 18}` returns `6`.
+3. **Include the package in the release.** The build bundles the
+   implementation and resources. The linked modules and installation
+   must include the same version. Open the installed `mathx.ops` module
+   and inspect `gcd-with-12`. Its binding `:a [:value 12]` leaves `b`
+   available. Running with `b` set to `18` returns `6`.
 
 Unlike a registry install ([Lesson 32](32-distributing-packages.md)),
 this is a **rebuild-time, operator** action, not an in-editor click.
@@ -281,12 +265,9 @@ Two practical notes:
 
 ## What we glossed over
 
-- **Cross-package references** — ref a fn-def from another
-  package by NAME as long as that package is in your
-  `:dependencies`. Names are per-namespace: a bare ref resolves
-  when unambiguous across the loaded set (your own module wins);
-  a name defined in several namespaces must be qualified —
-  `:other.ns/name` — or sync throws `:packages/ambiguous-ref`.
+- **Cross-package references** — put the package in `:dependencies`.
+  Use qualified names such as `:core.strings/str-upper` for parents and
+  `[:ref :mycorp.hello/greet]` for named results.
 - **Naming guidelines** — [docs/PACKAGES.md § Naming](../PACKAGES.md#naming-guidelines).
 - **Distributing a package as data** (not on disk) — publish it
   into the graph and install it on a branch: [Lesson 32](32-distributing-packages.md).

@@ -31,14 +31,13 @@ Two different things share the word "package":
 |---|---|
 | A directory loaded at boot | A `:package-version` row: an immutable snapshot of a namespace's fn-defs |
 | One copy, shared by the whole install | Named + semver-versioned; many versions coexist |
-| Changes when you edit the files + rebuild | Frozen once published — re-publishing the same `(name, version)` is rejected |
+| Changes with a new linked release and matching installation | Frozen once published — re-publishing the same `(name, version)` is rejected |
 
 ## Publish — freeze a namespace into the registry
 
 Publishing exports the fn-def subtree rooted at a namespace and
 stores it as a `:package-version`. Take a `mycorp` namespace holding
-one fn, `:greet` (a namespace you make in the Explorer; Lesson 31's
-on-disk package gives you `mycorp.hello`, which works the same way):
+one fn, `:greet`. Use a namespace you own in the Explorer for this exercise.
 
 ```bash
 curl -X POST http://localhost:9002/api/packages/publish \
@@ -250,16 +249,13 @@ on Organization; acting on it happens on the Build packages chip.
 ## Try it
 
 1. At the bottom of the Explorer click **New namespace** and type
-   `mycorp`. Hover its row, click **+** → **New graph…**, name it
-   `greet` (parent `const`, `:value` bound to `"Hello"`). Hover
-   `mycorp` again, click **⬆**: package name `mycorp-hello`, version
-   `1.0.0`, **Publish** (or use the `curl` above). (If you built
-   Lesson 31's on-disk package, `mycorp` already exists — publish its
-   `mycorp.hello` namespace instead and read `mycorp.hello@…` for
-   `mycorp@…` below.)
-2. Change `:greet`'s value, then publish again as `1.1.0` (the **⬆**
-   popover again). On a disk package that is a `fns.edn` edit and a
-   `bb rebuild` first.
+   `mycorp`. Choose an unused namespace if a package already owns this name.
+   Extend `core.strings/str-upper` as `greet` in that namespace. In
+   **Remaining inputs**, bind `string` to `Hello`. Run the child and check
+   that it returns `HELLO`. On the namespace row, click **⬆** and publish
+   `mycorp-hello` at version `1.0.0`.
+2. On the child, choose **Edit** beside `string` in **Bound inputs**.
+   Enter `Hello again`, click **Save** and publish version `1.1.0`.
 3. Open the **packages** chip in the Build context bar, expand
    **+ Install a package**, click **Install** on `mycorp-hello 1.1.0`.
    Watch the pin appear — and `mycorp@1-1-0` in the Explorer.

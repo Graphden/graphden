@@ -29,8 +29,10 @@ sits paused holding threads.
 > (no sign-up), or pick “Interactive tutorial” in the editor's
 > account menu.
 
-Take any composed fn of yours (something with a few refs — the
-`slugify` test subject from lesson 17, or any page fn):
+Choose a pure function you own with a saved reference, such as the
+assertion from Lesson 17. Open **Bindings** first. Write down the
+referenced function and the value you expect it to return. The
+binding tells you what *can* run. The trace shows what *did* run.
 
 1. Click **▶ Run** on the selected card (or `⋯ → ▶ Run`) — this lands the Inspector on the
    **Runs** tab.

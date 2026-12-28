@@ -57,54 +57,30 @@ see [where a callable runs](09-higher-order-functions.md#where-a-callable-runs).
 
 ## Where effects come from
 
-Base-fns DECLARE their effects in `fns.edn`:
+Base functions declare their input and effects in package source.
+Compare two installed functions.
 
-```edn
-{:name :pg-query
- :args {:hsql {:type :keyword-map}}   ; a HoneySQL map, not raw text
- :return-type [:list :text-keyed-map]
- :effects #{:db :raw-sql}}
+| Function | Input | Effects |
+|---|---|---|
+| `storage.pg/pg-query` | `:hsql`, a HoneySQL map | `#{:db :raw-sql}` |
+| `core.system/digest-hex` | `:algorithm` and `:s`, both text | Pure |
 
-{:name :digest-hex
- :args {:algorithm {:type :non-blank-text}   ; "SHA-256", "SHA-512", …
-        :s {:type :text}}
- :return-type :text
- :effects #{}}   ; pure
-```
+A composed function inherits behavior from its parent and the functions
+it invokes. Open `core.system/sha256-hex`. Its parent is `digest-hex`
+and its `:bind` map reads `{:algorithm [:value "SHA-256"]}`. This
+binding supplies a constant and leaves `:s` open. No new effect enters
+the calculation.
 
-(`:sha256-hex` — the everyday hashing fn — is not a base-fn but a
-one-line fn-def preset over `:digest-hex` pinning `:algorithm`;
-presets inherit computed effects like any composed fn.)
-
-Composed fn-defs DON'T declare their own effects — the type-
-checker COMPUTES them from the parent chain + every ref in
-their bindings. So:
-
-```edn
-{:name :user-query
- :parent :pg-query
- :args  {:hsql {:select [:id :name] :from :users}}}
-```
-
-`:user-query`'s computed effects are `:pg-query`'s effects:
-`#{:db :raw-sql}`. If `:user-query` also ref'd `:current-time-ms`
-(which has `:effects #{:time}`), the computed set would be
-`#{:db :raw-sql :time}`.
-
-The editor's effects-strip on each fn-card shows the computed
-set as colored chips — one per category.
+Compare that with a query whose input comes from a function reading
+the clock. Along with `:db` and `:raw-sql`, the calculation needs
+`:time`. Check the effect chips before running an unfamiliar graph.
 
 ## `:expects-effects` — the author's contract
 
-Optionally, the author can DECLARE what effects they expect
-their fn to have:
-
-```edn
-{:name :user-query
- :parent :pg-query
- :args  {:hsql {:select [:id :name] :from :users}}
- :expects-effects #{:db :raw-sql}}
-```
+An author can record an expected set of effects on a function. For a
+query that touches only the database and raw SQL layer the expected
+set would be `#{:db :raw-sql}`. An explicit empty set `#{}` claims
+purity. Leaving the contract unspecified makes no such claim.
 
 The type-checker compares declared vs computed and surfaces
 DRIFT:
@@ -153,48 +129,34 @@ an undeclarable category.
 
 ### Try it
 
-1. Select any pure fn-def of yours (e.g. the `:greet` from
-   lesson 01) and click the Inspector's **Effects** row (it reads
-   *pure*).
-2. Pick *explicit contract*, tick nothing, Save. You've pinned
-   purity.
-3. Now bind one of its args to a ref that reaches `:env` or
-   `:pg-query`. The computed effect appears as a chip with a
-   red outline — drift against your pinned-pure contract.
-4. Reopen `✎` — the form comes back pre-filled from the saved
-   contract. Tick the offending category (or switch to *no
-   contract*) and Save to clear the drift.
+1. Select a pure function you own, such as a child of `str-upper`, and
+   open its **Effects** row where editing is available.
+2. Pick *explicit contract*, tick nothing and save. This records a
+   claim of purity.
+3. For a harmless example of drift, reopen the contract, add `:time`
+   and save. A literal string still reads no clock, so the declared
+   effect is unused.
+4. Clear the extra category. An explicit empty set keeps the purity
+   check active. Pick *no contract* if you want to disable it.
 
 ## Effect propagation through HOFs
 
-When a HOF takes a `:fn`-typed callback, the callback's effects
-lift onto the HOF's effective set. So:
+A higher-order function can invoke a callback with effects. For example,
+mapping a database write over a collection requires permission to write
+even if the iterator itself is pure. Inspect both the callback type and
+the effective set of the enclosing graph.
 
-```edn
-{:name :map-and-save
- :parent :map
- :args  {:func :save-record  ; :save-record has :effects #{:db}
-         :coll :all-users}}
-```
-
-`:map`'s OWN declared effects are `#{}` (the impl is pure — it
-just iterates). But `:map-and-save`'s computed effects include
-`:db` because the callback ref'd from `:func` has `:db`.
-
-The propagation is automatic. The type-checker walks `:fn`-
-typed bindings and unions in the referenced fn's effect set.
+Some callbacks must be pure. In `core.concurrency/swap` the `:func`
+input has type `[:fn {:current a} a #{}]`. A callback that performs a
+database write cannot satisfy this contract. The update may be retried,
+as Lesson 12 explains.
 
 ## The `:secret` type-marker
 
-`:secret` is a TYPE-LEVEL marker — not an effect, not a field.
-It wraps an existing type to mark "this value is sensitive":
-
-```edn
-{:name :secret-leaf
- :args {:in {:type [:secret :text]}}
- :return-type [:secret :text]
- :tags #{:admin-only-vault :secret-shape}}
-```
+The `:secret` marker wraps a type. In the package declaration of
+`web.vault/secret-leaf`, `:input` contains an `:in` field with type
+`[:secret :text]`. Its return type carries the same marker. The
+`:network` effect describes the vault read separately.
 
 `[:secret :text]` is a structural type (lesson 08). Its key
 property is **asymmetric subtyping**:
@@ -257,9 +219,9 @@ result pane renders the redacted body as a **Result hidden** notice
 with a 🔒 in place of a value; a persisted row stores `:result null`,
 so the Runs list has nothing to preview for it either.
 
-This applies AT THE BOUNDARY (HTTP response). Inside the
-graph, secret values flow freely between fn-defs — they're
-just typed.
+This applies AT THE BOUNDARY (HTTP response). Within the
+graph, the input and return types determine where sensitive values
+can flow.
 
 ## When to reach for a secret
 
@@ -272,23 +234,12 @@ per-environment configuration — a port, a base URL, a schedule —
 is not sensitive; give it a literal (and pin it to its branch with
 📍, lesson 23) rather than a vault entry.
 
-Where a secret is bound follows from the type: a slot typed
-`[:secret T]` is the *only* place one can land, and the editor says
-so. On such a slot — `sql-exec`'s `:password`, `http-get`'s
-`:auth-value`, `vault-put`'s `:value` — the `+` reads *Bind this
-secret-typed slot* and its chooser offers **Bind secret** (a vault
-path and the value: the value goes to OpenBao, graphden keeps the
-path) or **Bind fn-ref** (a secret already kept in the Secrets panel
-— the picker lists `secret-leaf` fns). On an ordinary `:text` slot
-there is no secret option, and that is the point: a secret cannot
-flow into `h-raw` or a log, so the editor does not offer to put one
-there. Once bound, the card shows `🔒` and the vault path, never the
-value; click it to **rotate** (a new value at the same path — the
-previous version stays in OpenBao) or **Delete** the binding. The
-value itself leaves the vault only when nothing references the path
-any more and the tombstone GC reclaims the binding. If your own fn needs a secret, give it a slot that is typed
-for one — extend a base-fn whose slot already is, or declare
-`{:type [:secret :text]}` in `fns.edn`.
+Use the administrator's secret workflow for a secret input. Do not
+paste a credential into an ordinary text binding, a Run form, a
+description or package source. A field declared as `[:secret :text]`
+records the sensitivity of the data. A field name alone cannot do
+that. A consumer must accept the marked type or have a checked rule
+for propagating the marker.
 
 On the hosted cloud every organization's secrets live under its own
 vault prefix, `org/<org-id>/` — the card shows the full path, and a
@@ -304,18 +255,17 @@ filter) are the canonical admin flow:
 1. Admin turns on the `🔒 secrets` lens and clicks **🔒 New secret**
    beside the chips.
 2. Form asks for name, namespace, path, value, description.
-3. Submit writes:
-   - The secret VALUE to OpenBao at the given path.
-   - A fn-def parented from `:secret-leaf` with a **resolver
-     binding** — `:resolver-fn-id` pointing at `:vault-get`, the
-     vault path stored in the binding's `:value`. In `fns.edn` this
-     is written as `{:resolver :vault-get :value "kv/path"}`, or the
-     `{:secret-path "kv/path"}` sugar.
-4. Other fn-defs ref the new secret-leaf fn-def. At execute
-   time, the executor reads the vault path from OpenBao,
-   binds the value to the slot, runs the rest of the graph.
+3. On submission, the administrator's operation stores the value in
+   OpenBao. The graph receives a function derived from
+   `web.vault/secret-leaf`. Its input binding identifies the vault
+   resolver and stores the path.
+4. Other functions can reference that leaf where their contracts
+   permit sensitive data. The executor resolves the path at run time.
 
-The graphden DB never holds the secret value. Only the path.
+Treat the secret as branch-specific. Confirm that the destination
+branch has its own authorized binding before running a consumer. A
+failed lookup returns a generic hint without exposing the value,
+path or original exception.
 
 ## Try it
 
@@ -328,51 +278,17 @@ The graphden DB never holds the secret value. Only the path.
    row shows ONE chip: `:time`. Click the chip — the explainer
    popover gives the plain-English description.
 
-2. Build a fn-def with deliberate drift — in the editor: find `env`,
-   `⋯` → **Extend** → `tutorial-pure-claim`; bind `name` to
-   `AUTH_TOKEN`; then click the Inspector's **Effects** row, pick
-   *explicit contract*, tick nothing, **Save**. As a fn-def it reads:
-
-   ```edn
-   {:name :tutorial-pure-claim
-    :parent :env
-    :args  {:name {:value "AUTH_TOKEN"}}
-    :expects-effects #{}}
-   ```
-
-   `:env` has `:effects #{:env}`. You declared `#{}`, so the Effects
-   row shows a RED `:env` chip (drift: undeclared). The hover-title
-   says "Drift (undeclared)".
-
-3. Find any `:secret-leaf`-parented fn-def. Try feeding it into
-   a plain `:text` sink that does NOT propagate taint — `:h-raw`,
-   whose `:string` slot is typed `:text`: extend `h-raw`, then on the
-   child's `string` `+` choose **Bind fn-ref** and pick the secret's
-   row (it is ✗-muted in the picker; **Pick anyway**). As a fn-def:
-
-   ```edn
-   {:name :tutorial-secret-leak
-    :parent :h-raw
-    :args  {:string :my-secret-leaf}}
-   ```
-
-   The server refuses the write — the type-checker rejects:
-   `[:secret :text]` ⊄ `:text` for slot `:string`. The error explains
-   the asymmetric subtyping rule.
-
-   Now contrast a taint-*propagating* base-fn. `:str` carries the
-   `:taint-propagate? true` flag, so binding the same secret into
-   it is ACCEPTED:
-
-   ```edn
-   {:name :tutorial-secret-str
-    :parent :str
-    :args  {:parts ["token=" :my-secret-leaf]}}
-   ```
-
-   The bind passes — but the RETURN type becomes `[:secret :text]`:
-   the poison spreads upward through the flag instead of leaking
-   out, which is the intended behavior.
+2. Open `core.system/sha256-hex`. Locate the fixed algorithm and the
+   remaining `:s` input. Compare its computed effects with those of
+   `current-time-ms`. The algorithm is data, so it adds no effect.
+3. Inspect the declaration of `web.vault/secret-leaf` and compare
+   `[:secret :text]` with a plain text field. Predict what happens
+   when a plain text consumer receives a sensitive value. Without a
+   checked propagation rule that connection is invalid.
+4. Compare `str`, which propagates sensitivity. A concatenation that
+   includes a secret stays sensitive even when the other parts are
+   public. You can reason about this from the signatures without
+   creating a credential or reading any vault data.
 
 ## What we glossed over
 
@@ -389,8 +305,3 @@ The graphden DB never holds the secret value. Only the path.
 ## Next
 
 [Lesson 17 — Tests: the `tests` namespace](17-tests.md)
-
-A secret created in the Secrets panel belongs to the current branch; merging
-that branch does not copy the secret. Bind a free secret argument on its card
-before using Run. If a lookup fails, Run shows a generic storage or binding
-hint; the value, path and original exception stay hidden.

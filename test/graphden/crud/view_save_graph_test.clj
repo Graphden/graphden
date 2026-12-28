@@ -7,12 +7,13 @@
     [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.crud.entities :as entities]
+    [graphden.crud.structured-run :as structured]
     [graphden.crud.test-autorun :as autorun]
     [graphden.crud.views :as views]
-    [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.golden-app :as ga]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.types.check :as check]
     [graphden.versioning.storage.core :as vs]))
 
@@ -33,11 +34,12 @@
                   (json/parse-string (:body response) true)))
         const-id (get all-name->id :const)
         get-id (get all-name->id :get)
-        value-slot (:slot-id (first (sp/query-entities storage :fn-slot {:fn-id const-id})))
-        candidate (entities/create-entity :fn {:name "match-http-view" :parent-ids [const-id]} ctx)
-        _ (entities/create-entity :binding
-                                  {:fn-id (:id candidate) :slot-id value-slot :ref-fn-id get-id
-                                   :type-override-fn-id (:fn-ref setup/primitive-fn-ids)} ctx)
+        input (:input-type-fn-id (sp/read-entity storage :fn const-id))
+        value-slot (:slot-id (first (sp/query-entities storage :fn-slot {:fn-id input})))
+        candidate (setup/create-composed-fn! storage "match-http-view" const-id)
+        _ (setup/create-input! storage (:id candidate) [value-slot]
+                               {:expression-kind "ref" :ref-fn-id get-id
+                                :type-override-fn-id (:fn-ref setup/primitive-fn-ids)})
         first-view (post! {:name "http-first-view" :filters {:name "match"}})
         second-view (post! {:name "http-second-view" :filters {:name "http"}})
         result (post! {:name "http-combined-view"
@@ -50,7 +52,7 @@
     (is (= 2 (count (get-in result [:view :filters :also]))))
     (let [stored (entities/view-members ctx (get-in result [:view :filters]))
           direct (entities/view-members ctx {:uses [const-id get-id] :name "match-http-view"})
-          run (setup/exec-with-storage ctx storage saved-id {})]
+          run (installed/execute-branch-local ctx saved-id {})]
       (is (= #{(:id candidate)} (into #{} (map :id) (:fns direct))) (pr-str direct))
       (is (= #{(:id candidate)} (into #{} (map :id) (:fns stored))) (pr-str stored))
       (is (= #{(:id candidate)} (into #{} (map :id) (:fns run))) (pr-str run)))))
@@ -128,8 +130,7 @@
         save-calls (atom 0)
         counts #(into {} (map (fn [entity]
                                 [entity (count (sp/query-entities (vs/unwrap storage) entity {}))]))
-                      [:fn :fn-version :binding :binding-version
-                       :binding-list-item :binding-list-item-version])
+                      [:fn :fn-version :input-binding :input-binding-version :fn-slot :fn-slot-version])
         before (counts)]
     (with-redefs [views/save-operation!
                   (fn [& _]
@@ -153,19 +154,18 @@
 
 
 (deftest composed-command-refuses-marked-input-before-normalization
-  (doseq [marked-type [[:secret :keyword-map]
-                       {:private-field [:secret :text]}]]
-    (let [source (random-uuid)]
-      (registry/record-rich-types-raw! source :view-command-marked-body
-                                       {:args {} :return marked-type})
+  (let [{:keys [ctx all-name->id]} ga/*bootstrap*
+        parser (get all-name->id :parse-view-command)
+        surface (#'structured/project-public-input ctx parser identity)
+        {:keys [address type]} (some #(when (= :body (:name %)) %) (get-in surface [:root :fields]))]
+    (is (some? address))
+    (is (= :jsonb type))
+    (doseq [marked-type [[:secret :keyword-map] {:private-field [:secret :text]}]]
       (let [error (try
-                    (check/check-fn-def!
-                      {:id (random-uuid) :name :view-command-marked-result
-                       :parent :parse-view-command
-                       :args {:body :view-command-marked-body}})
+                    (check/check-input-binding
+                      {:address address :expected type :actual marked-type
+                       :expression {:kind :ref :fn-id (random-uuid)}})
                     nil
                     (catch clojure.lang.ExceptionInfo e (ex-data e)))]
-        (is (= {:type :types/check-failed :arg :body
-                :expected :jsonb :actual marked-type}
-               (select-keys error [:type :arg :expected :actual]))
+        (is (= {:type :types/check-failed :address address} (select-keys error [:type :address]))
             (str "Wire JSON boundary must refuse marked input " marked-type))))))

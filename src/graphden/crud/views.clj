@@ -27,40 +27,48 @@
                          #(write/apply-command! (assoc ctx :storage storage) command)))))
 
 
+(defn- refresh-warning
+  [row]
+  {:fn-id (:id row) :reason "The view committed; refresh to reload derived state"})
+
+
 (defn- publish!
   [ctx storage {:keys [view publication-rows]}]
   (let [warnings (into []
                        (keep (fn [row]
                                (try
-                                 ;; Compound writes bypass the form's type
-                                 ;; check. Refresh the final signature before
-                                 ;; publishing caches or serving Run forms.
-                                 (type-check/type-check-fn-and-dependents! ctx storage (:id row))
                                  (entities/publish-write! ctx storage :fn row)
                                  nil
                                  (catch Exception error
-                                   (log/warn error "View saved; derived state needs refresh" {:fn-id (:id row)})
-                                   {:fn-id (:id row) :reason "The view committed; refresh to reload derived state"}))))
+                                   (log/warn error "View saved; publication failed" {:fn-id (:id row)})
+                                   (refresh-warning row)))))
                        publication-rows)]
     (cond-> {:ok true :committed true :view view}
       (seq warnings) (assoc :publication-warnings warnings))))
 
 
 (defn save-operation!
-  "Owned Save transaction and mandatory publication. A create identity conflict
-   is made opaque before any caller can observe it; response policy is external."
+  "Protect the write and cache invalidation together. A slow type refresh
+   after publication cannot change a successful commit into a rollback."
   [ctx command]
-  (shield/run!
-    (fn []
-      (let [storage (request/require-storage ctx)
-            result (try (transact! ctx storage command)
-                        (catch clojure.lang.ExceptionInfo error
-                          (throw (if (and (:create-id command)
-                                          (= :unique-violation (:type (ex-data error))))
-                                   (ex-info "The proposed view identity is unavailable"
-                                            {:type :constraint-violation/unique})
-                                   error))))]
-        (publish! ctx storage result)))))
+  (let [storage (request/require-storage ctx)
+        result (shield/run!
+                 (fn []
+                   (let [written (try (transact! ctx storage command)
+                                      (catch clojure.lang.ExceptionInfo error
+                                        (throw (if (and (:create-id command)
+                                                        (= :unique-violation (:type (ex-data error))))
+                                                 (ex-info "The proposed view identity is unavailable"
+                                                          {:type :constraint-violation/unique})
+                                                 error))))]
+                     (publish! ctx storage written))))
+        row (:view result)]
+    (try
+      (shield/run! #(type-check/type-check-fn-and-dependents! ctx storage (:id row)))
+      result
+      (catch Exception error
+        (log/warn error "View saved; derived state needs refresh" {:fn-id (:id row)})
+        (assoc result :publication-warnings [(refresh-warning row)])))))
 
 
 (defn safe-save-error

@@ -45,11 +45,24 @@
 
 
 (defn- graph
-  "Fresh decorated reads inside the writer transaction, never a UI graph memo."
-  [storage]
-  {:fns (vec (sp/query-entities storage :fn {}))
-   :slots (vec (sp/query-entities storage :slot {}))
-   :fn-slots (vec (sp/query-entities storage :fn-slot {}))})
+  "Read the owner and referenced lineages under the writer guard. Only the
+   template's input fields are needed to decode the saved filters."
+  [{:keys [storage] :as ctx} owner {:keys [views uses]}]
+  (let [template (views/view-template-id ctx)
+        fns (loop [pending (into #{template} (remove nil?) (concat [owner] views uses))
+                   seen #{}
+                   result []]
+              (if (seq pending)
+                (let [rows (sp/query-entities storage :fn {:id (vec pending)})
+                      visited (into seen pending)
+                      parents (into #{} (comp (mapcat :parent-ids) (remove visited)) rows)]
+                  (recur parents visited (into result rows)))
+                result))
+        input (:input-type-fn-id (some #(when (= template (:id %)) %) fns))
+        members (when input (sp/query-entities storage :fn-slot {:fn-id input}))]
+    {:fns fns
+     :slots (if (seq members) (vec (sp/query-entities storage :slot {:id (mapv :slot-id members)})) [])
+     :fn-slots (vec members)}))
 
 
 (defn- checked
@@ -167,7 +180,7 @@
         _ (authorize-update! storage command)
         _ (lock-create-id! storage (:create-id command))
         _ (assert-create-id-available! storage (:create-id command))
-        before (graph storage)
+        before (graph ctx (:id command) filters)
         indices (views/view-index ctx before)
         _ (when-not (:template indices) (command/reject! "The explorer-view function is not installed"))
         _ (assert-targets! indices filters)
@@ -183,7 +196,7 @@
               (if (= [:input/invalid-binding :occupied] ((juxt :type :code) (ex-data e)))
                 (command/reject! "Inherited clauses prevent this filter replacement; save a new view instead")
                 (throw e))))
-        after (graph storage)
+        after (graph ctx (:id owner) filters)
         actual (model (views/view-index ctx after) owner)]
     (when (or (:unsupported actual)
               (not (same-filters? filters (views/normalise-filters (:filters actual)))))

@@ -188,11 +188,16 @@
       (ids/fn-id (namespace template) (keyword (name template))))))
 
 
+(defn view-template-id
+  [ctx]
+  (or (:view-template-id ctx) @template-id))
+
+
 (defn view-index
   "Resolve the package-declared template and read clauses only for visible descendants."
   [ctx graph]
   (let [indices (lookups/build-lookups graph)
-        root (get (:fn-map indices) (or (:view-template-id ctx) @template-id))
+        root (get (:fn-map indices) (view-template-id ctx))
         input (:input-type-fn-id root)
         members (get (:fn-slots-by-fn indices) input)
         axes (into {} (keep (fn [{:keys [slot-id]}]

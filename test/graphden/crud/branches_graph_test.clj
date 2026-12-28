@@ -28,7 +28,8 @@
     [graphden.test-infra.graph-harness :as gh :refer [*graph* json-req uniq]]
     [graphden.versioning.storage.core :as vs]
     [graphden.versioning.storage.diff-view :as dv]
-    [graphden.versioning.storage.merge :as mrg]))
+    [graphden.versioning.storage.merge :as mrg]
+    [graphden.versioning.storage.restore :as restore]))
 
 
 ;; =============================================================================
@@ -102,10 +103,10 @@
    on the shared *storage*."
   [branch-name & [base-ref]]
   (let [body (cheshire/parse-string
-               (:body (gh/via :create-branch-handler
-                              (json-req "/api/branches"
-                                        (cond-> {:name branch-name}
-                                          base-ref (assoc :base-branch-id base-ref)))))
+               (:body (gh/dispatch :api-branches-root "/branches" :create-branch-handler
+                                   (json-req "/api/branches"
+                                             (cond-> {:name branch-name}
+                                               base-ref (assoc :base-branch-id base-ref)))))
                true)]
     (is (:ok body) (str "create-branch-handler failed for " branch-name
                         " — " (:error body)))
@@ -131,7 +132,7 @@
   ;; Shared *storage* may carry branches minted by sibling deftests,
   ;; so we assert :main is present + JSON shape — NOT
   ;; "main is the only branch".
-  (let [resp (gh/via :list-branches-handler (get-req "/api/branches"))
+  (let [resp (gh/dispatch :api-branches-root "/branches" :list-branches-handler (get-req "/api/branches"))
         body (json-body resp)]
     (is (= 200 (:status resp)))
     (is (:ok body))
@@ -153,7 +154,7 @@
         _ (Thread/sleep 5)
         b-name (uniq "feature-b")
         _ (mk-branch! b-name)
-        body (json-body (gh/via :list-branches-handler (get-req "/api/branches")))
+        body (json-body (gh/dispatch :api-branches-root "/branches" :list-branches-handler (get-req "/api/branches")))
         ours (filter #(#{a-name b-name} (:name %)) (:branches body))]
     (is (= 2 (count ours)))
     (is (= [a-name b-name] (mapv :name ours))
@@ -167,8 +168,8 @@
 (deftest get-branch-by-name
   (let [name (uniq "feat")
         b (mk-branch! name)
-        body (json-body (gh/via :get-branch-handler
-                                (get-req (str "/api/branches/" name))))]
+        body (json-body (gh/dispatch :api-branch-by-ref "/branches/:ref" :get-branch-handler
+                                     (get-req (str "/api/branches/" name))))]
     (is (:ok body))
     (is (= name (-> body :branch :name)))
     (is (= (:id b) (-> body :branch :id)))))
@@ -177,22 +178,22 @@
 (deftest get-branch-by-uuid
   (let [name (uniq "feat")
         b (mk-branch! name)
-        body (json-body (gh/via :get-branch-handler
-                                (get-req (str "/api/branches/" (:id b)))))]
+        body (json-body (gh/dispatch :api-branch-by-ref "/branches/:ref" :get-branch-handler
+                                     (get-req (str "/api/branches/" (:id b)))))]
     (is (:ok body))
     (is (= name (-> body :branch :name)))))
 
 
 (deftest get-branch-not-found
-  (let [body (json-body (gh/via :get-branch-handler
-                                (get-req (str "/api/branches/no-such-"
-                                              (random-uuid)))))]
+  (let [body (json-body (gh/dispatch :api-branch-by-ref "/branches/:ref" :get-branch-handler
+                                     (get-req (str "/api/branches/no-such-"
+                                                   (random-uuid)))))]
     (is (not (:ok body)))
     (is (re-find #"not found" (:error body)))))
 
 
 (deftest get-branch-blank-returns-not-found
-  (let [body (json-body (gh/via :get-branch-handler (get-req "/api/branches/  ")))]
+  (let [body (json-body (gh/dispatch :api-branch-by-ref "/branches/:ref" :get-branch-handler (get-req "/api/branches/  ")))]
     (is (not (:ok body))
         "blank ref → not-found (resolve-branch-ref guards str/blank?)")))
 
@@ -202,8 +203,8 @@
 ;; =============================================================================
 
 (deftest list-fn-versions-no-fn-id-returns-error
-  (let [body (json-body (gh/via :list-fn-versions-handler
-                                (get-req "/api/fns/")))]
+  (let [body (json-body (gh/dispatch :api-fn-versions "/fns/:fn-id/versions" :list-fn-versions-handler
+                                     (get-req "/api/fns/")))]
     ;; URI carries no fn-id segment after `/api/fns/` — the handler
     ;; rejects via its parse stage.
     (is (some? body))
@@ -215,8 +216,8 @@
 (deftest list-fn-versions-single-version
   (let [name (uniq "my-fn")
         fn-id (mk-fn! name)
-        body (json-body (gh/via :list-fn-versions-handler
-                                (get-req (str "/api/fns/" fn-id "/versions"))))]
+        body (json-body (gh/dispatch :api-fn-versions "/fns/:fn-id/versions" :list-fn-versions-handler
+                                     (get-req (str "/api/fns/" fn-id "/versions"))))]
     (is (:ok body))
     (is (= 1 (:count body)))
     (let [v (first (:versions body))]
@@ -241,7 +242,7 @@
                                 (sp/query-entities base :fn-version {:fn-id fn-id})))
           uri (str "/api/fns/" fn-id "/history/diff?branch-id=" branch-id
                    "&from=" before "&to=" after)
-          body (json-body (gh/via :fn-history-diff-handler (get-req uri)))]
+          body (json-body (gh/dispatch :api-fn-history-diff "/fns/:fn-id/history/diff" :fn-history-diff-handler (get-req uri)))]
       (is (:ok body))
       (is (:complete? body))
       (is (some #(and (= "fn" (:kind %))
@@ -258,11 +259,11 @@
               (str "/api/fns/" fn-id "/history/diff?branch-id=" branch-id
                    "&from=" from "&to=1"))]
     (is (false? (:ok (json-body
-                       (gh/via :fn-history-diff-handler
-                               (get-req (url (random-uuid) 1)))))))
+                       (gh/dispatch :api-fn-history-diff "/fns/:fn-id/history/diff" :fn-history-diff-handler
+                                    (get-req (url (random-uuid) 1)))))))
     (is (false? (:ok (json-body
-                       (gh/via :fn-history-diff-handler
-                               (get-req (url (random-uuid) "bad")))))))))
+                       (gh/dispatch :api-fn-history-diff "/fns/:fn-id/history/diff" :fn-history-diff-handler
+                                    (get-req (url (random-uuid) "bad")))))))))
 
 
 (deftest fn-history-restore-handlers-preview-and-commit
@@ -274,13 +275,21 @@
         path (str "/api/fns/" fn-id "/history/restore")]
     (sp/update-entity *storage* :fn fn-id {:description "later"})
     (let [preview! #(json-body
-                      (gh/via :fn-history-restore-preview-handler
-                              (get-req (str path "/preview?branch-id=" branch-id
-                                            "&revision=" revision))))
-          commit! #(gh/via :fn-history-restore-commit-handler
-                           (json-req path {:branch-id (str branch-id)
-                                           :revision revision
-                                           :expected-current %}))
+                      (gh/dispatch :api-fn-history-restore-preview "/fns/:fn-id/history/restore/preview" :fn-history-restore-preview-handler
+                                   (get-req (str path "/preview?branch-id=" branch-id
+                                                 "&revision=" revision))))
+          calls (atom [])
+          apply-restore! restore/apply-restore!
+          commit! (fn [token]
+                    (with-redefs [restore/apply-restore!
+                                  (fn [& args]
+                                    (let [result (apply apply-restore! args)]
+                                      (swap! calls conj (:status result))
+                                      result))]
+                      (gh/dispatch :api-fn-history-restore-commit "/fns/:fn-id/history/restore" :fn-history-restore-commit-handler
+                                   (json-req path {:branch-id (str branch-id)
+                                                   :revision revision
+                                                   :expected-current token}))))
           preview (preview!)]
       (is (:ok preview))
       (is (= "ready" (:status preview)))
@@ -292,6 +301,7 @@
         (is (= "history/stale-current"
                (:reason (json-body stale)))))
       (let [commit (json-body (commit! (:expected-current (preview!))))]
+        (is (= [:conflict :committed] @calls))
         (is (:ok commit))
         (is (= "committed" (:status commit)))
         (is (nil? (:description (sp/read-entity *storage* :fn fn-id))))))))
@@ -307,8 +317,8 @@
     (Thread/sleep 5)
     (sp/update-entity on-feat :fn fn-id
                       {:name name :description "edited-on-feat"})
-    (let [body (json-body (gh/via :list-fn-versions-handler
-                                  (get-req (str "/api/fns/" fn-id "/versions"))))]
+    (let [body (json-body (gh/dispatch :api-fn-versions "/fns/:fn-id/versions" :list-fn-versions-handler
+                                       (get-req (str "/api/fns/" fn-id "/versions"))))]
       (is (= 2 (:count body)))
       (is (= (:name feat) (-> body :versions first :branch-name))
           "latest version (feat) wins the first slot")
@@ -321,8 +331,8 @@
 
 (deftest fn-version-restore-state-ignores-name-and-matches-older-equal-fields
   (let [fn-id (mk-fn! (uniq "restore-fields"))
-        versions #(-> (gh/via :list-fn-versions-handler
-                              (get-req (str "/api/fns/" fn-id "/versions")))
+        versions #(-> (gh/dispatch :api-fn-versions "/fns/:fn-id/versions" :list-fn-versions-handler
+                                   (get-req (str "/api/fns/" fn-id "/versions")))
                       json-body :versions)]
     (sp/update-entity *storage* :fn fn-id {:description "first"})
     (sp/update-entity *storage* :fn fn-id {:description "other"})
@@ -342,33 +352,33 @@
 ;; =============================================================================
 
 (deftest diff-branches-target-not-found
-  (let [body (json-body (gh/via :diff-branches-handler
-                                (get-req (str "/api/branches/no-target-"
-                                              (random-uuid) "/diff?against=main"))))]
+  (let [body (json-body (gh/dispatch :api-branch-diff "/branches/:ref/diff" :diff-branches-handler
+                                     (get-req (str "/api/branches/no-target-"
+                                                   (random-uuid) "/diff?against=main"))))]
     (is (not (:ok body)))
     (is (re-find #"Target branch not found" (:error body)))))
 
 
 (deftest diff-branches-source-not-found
-  (let [body (json-body (gh/via :diff-branches-handler
-                                (get-req (str "/api/branches/main/diff?against=no-source-"
-                                              (random-uuid)))))]
+  (let [body (json-body (gh/dispatch :api-branch-diff "/branches/:ref/diff" :diff-branches-handler
+                                     (get-req (str "/api/branches/main/diff?against=no-source-"
+                                                   (random-uuid)))))]
     (is (not (:ok body)))
     (is (re-find #"Source branch not found" (:error body)))))
 
 
 (deftest diff-branches-against-missing
-  (let [body (json-body (gh/via :diff-branches-handler
-                                (get-req "/api/branches/main/diff")))]
+  (let [body (json-body (gh/dispatch :api-branch-diff "/branches/:ref/diff" :diff-branches-handler
+                                     (get-req "/api/branches/main/diff")))]
     (is (not (:ok body)))
     (is (re-find #"against" (:error body)))))
 
 
 (deftest diff-branches-identical-returns-empty
   (let [feat (mk-branch! (uniq "feat"))
-        body (json-body (gh/via :diff-branches-handler
-                                (get-req (str "/api/branches/" (:name feat)
-                                              "/diff?against=main"))))]
+        body (json-body (gh/dispatch :api-branch-diff "/branches/:ref/diff" :diff-branches-handler
+                                     (get-req (str "/api/branches/" (:name feat)
+                                                   "/diff?against=main"))))]
     (is (:ok body))
     (is (= (:name feat) (-> body :target :name)))
     (is (= "main" (-> body :source :name)))
@@ -383,9 +393,9 @@
         on-feat (vs/switch-branch *storage* (java.util.UUID/fromString (:id feat)))]
     (sp/update-entity on-feat :fn fn-id
                       {:name fn-name :description "modified"})
-    (let [body (json-body (gh/via :diff-branches-handler
-                                  (get-req (str "/api/branches/" (:name feat)
-                                                "/diff?against=main"))))]
+    (let [body (json-body (gh/dispatch :api-branch-diff "/branches/:ref/diff" :diff-branches-handler
+                                       (get-req (str "/api/branches/" (:name feat)
+                                                     "/diff?against=main"))))]
       (is (:ok body))
       (is (pos? (:count body)) "feat diverged from main by one fn description edit")
       (let [d (first (:diffs body))]
@@ -401,30 +411,30 @@
 ;; =============================================================================
 
 (deftest create-branch-missing-name
-  (let [body (json-body (gh/via :create-branch-handler
-                                (json-req "/api/branches" {})))]
+  (let [body (json-body (gh/dispatch :api-branches-root "/branches" :create-branch-handler
+                                     (json-req "/api/branches" {})))]
     (is (not (:ok body)))
     (is (re-find #":name|name" (:error body)))))
 
 
 (deftest create-branch-blank-name
-  (let [body (json-body (gh/via :create-branch-handler
-                                (json-req "/api/branches" {:name "   "})))]
+  (let [body (json-body (gh/dispatch :api-branches-root "/branches" :create-branch-handler
+                                     (json-req "/api/branches" {:name "   "})))]
     (is (not (:ok body)) "blank :name treated as missing")))
 
 
 (deftest create-branch-duplicate-rejected
   (let [name (uniq "feat")
         _ (mk-branch! name)
-        body (json-body (gh/via :create-branch-handler
-                                (json-req "/api/branches" {:name name})))]
+        body (json-body (gh/dispatch :api-branches-root "/branches" :create-branch-handler
+                                     (json-req "/api/branches" {:name name})))]
     (is (not (:ok body)))
     (is (re-find #"already exists" (:error body)))))
 
 
 (deftest create-branch-default-forks-main
-  (let [body (json-body (gh/via :create-branch-handler
-                                (json-req "/api/branches" {:name (uniq "feat")})))]
+  (let [body (json-body (gh/dispatch :api-branches-root "/branches" :create-branch-handler
+                                     (json-req "/api/branches" {:name (uniq "feat")})))]
     (is (:ok body))
     (is (string? (-> body :branch :base-branch-id))
         "default fork picks the wrapper's current branch (main)")))
@@ -437,9 +447,9 @@
 
 (deftest create-branch-with-write-policy
   (let [name (uniq "guarded")
-        body (json-body (gh/via :create-branch-handler
-                                (json-req "/api/branches"
-                                          {:name name :write-policy "owner"})))]
+        body (json-body (gh/dispatch :api-branches-root "/branches" :create-branch-handler
+                                     (json-req "/api/branches"
+                                               {:name name :write-policy "owner"})))]
     (is (:ok body))
     (is (= "owner" (-> body :branch :write-policy))
         "create surfaces the stored policy in the row envelope")
@@ -449,22 +459,22 @@
 
 
 (deftest create-branch-invalid-write-policy-rejected
-  (let [body (json-body (gh/via :create-branch-handler
-                                (json-req "/api/branches"
-                                          {:name (uniq "guarded")
-                                           :write-policy "bogus"})))]
+  (let [body (json-body (gh/dispatch :api-branches-root "/branches" :create-branch-handler
+                                     (json-req "/api/branches"
+                                               {:name (uniq "guarded")
+                                                :write-policy "bogus"})))]
     (is (not (:ok body)) "invalid policy value refused at create")))
 
 
 (deftest set-branch-policy-roundtrip
   (let [name (uniq "guarded")
         _ (mk-branch! name)
-        set-resp (json-body (gh/via :set-branch-policy-handler
-                                    (json-req (str "/api/branches/" name "/policy")
-                                              {:write-policy "admins"})))
-        cleared (json-body (gh/via :set-branch-policy-handler
-                                   (json-req (str "/api/branches/" name "/policy")
-                                             {:write-policy "open"})))]
+        set-resp (json-body (gh/dispatch :api-branch-policy "/branches/:ref/policy" :set-branch-policy-handler
+                                         (json-req (str "/api/branches/" name "/policy")
+                                                   {:write-policy "admins"})))
+        cleared (json-body (gh/dispatch :api-branch-policy "/branches/:ref/policy" :set-branch-policy-handler
+                                        (json-req (str "/api/branches/" name "/policy")
+                                                  {:write-policy "open"})))]
     (is (:ok set-resp))
     (is (= "admins" (:write-policy set-resp)))
     (is (:ok cleared))
@@ -477,12 +487,12 @@
 (deftest set-branch-policy-guards
   (let [name (uniq "guarded")
         _ (mk-branch! name)
-        invalid (json-body (gh/via :set-branch-policy-handler
-                                   (json-req (str "/api/branches/" name "/policy")
-                                             {:write-policy "bogus"})))
-        missing (json-body (gh/via :set-branch-policy-handler
-                                   (json-req (str "/api/branches/" (uniq "nope") "/policy")
-                                             {:write-policy "open"})))]
+        invalid (json-body (gh/dispatch :api-branch-policy "/branches/:ref/policy" :set-branch-policy-handler
+                                        (json-req (str "/api/branches/" name "/policy")
+                                                  {:write-policy "bogus"})))
+        missing (json-body (gh/dispatch :api-branch-policy "/branches/:ref/policy" :set-branch-policy-handler
+                                        (json-req (str "/api/branches/" (uniq "nope") "/policy")
+                                                  {:write-policy "open"})))]
     (is (not (:ok invalid)))
     (is (re-find #"open, owner, admins" (:error invalid)))
     (is (not (:ok missing)))
@@ -491,19 +501,19 @@
 
 (deftest create-branch-explicit-base
   (let [feat (mk-branch! (uniq "feat"))
-        body (json-body (gh/via :create-branch-handler
-                                (json-req "/api/branches"
-                                          {:name (uniq "feat-2")
-                                           :base-branch-id (:name feat)})))]
+        body (json-body (gh/dispatch :api-branches-root "/branches" :create-branch-handler
+                                     (json-req "/api/branches"
+                                               {:name (uniq "feat-2")
+                                                :base-branch-id (:name feat)})))]
     (is (:ok body))
     (is (= (:id feat) (-> body :branch :base-branch-id)))))
 
 
 (deftest create-branch-unknown-base
-  (let [body (json-body (gh/via :create-branch-handler
-                                (json-req "/api/branches"
-                                          {:name (uniq "feat")
-                                           :base-branch-id (str "no-such-" (random-uuid))})))]
+  (let [body (json-body (gh/dispatch :api-branches-root "/branches" :create-branch-handler
+                                     (json-req "/api/branches"
+                                               {:name (uniq "feat")
+                                                :base-branch-id (str "no-such-" (random-uuid))})))]
     (is (not (:ok body)))
     (is (re-find #"Base branch not found" (:error body)))))
 
@@ -513,15 +523,15 @@
 ;; =============================================================================
 
 (deftest delete-branch-not-found
-  (let [body (json-body (gh/via :delete-branch-handler
-                                (delete-req (str "/api/branches/no-such-" (random-uuid)))))]
+  (let [body (json-body (gh/dispatch :api-branch-by-ref "/branches/:ref" :delete-branch-handler
+                                     (delete-req (str "/api/branches/no-such-" (random-uuid)))))]
     (is (not (:ok body)))
     (is (re-find #"not found" (:error body)))))
 
 
 (deftest delete-branch-rejects-main
-  (let [body (json-body (gh/via :delete-branch-handler
-                                (delete-req "/api/branches/main")))]
+  (let [body (json-body (gh/dispatch :api-branch-by-ref "/branches/:ref" :delete-branch-handler
+                                     (delete-req "/api/branches/main")))]
     (is (not (:ok body)))
     (is (#{"root-branch-undeletable" :root-branch-undeletable}
          (:reason body)))))
@@ -530,8 +540,8 @@
 (deftest delete-branch-rejects-with-children
   (let [parent (mk-branch! (uniq "parent"))
         _child (mk-branch! (uniq "child") (:name parent))
-        body (json-body (gh/via :delete-branch-handler
-                                (delete-req (str "/api/branches/" (:name parent)))))]
+        body (json-body (gh/dispatch :api-branch-by-ref "/branches/:ref" :delete-branch-handler
+                                     (delete-req (str "/api/branches/" (:name parent)))))]
     (is (not (:ok body)))
     (is (#{"branch-has-children" :branch-has-children} (:reason body)))
     (is (seq (:child-branch-ids body))
@@ -541,14 +551,14 @@
 (deftest delete-branch-happy
   (let [name (uniq "ephemeral")
         b (mk-branch! name)
-        body (json-body (gh/via :delete-branch-handler
-                                (delete-req (str "/api/branches/" name))))]
+        body (json-body (gh/dispatch :api-branch-by-ref "/branches/:ref" :delete-branch-handler
+                                     (delete-req (str "/api/branches/" name))))]
     (is (:ok body))
     (is (= (:id b) (:id body)))
     (is (= name (:name body)))
     (testing "branch is gone from list-branches-handler"
-      (let [list-body (json-body (gh/via :list-branches-handler
-                                         (get-req "/api/branches")))]
+      (let [list-body (json-body (gh/dispatch :api-branches-root "/branches" :list-branches-handler
+                                              (get-req "/api/branches")))]
         (is (not-any? #(= name (:name %)) (:branches list-body)))))))
 
 
@@ -565,8 +575,8 @@
       (entity-list/graph-tree-facts ctx)
       (is (lint-entry?))
       (is (contains? @tree-cache id))
-      (let [body (json-body (gh/via :delete-branch-handler
-                                    (delete-req (str "/api/branches/" (:name branch)))))]
+      (let [body (json-body (gh/dispatch :api-branch-by-ref "/branches/:ref" :delete-branch-handler
+                                         (delete-req (str "/api/branches/" (:name branch)))))]
         (is (:ok body))
         (is (not (lint-entry?)))
         (is (not (contains? @tree-cache id))))
@@ -580,34 +590,34 @@
 ;; =============================================================================
 
 (deftest preview-conflicts-target-missing
-  (let [body (json-body (gh/via :preview-conflicts-handler
-                                (get-req (str "/api/branches/no-target-"
-                                              (random-uuid)
-                                              "/conflicts?source=main"))))]
+  (let [body (json-body (gh/dispatch :api-branch-conflicts "/branches/:ref/conflicts" :preview-conflicts-handler
+                                     (get-req (str "/api/branches/no-target-"
+                                                   (random-uuid)
+                                                   "/conflicts?source=main"))))]
     (is (not (:ok body)))
     (is (re-find #"Target branch not found" (:error body)))))
 
 
 (deftest preview-conflicts-source-ref-missing
-  (let [body (json-body (gh/via :preview-conflicts-handler
-                                (get-req "/api/branches/main/conflicts")))]
+  (let [body (json-body (gh/dispatch :api-branch-conflicts "/branches/:ref/conflicts" :preview-conflicts-handler
+                                     (get-req "/api/branches/main/conflicts")))]
     (is (not (:ok body)))
     (is (re-find #"source" (:error body)))))
 
 
 (deftest preview-conflicts-source-not-found
-  (let [body (json-body (gh/via :preview-conflicts-handler
-                                (get-req (str "/api/branches/main/conflicts?source=no-such-"
-                                              (random-uuid)))))]
+  (let [body (json-body (gh/dispatch :api-branch-conflicts "/branches/:ref/conflicts" :preview-conflicts-handler
+                                     (get-req (str "/api/branches/main/conflicts?source=no-such-"
+                                                   (random-uuid)))))]
     (is (not (:ok body)))
     (is (re-find #"Source branch not found" (:error body)))))
 
 
 (deftest preview-conflicts-no-conflicts
   (let [feat (mk-branch! (uniq "feat"))
-        body (json-body (gh/via :preview-conflicts-handler
-                                (get-req (str "/api/branches/main/conflicts?source="
-                                              (:name feat)))))]
+        body (json-body (gh/dispatch :api-branch-conflicts "/branches/:ref/conflicts" :preview-conflicts-handler
+                                     (get-req (str "/api/branches/main/conflicts?source="
+                                                   (:name feat)))))]
     (is (:ok body))
     (is (zero? (:count body)))
     (is (= [] (:conflicts body)))
@@ -620,33 +630,33 @@
 ;; =============================================================================
 
 (deftest merge-branch-target-missing
-  (let [body (json-body (gh/via :merge-branch-handler
-                                (json-req (str "/api/branches/no-target-"
-                                               (random-uuid) "/merge")
-                                          {:source "main"})))]
+  (let [body (json-body (gh/dispatch :api-branch-merge "/branches/:ref/merge" :merge-branch-handler
+                                     (json-req (str "/api/branches/no-target-"
+                                                    (random-uuid) "/merge")
+                                               {:source "main"})))]
     (is (not (:ok body)))
     (is (re-find #"Target branch not found" (:error body)))))
 
 
 (deftest merge-branch-source-field-missing
-  (let [body (json-body (gh/via :merge-branch-handler
-                                (json-req "/api/branches/main/merge" {})))]
+  (let [body (json-body (gh/dispatch :api-branch-merge "/branches/:ref/merge" :merge-branch-handler
+                                     (json-req "/api/branches/main/merge" {})))]
     (is (not (:ok body)))
     (is (re-find #":source|source" (:error body)))))
 
 
 (deftest merge-branch-source-not-found
-  (let [body (json-body (gh/via :merge-branch-handler
-                                (json-req "/api/branches/main/merge"
-                                          {:source (str "no-such-" (random-uuid))})))]
+  (let [body (json-body (gh/dispatch :api-branch-merge "/branches/:ref/merge" :merge-branch-handler
+                                     (json-req "/api/branches/main/merge"
+                                               {:source (str "no-such-" (random-uuid))})))]
     (is (not (:ok body)))
     (is (re-find #"Source branch not found" (:error body)))))
 
 
 (deftest merge-branch-same-source-target-rejected
-  (let [body (json-body (gh/via :merge-branch-handler
-                                (json-req "/api/branches/main/merge"
-                                          {:source "main"})))]
+  (let [body (json-body (gh/dispatch :api-branch-merge "/branches/:ref/merge" :merge-branch-handler
+                                     (json-req "/api/branches/main/merge"
+                                               {:source "main"})))]
     (is (not (:ok body)))
     (is (re-find #"must differ" (:error body)))))
 
@@ -662,10 +672,10 @@
         on-feat (vs/switch-branch *storage* (java.util.UUID/fromString (:id feat)))]
     (sp/update-entity on-feat :fn fn-id
                       {:name fn-name :description "new on feat"})
-    (let [body (json-body (gh/via :merge-branch-handler
-                                  (json-req (str "/api/branches/"
-                                                 (:name target) "/merge")
-                                            {:source (:name feat)})))]
+    (let [body (json-body (gh/dispatch :api-branch-merge "/branches/:ref/merge" :merge-branch-handler
+                                       (json-req (str "/api/branches/"
+                                                      (:name target) "/merge")
+                                                 {:source (:name feat)})))]
       (is (:ok body))
       (is (string? (-> body :merge :id)))
       (is (= (:id feat) (-> body :merge :source-branch-id)))
@@ -687,9 +697,9 @@
         on-r (vs/switch-branch *storage* (java.util.UUID/fromString (:id r)))
         _ (sp/update-entity on-r :fn fn-id {:name fn-name :description "edited on R"})
         s (mk-branch! (uniq "s") (:name r))
-        resp (gh/via :merge-branch-handler
-                     (json-req (str "/api/branches/" (:name target) "/merge")
-                               {:source (:name s)}))
+        resp (gh/dispatch :api-branch-merge "/branches/:ref/merge" :merge-branch-handler
+                          (json-req (str "/api/branches/" (:name target) "/merge")
+                                    {:source (:name s)}))
         body (json-body resp)
         on-target (vs/switch-branch *storage* (java.util.UUID/fromString (:id target)))]
     (is (= 200 (:status resp)))
@@ -706,13 +716,13 @@
   ;; collapsed "Merged" group and keeps active rows in the listbox.
   (let [b (mk-branch! (uniq "arch"))
         list-branch (fn []
-                      (->> (json-body (gh/via :list-branches-handler (get-req "/api/branches")))
+                      (->> (json-body (gh/dispatch :api-branches-root "/branches" :list-branches-handler (get-req "/api/branches")))
                            :branches (filter #(= (:name b) (:name %))) first))
-        popover (fn [] (:body (gh/via :_partial-branch-popover-handler (get-req "/partials/branch-popover"))))]
+        popover (fn [] (:body (gh/dispatch :partial-branch-popover "/partials/branch-popover" :_partial-branch-popover-handler (get-req "/partials/branch-popover"))))]
     (is (nil? (:archived-at (list-branch))) "a fresh branch is active")
     (is (str/includes? (popover) ">Archive<") "the ⋯ menu offers Archive on an active row")
-    (let [resp (gh/via :set-branch-archive-handler
-                       (json-req (str "/api/branches/" (:name b) "/archive") {}))
+    (let [resp (gh/dispatch :api-branch-archive "/branches/:ref/archive" :set-branch-archive-handler
+                            (json-req (str "/api/branches/" (:name b) "/archive") {}))
           body (json-body resp)]
       (is (= 200 (:status resp)))
       (is (true? (:archived body))))
@@ -729,13 +739,13 @@
       (is (not (str/includes? (subs html 0 (String/.indexOf ^String html "branch-archived"))
                               (str "data-branch-name=\"" (:name b) "\"")))
           "...and not in the active listbox"))
-    (let [body (json-body (gh/via :set-branch-archive-handler
-                                  (json-req (str "/api/branches/" (:name b) "/archive") {:archived false})))]
+    (let [body (json-body (gh/dispatch :api-branch-archive "/branches/:ref/archive" :set-branch-archive-handler
+                                       (json-req (str "/api/branches/" (:name b) "/archive") {:archived false})))]
       (is (false? (:archived body))))
     (is (nil? (:archived-at (list-branch))) "opening it brings it back")
     (testing "an unknown ref is a 404 envelope"
-      (is (false? (:ok (json-body (gh/via :set-branch-archive-handler
-                                          (json-req "/api/branches/no-such-branch-xyz/archive" {})))))))))
+      (is (false? (:ok (json-body (gh/dispatch :api-branch-archive "/branches/:ref/archive" :set-branch-archive-handler
+                                               (json-req "/api/branches/no-such-branch-xyz/archive" {})))))))))
 
 
 (deftest merge-into-own-base-archives-the-source
@@ -751,14 +761,14 @@
         _ (sp/update-entity on-feat :fn fn-id {:name fn-name :description "edited on feat"})
         row (fn [b] (sp/read-entity *storage* :branch (java.util.UUID/fromString (:id b))))]
     (testing "into a sibling: source stays active"
-      (is (true? (:ok (json-body (gh/via :merge-branch-handler
-                                         (json-req (str "/api/branches/" (:name sibling) "/merge")
-                                                   {:source (:name feat)}))))))
+      (is (true? (:ok (json-body (gh/dispatch :api-branch-merge "/branches/:ref/merge" :merge-branch-handler
+                                              (json-req (str "/api/branches/" (:name sibling) "/merge")
+                                                        {:source (:name feat)}))))))
       (is (nil? (:archived-at (row feat)))))
     (testing "into its own base: source is archived"
-      (is (true? (:ok (json-body (gh/via :merge-branch-handler
-                                         (json-req (str "/api/branches/" (:name target) "/merge")
-                                                   {:source (:name feat)}))))))
+      (is (true? (:ok (json-body (gh/dispatch :api-branch-merge "/branches/:ref/merge" :merge-branch-handler
+                                              (json-req (str "/api/branches/" (:name target) "/merge")
+                                                        {:source (:name feat)}))))))
       (is (some? (:archived-at (row feat)))))))
 
 
@@ -774,16 +784,16 @@
     (sp/update-entity on-feat :fn fn-id
                       {:name fn-name :description "edited"})
     (let [body (json-body
-                 (gh/via :merge-branch-handler
-                         (json-req (str "/api/branches/" (:name target) "/merge")
-                                   {:source (:name feat)
-                                    :conflict-resolutions
-                                    [{:entity-name "fn"
-                                      :entity-id "not-a-uuid"
-                                      :choice "source"}
-                                     {:entity-name "fn"
-                                      :entity-id (str fn-id)
-                                      :choice "elsewhere"}]})))]
+                 (gh/dispatch :api-branch-merge "/branches/:ref/merge" :merge-branch-handler
+                              (json-req (str "/api/branches/" (:name target) "/merge")
+                                        {:source (:name feat)
+                                         :conflict-resolutions
+                                         [{:entity-name "fn"
+                                           :entity-id "not-a-uuid"
+                                           :choice "source"}
+                                          {:entity-name "fn"
+                                           :entity-id (str fn-id)
+                                           :choice "elsewhere"}]})))]
       (is (:ok body) "bad resolutions don't break the merge"))))
 
 
@@ -794,7 +804,7 @@
         anon "22222222-2222-4222-8222-222222222222"
         ;; The formatter sees only the same bounded display entry as before,
         ;; including ref IDs and any secret marker already in that entry.
-        entry {:entity-name :binding :entity-id "binding" :change :modified
+        entry {:entity-name :input-binding :entity-id "input-binding" :change :modified
                :source-ref named :target-ref anon :slot-name "in"
                :fields [{:field "value" :source "{:secret true}" :target "∅"}]}
         row {:fn-id named :fn-name "owner" :assets-only? false
@@ -831,8 +841,8 @@
         branch (mk-branch! (uniq "diff-label-branch"))
         on-branch (vs/switch-branch *storage* (parse-uuid (:id branch)))]
     (sp/update-entity on-branch :fn fn-id {:description "label parity"})
-    (let [response (gh/via :diff-view-handler
-                           (get-req (str "/api/branches/main/diff-view?against=" (:id branch))))
+    (let [response (gh/dispatch :api-branch-diff-view "/branches/:ref/diff-view" :diff-view-handler
+                                (get-req (str "/api/branches/main/diff-view?against=" (:id branch))))
           body (json-body response)
           group (some #(when (= (str fn-id) (:fn-id %)) %) (:groups body))]
       (is (= 200 (:status response)))
@@ -884,9 +894,9 @@
                         (map (fn [row] {:entity-name :fn :entity-id (:id row) :fn-name (:name row)}))
                         (sort-by :fn-name) vec)]
       (is (= expected (gh/exec-name :merge-skipped-branch-local {:source-branch-id source-id})))
-      (let [body (json-body (gh/via :merge-branch-handler
-                                    (json-req (str "/api/branches/" (:name target) "/merge")
-                                              {:source (:name source)})))]
+      (let [body (json-body (gh/dispatch :api-branch-merge "/branches/:ref/merge" :merge-branch-handler
+                                         (json-req (str "/api/branches/" (:name target) "/merge")
+                                                   {:source (:name source)})))]
         (is (:ok body))
         (is (= {:branch-local (mapv #(-> % (update :entity-name name) (update :entity-id str)) expected)}
                (:skipped body)))))))

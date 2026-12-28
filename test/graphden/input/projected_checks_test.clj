@@ -61,13 +61,13 @@
 
 
 (deftest worker-boundary-requires-the-actual-native-and-replayable-inputs
-  (let [id (ids/fn-id "core.concurrency" :future)
+  (let [id (ids/fn-id "example.tasks" :run-task)
         owner (random-uuid)
         root [owner []]
         scope [owner [(random-uuid)]]
         path [(ids/slot-id id :body)]
         signature {:base-fn-id id :argument-paths {:body path}
-                   :root-entry {:fn-id id :name :future :namespace "core.concurrency"
+                   :root-entry {:fn-id id :name :run-task :namespace "example.tasks" :control-op :spawn-worker
                                 :args {:body [:fn {} :any :any :unknown]}
                                 :return [:fn {} :null :any :unknown] :effects #{:process}}}
         source [root [(random-uuid)]]
@@ -77,6 +77,9 @@
                 (#'ir/worker-inputs {:root-scope root :scopes {[] {:signature-source native}}}
                                     expressions {root signature} [root path] scope))]
     (is (= #{} (check signature supplied)))
+    (let [unmarked (update signature :root-entry dissoc :control-op)]
+      (is (nil? (#'ir/worker-inputs {:root-scope root :scopes {[] {:signature-source unmarked}}}
+                                    supplied {root unmarked} [root path] scope))))
     (is (nil? (check (assoc-in signature [:root-entry :effects] #{}) supplied)))
     (is (nil? (check (assoc signature :base-fn-id (random-uuid)) supplied)))
     (is (nil? (check signature (assoc-in supplied [source :op] :invoke))))

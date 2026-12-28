@@ -20,12 +20,31 @@
     [graphden.crud.value-form :as value-form]
     [graphden.executor.test-setup :as setup]
     [graphden.packages.export :as export]
+    [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
+    [graphden.system.branch-router.recheck :as recheck]
     [graphden.test-infra.execution-api :as execution-api]
-    [graphden.test-infra.golden-app :as ga]))
+    [graphden.test-infra.golden-app :as ga]
+    [graphden.test-infra.graph-harness :as gh]
+    [graphden.test-infra.installed-stock :as installed]
+    [graphden.versioning.storage.core :as vs]))
 
 
-(use-fixtures :once (ga/fixture (ns-name *ns*) ["core" "web" "app" "registry" "mcp"]))
+(defn- with-trace-graph
+  [run]
+  (let [{:keys [ctx storage]} ga/*bootstrap*
+        definitions [{:name :trace-upper :parent :str-upper
+                      :bind {:string [:ref :storage.branches/current-branch-name]}}
+                     {:name :trace-lower :parent :str-lower
+                      :bind {:string [:ref :trace-upper]}}]
+        roots (into {} (map (fn [{:keys [name]}] [name (ids/fn-id nil name)])) definitions)]
+    (setup/sync-and-invalidate! ctx storage definitions)
+    (recheck/record-imported-fn-types! ctx (vs/current-branch-id storage) (vec (vals roots)))
+    (binding [ga/*bootstrap* (update ga/*bootstrap* :all-name->id merge roots)]
+      (run))))
+
+
+(use-fixtures :once (ga/fixture (ns-name *ns*) ["core" "web" "app" "registry" "mcp"]) with-trace-graph)
 
 
 (defn- hide-where
@@ -73,7 +92,7 @@
 
 (def ^:private traced-fn
   "A fn with a multi-frame call tree on the golden graph."
-  "current-branch-chain")
+  "trace-lower")
 
 
 (deftest a-hidden-root-traces-as-one-leaf
@@ -98,9 +117,10 @@
   (with-filter* (hide-named traced-fn)
     (fn []
       (let [run (traced-run! traced-fn)
-            resp (ga/exec-handler :list-executions-handler
-                                  {:request-method :get
-                                   :query-string (str "fn-id=" (ga/fn-id (keyword traced-fn)))})
+            resp (binding [gh/*graph* ga/*bootstrap*]
+                   (gh/via-route :api-executions-list :list-executions-handler
+                                 {:request-method :get :uri "/executions"
+                                  :query-string (str "fn-id=" (ga/fn-id (keyword traced-fn)))}))
             rows (:executions (json/parse-string (:body resp) true))
             row (first (filter #(= (:execution-id run) (:id %)) rows))]
         (is (some? row) "the traced run is in the history")
@@ -179,28 +199,34 @@
 ;; ---------------------------------------------------------------------------
 
 (defn- body-of
-  [handler-name fn-name]
-  (:body (ga/exec-handler handler-name {:query-params {"fn-id" (str (ga/fn-id fn-name))}})))
+  [route handler-name uri fn-name]
+  (binding [gh/*graph* ga/*bootstrap*]
+    (:body (gh/via-route route handler-name {:request-method :get :uri uri
+                                             :query-string (str "fn-id=" (ga/fn-id fn-name))}))))
 
 
 (deftest inspector-shows-a-hidden-fn-as-its-signature
-  (testing "control — captures (and the helper they are read inside), seals, parent chips"
-    (is (str/includes? (body-of :_partial-inspector-detail-handler :web-server) "gd-insp-captured"))
-    (is (str/includes? (body-of :_partial-inspector-detail-handler :health) "list closed in route"))
-    (is (str/includes? (body-of :_partial-inspector-overview-handler :web-server) "http-server")))
-  (with-filter* (hide-where #(#{"web-server" "health"} (:name %)))
-    (fn []
-      (is (not (str/includes? (body-of :_partial-inspector-detail-handler :web-server) "gd-insp-captured")))
-      (is (not (str/includes? (body-of :_partial-inspector-detail-handler :health) "list closed in route")))
-      (let [overview (body-of :_partial-inspector-overview-handler :web-server)]
-        (is (not (str/includes? overview "http-server")) "no parent chips")))))
+  (let [detail #(body-of :partial-inspector-detail :_partial-inspector-detail-handler "/partials/inspector-detail" %)
+        overview #(body-of :partial-inspector-overview :_partial-inspector-overview-handler "/partials/inspector-overview" :web-server)
+        check-signatures (fn []
+                           (is (str/includes? (detail :web-server) "attrs"))
+                           (let [health (detail :health)]
+                             (is (str/includes? health "No arguments"))
+                             (is (str/includes? health "[:list :any]"))
+                             (is (not (str/includes? health "/health")))))]
+    (check-signatures)
+    (is (str/includes? (overview) "http-server"))
+    (with-filter* (hide-where #(#{"web-server" "health"} (:name %)))
+      (fn []
+        (check-signatures)
+        (is (not (str/includes? (overview) "http-server")) "no parent chips")))))
 
 
 (deftest bound-values-of-a-hidden-fn-are-not-readable-by-id
   (let [storage (:storage ga/*bootstrap*)
         owner-id (ga/fn-id :health)
-        bnd (first (filter #(some? (:value %))
-                           (sp/query-entities storage :binding {:fn-id owner-id})))
+        bnd (first (filter #(= ["value" true "/health"] ((juxt :expression-kind :value-present :value) %))
+                           (sp/query-entities storage :input-binding {:fn-id owner-id})))
         site {:binding-id (:id bnd)}]
     (is (some? bnd) "health binds a literal")
     (testing "control"
@@ -215,8 +241,7 @@
 
 (defn- usages
   [parsed]
-  (setup/exec-with-storage (:ctx ga/*bootstrap*) (:storage ga/*bootstrap*)
-                           (ga/fn-id :_types-usages-apply) {:parsed parsed}))
+  (installed/execute-repeated (ctx) (ga/fn-id :_types-usages-apply) {:parsed 1} {:parsed (merge {:root-id nil} parsed)}))
 
 
 (deftest usages-do-not-list-a-hidden-user

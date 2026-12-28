@@ -392,9 +392,9 @@
   {:do {:impl do-fn :lazy-list-mode :sequence :lazy-seq-args #{:steps} :taint-propagate? true}
    :sleep sleep-fn
    :sleep-until-ms sleep-until-ms-fn
-   :future future-fn
-   :loop-until-interrupted loop-until-interrupted-fn
-   :with-heartbeat {:impl with-heartbeat-fn :taint-propagate? true}
+   :future {:impl future-fn :control-op :spawn-worker}
+   :loop-until-interrupted {:impl loop-until-interrupted-fn :control-op :synchronous-loop}
+   :with-heartbeat {:control-op :with-worker :impl with-heartbeat-fn :taint-propagate? true}
    :with-timeout {:impl with-timeout-fn :taint-propagate? true}
    :start-all {:impl start-all-fn :lazy-seq-args #{:triggers}}
    :cron-parse cron-parse-fn

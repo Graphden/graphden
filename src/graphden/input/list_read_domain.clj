@@ -138,6 +138,10 @@
     :encode-json [{:data :jsonb} :text]
     :catch-error [{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]} [:union a b]]
     :apply-one [{:func [:fn {:arg a} b :any :unknown] :arg a} b]
+    :synchronous-loop [{:body [:fn {} :any :any :unknown]} :null]
+    :spawn-worker [{:body [:fn {} :any :any :unknown]} [:fn {} :null :any :unknown] #{:process}]
+    :with-worker [{:body [:fn {} a :any :unknown] :beat [:fn {} :any :any :unknown]
+                   :every-ms [:refine :int [:> 0]]} a #{:process}]
     :apply-traced [{:func [:fn {:arg a} b :any :unknown] :arg a
                     :trace-id [:union :null :uuid] :parent-execution-id [:union :null :uuid]} b #{:db}]
     :apply-named [{:func [:fn {} a :any :unknown] :args [:map :keyword :any]} a]

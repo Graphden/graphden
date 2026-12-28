@@ -3781,19 +3781,13 @@
 
       control-op
       (case control-op
+        :synchronous-loop (control-argument? analysis [scope path] control-op :body)
         (:apply-one :apply-traced) (control-argument? analysis [scope path] control-op :func)
         :catch-error (or (control-argument? analysis [scope path] :catch-error :body)
                          (control-argument? analysis [scope path] :catch-error :on-throw))
         false)
 
       (= :fix name) (recursion/step? entry [scope path] analysis)
-
-      ;; The loop consumes its body on the calling thread. Only the outer
-      ;; future owns the worker lifetime and may outlive its caller.
-      (= :loop-until-interrupted name)
-      (let [id (ids/fn-id "core.concurrency" :loop-until-interrupted)]
-        (and (= [(ids/slot-id id :body)] path)
-             (list-domain/native-source? native id {:body [:fn {} :any :any :unknown]} :null #{})))
 
       :else false)))
 
@@ -4276,16 +4270,10 @@
   [analysis expressions scopes [owner path] scope]
   (let [root (:root-scope analysis)
         signature (get-in analysis [:scopes (second owner) :signature-source])
-        id (:base-fn-id signature)
-        [key args result] (case (get-in signature [:root-entry :name])
-                            :future [:body '{:body [:fn {} :any :any :unknown]} [:fn {} :null :any :unknown]]
-                            :with-heartbeat [:beat '{:body [:fn {} a :any :unknown] :beat [:fn {} :any :any :unknown]
-                                                     :every-ms [:refine :int [:> 0]]} 'a]
-                            nil)]
-    (when (and key (= "core.concurrency" (get-in signature [:root-entry :namespace]))
+        op (get-in signature [:root-entry :control-op])
+        key (case op :spawn-worker :body :with-worker :beat nil)]
+    (when (and key (list-domain/control-op? analysis scopes owner op)
                (= path (get-in signature [:argument-paths key]))
-               (= (:root-entry signature) (get-in scopes [owner :root-entry]))
-               (list-domain/native-source? signature id args result #{:process})
                (or (= key :beat) (= root owner)))
       (let [inside? #(or (= scope %) (ancestor-scope? scope %))
             foreign (set (for [[[at] {:keys [source default-source]}] expressions

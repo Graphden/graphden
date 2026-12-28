@@ -2729,13 +2729,14 @@
   (let [id (ids/fn-id "core.concurrency" :loop-until-interrupted)
         scope [(random-uuid) []]
         body [(ids/slot-id id :body)]
-        entry {:fn-id id :namespace "core.concurrency" :name :loop-until-interrupted
+        entry {:fn-id id :namespace "core.concurrency" :name :loop-until-interrupted :control-op :synchronous-loop
                :args {:body [:fn {} :any :any :unknown]} :return :null :effects #{}}
         check (fn [native path]
                 (#'ir/synchronous-callback-argument?
                  {:scopes {[] {:signature-source {:base-fn-id id :root-entry native :argument-paths {:body body}}}}}
                  [scope path]))]
     (is (check entry body))
+    (is (not (check (dissoc entry :control-op) body)))
     (is (not (check entry [(random-uuid)])))
     (is (not (check (assoc entry :fn-id (random-uuid)) body)))
     (is (not (check (assoc entry :effects #{:process}) body)))

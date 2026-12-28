@@ -1170,10 +1170,8 @@
           definitions)))
 
 
-(defn prepare-module
-  "Normalize references and expand inline functions once, before dependency
-   analysis or slot lookup. Both consumers share these exact identity indexes."
-  [module-fn-defs extra-name->id extra-defs-by-name]
+(defn- normalize-module
+  [module-fn-defs extra-name->id]
   (let [;; Marker declarations register FIRST — a module that declares
         ;; AND uses its own marker (`{:name :pii :marker {…}}` +
         ;; `[:pii :text]` in a sibling slot) must parse standalone;
@@ -1189,7 +1187,15 @@
         ;; (+ prior syncs) — synthetic anon names are never the
         ;; target of a qualified ref.
         pre-name->id (name->id-index extra-name->id module-fn-defs)
-        module-fn-defs (mapv #(normalize-qualified-refs % pre-name->id) module-fn-defs)
+        normalized (mapv #(normalize-qualified-refs % pre-name->id) module-fn-defs)]
+    normalized))
+
+
+(defn prepare-module
+  "Normalize references and expand inline functions once, before dependency
+   analysis or slot lookup. Both consumers share these exact identity indexes."
+  [module-fn-defs extra-name->id extra-defs-by-name]
+  (let [module-fn-defs (normalize-module module-fn-defs extra-name->id)
         ;; Pre-pass: lift every inline `{:parent X :args Y}` map in
         ;; arg-value position into a synthetic `_anon-<hash>` fn-def
         ;; (deterministic, dedup'd by shape). The regular parser
@@ -1225,6 +1231,16 @@
                             vec)]
     (vec (concat inline-fn-rows
                  (mapcat #(parse-fn-def % name->id defs-by-name) fn-defs)))))
+
+
+(defn prepare-declarations
+  "Independent data types have no call graph, arguments or inline call bodies."
+  [definitions extra-name->id]
+  (when (some #(some (partial contains? %) [:args :input :bind :parent :parents]) definitions)
+    (throw (ex-info "Expected standalone declarations"
+                    {:type :package-error/input-format :code :invalid-type-declaration})))
+  (let [definitions (normalize-module definitions extra-name->id)]
+    {:fn-defs definitions :name->id (name->id-index extra-name->id definitions) :defs-by-name {}}))
 
 
 (defn parse-module

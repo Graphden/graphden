@@ -76,6 +76,13 @@
          (= path [(ids/slot-id id argument)] (get argument-paths argument)))))
 
 
+(defn- write-argument?
+  [analysis [[_ scope] path] argument]
+  (let [source (get-in analysis [:scopes scope :signature-source])]
+    (and (= path (get-in source [:argument-paths argument]))
+         (list-domain/map-write? source))))
+
+
 (defn- lookup-argument?
   [analysis [[_ scope] path] argument]
   (let [source (get-in analysis [:scopes scope :signature-source])]
@@ -2761,7 +2768,7 @@
         (native-argument? analysis address "core.system" :invoke :func)
         (computed-unary-invocation analysis expressions address expected)
 
-        (and (native-argument? analysis address "core.collections" :assoc :value)
+        (and (write-argument? analysis address :value)
              (= #{} (get-in native [:root-entry :effects])))
         (host/independent-unary-domain expected)
 
@@ -3086,7 +3093,7 @@
                 (assoc-in plan [:value-obligations address] [(native-records address)])
                 (and (= :container-type kind) (= :container-materialization trigger)
                      (= [[:union :null [:map :keyword :any]]] additional-types)
-                     (native-argument? analysis address "core.collections" :assoc :map)
+                     (write-argument? analysis address :map)
                      (when-let [source (record-projection analysis expressions address expected-type)]
                        (= expected-type (get-in expressions [source :type]) (:type (native-records source)))))
                 (assoc-in plan [:container-obligations address] {:required (vec (sort (keys expected-type))) :key-type :keyword})
@@ -3100,7 +3107,7 @@
                 (assoc-in plan [:value-obligations address] [expected-type])
                 (or (and (= [:container-type :container-materialization] [kind trigger])
                          (#{[[:map :keyword :any]] [[:union :null [:map :keyword :any]]]} additional-types)
-                         (native-argument? analysis address "core.collections" :assoc :map)
+                         (write-argument? analysis address :map)
                          (lookup-abi/closure-record? analysis expressions scopes closures address expected-type))
                     (and (= :container-type kind) (transformed-container? analysis expressions scopes entry)))
                 (assoc-in plan [:container-obligations address] {:required (vec (sort (keys expected-type))) :key-type :keyword})
@@ -4147,10 +4154,10 @@
   (let [[at path] target
         field (descriptor/find-node (get-in analysis [:scopes (second at) :configured-contract]) path)
         expression (get expressions target)
-        key-address [owner [(ids/slot-id (ids/fn-id "core.collections" :assoc) :key)]]
+        key-address [owner (get-in analysis [:scopes (second owner) :signature-source :argument-paths :key])]
         readers (get reads target)]
     (and (or (= at scope) (ancestor-scope? scope at)) (empty? others) (seq readers)
-         (native-argument? analysis address "core.collections" :assoc :value)
+         (write-argument? analysis address :value)
          (= :literal (:op (get expressions key-address)))
          (#{:update :view} (:value (get expressions key-address)))
          (= :default (:name field)) (false? (:required field))
@@ -4203,8 +4210,7 @@
 
 (defn- returned-route-handler?
   [analysis expressions scopes [scope path :as address] parameters external]
-  (let [association (ids/fn-id "core.collections" :assoc)
-        argument (fn [name] [scope [(ids/slot-id association name)]])
+  (let [argument (fn [name] [scope (get-in scopes [scope :argument-paths name])])
         target (argument :value)
         invocation (:scope (expressions address))
         frame (partial enclosing-callback (::callback-scopes analysis))]
@@ -4212,8 +4218,7 @@
          (= 1 (count path))
          (uuid? (get-in scopes [scope :target-id]))
          (= (get-in scopes [scope :target-id]) (get-in analysis [:scopes (second scope) :fn-id]))
-         (list-domain/native? analysis scopes scope association
-                              '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{})
+         (list-domain/map-write? analysis scopes scope)
          (= {:op :literal :value {}} (select-keys (get expressions (argument :map)) [:op :value]))
          (= {:op :literal :value "handler"} (select-keys (get expressions (argument :key)) [:op :value]))
          (or (= address target)

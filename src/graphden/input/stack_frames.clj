@@ -26,9 +26,8 @@
       (when (= expected (get-in analysis [:scopes (second child) :signature :return])
                (get-in analysis [:scopes (second scope) :bindings address :reference :actual-type]))
         (cond
-          (domain/native? analysis scopes child (collection :assoc)
-                          '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{})
-          (let [key (expressions [child [(ids/slot-id (collection :assoc) :key)]])]
+          (domain/map-write? analysis scopes child)
+          (let [key (expressions [child (get-in scopes [child :argument-paths :key])])]
             (when (and (= :literal (:op key)) (keyword? (:value key))
                        (= expected {(:value key) [:list :any]}))
               expected))

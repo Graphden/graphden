@@ -240,7 +240,7 @@
         port [(ids/slot-id lookup :coll)]
         domain '[:union :null [:list :any] [:map a :any] [:set :any]]
         source {:base-fn-id lookup :argument-paths {:coll port}
-                :root-entry {:fn-id lookup :namespace "core.collections" :name :get :return :any :effects #{}
+                :root-entry {:fn-id lookup :namespace "core.collections" :name :get :lookup-mode :key :return :any :effects #{}
                              :args {:coll domain :key :any :default :any}}}
         graph (fn [path]
                 (let [scope [owner path]

@@ -6,7 +6,6 @@
     [graphden.types.core :as types]))
 
 
-(def ^:private assoc-id (ids/fn-id "core.collections" :assoc))
 (def ^:private vec-id (ids/fn-id "core.collections" :vec))
 (def ^:private subselect-type {:from :keyword :select [:list :keyword] :where [:list :any]})
 (def ^:private predicate-type [:list (types/make-union [:keyword subselect-type])])
@@ -21,13 +20,12 @@
   [analysis expressions scopes [scope :as address]]
   (when-let [producer (domain/value-scope analysis expressions address)]
     (let [binding (get-in analysis [:scopes (second scope) :bindings address])
-          argument #(vector producer [(ids/slot-id assoc-id %)])
+          argument #(vector producer (get-in scopes [producer :argument-paths %]))
           where (domain/value-scope analysis expressions (argument :value))]
       (and (= subselect-type (:expected-type binding) (get-in binding [:reference :actual-type])
               (get-in expressions [address :type])
               (get-in analysis [:scopes (second producer) :signature :return]))
-           (domain/native? analysis scopes producer assoc-id
-                           '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{})
+           (domain/map-write? analysis scopes producer)
            (literal? expressions (argument :map) {:select [:id] :from :fn})
            (literal? expressions (argument :key) :where)
            (domain/native? analysis scopes where vec-id '{:coll [:list a]} '[:list a] #{})))))

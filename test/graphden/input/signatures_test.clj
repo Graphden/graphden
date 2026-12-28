@@ -249,7 +249,7 @@
         address [scope [field]]
         variable (variables/type-in-scope abi 'a)
         domain [:union :null [:list :any] [:map variable :any]]
-        root {:fn-id base :name :get :namespace "core.collections" :return :any :args {:key :any :default :any :coll domain}}
+        root {:fn-id base :name :get :lookup-mode :key :effects #{} :namespace "core.collections" :return :any :args {:key :any :default :any :coll domain}}
         record {:id :uuid}
         facts (fn [rich] {:bindings-info {:coll {:type rich :address address}}})
         node (fn [rich] {:bindings {address {:expected-type rich :reference {:mode :projection :actual-type rich}}}})
@@ -394,7 +394,8 @@
         native {:root-entry {:namespace "core.logic" :name :coalesce :effects #{}
                              :args '{:value [:union :null a] :default b} :return '[:union a b]}}
         dictionary {:base-fn-id builder
-                    :root-entry {:namespace "core.collections" :name :assoc :effects #{}
+                    :argument-paths (into {} (for [k [:map :key :value]] [k [(ids/slot-id builder k)]]))
+                    :root-entry {:fn-id builder :namespace "core.collections" :name :assoc :map-key-arg :key :effects #{}
                                  :args '{:map [:union :null [:map a :any]] :key :any :value :any} :return :any}}
         graph {:scopes {[] {:bindings {source {:binding-id step :expression {:kind :ref :fn-id target}
                                                :reference {:mode :value}}}}

@@ -1931,7 +1931,7 @@
         declared (variables/type-in-scope scope (:map args))
         actual [:union :null [:map :keyword :any]]
         node {:signature-source {:base-fn-id native :argument-paths {:map path}
-                                 :root-entry {:fn-id native :name :assoc :namespace "core.collections" :args args :return :any}}
+                                 :root-entry {:fn-id native :name :assoc :map-key-arg :key :namespace "core.collections" :args args :effects #{} :return :any}}
               :bindings {address {:reference {:mode :value :actual-type actual}}}}
         domain #(lookup/collection-read-domain {:scopes {[] %}} address declared %2)]
     (is (= actual (domain node :invoke)))
@@ -2023,7 +2023,7 @@
         args '{:map [:union :null [:map a :any]] :key :any :value :any}
         expected (variables/type-in-scope scope (:map args))
         abi {:base-fn-id native :argument-paths paths
-             :root-entry {:fn-id native :name :assoc :namespace "core.collections" :args args :return :any :effects #{}}}
+             :root-entry {:fn-id native :name :assoc :map-key-arg :key :namespace "core.collections" :args args :return :any :effects #{}}}
         graph {:scopes {[] {:signature-source abi
                             :bindings {input {:binding-id binding :expression {:kind :ref :fn-id target}
                                               :reference {:mode :value :actual-type [:union :null [:map :keyword :any]]}}}}
@@ -2051,7 +2051,7 @@
         abi (fn [id name args return]
               {:base-fn-id id :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
                :root-entry {:fn-id id :name name :namespace "core.collections" :args args :return return :effects #{}}})
-        assoc-abi (abi assoc-id :assoc '{:map [:union :null [:map a :any]] :key :any :value :any} :any)
+        assoc-abi (assoc-in (abi assoc-id :assoc '{:map [:union :null [:map a :any]] :key :any :value :any} :any) [:root-entry :map-key-arg] :key)
         zip-abi (abi zip-id :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v])
         scopes {assoc-scope assoc-abi zip zip-abi}
         output [reader [(random-uuid)]]
@@ -2496,7 +2496,7 @@
         scope [root [(random-uuid)]]
         argument-paths (into {} (map (fn [name] [name [(ids/slot-id association name)]])) [:map :key :value])
         abi {:target-id handler :base-fn-id association :argument-paths argument-paths
-             :root-entry {:fn-id association :namespace "core.collections" :name :assoc
+             :root-entry {:fn-id association :namespace "core.collections" :name :assoc :map-key-arg :key
                           :args '{:map [:union :null [:map a :any]] :key :any :value :any}
                           :return :any :effects #{}}}
         invocation [root (conj (second scope) (random-uuid))]
@@ -2546,7 +2546,7 @@
         value [child (:value paths)]
         k [child (:key paths)]
         abi {:base-fn-id base :argument-paths paths
-             :root-entry {:fn-id base :name :assoc :namespace "core.collections" :effects #{}
+             :root-entry {:fn-id base :name :assoc :map-key-arg :key :namespace "core.collections" :effects #{}
                           :args '{:map [:union :null [:map a :any]] :key :any :value :any} :return :any}}
         t [:fn {:item :int} :text #{} :unknown]
         record {:callback t}
@@ -3850,11 +3850,7 @@
         via [(random-uuid)]
         child (conj via (random-uuid))
         scope [root via]
-        signature (fn [name arg]
-                    (let [id (ids/fn-id "core.collections" name)]
-                      {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name name}
-                       :argument-paths {arg [(ids/slot-id id arg)]}}))
-        assoc-op (signature :assoc :value)
+        assoc-op (lookup-fixture/writer)
         get-op (lookup-fixture/implementation :key)
         fallback (get-in get-op [:argument-paths :default])
         source [scope fallback]
@@ -3878,11 +3874,7 @@
 
 (deftest shared-component-fallback-needs-two-checked-record-callbacks
   (let [root (random-uuid)
-        signature (fn [name arg]
-                    (let [id (ids/fn-id "core.collections" name)]
-                      {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name name}
-                       :argument-paths {arg [(ids/slot-id id arg)]}}))
-        association (signature :assoc :value)
+        association (lookup-fixture/writer)
         getter (lookup-fixture/implementation :key)
         fallback (get-in getter [:argument-paths :default])
         side (fn [key]

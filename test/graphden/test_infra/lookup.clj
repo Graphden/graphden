@@ -14,3 +14,13 @@
      :root-entry {:fn-id id :namespace "sample.readers" :name name :lookup-mode mode
                   :args args :return :any :effects #{}}
      :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}))
+
+
+(defn writer
+  []
+  (let [id (ids/fn-id "sample.writers" :set-entry)
+        args '{:map [:union :null [:map a :any]] :key :any :value :any}]
+    {:base-fn-id id
+     :root-entry {:fn-id id :namespace "sample.writers" :name :set-entry :map-key-arg :key
+                  :args args :return :any :effects #{}}
+     :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}))

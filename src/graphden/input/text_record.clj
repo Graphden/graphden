@@ -8,7 +8,6 @@
     [graphden.types.validator :as validator]))
 
 
-(def ^:private assoc-id (ids/fn-id "core.collections" :assoc))
 (def ^:private coalesce-id (ids/fn-id "core.logic" :coalesce))
 (def ^:private zip-id (ids/fn-id "core.collections" :zipmap))
 
@@ -19,12 +18,11 @@
     (if (empty? fields)
       (= [:literal {}] ((juxt :op :value) (expressions address)))
       (when-let [scope (domain/value-scope analysis expressions address)]
-        (let [key (expressions [scope [(ids/slot-id assoc-id :key)]])
+        (let [key (expressions [scope (get-in scopes [scope :argument-paths :key])])
               field (some #(when (= (:value key) (name %)) %) fields)]
           (when (and field (= :literal (:op key))
-                     (domain/native? analysis scopes scope assoc-id
-                                     '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{}))
-            (recur [scope [(ids/slot-id assoc-id :map)]] (disj fields field))))))))
+                     (domain/map-write? analysis scopes scope))
+            (recur [scope (get-in scopes [scope :argument-paths :map])] (disj fields field))))))))
 
 
 (defn- text-operand?

@@ -264,23 +264,20 @@
        (= {:kind :value :value value} (:expression binding))))
 
 
-(def ^:private assoc-operand [(ids/slot-id (ids/fn-id "core.collections" :assoc) :map)])
-
-
 (defn projected-map-arm
   "A shared collection can feed both lookup and assoc. Only a read
    through the nullable local map alias selects the dictionary arm.
    The alias and its native consumer must both retain a field check."
   [graph [[owner path :as scope] _ :as address]]
   (let [node (get-in graph [:scopes path])
-        native [scope assoc-operand]
+        native [scope (get-in node [:signature-source :argument-paths :map])]
         bound (get-in node [:bindings native])
         [from fields :as local] (get-in bound [:reference :source])
         input (get-in node [:bindings local])
         [root route :as source] (get-in input [:reference :source])
         expected (:expected-type input)
         collection (get-in input [:reference :actual-type])]
-    (when (and (seq path) (= scope from) (= [owner []] root)
+    (when (and (seq path) (domain/map-write? (:signature-source node)) (= scope from) (= [owner []] root)
                (or (= address native) (= address local))
                (= 1 (count fields) (count route))
                (= {:kind :projection :scope from :path fields} (:expression bound))
@@ -617,9 +614,6 @@
 (def ^:private keys-field (ids/slot-id keys-id :map))
 
 
-(def ^:private assoc-id (ids/fn-id "core.collections" :assoc))
-
-
 (defn- value-producer
   [graph [[_ path] :as address]]
   (let [{:keys [binding-id reference expression]} (get-in graph [:scopes path :bindings address])
@@ -632,7 +626,7 @@
 (defn- fresh-text-key
   [source]
   (let [{base :map key-fact :key} (get-in source [:signature :resolved-bindings])]
-    (when (and (= assoc-id (get-in source [:signature-source :base-fn-id]))
+    (when (and (domain/map-write? (:signature-source source))
                (:value-present base) (= {} (:value base))
                (:value-present key-fact) (string? (:value key-fact)))
       (:value key-fact))))
@@ -718,9 +712,7 @@
                  (= #{:coll} (set (keys args)))
                  (= '#{:null :text [:map a :any] [:list :any]} (set (types/union-members (:coll args)))))
         {:argument :coll :path [(ids/slot-id fn-id :coll)]})
-      (when (and (= fn-id (ids/fn-id "core.collections" :assoc))
-                 (= [module-ns name] ["core.collections" :assoc]) (= return :any)
-                 (= args '{:map [:union :null [:map a :any]] :key :any :value :any}))
+      (when (domain/association? entry)
         {:argument :map :path [(ids/slot-id fn-id :map)]})
       (when (and (= fn-id (ids/fn-id "core.collections" :update-vals))
                  (= [module-ns name] ["core.collections" :update-vals])
@@ -816,7 +808,7 @@
                              (= :literal (get-in literal [:reference :mode]))
                              (or (= native-path path)
                                  (= address ((juxt :scope :path) (:expression binding)))))
-        assoc-map? (= :assoc (:name root-entry))
+        assoc-map? (domain/association? root-entry)
         actual (get-in binding [:reference :actual-type])]
     (when (and arg (if assoc-map?
                      (and (= op :invoke) (= native-path path) (= :value (get-in binding [:reference :mode]))
@@ -1089,7 +1081,7 @@
   (let [{:keys [base-fn-id root-entry] :as native} (get scopes scope)
         node (get-in analysis [:scopes (second scope)])]
     (when (and (verified-native? node native) (= base-fn-id (:fn-id root-entry))
-               (= :assoc (:name root-entry)) (= #{} (:effects root-entry))
+               (domain/association? root-entry) (= #{} (:effects root-entry))
                (dictionary-argument root-entry))
       native)))
 

@@ -15,9 +15,6 @@
 (def parameter-types {:input :any :self self-type})
 (def ^:private step-type [:fn parameter-types :any :any :unknown])
 (def ^:private state-type [:union :null [:list :any] [:map :any :any]])
-(def ^:private assoc-id (ids/fn-id "core.collections" :assoc))
-(def ^:private assoc-map-path [(ids/slot-id assoc-id :map)])
-(def ^:private assoc-value-path [(ids/slot-id assoc-id :value)])
 (def ^:private invoke-id (ids/fn-id "core.system" :invoke))
 (def ^:private func-path [(ids/slot-id invoke-id :func)])
 (def ^:private arg-path [(ids/slot-id invoke-id :arg)])
@@ -44,13 +41,9 @@
 
 (defn- stores-self?
   [node scope]
-  (let [{:keys [root-entry argument-paths base-fn-id]} (:signature-source node)
-        key-path [(ids/slot-id assoc-id :key)]
-        key-binding (get-in node [:bindings [scope key-path]])]
-    (and (= [assoc-id "core.collections" :assoc '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{}]
-            ((juxt :fn-id :namespace :name :args :return :effects) root-entry))
-         (= assoc-id base-fn-id)
-         (= {:map assoc-map-path :key key-path :value assoc-value-path} argument-paths)
+  (let [source (:signature-source node)
+        key-binding (get-in node [:bindings [scope (get-in source [:argument-paths :key])]])]
+    (and (domain/map-write? source)
          (= {:kind :value :value :recur} (:expression key-binding))
          (= :literal (get-in key-binding [:reference :mode])))))
 
@@ -69,8 +62,8 @@
                   (case parameter
                     :input (and (= (variables/canonical-value-binders type)
                                    (variables/canonical-value-binders (get-in root-entry [:args :map])))
-                                (reads-parameter? node scope assoc-map-path address))
-                    :self (and (= self-type type) (reads-parameter? node scope assoc-value-path address))))
+                                (reads-parameter? node scope (:map argument-paths) address))
+                    :self (and (= self-type type) (reads-parameter? node scope (:value argument-paths) address))))
              (and (= base-fn-id (:fn-id root-entry)) (uuid? base-fn-id)
                   (= #{} (:effects root-entry))
                   (= native-field [(ids/slot-id base-fn-id argument)])
@@ -186,7 +179,7 @@
                      (not (numeric-state-reader? graph address type)))
                 (let [scope (first address)
                       node (get-in graph [:scopes (second scope)])
-                      consumer [scope (if (stores-self? node scope) assoc-map-path (get-in node [:signature-source :argument-paths :coll]))]]
+                      consumer [scope (get-in node [:signature-source :argument-paths (if (stores-self? node scope) :map :coll)])]]
                   (-> result
                       (assoc-in [address :memo-type] state-type)
                       (assoc-in [consumer :memo-type] state-type)))
@@ -207,7 +200,7 @@
         (when (and (self-reader? graph expressions closures reader)
                    (or (= :supplied op)
                        (= [(first reader) func-path] address)
-                       (and (= [(first reader) assoc-value-path] address)
+                       (and (= [(first reader) (get-in graph [:scopes (second (first reader)) :signature-source :argument-paths :value])] address)
                             (stores-self? (get-in graph [:scopes (second (first reader))]) (first reader)))))
           :any))
 

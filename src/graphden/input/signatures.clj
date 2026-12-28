@@ -11,6 +11,7 @@
     [graphden.input.host-callable :as host]
     [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.list-operand-reads :as operand-reads]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.metadata :as metadata]
     [graphden.input.native-schema :as native]
@@ -468,8 +469,7 @@
         writer (get-in graph [:scopes parent :bindings at])
         step (:binding-id writer)
         producer (get-in graph [:scopes (conj parent step)])
-        id (ids/fn-id "core.collections" :assoc)
-        key-address [[owner (conj parent step)] [(ids/slot-id id :key)]]
+        key-address [[owner (conj parent step)] (get-in producer [:signature-source :argument-paths :key])]
         literal (get-in producer [:bindings key-address :expression])
         record (get-in producer [:signature :return])]
     (and (= ["core.logic" :coalesce #{} '{:value [:union :null a] :default b} '[:union a b]]
@@ -482,9 +482,7 @@
          (= at ((juxt :scope :path) (:expression relay)))
          (uuid? step) (= :value (get-in writer [:reference :mode]))
          (= {:kind :ref :fn-id (:fn-id producer)} (:expression writer))
-         (= id (get-in producer [:signature-source :base-fn-id]))
-         (= ["core.collections" :assoc #{} '{:map [:union :null [:map a :any]] :key :any :value :any} :any]
-            ((juxt :namespace :name :effects :args :return) (get-in producer [:signature-source :root-entry])))
+         (domain/map-write? (:signature-source producer))
          (= :value (:kind literal)) (string? (:value literal))
          (types/record-type? record) (not (types/contains-secret? record))
          (some #(= (:value literal) (name %)) (keys record))

@@ -55,7 +55,7 @@
 (defn- native-source
   [module n fields result]
   (let [id (ids/fn-id module n)]
-    {:base-fn-id id :root-entry {:fn-id id :name n :lookup-mode ({:get :key :get-in :path} n) :namespace module :args fields :return result :effects #{}}
+    {:base-fn-id id :root-entry {:fn-id id :name n :map-key-arg (when (= n :assoc) :key) :lookup-mode ({:get :key :get-in :path} n) :namespace module :args fields :return result :effects #{}}
      :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys fields))}))
 
 
@@ -579,7 +579,7 @@
         edge (fn [id fn-id] {:binding-id id :reference {:mode :value} :expression {:kind :ref :fn-id fn-id}})
         literal (fn [x] {:value-present true :value x})
         fresh (fn [id k]
-                {:fn-id id :signature-source {:base-fn-id (native :assoc)}
+                {:fn-id id :signature-source (native-source "core.collections" :assoc '{:map [:union :null [:map a :any]] :key :any :value :any} :any)
                  :signature {:resolved-bindings {:map (literal {}) :key (literal k) :value {:address value}}}})
         graph {:scopes {[] {:bindings {address (edge a get-id)}}
                         [a] {:fn-id get-id :signature-source {:base-fn-id (native :get) :root-entry {:lookup-mode :key}}

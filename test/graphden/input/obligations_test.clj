@@ -220,7 +220,7 @@
         node {:configured-contract {:fields [{:id field :type record :fields []}]}
               :signature {:return :any}
               :signature-source {:base-fn-id get-id :argument-paths {:coll [field]}
-                                 :root-entry {:fn-id get-id :namespace "core.collections" :name :get :effects #{}
+                                 :root-entry {:fn-id get-id :namespace "core.collections" :name :get :lookup-mode :key :effects #{}
                                               :args {:coll collection :key :any :default :any} :return :any}}}
         graph {:scopes {[] node} :diagnostics checks :substitution {}}]
     (doseq [checks [checks (reverse checks)]]

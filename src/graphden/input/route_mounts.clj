@@ -168,12 +168,10 @@
 
 (defn- handler-field?
   [{:keys [signature-source bindings]} [scope :as address]]
-  (let [association (ids/fn-id "core.collections" :assoc)
-        argument #(get bindings [scope [(ids/slot-id association %)]])
+  (let [argument #(get bindings [scope (get-in signature-source [:argument-paths %])])
         key-expression (:expression (argument :key))
         value (argument :value)]
-    (and (domain/native-source? signature-source association
-                                '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{})
+    (and (domain/map-write? signature-source)
          (= :value (:kind key-expression)) (#{"handler" :handler} (:value key-expression))
          (= :projection (get-in value [:reference :mode]))
          (= address (get-in value [:reference :source])))))

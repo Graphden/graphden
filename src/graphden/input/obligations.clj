@@ -342,13 +342,12 @@
 
 (defn- closure-dictionary?
   [graph [[_ scope] field :as address] record dictionary]
-  (let [assoc-id (ids/fn-id "core.collections" :assoc)
-        node (get-in graph [:scopes scope])
+  (let [node (get-in graph [:scopes scope])
         bound (get-in node [:bindings address])]
     (and (keyword-map-check? dictionary) (types/record-type? record)
          (seq record) (every? simple-keyword? (keys record)) (every? types/fn-type? (vals record))
-         (= assoc-id (get-in node [:signature-source :base-fn-id]))
-         (= field [(ids/slot-id assoc-id :map)])
+         (list-domain/map-write? (:signature-source node))
+         (= field (get-in node [:signature-source :argument-paths :map]))
          (= :value (get-in bound [:reference :mode]))
          (= record (:expected-type bound) (get-in bound [:reference :actual-type])))))
 

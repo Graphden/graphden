@@ -49,11 +49,11 @@
   [owner target parameters]
   (let [scope [(random-uuid)]
         port (random-uuid)
-        native (ids/fn-id "core.collections" :assoc)
+        native (ids/fn-id "example" :write-entry)
         args '{:map [:union :null [:map a :any]] :key :any :value :any}
         paths (into {} (map #(vector % [(ids/slot-id native %)])) (keys args))
         source {:base-fn-id native :argument-paths paths
-                :root-entry {:fn-id native :namespace "core.collections" :name :assoc
+                :root-entry {:fn-id native :namespace "example" :name :write-entry :map-key-arg :key
                              :args args :return :any :effects #{}}}
         address [[owner scope] [port]]]
     {:fn-id owner

@@ -61,7 +61,7 @@
         assoc-id (ids/fn-id "core.collections" :assoc)
         paths (into {} (map #(vector % [(ids/slot-id assoc-id %)])) [:map :key :value])
         map-type '[:union :null [:map a :any]]
-        signature {:fn-id assoc-id :namespace "core.collections" :name :assoc
+        signature {:fn-id assoc-id :namespace "core.collections" :name :assoc :map-key-arg :key
                    :args {:map map-type :key :any :value :any} :return :any :effects #{}}
         project (fn [id]
                   {:expression {:kind :projection :scope scope :path [id]}
@@ -86,7 +86,7 @@
         lookup (ids/fn-id "core.collections" :get)
         coll [(ids/slot-id lookup :coll)]
         key-field [(ids/slot-id lookup :key)]
-        signature {:fn-id lookup :namespace "core.collections" :name :get :effects #{} :return :any
+        signature {:fn-id lookup :namespace "core.collections" :name :get :lookup-mode :key :effects #{} :return :any
                    :args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}}
         project (fn [scope]
                   {:expression {:kind :projection :scope scope :path [state]}
@@ -97,7 +97,7 @@
                        (-> g
                            (update :projections conj {:from target :source address :actual-type :any})
                            (assoc-in [:scopes [id]]
-                                     {:signature-source {:base-fn-id lookup :argument-paths {:coll coll} :root-entry signature}
+                                     {:signature-source {:base-fn-id lookup :argument-paths {:coll coll :key key-field} :root-entry signature}
                                       :bindings {target (project root)
                                                  [scope coll] (project scope)
                                                  [scope key-field] {:expression {:kind :value :value :pending}
@@ -117,7 +117,7 @@
   (let [lookup (ids/fn-id "core.collections" :get)
         coll [(ids/slot-id lookup :coll)]
         key-field [(ids/slot-id lookup :key)]
-        signature {:fn-id lookup :namespace "core.collections" :name :get :effects #{} :return :any
+        signature {:fn-id lookup :namespace "core.collections" :name :get :lookup-mode :key :effects #{} :return :any
                    :args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}}]
     (doseq [owner [(ids/fn-id "storage.branches" :_branch-chain-cur-id)
                    (ids/fn-id "storage.branches" :_branch-chain-cur-chain)
@@ -127,7 +127,7 @@
             state (ids/slot-id owner :input)
             address [scope [state]]
             node {:fn-id owner :configured-contract {:fields [{:id state :name :input :type :any}]}
-                  :signature-source {:base-fn-id lookup :argument-paths {:coll coll} :root-entry signature}
+                  :signature-source {:base-fn-id lookup :argument-paths {:coll coll :key key-field} :root-entry signature}
                   :bindings {[scope coll] {:binding-id (ids/binding-id owner (first coll)) :origin-fn-id owner
                                            :expression {:kind :projection :scope scope :path [state]}
                                            :reference {:mode :projection :source address}}

@@ -96,7 +96,6 @@
   {:first ["core.collections" '{:coll [:union :null [:list a]]} '[:union :null a]]
    :rest ["core.collections" '{:coll [:union :null [:list a]]} '[:list a]]
    :contains? ["core.collections" '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any} :bool]
-   :assoc ["core.collections" '{:map [:union :null [:map a :any]] :key :any :value :any} :any]
    :is-a? ["core.logic" {:value :any :type :keyword} :bool]
    :str-starts-with? ["core.strings" {:string [:union :null :text] :prefix :text} :bool]
    :some? ["core.logic" '{:value a} :bool]
@@ -114,8 +113,9 @@
     (let [node (get-in graph [:scopes path])
           implementation (or (get implementations (:fn-id node)) (:signature-source node))
           id (first (:declaration-order node))]
-      (when (if (= operation :lookup)
-              (and (= id (:base-fn-id implementation)) (list-domain/key-lookup? implementation))
+      (when (case operation
+              :lookup (and (= id (:base-fn-id implementation)) (list-domain/key-lookup? implementation))
+              :write (and (= id (:base-fn-id implementation)) (list-domain/map-write? implementation))
               (let [[module args result] (selector-contracts operation)]
                 (and (= id (ids/fn-id module operation))
                      (list-domain/native-source? implementation id args result #{}))))
@@ -481,9 +481,9 @@
 
 (defn- vector-assoc-operand?
   [graph implementations path address]
-  (when-let [assignment (selector-node graph implementations path :assoc)]
-    (let [key-binding (selector-binding graph assignment path :assoc :key)]
-      (and (= address (:address (selector-binding graph assignment path :assoc :map)))
+  (when-let [assignment (selector-node graph implementations path :write)]
+    (let [key-binding (selector-binding graph assignment path :write :key)]
+      (and (= address (:address (selector-binding graph assignment path :write :map)))
            (= :literal (get-in key-binding [:reference :mode]))
            (= :value (get-in key-binding [:expression :kind]))
            (integer? (get-in key-binding [:expression :value]))))))

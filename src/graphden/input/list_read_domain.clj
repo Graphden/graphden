@@ -28,6 +28,24 @@
           (= (select-keys source fields) (select-keys (get scopes scope) fields))))))
 
 
+(defn association?
+  "Only a pure native implementation with the complete map-write contract can establish a field."
+  [{:keys [map-key-arg args return effects fn-id]}]
+  (and (uuid? fn-id) (= :key map-key-arg) (= #{} effects) (= :any return)
+       (= '{:map [:union :null [:map a :any]] :key :any :value :any} args)))
+
+
+(defn map-write?
+  ([{:keys [root-entry] :as source}]
+   (and (association? root-entry)
+        (native-source? source (:fn-id root-entry) (:args root-entry) :any #{})))
+  ([analysis scopes scope]
+   (let [source (get-in analysis [:scopes (second scope) :signature-source])
+         fields [:root-entry :base-fn-id :argument-paths]]
+     (and (map-write? source)
+          (= (select-keys source fields) (select-keys (get scopes scope) fields))))))
+
+
 (defn native?
   [analysis scopes scope id fields returned effects]
   (let [source (get-in analysis [:scopes (second scope) :signature-source])]

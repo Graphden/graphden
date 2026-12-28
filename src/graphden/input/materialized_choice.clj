@@ -10,7 +10,7 @@
 (def ^:private natives
   (into {} (map (fn [[ns-label name]] [(ids/fn-id ns-label name) name]))
         [["core.logic" :if] ["core.logic" :const] ["core.logic" :cond] ["core.system" :try]
-         ["core.system" :call] ["core.system" :throw] ["core.collections" :assoc]
+         ["core.system" :call] ["core.system" :throw]
          ["core.collections" :concat] ["core.collections" :distinct] ["core.collections" :sort]
          ["core.collections" :vec] ["core.collections" :zipmap]
          ["core.hof" :filter] ["core.hof" :map] ["core.hof" :reduce]]))
@@ -18,7 +18,10 @@
 
 (defn- operation
   [entry]
-  (if (= :key (:lookup-mode entry)) :lookup (natives (:fn-id entry))))
+  (cond
+    (= :key (:lookup-mode entry)) :lookup
+    (domain/association? entry) :write
+    :else (natives (:fn-id entry))))
 
 
 (def ^:private fold-id (ids/fn-id "core.hof" :reduce))
@@ -236,7 +239,7 @@
                                      (every? #(next? (arg %)) [:init :func]))
                         :const (next? (arg :value))
                         :throw true
-                        :assoc (let [k (:value (literal (arg :key)))]
+                        :write (let [k (:value (literal (arg :key)))]
                                  (and (keyword? k) (next? (arg :map))
                                       (or (not (heavy k)) (eager? (arg :value) (get output k) #{}))))
                         :zipmap (when-let [operands (zipmap/closed-record-operands analysis expressions scopes child output)]

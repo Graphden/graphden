@@ -142,7 +142,7 @@
                             (= :middleware (get-in node [:root-entry :name]))
                             (closed-middleware analysis scopes expressions closures child)
 
-                            (native child :assoc '{:map [:union :null [:map a :any]] :key :any :value :any} :any)
+                            (domain/map-write? analysis scopes child)
                             (let [m (down (arg :map))
                                   v (down (arg :value))
                                   {kind :op k :value} (get expressions (source (arg :key)))]

@@ -21,7 +21,7 @@
                :assoc '{:map [:union :null [:map a :any]] :key :any :value :any}
                :assoc-in '{:m [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]] :v :any})
         paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
-        abi {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name name
+        abi {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name name :map-key-arg (when (= name :assoc) :key)
                                          :args args :return :any :effects #{}}
              :argument-paths paths}
         input [producer (paths (if (= :assoc name) :key :path))]

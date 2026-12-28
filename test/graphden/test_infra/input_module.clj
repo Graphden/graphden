@@ -50,7 +50,8 @@
             definitions))))
 
 
-(defn- install-module!
+(defn module-records
+  "Derive checked records for fixtures that supply their own storage writer."
   [storage path ns-id definitions]
   (let [module-ns (or path "")
         entries (mapv #(dissoc % :namespace) definitions)
@@ -67,6 +68,12 @@
         parsed (module/parse-module-v2 source options)
         groups (group-by :kind (:records parsed))]
     (#'structured/check-occupancy! graph parsed)
+    groups))
+
+
+(defn- install-module!
+  [storage path ns-id definitions]
+  (let [groups (module-records storage path ns-id definitions)]
     (#'registry/write! storage groups false)
     (mapv :id (:fn groups))))
 

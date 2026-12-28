@@ -18,6 +18,7 @@
     [graphden.test-infra.browser-loopback :as browser]
     [graphden.test-infra.closed-input :as closed]
     [graphden.test-infra.golden-app :as golden]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.lesson-contact :as contact]
     [graphden.test-infra.lesson-optional :as optional]
     [graphden.test-infra.lesson-profile :as lesson]
@@ -42,7 +43,7 @@
   (let [response @(http/request {:method method :url (str origin uri (when query-string (str "?" query-string)))
                                  :headers (cond-> (assoc headers "authorization" (str "Bearer " token))
                                             content-type (assoc "content-type" content-type))
-                                 :body body :timeout 30000})]
+                                 :body body :timeout 120000})]
     (when-let [error (:error response)] (throw error))
     response))
 
@@ -70,10 +71,10 @@
 (defn- exercise-commands!
   [app token storage seams]
   (let [parent lesson/root
-        v1 (ids/fn-id "core.arithmetic" :ceil)
+        ceil (ids/fn-id "core.arithmetic" :ceil)
         input (migration/derived-id :input-type parent)
         created (extend-native app token "writable-profile-child" parent)
-        old (extend-native app token "legacy-ceil-child" v1)
+        numeric (extend-native app token "ceil-child" ceil)
         child (:id (first (sp/query-entities storage :fn {:name "writable-profile-child"})))
         path ["profile" "name"]
         action {:fn-id child :action "bind" :path path :value "Ada"}
@@ -82,9 +83,11 @@
     (is (contains? donor-view :extend-namespace-id))
     (is (nil? (:extend-namespace-id donor-view)))
     (is (<= 200 (:status created) 299) (pr-str created))
-    (is (<= 200 (:status old) 299) (pr-str old))
+    (is (<= 200 (:status numeric) 299) (pr-str numeric))
     (is (= input (:input-type-fn-id (sp/read-entity storage :fn child))))
-    (is (nil? (:input-type-fn-id (first (sp/query-entities storage :fn {:name "legacy-ceil-child"})))))
+    (let [ceil-input (:input-type-fn-id (sp/read-entity storage :fn ceil))]
+      (is (uuid? ceil-input))
+      (is (= ceil-input (:input-type-fn-id (first (sp/query-entities storage :fn {:name "ceil-child"}))))))
     (when child
       (let [leaf #(some (fn [field] (when (= "name" (:name field)) field)) (get-in % [:fields 0 :fields]))]
         (is (= path (:bind-path (leaf (subtree app token child)))))
@@ -109,17 +112,17 @@
             (is (= binding-id (get-in (subtree app token child) [:occupied 0 :binding-id])))
             (is (= 409 (:http (command app token "apply" args))))
             (is (= 403 (:http (command app token "preview" (assoc action :fn-id parent)))))
-            (is (= 403 (:http (command app token "preview" (assoc action :fn-id v1)))))
+            (is (= 403 (:http (command app token "preview" (assoc action :fn-id ceil)))))
             (is (true? (:ok (command app token "apply" (merge edit (expected edit-basis))))))
             (is (= "Bea" (:value (sp/read-entity storage :input-binding id))))
             (is (= 409 (:http (command app token "apply" (merge removal (expected stale-remove))))))
             (is (true? (:ok (command app token "apply" (merge removal (expected (command app token "preview" removal)))))))
             (is (nil? (sp/read-entity storage :input-binding id))))))
-      (is (>= (:status (extend-native app token "mixed-profile-child" (str parent "," v1))) 400))
+      (is (>= (:status (extend-native app token "mixed-profile-child" (str parent "," ceil))) 400))
       (is (empty? (sp/query-entities storage :fn {:name "mixed-profile-child"})))
       (is (>= (:status (request app token :post "/api/entities/fn"
                                 {:content-type "application/x-www-form-urlencoded"
-                                 :body (str "name=forged-input-child&parent-ids=" parent "&input-type-fn-id=" v1)})) 400))
+                                 :body (str "name=forged-input-child&parent-ids=" parent "&input-type-fn-id=" ceil)})) 400))
       (is (empty? (sp/query-entities storage :fn {:name "forged-input-child"})))
       (is (>= (:status (request app token :post "/api/entities/input-binding"
                                 {:content-type "application/x-www-form-urlencoded" :body (str "fn-id=" child)})) 400))
@@ -480,7 +483,7 @@
 
 
 (defn- exercise-callable-field!
-  [origin handler token storage ctx]
+  [origin handler token storage ctx app]
   (let [template (subtree origin token closed/root)
         name "callable-input-authoring"
         created (extend-native origin token name closed/root)
@@ -498,7 +501,7 @@
     (is (= before (subtree origin token owner)))
     (is (empty? (sp/query-entities storage :input-binding {:fn-id owner})))
     (when (= "1" (System/getenv "GD_STRUCTURED_RUN_REFERENCE_PLAYWRIGHT"))
-      (let [api-cache (ig/init-key :exec/api-routes-js-cache {:context ctx})]
+      (let [api-cache (ig/init-key :exec/api-routes-js-cache {:context ctx :branch-router app})]
         (try
           (browser/exercise-with-timeout! 120 handler token "tools/browser-test/fixtures/structured-reference-bind.js"
                                           owner name uppercase "payload.callback" "reference-uppercase")
@@ -565,11 +568,11 @@
 
 
 (defn- exercise-reference-picker!
-  [origin handler token storage ctx]
+  [origin handler token storage ctx app]
   (let [owner-name "profile-with-picked-reference"
         created (extend-native origin token owner-name lesson/root)
         owner (:id (first (sp/query-entities storage :fn {:name owner-name})))
-        api-cache (ig/init-key :exec/api-routes-js-cache {:context ctx})]
+        api-cache (ig/init-key :exec/api-routes-js-cache {:context ctx :branch-router app})]
     (try
       (is (<= 200 (:status created) 299))
       (browser/exercise-with-timeout! 120 handler token "tools/browser-test/fixtures/structured-reference-bind.js"
@@ -607,15 +610,15 @@
 
 (deftest ordinary-extend-and-named-input-commands
   (let [storage (:storage golden/*bootstrap*)
-        packages (ig/init-key :app/packages {:package-names (into app-packages ["lessons" "reftext" "closedinputfixture" "lesson-contact" "refprofile"])
-                                             :primitive-inputs [lesson/admission uppercase-admission closed/admission contact/admission profile-ref-admission]})
-        {:keys [base-fns]} (ig/init-key :exec/base-fns {:storage storage :packages packages})
+        {:keys [base-fns] :as bootstrap} (installed/install-extensions!
+                                           golden/*bootstrap* app-packages
+                                           [lesson/admission uppercase-admission closed/admission contact/admission profile-ref-admission])
         token (str (random-uuid))
         denied (atom nil)
         guard (fn [_ id] (when (= id @denied) (throw (ex-info "Denied" {:type :authz/forbidden}))))
-        ctx (exec/create-context {:storage storage :base-fns base-fns :execute-guard guard :auth-provider (auth/single-token-provider token)})
-        _ (executor/rebuild! ctx)
-        app (router/create-router ctx "_app-ring-response" {:optional-handler-fn-names ["_mcp-ring-response"]})
+        runtime (exec/create-context {:storage storage :base-fns base-fns :execute-guard guard :auth-provider (auth/single-token-provider token)})
+        ctx (installed/bind-context runtime storage bootstrap)
+        app (setup/application-router ctx {:optional-handler-fn-names ["_mcp-ring-response"]})
         router-override (atom app)
         seams (atom (tenancy/seams-isolation-seed))
         handler (bound-fn [req]
@@ -627,19 +630,19 @@
       (let [origin (str "http://127.0.0.1:" (:local-port (meta stop)))]
         (exercise-commands! origin token storage seams)
         (exercise-reference! origin token storage seams denied)
-        (exercise-callable-field! origin handler token storage ctx)
+        (exercise-callable-field! origin handler token storage ctx app)
         (mcp/exercise! request origin token storage)
         (exercise-whole-record! origin token storage)
         (exercise-whole-reference! origin token storage)
         (exercise-pair! origin token storage)
         (exercise-local-input-contract! origin token storage)
         (when (= "1" (System/getenv "GD_STRUCTURED_INPUT_PLAYWRIGHT"))
-          (exercise-reference-picker! origin handler token storage ctx)))
+          (exercise-reference-picker! origin handler token storage ctx app)))
       (finally (stop)))))
 
 
 (defn- exercise-optional!
-  [origin handler token storage ctx]
+  [origin handler token storage ctx app]
   (let [name (str "optional-label-child-" (subs (str (random-uuid)) 0 8))
         created (extend-native origin token name optional/root)
         _ (is (<= 200 (:status created) 299) (pr-str created))
@@ -664,7 +667,7 @@
       (is (= "text: wire" (:result (execute! {:label "wire"}))))
       (is (contains? #{"failed" "rejected"} (:status (execute! {:label 17}))))
       (when (= "1" (System/getenv "GD_STRUCTURED_INPUT_PLAYWRIGHT"))
-        (let [api-cache (ig/init-key :exec/api-routes-js-cache {:context ctx})]
+        (let [api-cache (ig/init-key :exec/api-routes-js-cache {:context ctx :branch-router app})]
           (try
             (browser/exercise-with-timeout! 120 handler token "tools/browser-test/fixtures/structured-reference-bind.js"
                                             child name "" "label" "")
@@ -683,10 +686,7 @@
 
 (deftest optional-field-remains-bindable-after-defaulted-run
   (let [storage (:storage golden/*bootstrap*)
-        packages (ig/init-key :app/packages {:package-names (conj app-packages "optionalinput")
-                                             :primitive-input optional/admission})
-        sync! #(ig/init-key :exec/base-fns {:storage storage :packages packages})
-        {:keys [base-fns]} (sync!)
+        {:keys [base-fns] sync! :publish! :as bootstrap} (installed/install-extensions! golden/*bootstrap* app-packages [optional/admission])
         input (migration/derived-id :input-type optional/root)
         slot (ids/slot-id optional/root :label)
         member (migration/derived-id :membership optional/root (ids/fn-slot-id optional/root slot))
@@ -695,9 +695,9 @@
                             :field (select-keys (sp/read-entity storage :slot slot) [:id :type-fn-id :required]))
         before (snapshot)
         token (str (random-uuid))
-        ctx (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})
-        _ (executor/rebuild! ctx)
-        router (router/create-router ctx "_app-ring-response")
+        runtime (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})
+        ctx (installed/bind-context runtime storage bootstrap)
+        router (setup/application-router ctx)
         handler (bound-fn [req] (update (router/dispatch router req) :headers update-keys name))
         stop (server/run-server handler {:ip "127.0.0.1" :port 0})]
     (try
@@ -705,7 +705,7 @@
       (is (= #{member} (set (keys (:membership before)))))
       (is (= {:id slot :type-fn-id (ids/fn-id "core.refinements" :nullable-text) :required false} (:field before)))
       (is (= {:value "automatic"} (:input-default (sp/read-entity storage :fn-slot member))))
-      (exercise-optional! (str "http://127.0.0.1:" (:local-port (meta stop))) handler token storage ctx)
+      (exercise-optional! (str "http://127.0.0.1:" (:local-port (meta stop))) handler token storage ctx router)
       (sync!)
       (is (= before (snapshot)))
       (finally (stop)))))

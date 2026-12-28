@@ -13,8 +13,12 @@
     [graphden.input.compile :as compiled]
     [graphden.input.fresh-stock :as fresh]
     [graphden.input.read-view :as view]
+    [graphden.input.stock-catalog :as catalog]
     [graphden.input.stock-source :as stock]
+    [graphden.packages.linked-runtime :as linked]
     [graphden.packages.loader :as loader]
+    [graphden.packages.primitive-input :as primitive]
+    [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-layout :as layout]
     [graphden.packages.sync :as sync]
     [graphden.system.init.packages]
@@ -115,6 +119,32 @@
   ;; before reusing code. Request handlers and storage remain clone-local.
   (let [source (stock/bind-installation storage (:stock-catalog bootstrap) bootstrap)]
     (assoc ctx :stock-source (vary-meta source assoc ::stock/factories (::factory-programs bootstrap)))))
+
+
+(defn install-extensions!
+  "Link native test extensions with the same pinned application as the clone.
+   Publish only the admitted declarations and their checked ABI dependencies."
+  [{:keys [storage stock-catalog] :as bootstrap} packages pins]
+  (let [names (loader/resolve-dependencies packages)
+        {:keys [directory sha256]} (require-release names)
+        extras (distinct (map (comp first :module) pins))
+        config {:structured-directory (str (io/file directory "modules")) :structured-sha256 sha256}
+        linked (loader/load-structured-directory (into names extras) config {:primitive-inputs pins})
+        _ (catalog/verify-linked! stock-catalog (:structured-graph linked))
+        selected (into #{} (mapcat (juxt :fn-id :abi-fn-id)) pins)
+        pairs (filterv #(selected (apply ids/fn-id %)) (:base-fn-pairs linked))
+        namespaces (into #{} (map first) pairs)
+        addition {:namespaces namespaces
+                  :ns-descriptions (select-keys (:ns-descriptions linked) namespaces)
+                  :base-fn-pairs pairs
+                  :base-fn-defs (select-keys (:base-fn-defs linked) (map second pairs))
+                  :fn-defs (filterv #(and (contains? namespaces (:namespace %)) (primitive/literal-descendant? %)) (:fn-defs linked))}
+        prepared (linked/prepare! linked)
+        publish! #(sync/publish-addition! storage addition)]
+    (when-not (= selected (into #{} (map #(apply ids/fn-id %)) pairs))
+      (throw (ex-info "Missing native test declaration" {})))
+    (publish!)
+    (assoc (merge bootstrap prepared) :publish! publish!)))
 
 
 (defn ring-request

@@ -4,7 +4,6 @@
     [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.auth.provider :as auth]
-    [graphden.executor.compile-runtime :as executor]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
@@ -14,6 +13,7 @@
     [graphden.system.init.packages]
     [graphden.test-infra.browser-loopback :as browser]
     [graphden.test-infra.golden-app :as golden]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.lesson-compute :as compute]
     [graphden.test-infra.lesson-contact :as contact]
     [graphden.test-infra.lesson-optional :as optional]
@@ -133,17 +133,16 @@
 (deftest anonymous-catalogue-and-owned-structured-lesson-lifecycle-test
   (let [storage (:storage golden/*bootstrap*)
         fragment (:app/packages (config/read-config :test ["system-structured-lessons.edn"]))
-        packages (ig/init-key :app/packages (assoc fragment :package-names ["core" "web" "app"]))
-        {:keys [base-fns]} (ig/init-key :exec/base-fns {:storage storage :packages packages})
+        {:keys [base-fns] :as bootstrap} (installed/install-extensions! golden/*bootstrap* ["core" "web" "app"] (:primitive-inputs fragment))
         token (str (random-uuid))
         denied (atom nil)
         guard (fn [_ id]
                 (when (= @denied id)
                   (throw (ex-info "Denied" {:type :authz/forbidden}))))
-        ctx (exec/create-context {:storage storage :base-fns base-fns :execute-guard guard
-                                  :auth-provider (auth/single-token-provider token)})
-        _ (executor/rebuild! ctx)
-        app (router/create-router ctx "_app-ring-response")
+        runtime (exec/create-context {:storage storage :base-fns base-fns :execute-guard guard
+                                      :auth-provider (auth/single-token-provider token)})
+        ctx (installed/bind-context runtime storage bootstrap)
+        app (setup/application-router ctx)
         anonymous (catalogue app nil)
         eligible (catalogue app token)
         browser-lesson (System/getenv "GD_STRUCTURED_LESSON_LIFECYCLE_PLAYWRIGHT")]
@@ -162,7 +161,7 @@
     (reset! denied nil)
     (ordinary-branch-exercise! app token storage)
     (when (or (= "1" browser-lesson) (contains? templates browser-lesson))
-      (let [api-cache (ig/init-key :exec/api-routes-js-cache {:context ctx})]
+      (let [api-cache (ig/init-key :exec/api-routes-js-cache {:context ctx :branch-router app})]
         (try
           (doseq [[id root] templates
                   :when (or (= "1" browser-lesson) (= browser-lesson id))]

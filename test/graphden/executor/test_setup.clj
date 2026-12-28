@@ -10,7 +10,6 @@
     [clojure.string :as str]
     [graphden.crud.test-autorun :as test-autorun]
     [graphden.executor.compile-runtime :as cr]
-    [graphden.executor.composition.interface :as fn-composition]
     [graphden.executor.context :as exec-ctx]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry-core]
@@ -25,11 +24,11 @@
     [graphden.storage.protocol.postgres-test-helpers :as pth]
     [graphden.system.branch-router :as br]
     [graphden.system.branch-router.epoch :as br-epoch]
+    [graphden.test-infra.input-module :as input-module]
     [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.schemas :as schemas]
     [graphden.test-infra.shared-bootstrap :as sb]
     [graphden.test-infra.shared-container :as sc]
-    [graphden.types.check :as types-check]
     [graphden.versioning.storage.core :as vs])
   (:import
     (java.io
@@ -557,50 +556,10 @@
 
 
 (defn sync-and-invalidate!
-  "Sync `fn-defs` to `storage`, then DELTA-invalidate `ctx` on JUST those fns
-   (ids looked up by name) rather than a full 1-arity
-   `invalidate-graph-cache!`. A full clear drops the whole compiled registry,
-   so the next `execute` recompiles all ~2600 golden [core web app] fns (~30 s);
-   the delta path recompiles only the synced fns + their dependents (the same
-   mechanism the editor CRUD path uses). Drop-in for the common test pattern
-   `(sync-fns-to-storage! storage defs)` + `(invalidate-graph-cache! ctx)`."
+  "Install V2 declarations and invalidate the affected graph after the write commits."
   [ctx storage fn-defs]
-  ;; Sync any NEW namespaces the fn-defs declare first (mirrors
-  ;; `materialize-fns!`) — without this, a fn-def carrying a `:namespace` the
-  ;; graph hasn't seen lands with a nil namespace-id. Fns without `:namespace`
-  ;; contribute nothing, so this is a no-op for the common case.
-  (let [ns-id-map (loader/sync-namespaces! storage (into #{} (keep :namespace) fn-defs))
-        name->id  (fn-composition/sync-fns-to-storage! storage fn-defs ns-id-map)]
-    ;; Record rich-types for the synced defs — mirrors `packages.sync`'s
-    ;; seed pass + type-check sweep. Without it a declared `:return-type`
-    ;; / `:effects` on a test-synced fn-def is invisible to every id-keyed
-    ;; consumer (`:fn-return-type`, redaction, compile-time-value?),
-    ;; because the branch-router ctx-rebuild that records editor-authored
-    ;; fns in prod doesn't run under the test harness. The seed pass
-    ;; covers base-fn-style defs; `check-fn-def!` records COMPOSED defs
-    ;; (computed return via `record-result!`). Callers pass defs
-    ;; dependencies-first, same as the fixture's own topo order; failures
-    ;; are non-fatal exactly like the prod sweep's fault-tolerant loop.
-    (binding [types-check/*ref-return-memo* (atom {})]
-      (doseq [fd fn-defs]
-        (when-let [fn-name (:name fd)]
-          (try (registry-core/record-rich-types! fn-name fd)
-               (catch Exception _
-                 ;; Composed defs carry BINDINGS in :args ({:value …}
-                 ;; maps), which the base-fn-style arg validation
-                 ;; rejects — re-record without them so a declared
-                 ;; :return-type / :effects still lands (prod's full
-                 ;; sweep computes these transitively; the harness
-                 ;; takes the declaration).
-                 (try (registry-core/record-rich-types! fn-name (dissoc fd :args))
-                      (catch Exception _ nil))))
-          (try (types-check/check-fn-def! fd)
-               (catch Exception _ nil)))))
-    ;; Invalidate on the ids the sync ACTUALLY wrote — including anonymous
-    ;; inline-arg children (`_anon-*`), which a lookup by the DECLARED names
-    ;; misses; an un-recompiled anon child throws `:fn-not-found` at its
-    ;; parent's first execute.
-    (exec-ctx/invalidate-graph-cache! ctx (vec (vals name->id)))))
+  (let [changed (input-module/install! storage fn-defs)]
+    (exec-ctx/invalidate-graph-cache! ctx changed)))
 
 
 (defn inject-storage-query

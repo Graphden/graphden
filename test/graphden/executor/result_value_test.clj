@@ -10,86 +10,40 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
-    [graphden.storage.protocol.core :as sp]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.test-infra.exec-harness :as harness]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
-(use-fixtures :once (setup/create-container-fixture))
+(use-fixtures :once (harness/exec-fixture (str (ns-name *ns*)) ["core"]))
 
-
-(use-fixtures :each
-  (setup/create-clean-db-fixture)
-  exec/with-clean-registry)
-
-
-;; === execute-by-name Error Path Tests ===
 
 (deftest execute-by-name-error-test
-  (testing "executes function by string name"
-    (let [storage (setup/create-test-storage)
-          _ (exec/register-base-fn! :const-42 (fn [_ _] 42))
-          ;; Create base fn
-          base-fn (setup/create-base-fn! storage "const-42" :int)
-          ;; Create composed fn
-          _ (setup/create-composed-fn! storage "my-const-fn" (:id base-fn))
-          ctx (exec/create-context {:storage storage})]
-      (is (= 42 (exec/execute-by-name ctx "my-const-fn" nil)))
-      (sp/close storage)))
+  (let [ctx harness/*context*
+        root (ids/fn-id nil :my-const-fn)]
+    (setup/sync-and-invalidate! ctx harness/*storage*
+                                [{:name :my-const-fn :parent :const :bind {:value [:value 42]}}])
+    (testing "executes a prepared function by string name"
+      (is (= 42 (exec/execute-by-name (installed/prepare-branch-local ctx root) "my-const-fn" nil))))
+    (testing "throws for non-string fn-name"
+      (doseq [label [:keyword-name 123]]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"fn-name must be a string"
+              (exec/execute-by-name ctx label nil)))))
+    (testing "throws for non-existent function name"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not found"
+            (exec/execute-by-name ctx "non-existent-function" nil))))))
 
-  (testing "throws for non-string fn-name"
-    (let [storage (setup/create-test-storage)
-          ctx (exec/create-context {:storage storage})]
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                            #"fn-name must be a string"
-            (exec/execute-by-name ctx :keyword-name nil)))
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                            #"fn-name must be a string"
-            (exec/execute-by-name ctx 123 nil)))
-      (sp/close storage)))
-
-  (testing "throws for non-existent function name"
-    (let [storage (setup/create-test-storage)
-          ctx (exec/create-context {:storage storage})]
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                            #"not found"
-            (exec/execute-by-name ctx "non-existent-function" nil)))
-      (sp/close storage))))
-
-
-;; === execute-with-named-args Error Path Tests ===
 
 (deftest execute-with-named-args-error-test
-  (testing "executes with named args"
-    (let [storage (setup/create-test-storage)
-          _ (exec/register-base-fn! :add-named (setup/fn-impl [a b] (+ a b)))
-          ;; Create base fn
-          base-fn (setup/create-base-fn! storage "add-named" :int)
-          _ (setup/create-arg! storage (:id base-fn)
-                               {:name "a" :type :int :required true})
-          _ (setup/create-arg! storage (:id base-fn)
-                               {:name "b" :type :int :required true})
-          ;; Create composed fn (free args - no values set)
-          the-fn (setup/create-composed-fn! storage "my-add-named" (:id base-fn))
-          ctx (exec/create-context {:storage storage})]
-      (is (= 7 (exec/execute-with-named-args ctx (:id the-fn) {:a 3 :b 4})))
-      (sp/close storage)))
+  (let [ctx harness/*context*
+        root (ids/fn-id nil :my-comparison)]
+    (setup/sync-and-invalidate! ctx harness/*storage* [{:name :my-comparison :parent :equal?}])
+    (let [prepared (installed/prepare-branch-local ctx root)]
+      (is (true? (exec/execute-with-named-args prepared root {:a 3 :b 3})))
+      (is (false? (exec/execute-with-named-args prepared root {:a 3 :b 4})))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown argument name"
+            (exec/execute-with-named-args prepared root {:y 42}))))))
 
-  (testing "throws for unknown arg name"
-    (let [storage (setup/create-test-storage)
-          _ (exec/register-base-fn! :single-arg (setup/fn-impl [x] x))
-          ;; Create base fn
-          base-fn (setup/create-base-fn! storage "single-arg" :int)
-          _ (setup/create-arg! storage (:id base-fn)
-                               {:name "x" :type :int :required true})
-          ;; Create composed fn
-          the-fn (setup/create-composed-fn! storage "my-single-arg" (:id base-fn))
-          ctx (exec/create-context {:storage storage})]
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                            #"Unknown argument name"
-            (exec/execute-with-named-args ctx (:id the-fn) {:y 42})))
-      (sp/close storage))))
-
-
-;; === with-clean-registry Tests ===
 
 (deftest with-clean-registry-test
   ;; This NS already wires `with-clean-registry` as a `:each` fixture

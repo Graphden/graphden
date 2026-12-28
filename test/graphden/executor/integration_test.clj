@@ -1,147 +1,50 @@
 (ns graphden.executor.integration-test
-  "Integration tests for full execution flow with fn-composition.
-
-   These tests exercise the complete stack:
-   - Base function registration
-   - fn-composition sync to storage
-   - Execution with fn-usages
-   - Cache behavior under load
-   - Limit handling (depth, timeout)"
+  "Stored compositions over installed arithmetic operations."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.composition.interface :as fn-composition]
-    [graphden.executor.interface :as exec]
-    [graphden.executor.registry.interface :as registry]
     [graphden.executor.test-setup :as setup]
-    [graphden.storage.protocol.core :as sp]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.test-infra.exec-harness :as harness]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
-;; Use testcontainer for PostgreSQL
-(use-fixtures :once (setup/create-container-fixture))
+(use-fixtures :once (harness/exec-fixture (str (ns-name *ns*)) ["core"]))
 
 
-(use-fixtures :each
-  (setup/create-clean-db-fixture)
-  exec/with-clean-registry)
+(defn- number-definition
+  [label n]
+  {:name label :parent :const :bind {:value [:value n]}})
 
 
-;; === Full Execution Flow Tests ===
+(defn- operation
+  [label parent left right]
+  {:name label :parent parent
+   :bind {:nums [:list-builder {:tail :append-only :items [[:ref left] [:ref right]]}]}})
+
+
+(defn- execute
+  [label]
+  (installed/execute-branch-local harness/*context* (ids/fn-id nil label) {}))
+
 
 (deftest full-execution-with-fn-usages-test
-  (testing "executes composed functions with fn-usage references"
-    (let [storage (setup/create-test-storage)]
-      (try
-        ;; Initialize base functions
-        (registry/initialize-all! storage
-                                  [{:const {:args {:x :any}
-                                            :return-type :any
-                                            :impl (setup/fn-impl [x] x)}}
-                                   {:add {:args {:a :int :b :int}
-                                          :return-type :int
-                                          :impl (setup/fn-impl [a b] (+ a b))}}])
+  (setup/sync-and-invalidate! harness/*context* harness/*storage*
+                              [(number-definition :five-fn 5)
+                               (number-definition :three-fn 3)
+                               (number-definition :value-fn 10)
+                               (operation :sum-fn :add :five-fn :three-fn)
+                               (operation :double-fn :add :value-fn :value-fn)])
+  (testing "independent references supply the operands"
+    (is (= 8 (execute :sum-fn))))
+  (testing "two positions may refer to the same stored function"
+    (is (= 20 (execute :double-fn)))))
 
-        ;; Define composed functions using fn-composition
-        (fn-composition/sync-fns-to-storage! storage
-                                             [{:name :five-fn
-                                               :parent :const
-                                               :args {:x 5}}
-                                              {:name :three-fn
-                                               :parent :const
-                                               :args {:x 3}}
-                                              {:name :sum-fn
-                                               :parent :add
-                                               :args {:a :five-fn   ; Execute five-fn, use result
-                                                      :b :three-fn}}]) ; Execute three-fn, use result
-
-        ;; Get the sum-fn id
-        (let [sum-fn (first (sp/query-entities storage :fn {:name "sum-fn"}))
-              ctx (exec/create-context {:storage storage})
-              result (exec/execute ctx (:id sum-fn) nil)]
-          (is (= 8 result)))
-        (finally
-          (sp/close storage)))))
-
-  (testing "fn-usages are cached and reused"
-    (let [storage (setup/create-test-storage)
-          call-count (atom 0)]
-      (try
-        ;; Initialize base functions with a counting function
-        (registry/initialize-all! storage
-                                  [{:counted-const {:args {:x :any}
-                                                    :return-type :any
-                                                    :impl (setup/fn-impl [x]
-                                                                         (swap! call-count inc)
-                                                                         x)}}
-                                   {:add {:args {:a :int :b :int}
-                                          :return-type :int
-                                          :impl (setup/fn-impl [a b] (+ a b))}}])
-
-        ;; Define functions where same fn-usage is used twice
-        (fn-composition/sync-fns-to-storage! storage
-                                             [{:name :value-fn
-                                               :parent :counted-const
-                                               :args {:x 10}}
-                                              {:name :double-fn
-                                               :parent :add
-                                               :args {:a :value-fn   ; Same fn-usage
-                                                      :b :value-fn}}]) ; Same fn-usage (deduplicated)
-
-        (let [double-fn (first (sp/query-entities storage :fn {:name "double-fn"}))
-              ctx (exec/create-context {:storage storage})
-              result (exec/execute ctx (:id double-fn) nil)]
-          ;; Composition correctness only. The per-execute DRY-memo
-          ;; contract (the impl fires ONCE for two sibling refs) is
-          ;; pinned where it lives — `compile-eager-test/
-          ;; dry-memo-shares-result-across-sibling-refs-test`; this
-          ;; block used to re-assert `@call-count == 1`, a duplicate.
-          (is (= 20 result)))
-        (finally
-          (sp/close storage))))))
-
-
-;; Max-depth enforcement, per-call timeout checks, and result-cache
-;; eviction are not yet implemented in the compile executor — add
-;; integration coverage when parity lands.
-
-
-;; === Nested Composition Test ===
 
 (deftest nested-composition-test
-  (testing "nested function composition executes correctly"
-    (let [storage (setup/create-test-storage)]
-      (try
-        ;; Initialize base functions
-        (registry/initialize-all! storage
-                                  [{:multiply {:args {:a :int :b :int}
-                                               :return-type :int
-                                               :impl (setup/fn-impl [a b] (* a b))}}
-                                   {:const {:args {:x :any}
-                                            :return-type :any
-                                            :impl (setup/fn-impl [x] x)}}])
-
-        ;; Create nested composition: (2 * (3 * 4)) = 24
-        (fn-composition/sync-fns-to-storage! storage
-                                             [{:name :two
-                                               :parent :const
-                                               :args {:x 2}}
-                                              {:name :three
-                                               :parent :const
-                                               :args {:x 3}}
-                                              {:name :four
-                                               :parent :const
-                                               :args {:x 4}}
-                                              {:name :inner-mult
-                                               :parent :multiply
-                                               :args {:a :three
-                                                      :b :four}}
-                                              {:name :outer-mult
-                                               :parent :multiply
-                                               :args {:a :two
-                                                      :b :inner-mult}}])
-
-        (let [outer-fn (first (sp/query-entities storage :fn {:name "outer-mult"}))
-              ctx (exec/create-context {:storage storage})
-              result (exec/execute ctx (:id outer-fn) nil)]
-          (is (= 24 result)))
-        (finally
-          (sp/close storage))))))
+  (setup/sync-and-invalidate! harness/*context* harness/*storage*
+                              [(number-definition :two 2)
+                               (number-definition :three 3)
+                               (number-definition :four 4)
+                               (operation :inner-mult :mul :three :four)
+                               (operation :outer-mult :mul :two :inner-mult)])
+  (is (= 24 (execute :outer-mult))))

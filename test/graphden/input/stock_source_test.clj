@@ -142,3 +142,17 @@
         rows {:branch branch :fn [{:id (random-uuid)}] :slot [] :fn-slot [] :input-binding []}]
     (is (stock/bind-catalog {} (assoc rows :archive {})))
     (is (thrown? clojure.lang.ExceptionInfo (stock/bind-catalog {} (assoc rows :archive {(random-uuid) "digest"}))))))
+
+
+(deftest installed-batches-compare-complete-rows-by-identity
+  (let [a {:id (random-uuid) :constraint [1.00M]}
+        b {:id (random-uuid) :constraint [:int]}
+        expected {(:id a) a (:id b) b}
+        same? #(#'stock/same-rows? :fn expected %)]
+    (is (same? [b (assoc a :description nil)]))
+    (is (not (same? [a a])))
+    (is (not (same? [a b b])))
+    (is (not (same? [b])))
+    (is (not (same? [a (assoc b :id (random-uuid))])))
+    (is (not (same? [b (assoc a :constraint [1.0M])])))
+    (is (not (same? [a (assoc b :constraint '(:int))])))))

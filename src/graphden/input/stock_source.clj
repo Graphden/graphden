@@ -36,6 +36,18 @@
   (into {} (map (juxt :id (partial row-data entity))) rows))
 
 
+(defn- same-rows?
+  "Compare each installed identity once. A numeric or collection representation
+   requiring canonical EDN only needs to serialize the affected row."
+  [entity expected actual]
+  (let [index (by-id entity actual)]
+    (and (= (count expected) (count actual) (count index))
+         (every? (fn [[id row]]
+                   (when-let [stored (get index id)]
+                     (migration/same-edn? row stored)))
+                 expected))))
+
+
 (defn- catalog-rows?
   [rows]
   (and (sequential? rows)
@@ -119,7 +131,7 @@
                         :fn-slot (mapcat members owners)
                         :input-binding (mapcat bindings owners))]
          (when-not (and (public-rows? actual) (= (count actual) (count expected))
-                        (migration/same-edn? (by-id entity expected) (by-id entity actual)))
+                        (same-rows? entity (by-id entity expected) actual))
            (reject!))))}))
 
 
@@ -172,7 +184,7 @@
       storage installed authorize!
       (fn [rows members fields bindings]
         (when-not (and (every? #(tenancy/platform-tier? (:org-id %)) (vals rows))
-                       (migration/same-edn? (select-keys (:fns catalog) (keys rows)) (by-id :fn (vals rows))))
+                       (same-rows? :fn (select-keys (:fns catalog) (keys rows)) (vals rows)))
           (reject!))
         (verify! :fn-slot (keys rows) members)
         (verify! :input-binding (keys rows) bindings)

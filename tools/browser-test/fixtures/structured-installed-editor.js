@@ -65,7 +65,15 @@ async function selectOwner(page) {
     await header.waitFor();
     if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click();
   }
-  await page.locator(`#entity-list .entity-item[data-fn-id="${owner}"]:visible`).first().click();
+  const [response] = await Promise.all([
+    page.waitForResponse(item => new URL(item.url()).pathname === '/api/graph/layout'
+      && item.request().method() === 'POST' && item.request().postDataJSON()?.['root-id'] === owner),
+    page.locator(`#entity-list .entity-item[data-fn-id="${owner}"]:visible`).first().click(),
+  ]);
+  assert.equal(response.status(), 200);
+  const layout = await response.json();
+  assert.ok(Array.isArray(layout?.nodes) && layout.nodes.length > 0,
+    'Missing layout nodes for the selected function. Response keys ' + Object.keys(layout ?? {}).join(', '));
   await page.waitForFunction(id => window.gdStructuredInputFor?.(id)?.status === 'available', owner);
 }
 

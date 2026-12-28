@@ -5,7 +5,6 @@
     [graphden.executor.registry.core :as registry]
     [graphden.input.compile :as compile]
     [graphden.input.context :as context]
-    [graphden.input.descriptor :as descriptor]
     [graphden.input.host-callable :as host]
     [graphden.input.inheritance :as inheritance]
     [graphden.input.read-view :as view]
@@ -37,9 +36,17 @@
 (defn- handler-edge
   [storage authorize! owner]
   (let [ctx (view/collect-declaration storage owner authorize!)
-        contract (:contract (inheritance/declared-view ctx owner))
+        ;; Two distinct fields may share a name before the owner's bindings
+        ;; are applied. Select by physical path, then verify the public route
+        ;; and the full effective type after detaching just that occurrence.
+        ports (context/call-with-types
+                ctx
+                #(into #{} (comp (mapcat (fn [id] (:fields (inheritance/declaration ctx id))))
+                                 (filter (comp ring-contract? :type))
+                                 (map :id))
+                       (inheritance/declaration-order ctx owner)))
         [edge & others] (filter #(and (empty? (:scope-path %)) (= 1 (count (:target-path %)))
-                                      (ring-contract? (:type (descriptor/find-node contract (:target-path %)))))
+                                      (ports (first (:target-path %))))
                                 (view/owner-bindings storage owner authorize!))]
     (when-not (and edge (empty? others) (= "ref" (:expression-kind edge)) (uuid? (:ref-fn-id edge))
                    (not-any? some? (map edge [:type-override-fn-id :public-name :resolver-fn-id :required :terminal])))

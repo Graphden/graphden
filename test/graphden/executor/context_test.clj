@@ -1,19 +1,21 @@
 (ns ^:serial graphden.executor.context-test
   "Tests for `graphden.executor.context/create-context` — validation,
    defaults, and `current-time-ms`."
-  ;; `^:serial`: `delta-recompile-takes-the-cache-on-a-cloud-shaped-ctx` and
-  ;; `cold-ctx-type-refresh-primes-the-graph-cache` assert DELTAS of the
-  ;; process-global `:registry/*` counters (`counters/snapshot`). Under the
-  ;; parallel runner any concurrent test's recompile bumps the same counters
-  ;; — the gate saw `delta-recompile` 2 for an expected 1.
+  ;; Invalidation tests assert deltas of process-global `:registry/*`
+  ;; counters. Concurrent graph edits would change those counters.
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.compile.deps :as deps]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.context :as ctx]
     [graphden.executor.interface :as exec]
+    [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.compile :as compile]
+    [graphden.input.read-view :as view]
+    [graphden.packages.owned :as owned]
     [graphden.storage.protocol.core :as sp]
     [graphden.util.counters :as counters]))
 
@@ -133,95 +135,95 @@
     (is (nil? (ctx/invalidate-graph-cache! {})))))
 
 
-(deftest invalidate-delta-only-recompiles-affected
-  (testing "passing changed-fn-ids to invalidate-graph-cache! preserves entries OUTSIDE the blast radius — fn-ids unrelated to the change keep the same compiled closure object instead of being recompiled from scratch (legacy 1-arity path threw the whole map away)."
-    (let [storage (setup/create-test-storage)]
-      (try
-        (setup/setup-add-function! storage)
-        (let [c (exec/create-context {:storage storage})
-              ;; Force initial registry build via the lazy fallback,
-              ;; then capture the per-fn closures and the reverse-deps
-              ;; index for comparison after the delta call.
-              reg-before ((requiring-resolve
-                            'graphden.executor.compile-runtime/registry)
-                          c)
-              deps-before (some-> c :compile-deps deref)
-              ;; Touch a single fn-id that the test storage does NOT
-              ;; have — the blast set is empty, so every entry must
-              ;; be reused as-is. This is the cleanest signal that
-              ;; the delta path didn't accidentally drop the world.
-              novel-id (random-uuid)]
-          (is (some? reg-before) "registry got built")
-          (is (some? deps-before) ":compile-deps populated alongside :compiled-registry")
-          (is (pos? (count reg-before)) "test storage has at least one compilable fn")
-          (ctx/invalidate-graph-cache! c #{novel-id})
-          (let [reg-after @(:compiled-registry c)]
-            (is (some? reg-after) "registry stays populated after delta invalidation")
-            (is (= (set (keys reg-before)) (set (keys reg-after)))
-                "no entries were dropped")
-            (is (every? (fn [k]
-                          (identical? (get reg-before k) (get reg-after k)))
-                        (keys reg-before))
-                "untouched fn-ids preserve their compiled closure objects (no recompile)")))
-        (finally
-          (sp/close storage))))))
+(defn- stored-function-fixture!
+  [storage]
+  (let [name (str "context-native-" (random-uuid))
+        key (keyword name)
+        impl (fn [_ _] 3)
+        definition {:name key :input {} :return-type :int :effects #{}
+                    :execution #{:jvm-server} :impl impl}
+        {:keys [native-signatures records]} (registry/prepare-native-declarations!
+                                              {key definition} setup/primitive-fn-ids nil)
+        [base-id {:keys [physical-abi]}] (first native-signatures)]
+    (doseq [row records :when (and (= :fn (:kind row)) (not= base-id (:id row)))]
+      (sp/create-entity storage :fn (dissoc row :kind :namespace)))
+    (setup/create-derived! storage {:id base-id :name name :parent-ids []
+                                    :return-type-fn-id (:return-type-id physical-abi)})
+    (owned/record-owned-impls! {base-id impl})
+    {:base-id base-id
+     :fn-id (:id (setup/create-composed-fn! storage (str name "-child") base-id))
+     :context (exec/create-context {:storage storage
+                                    :base-fns (with-meta {key impl} {::owned/native-signatures native-signatures})})}))
+
+
+(defn- execute-stored
+  [context fn-id]
+  (let [invoke (source/with-context-snapshot
+                 context (:storage context)
+                 (fn [storage authorize!]
+                   (:invoke (compile/compile-boot-stored
+                              (:base-fns context) (view/collect storage fn-id authorize!) fn-id))))]
+    (exec/execute (assoc context ::runtime/named-root [fn-id invoke]) fn-id {})))
+
+
+(deftest invalidate-delta-preserves-unrelated-dependencies
+  (let [storage (setup/create-test-storage)]
+    (try
+      (let [{:keys [base-fn composed-fn]} (setup/setup-add-function! storage)
+            c (exec/create-context {:storage storage})]
+        (runtime/rebuild! c)
+        (let [before @(:compile-deps c)
+              counters-before (counters/snapshot)]
+          (is (contains? (get-in before [:forward-deps (:id composed-fn)]) (:id base-fn)))
+          (ctx/invalidate-graph-cache! c #{(random-uuid)})
+          (is (= 1 (get (counters/delta-since counters-before) :registry/delta-recompile 0)))
+          (is (= before @(:compile-deps c)))))
+      (finally
+        (sp/close storage)))))
 
 
 (deftest invalidate-delta-blast-radius
-  (testing "delta invalidation walks reverse-deps. Touching a child fn leaves its parent untouched (parent never depends on the child); touching the parent forces every descendant to recompile (closures inherited bindings, and `:produces-callable?`-style flags baked from the parent's rich-type entry)."
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [{:keys [base-fn composed-fn]} (setup/setup-add-function! storage)
-              c (exec/create-context {:storage storage})
-              before ((requiring-resolve
-                        'graphden.executor.compile-runtime/registry) c)
-              base-id (:id base-fn)
-              composed-id (:id composed-fn)
-              base-before (get before base-id)
-              composed-before (get before composed-id)]
-          (is (some? base-before) "base-fn closure compiled at startup")
-          (is (some? composed-before) "composed-fn closure compiled at startup")
-
-          ;; Touch the CHILD: parent must keep its closure (no
-          ;; reverse-dep edge child → parent), child gets recompiled.
-          (ctx/invalidate-graph-cache! c #{composed-id})
-          (let [after-child @(:compiled-registry c)]
-            (is (identical? base-before (get after-child base-id))
-                "base-fn closure unchanged when only the child mutates")
-            (is (not (identical? composed-before (get after-child composed-id)))
-                "composed-fn closure DID get recompiled (its bindings or own row mutated)"))
-
-          ;; Touch the PARENT: every descendant must also be
-          ;; recompiled because they inherit the parent's bindings.
-          (let [reg-mid @(:compiled-registry c)
-                composed-mid (get reg-mid composed-id)]
-            (ctx/invalidate-graph-cache! c #{base-id})
-            (let [after-parent @(:compiled-registry c)]
-              (is (not (identical? composed-mid (get after-parent composed-id)))
-                  "descendant recompiled when parent mutates (reverse-dep walk)"))))
-        (finally
-          (sp/close storage))))))
+  (let [storage (setup/create-test-storage)]
+    (try
+      (let [{:keys [base-fn composed-fn]} (setup/setup-add-function! storage)
+            base-id (:id base-fn)
+            child-id (:id composed-fn)
+            grandchild-id (:id (setup/create-composed-fn! storage "delta-grandchild" child-id))
+            c (exec/create-context {:storage storage})]
+        (runtime/rebuild! c)
+        (let [{:keys [reverse-deps]} @(:compile-deps c)]
+          (is (= #{child-id grandchild-id} (deps/transitive-blast reverse-deps #{child-id})))
+          (is (= #{base-id child-id grandchild-id} (deps/transitive-blast reverse-deps #{base-id}))))
+        (doseq [[seed affected] [[child-id 2] [base-id 3]]]
+          (let [before (counters/snapshot)]
+            (ctx/invalidate-graph-cache! c #{seed})
+            (let [delta (counters/delta-since before)]
+              (is (= 1 (get delta :registry/delta-seed-fns)))
+              (is (= affected (get delta :registry/delta-recompiled-fns)))))))
+      (finally
+        (sp/close storage)))))
 
 
 (deftest invalidate-delta-purges-deleted-fn-ids
-  (testing "when a fn-id named in `changed-fn-ids` no longer has a row in storage (just got deleted), `delta-recompile!` must dissoc its stale closure from `:compiled-registry` — otherwise the next `execute` would find a closure for a fn that no longer exists and throw a confusing error from inside the compiled code rather than the clean fn-not-found path."
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [{:keys [composed-fn]} (setup/setup-add-function! storage)
-              c (exec/create-context {:storage storage})
-              _ (exec/execute c (:id composed-fn) {:a 1 :b 2})
-              before @(:compiled-registry c)
-              gone-id (:id composed-fn)]
-          (is (contains? before gone-id)
-              "registry has the composed fn before deletion")
-          (sp/delete-entity storage :fn gone-id)
-          ;; Caller names the deleted id; delta path runs.
-          (ctx/invalidate-graph-cache! c #{gone-id})
-          (let [after @(:compiled-registry c)]
-            (is (not (contains? after gone-id))
-                "deleted fn's stale closure was dissoc'd from the registry")))
-        (finally
-          (sp/close storage))))))
+  (let [storage (setup/create-test-storage)]
+    (try
+      (let [{:keys [base-id fn-id context]} (stored-function-fixture! storage)]
+        (runtime/rebuild! context)
+        (is (= 3 (execute-stored context fn-id)))
+        (is (contains? (get-in @(:compile-deps context) [:reverse-deps base-id]) fn-id))
+        (sp/delete-entity storage :fn fn-id)
+        (ctx/invalidate-graph-cache! context #{fn-id})
+        (let [{:keys [forward-deps reverse-deps]} @(:compile-deps context)]
+          (is (not (contains? forward-deps fn-id)))
+          (is (not (contains? (get reverse-deps base-id) fn-id))))
+        (is (= {:type :input/unresolved-contract :code :missing-stored-input-dependency}
+               (try
+                 (execute-stored context fn-id)
+                 (catch clojure.lang.ExceptionInfo error
+                   (ex-data error)))))
+        (is (= 3 (execute-stored context base-id))))
+      (finally
+        (sp/close storage)))))
 
 
 (deftest invalidate-full-clear-on-empty-fn-ids
@@ -310,30 +312,27 @@
 
 
 (deftest delta-recompile-takes-the-cache-on-a-cloud-shaped-ctx
-  (testing "a delta recompile uses the primed `:graph-cache` instead of re-reading the whole graph — ALSO when `(:storage ctx)` is the addon's org-scoped handle and not the privileged `:compile-storage`. The cache is the full org-agnostic graph on every deployment (`splice-reads-through-the-privileged-handle`), so demanding the two handles be the same object only made every cloud write pay a full graph read: 1.7 s of a 1.85 s merge on production."
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [{:keys [composed-fn]} (setup/setup-add-function! storage)
-              composed-id (:id composed-fn)
-              c (assoc (exec/create-context {:storage storage})
-                       :compile-storage storage)
-              _ (exec/execute c composed-id {:a 1 :b 2})
-              before-closure (get @(:compiled-registry c) composed-id)
-              scoped (assoc c :storage (blind-storage))
-              before (counters/snapshot)]
-          (is (some? @(:graph-cache c)) "the compile primed the cache")
-          (ctx/invalidate-graph-cache! scoped #{composed-id})
+  (let [storage (setup/create-test-storage)]
+    (try
+      (let [{:keys [base-id fn-id context]} (stored-function-fixture! storage)
+            context (assoc context :compile-storage storage)
+            scoped (assoc context :storage (blind-storage))]
+        (runtime/rebuild! context)
+        (is (some? @(:graph-cache context)))
+        (is (= 3 (execute-stored context fn-id)))
+        (sp/update-entity storage :fn fn-id {:description "Updated through the privileged graph"})
+        (let [before (counters/snapshot)]
+          (ctx/invalidate-graph-cache! scoped #{fn-id})
           (let [delta (counters/delta-since before)]
-            (is (= 1 (get delta :registry/delta-recompile 0)) "it WAS a delta")
-            (is (zero? (get delta :registry/delta-read-graph 0))
-                "and it did not read the graph out of storage")
-            (is (zero? (get delta :registry/delta-fell-back-to-rebuild 0))))
-          (is (not (identical? before-closure (get @(:compiled-registry c) composed-id)))
-              "the changed fn was recompiled from the cached graph")
-          (is (= 3 (exec/execute scoped composed-id {:a 1 :b 2}))
-              "and still runs"))
-        (finally
-          (sp/close storage))))))
+            (is (= 1 (get delta :registry/delta-recompile 0)))
+            (is (zero? (get delta :registry/delta-read-graph 0)))
+            (is (zero? (get delta :registry/delta-fell-back-to-rebuild 0)))))
+        (is (= "Updated through the privileged graph"
+               (some #(when (= fn-id (:id %)) (:description %)) (:fns @(:graph-cache context)))))
+        (is (contains? (get-in @(:compile-deps context) [:forward-deps fn-id]) base-id))
+        (is (= 3 (execute-stored context fn-id))))
+      (finally
+        (sp/close storage)))))
 
 
 (deftest cold-ctx-type-refresh-primes-the-graph-cache

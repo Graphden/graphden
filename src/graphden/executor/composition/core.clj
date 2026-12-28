@@ -149,12 +149,10 @@
 (defn expected-record-graph
   "Resolve package records to writer input without reading or publishing rows."
   [records ns-id-map]
-  (let [{:keys [slot fn-slot binding binding-list-item] function-row :fn} (group-records-by-kind records)]
+  (let [{:keys [slot fn-slot] function-row :fn} (group-records-by-kind records)]
     {:fns (prep-fn-rows function-row ns-id-map)
      :slots (strip-kind slot)
-     :fn-slots (strip-kind fn-slot)
-     :bindings (strip-kind binding)
-     :list-items (strip-kind binding-list-item)}))
+     :fn-slots (strip-kind fn-slot)}))
 
 
 (def ^:dynamic *before-write*

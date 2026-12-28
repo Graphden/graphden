@@ -92,7 +92,7 @@
                         (let [path (str "resources/packages/" name "/" module "/fns.edn")
                               source (get structured-modules path)]
                           (is (some? source) path)
-                          (:fns source))) modules))
+                          (map #(assoc % :namespace (:namespace source)) (:fns source)))) modules))
             selected)))
 
 

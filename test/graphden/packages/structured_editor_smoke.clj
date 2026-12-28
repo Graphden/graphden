@@ -151,7 +151,7 @@
         catalog (:stock-catalog registered)
         token (str (random-uuid))
         ctx (assoc (context/create-context {:storage storage :base-fns (:base-fns registered)})
-                   :stock-source (installed/bind-catalog storage catalog)
+                   :stock-source (installed/bind-installation storage catalog registered)
                    :auth-provider (auth/single-token-provider token))]
     (is (= (:fn catalog) (ig/init-key :exec/fn-entities (assoc opts :base-fns registered))))
     (is (seq (get-in ctx [:stock-source :browser-inputs])))

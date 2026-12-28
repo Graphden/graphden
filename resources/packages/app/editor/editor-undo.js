@@ -293,20 +293,11 @@ function gdUndoRecordExtendInPlace(name, nsId, arg, parentId) {
     undo: async () => {
       const id = await gdUndoFindFnId(name, nsId);
       if (!id) return { ok: false, error: 'the fn is already gone' };
-      let back;
-      if (arg['item-id']) {
-        const item = lookups?.itemByItemId?.get(arg['item-id']);
-        if (item && item['ref-fn-id'] !== id) return { ok: false, error: 'the item was rebound since' };
-        back = await authFetch(API.api_sequence_item_item_id(arg['item-id']), {
-          method: 'PUT', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ref: parentId }) });
-      } else {
         const b = await _gdUndoBindingOf(arg['fn-id'], arg['slot-id']);
         if (!b?.id) return { ok: false, error: 'the binding is already gone' };
         if (b['ref-fn-id'] !== id) return { ok: false, error: 'the slot was rebound since' };
-        back = await authMutate('PUT', API.api_entities_type_id('binding', b.id),
+        const back = await authMutate('PUT', API.api_entities_type_id('binding', b.id),
                                 'ref-fn-id=' + encodeURIComponent(parentId));
-      }
       const u = await _gdUndoResult(back);
       if (!u.ok) return u;
       const r = await authMutate('DELETE', API.api_entities_type_id('fn', id));
@@ -551,100 +542,6 @@ function gdUndoRecordBindingDeleted(prev) {
   });
 }
 
-// The items of every sequence binding of `fnId`, position-sorted.
-function _gdUndoSeqItems(fnId) {
-  if (typeof lookups === 'undefined' || !lookups?.bindingsByFn) return [];
-  const out = [];
-  for (const b of (lookups.bindingsByFn.get(fnId) || [])) {
-    for (const it of (lookups.itemsByBinding?.get(b.id) || [])) out.push(it);
-  }
-  return out.sort((a, b) => (a.position || 0) - (b.position || 0));
-}
-
-function _gdUndoSameItem(it, body) {
-  if (body.ref) return it['ref-fn-id'] === body.ref;
-  return _gdUndoWireValue(it.value) === _gdUndoWireValue(body.value);
-}
-
-// An appended (or inserted) item: undo deletes the item that carries what
-// was appended, at the position it went to (the newest match otherwise).
-function gdUndoRecordSeqAppend(fnId, body) {
-  if (!fnId || !body) return;
-  gdUndoRecord({
-    label: 'Appended an item',
-    undo: async () => {
-      const items = _gdUndoSeqItems(fnId);
-      const at = (typeof body.position === 'number') ? items[body.position] : null;
-      const hit = (at && _gdUndoSameItem(at, body)) ? at
-        : [...items].reverse().find((it) => _gdUndoSameItem(it, body));
-      if (!hit?.id) return { ok: false, error: 'the list changed since' };
-      const r = await authMutate('DELETE', API.api_sequence_item_item_id(hit.id));
-      const res = await _gdUndoResult(r);
-      if (res.ok) await _gdUndoReloadBindings();
-      return res;
-    },
-  });
-}
-
-// A removed item: undo appends it back at its old position.
-function gdUndoRecordSeqRemoved(item) {
-  if (!item) return;
-  const binding = (typeof lookups !== 'undefined' && lookups?.bindingMap)
-    ? lookups.bindingMap.get(item['binding-id']) : null;
-  const fnId = binding?.['fn-id'];
-  if (!fnId) return;
-  const body = item['ref-fn-id'] ? { ref: item['ref-fn-id'] } : { value: item.value };
-  if (typeof item.position === 'number') body.position = item.position;
-  gdUndoRecord({
-    label: 'Removed an item',
-    undo: async () => {
-      const r = await authFetch(API.api_sequence_append_fn_id(fnId), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body) });
-      const res = await _gdUndoResult(r);
-      if (res.ok) await _gdUndoReloadBindings();
-      return res;
-    },
-  });
-}
-
-// An item's value edit: undo writes the old value back.
-function gdUndoRecordSeqValue(itemId, oldValue, newValue) {
-  if (!itemId) return;
-  gdUndoRecord({
-    label: 'Changed an item',
-    verify: async () => {
-      const cur = (typeof lookups !== 'undefined' && lookups?.itemByItemId) ? lookups.itemByItemId.get(itemId) : null;
-      return (cur && _gdUndoWireValue(cur.value) !== _gdUndoWireValue(newValue)) ? 'the item changed again since' : null;
-    },
-    undo: async () => {
-      const r = await authFetch(API.api_sequence_item_item_id(itemId), {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ value: oldValue }) });
-      const res = await _gdUndoResult(r);
-      if (res.ok) await _gdUndoReloadBindings();
-      return res;
-    },
-  });
-}
-
-// A move: undo moves the item back the other way.
-function gdUndoRecordSeqMove(itemId, direction) {
-  if (!itemId || !direction) return;
-  const back = direction === 'up' ? 'down' : 'up';
-  gdUndoRecord({
-    label: 'Moved an item ' + direction,
-    undo: async () => {
-      const r = await authFetch(API.api_sequence_move_item_id(itemId), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ direction: back }) });
-      const res = await _gdUndoResult(r);
-      if (res.ok) await _gdUndoReloadBindings();
-      return res;
-    },
-  });
-}
-
 // --- keyboard ---------------------------------------------------------------
 
 if (typeof registerShortcut === 'function') {
@@ -678,7 +575,3 @@ window.gdUndoRecordRename = gdUndoRecordRename;
 window.gdUndoRecordNsMove = gdUndoRecordNsMove;
 window.gdUndoRecordBindingWrite = gdUndoRecordBindingWrite;
 window.gdUndoRecordBindingDeleted = gdUndoRecordBindingDeleted;
-window.gdUndoRecordSeqAppend = gdUndoRecordSeqAppend;
-window.gdUndoRecordSeqRemoved = gdUndoRecordSeqRemoved;
-window.gdUndoRecordSeqValue = gdUndoRecordSeqValue;
-window.gdUndoRecordSeqMove = gdUndoRecordSeqMove;

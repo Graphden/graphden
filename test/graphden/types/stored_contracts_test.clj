@@ -2,7 +2,6 @@
   "Cold registry, type API and layout projections of stored execution contracts."
   (:require
     [clojure.test :refer [deftest is use-fixtures]]
-    [graphden.crud.entities.seq :as sequence]
     [graphden.crud.types-api :as types-api]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.registry.core :as registry]
@@ -56,7 +55,7 @@
            (get-in (types-api/rich-types-with-type-rows ctx) [:holder :return])))))
 
 
-(deftest collection-layout-kind-and-sequence-editing-share-the-stored-shape
+(deftest collection-layout-kind-follows-the-stored-shape
   (doseq [[shape kind] [[[:list callback] :sequence]
                         [[:map :keyword callback] :jsonb]]]
     (let [graph (graph-of [{:name :source :namespace "user" :args {:handlers {:type shape}}}
@@ -67,15 +66,10 @@
           slot-id (ids/slot-id owner :handlers)
           views (data/derive-fn-slot-views graph)
           source-row (first (filter #(and (= owner (:fn-id %)) (= slot-id (:slot-id %))) views))
-          renamed-row (first (filter #(and (= renamed (:fn-id %)) (= "events" (:name %))) views))
-          binding (sequence/find-sequence-binding {:graph-cache (atom graph)} renamed)]
+          renamed-row (first (filter #(and (= renamed (:fn-id %)) (= "events" (:name %))) views))]
       (is (= kind (:type source-row)))
       (is (= kind (:type renamed-row)))
-      (is (= (= :sequence kind) (bindings/sequence-anchor? renamed-row)))
-      (if (= :sequence kind)
-        (do (is (= {:fn-id renamed :slot-id slot-id} (select-keys binding [:fn-id :slot-id])))
-            (is (= (first (filter #(= renamed (:fn-id %)) (:bindings graph))) binding)))
-        (is (nil? binding))))))
+      (is (= (= :sequence kind) (bindings/sequence-anchor? renamed-row))))))
 
 
 (deftest missing-or-cyclic-type-identities-carry-no-browser-proof

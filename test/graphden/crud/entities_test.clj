@@ -524,48 +524,6 @@
         (finally (sp/close storage))))))
 
 
-;; ============================================================================
-;; resolve-sequence-payload
-;; ============================================================================
-
-(deftest resolve-sequence-payload-test
-  (let [storage (setup/create-test-storage)]
-    (try
-      (testing ":ref → ref-fn-id"
-        (let [u (random-uuid)]
-          (is (= {:ref-fn-id u}
-                 (entities/resolve-sequence-payload storage {:ref (str u)})))))
-
-      (testing "a malformed :ref throws a MAPPED 400, not a bare UUID exception"
-        ;; Untrusted client JSON — `UUID/fromString` on a non-UUID used to
-        ;; leak an IllegalArgumentException up as a 500. Now it's a typed
-        ;; :validation-error (family-mapped to 400 in web.errors).
-        (let [ex (try (entities/resolve-sequence-payload storage {:ref "not-a-uuid"})
-                      (catch clojure.lang.ExceptionInfo e e))]
-          (is (instance? clojure.lang.ExceptionInfo ex))
-          (is (= :validation-error/invalid-uuid (:type (ex-data ex)))))
-        (is (thrown? clojure.lang.ExceptionInfo
-              (entities/resolve-sequence-payload storage {:ref 12345}))
-            "a non-string :ref (JSON number) is rejected too, not NPE/500"))
-
-      (testing ":value — plain literal, and the keyword-literal wire form"
-        (is (= {:value 7} (entities/resolve-sequence-payload storage {:value 7})))
-        (is (= {:value :kw :literal true}
-               (entities/resolve-sequence-payload storage {:value ":kw"}))))
-
-      (testing "a bare :ref-name is refused — it resolved to an arbitrary
-                fn when the name lives in several namespaces"
-        (setup/create-base-fn! storage "rsp-target")
-        (let [ex (try (entities/resolve-sequence-payload storage {:ref-name "rsp-target"})
-                      (catch clojure.lang.ExceptionInfo e e))]
-          (is (= :sequence-op/invalid-body (:type (ex-data ex))))))
-
-      (testing "a body with neither :ref nor :value throws"
-        (is (thrown? clojure.lang.ExceptionInfo
-              (entities/resolve-sequence-payload storage {}))))
-      (finally (sp/close storage)))))
-
-
 (deftest create-entity-vault-put-capability-gate-test
   ;; Followup-A6: any direct attempt to create a fn-def with
   ;; `parent-ids` touching one of the admin-only WRITE vault

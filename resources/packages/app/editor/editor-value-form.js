@@ -277,12 +277,6 @@ async function saveFormValue(arg, hostEl, opts) {
     return { ok: false, error: collected.errors[0] || 'Invalid value.' };
   }
   const value = collected.value;
-  if (arg?.['item-id']) {
-    if (typeof putSequenceItemValue === 'function') {
-      return await putSequenceItemValue(arg['item-id'], value);
-    }
-    return { ok: false, error: 'Cannot save — editor not ready.' };
-  }
   if (typeof writeBindingFields === 'function') {
     const fields = { value: JSON.stringify(value) };
     if (opts?.as && typeof resolveTypeFnIdByName === 'function') {

@@ -339,37 +339,28 @@ function load(opts = {}) {
     assert(calls[1][2] === 'fn-id=f1&slot-id=s1&ref-fn-id=other', 'POST with the ref: ' + calls[1][2]);
   });
 
-  await test('sequence recorders: append → delete the matching item; remove → append back; value; move', async () => {
+  await test('undo restores the exact ordered input, including duplicates, under the committed version', async () => {
     const calls = [];
-    const items = [{ id: 'i1', 'binding-id': 'b1', position: 0, value: 1 }, { id: 'i2', 'binding-id': 'b1', position: 1, value: 7 }];
-    const t = load({
-      lookups: { bindingsByFn: new Map([['f1', [{ id: 'b1', 'fn-id': 'f1', 'slot-id': 's1' }]]]),
-                 itemsByBinding: new Map([['b1', items]]),
-                 itemByItemId: new Map(items.map((it) => [it.id, it])),
-                 bindingMap: new Map([['b1', { id: 'b1', 'fn-id': 'f1', 'slot-id': 's1' }]]) },
-      authMutate: async (method, url, body) => { calls.push([method, url, body]); return { status: 200 }; },
-      authFetch: async (url, opts) => { calls.push([opts?.method || 'GET', url, opts?.body]); return { status: 200 }; },
-    });
-    t.ctx.API.api_sequence_item_item_id = (id) => '/api/sequence/item/' + id;
-    t.ctx.API.api_sequence_append_fn_id = (id) => '/api/sequence/append/' + id;
-    t.ctx.API.api_sequence_move_item_id = (id) => '/api/sequence/move/' + id;
-    t.ctx.loadGraphData = async () => {};
-    t.ctx.gdUndoRecordSeqAppend('f1', { value: 7 });
-    assert(await t.ctx.gdUndoLast() === true, 'undone');
-    assert(calls[0][0] === 'DELETE' && calls[0][1] === '/api/sequence/item/i2', 'the newest item carrying 7 is deleted: ' + JSON.stringify(calls[0]));
-    t.ctx.gdUndoRecordSeqAppend('f1', { value: 99 });
-    assert(await t.ctx.gdUndoLast() === false, 'no item carries 99 → refused');
-    t.ctx.gdUndoRecordSeqRemoved({ id: 'i1', 'binding-id': 'b1', position: 0, value: 1 });
-    assert(await t.ctx.gdUndoLast() === true, 'undone');
-    assert(calls[1][0] === 'POST' && calls[1][1] === '/api/sequence/append/f1' && JSON.parse(calls[1][2]).position === 0,
-           'appended back at its old position: ' + JSON.stringify(calls[1]));
-    t.ctx.gdUndoRecordSeqValue('i1', 1, 5);
-    items[0].value = 5;
-    assert(await t.ctx.gdUndoLast() === true, 'undone');
-    assert(calls[2][0] === 'PUT' && JSON.parse(calls[2][2]).value === 1, 'old item value written back: ' + JSON.stringify(calls[2]));
-    t.ctx.gdUndoRecordSeqMove('i2', 'up');
-    assert(await t.ctx.gdUndoLast() === true, 'undone');
-    assert(calls[3][1] === '/api/sequence/move/i2' && JSON.parse(calls[3][2]).direction === 'down', 'moved back down: ' + JSON.stringify(calls[3]));
+    const {ctx} = load();
+    ctx.API.api_structured_input_preview = '/preview';
+    ctx.API.api_structured_input_apply = '/apply';
+    ctx.authFetch = async (url, opts) => {
+      calls.push([url, JSON.parse(opts.body)]);
+      return {ok: true, json: async () => ({ok: true, 'expected-version': 'v2', 'expected-state': 'basis'})};
+    };
+    ctx.loadGraphData = async () => {};
+    vm.runInContext(fs.readFileSync(path.join(__dirname,
+      '../../resources/packages/app/editor/editor-edit-structured-input.js'), 'utf8'), ctx);
+    const previous = ['vector', [['int', 3], ['int', 1], ['int', 3]]];
+    ctx.recordStructuredUndo({action: 'edit', 'fn-id': 'owner'},
+      {committed: true, 'binding-id': 'labels', 'version-id': 'v2'},
+      {editValue: previous, editValueFormat: 'tagged'}, 'labels');
+    assert(await ctx.gdUndoLast(), 'undone');
+    assert(calls.length === 2 && calls[0][0] === '/preview' && calls[1][0] === '/apply', 'preview before write');
+    const command = calls[1][1];
+    assert(command['expected-state'] === 'basis' && command['expected-version'] === 'v2', 'checked write');
+    assert(command['binding-id'] === 'labels' && command['value-format'] === 'tagged' &&
+      JSON.stringify(command.value) === JSON.stringify(previous), 'preserved list');
   });
 
   console.log(failures === 0

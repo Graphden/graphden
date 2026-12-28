@@ -274,7 +274,7 @@ function enterArgValueEditMode(arg, anchorEl) {
   // typed child fn is for when the narrower interface is to be REUSED.
   // Not offered on a list item (items share the slot's type).
   let chosenAs = '';
-  const offerAs = isWideSlotType(expected) && !arg['item-id'];
+  const offerAs = isWideSlotType(expected);
   openInlineEditPopover({
     anchorEl,
     ariaLabel: 'Edit arg value',
@@ -598,28 +598,6 @@ async function writeBindingFields(arg, fields, opts) {
   }
 }
 
-// PUT /api/sequence/item/:id with a JSON `{value}` body — the
-// in-place edit counterpart of the append / remove helpers. Returns
-// `{ok, error?}`.
-async function putSequenceItemValue(itemId, value) {
-  if (!itemId) return { ok: false, error: 'No sequence item.' };
-  const prev = lookups?.itemByItemId ? (lookups.itemByItemId.get(itemId) || null) : null;
-  try {
-    const r = await authFetch(API.api_sequence_item_item_id(itemId), {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ value: value })
-    });
-    if (r?.ok && prev && typeof gdUndoRecordSeqValue === 'function') {
-      gdUndoRecordSeqValue(itemId, prev.value, value);
-    }
-    return r?.ok ? { ok: true } : { ok: false, error: await responseError(r) };
-  } catch (err) {
-    console.error('binding save fetch threw', err);
-    return { ok: false, error: 'Save failed — network error.' };
-  }
-}
-
 // --- arg rename (Phase 1) ---
 //
 // Edge-label click → rename the arg row whose `fn-id` is the root.
@@ -665,23 +643,9 @@ function enterArgRenameEditMode(arg, anchorEl, displayLabel) {
 }
 
 
-// Use-site delete — clears the value feeding a fn-card's grey
-// header. Two paths depending on the row's storage:
-//   - sequence item (item-id present)  → DELETE /api/sequence/item/:id
-//     (one item drops out of the chain)
-//   - plain binding (binding-id present) → DELETE /api/entities/binding/:id
-//     (the override is removed; the slot reverts to whatever the
-//     parent chain provides, falling back to free-arg)
-// Confirmation prompt warns about the "becomes free-arg" outcome
-// so the user knows the slot won't keep its current value.
 async function deleteUseSiteBinding(arg) {
   if (!arg) return false;
   if (typeof isAuthenticated === 'function' && !isAuthenticated()) return false;
-  const itemId = arg['item-id'];
-  if (itemId) {
-    if (!confirm('Remove this sequence item?')) return false;
-    return await removeSequenceItem(itemId);
-  }
   const bindingId = arg['binding-id'];
   if (!bindingId) return false;
   if (!confirm('Remove this value? The slot will revert to a free-arg '

@@ -3,13 +3,10 @@
    {:name :_anon-38b112b5f3631355, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/some?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.editor/_partial-row-actions-edit-block-reason-str]}}
    {:name :_anon-a946f5c7d20728b5, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :data-fn-id], :value [:ref :app.editor/_partial-row-actions-fn-id-str], :map [:value {:role "toolbar", :class "row-actions-content", :aria-label "Row actions", :data-context "root-row"}]}}
    {:name :_anon-e669daa61f46d5d6, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "false"], :a [:ref :app.editor/_partial-row-actions-owned-str]}}
-   {:name :_anon-cf10bf577f3f1e65, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}, :param-name {:type :text, :description nil, :required true}}, :parent :web.crud/query-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:param-name [:value "seq-last"]}, :configure {[:request] {}}}
-   {:name :_anon-536e685be6bda80c, :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}, :param-name {:type :text, :description nil, :required true}}, :parent :web.crud/query-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:param-name [:value "seq-first"]}, :configure {[:request] {}}}
    {:name :_anon-78ff591a2550f3d4, :input {:map {:type :jsonb, :description "Map to enumerate.", :required true}}, :parent :core.collections/keys, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:ref :app.editor/_anon-7fd080dd248bb661]}}
    {:name :_anon-61e68ced50dc9b1e, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:value {:type "button", :class "action-icon", :aria-label "Inheritance…", :data-action "inheritance-intent"}], :value [:ref :app.editor/_partial-row-actions-inheritance-command], :key [:value :data-inheritance-command]}}
    {:name :_anon-c084d7dc3ca6004c, :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}, :parent :core.logic/equal?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:b [:value "false"], :a [:ref :app.editor/_partial-row-actions-show-open-str]}}
    {:name :_anon-b1abad2e9a6f29a9, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:map [:value {:type "button", :class "action-icon action-icon-disabled", :aria-label "Service settings — has free args", :data-action "service-settings", :aria-disabled "true"}], :key [:value :title], :value [:ref :app.editor/_partial-row-actions-service-blocked-reason-str]}}
-   {:name :_anon-afbd38948c71acd0, :input {:request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}, :value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :param-name {:type :text, :description nil, :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}, :parent :web.crud/query-param, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:param-name [:value "seq-item"]}, :configure {[:request] {}}}
    {:name :_anon-442094398f79935f, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :app.editor/_partial-row-actions-svc-blocking-names]}}
    {:name :_anon-659be07e4cab82f1, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :app.editor/_partial-row-actions-open-href], :map [:value {:class "open-in-new-tab action-icon", :title "Open in new tab", :target "_blank", :aria-label "Open in new tab", :data-action "open"}], :key [:value :href]}}
    {:name :_anon-408194829f841ab5, :input {:coll {:type :sequence, :description "Collection of items to stringify and concatenate (each `str`'d before joining).", :required true}, :separator {:type :text, :description "Inserted between every pair. Defaults to empty.", :required false}}, :parent :core.strings/str-join, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:separator [:value ""], :coll [:list-builder {:tail :append-only, :items [[:value "Can't make a service — fn has free args: "] [:ref :app.editor/_partial-row-actions-svc-names-text] [:value ". Bind them in a derived fn-def first."]]}]}}
@@ -104,24 +101,6 @@
    :input {:request {:type [:union :null {:request-method :keyword, :uri :text, :query-string [:union :null :text], :headers [:map :text :text], :body [:union :input-stream :jsonb], :async-channel :any}], :description nil, :required false, :default nil}, :value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}, :param-name {:type :text, :description nil, :required true}, :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
    :bind {:param-name [:value "binding-id"]}
    :configure {[:request] {}}}
-
-  {:name :_partial-row-actions-seq-first?
-   :description "`seq-first=true` — the row is the chain's FIRST item; ↑ renders disabled."
-   :parent :equal?
-   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
-   :bind {:a [:ref :app.editor/_anon-536e685be6bda80c], :b [:value "true"]}}
-
-  {:name :_partial-row-actions-seq-last?
-   :description "`seq-last=true` — the row is the chain's LAST item; ↓ renders disabled."
-   :parent :equal?
-   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
-   :bind {:b [:value "true"], :a [:ref :app.editor/_anon-cf10bf577f3f1e65]}}
-
-  {:name :_partial-row-actions-seq-item?
-   :description "True when the caller flagged the use-site row as a SEQUENCE ITEM (`seq-item=true` query param) — gates the ↑ / ↓ / + item buttons. The flag also keys the client's HTML cache so item toolbars never share an entry with the plain-binding variant."
-   :parent :equal?
-   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
-   :bind {:b [:value "true"], :a [:ref :app.editor/_anon-afbd38948c71acd0]}}
 
   ;; --- Phase A4 query params ---
 
@@ -381,69 +360,11 @@
   ;; `seq-last` query params, computed client-side from the item's
   ;; position among its binding's rows) — an edge move is a server
   ;; no-op, so an enabled arrow there is a lying affordance.
-  {:name :_partial-row-actions-seq-up-button
-   :description "`↑` — move this sequence item one position up (`seq-move-item-up` action → POST /api/sequence/move/:item-id)."
-   :parent :hiccup
-   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
-   :bind {:attrs [:value {:type "button", :class "action-icon", :title "Move item up", :aria-label "Move item up", :data-action "seq-move-item-up"}], :tag [:value "button"], :children [:list-builder {:tail :append-only, :items [[:value "↑"]]}]}}
-
-  {:name :_partial-row-actions-seq-up-disabled
-   :parent :hiccup
-   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
-   :bind {:tag [:value "button"], :attrs [:value {:type "button", :class "action-icon action-icon-disabled", :title "Already first", :disabled "disabled", :aria-label "Move item up (already first)"}], :children [:list-builder {:tail :append-only, :items [[:value "↑"]]}]}}
-
-  {:name :_partial-row-actions-seq-up-variant
-   :parent :if
-   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
-   :bind {:then [:ref :app.editor/_partial-row-actions-seq-up-disabled], :else [:ref :app.editor/_partial-row-actions-seq-up-button], :test [:ref :app.editor/_partial-row-actions-seq-first?]}}
-
-  {:name :_partial-row-actions-seq-down-button
-   :description "`↓` — move this sequence item one position down (`seq-move-item-down` action)."
-   :parent :hiccup
-   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
-   :bind {:tag [:value "button"], :attrs [:value {:type "button", :class "action-icon", :title "Move item down", :aria-label "Move item down", :data-action "seq-move-item-down"}], :children [:list-builder {:tail :append-only, :items [[:value "↓"]]}]}}
-
-  {:name :_partial-row-actions-seq-down-disabled
-   :parent :hiccup
-   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
-   :bind {:attrs [:value {:type "button", :class "action-icon action-icon-disabled", :title "Already last", :disabled "disabled", :aria-label "Move item down (already last)"}], :tag [:value "button"], :children [:list-builder {:tail :append-only, :items [[:value "↓"]]}]}}
-
-  {:name :_partial-row-actions-seq-down-variant
-   :parent :if
-   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
-   :bind {:test [:ref :app.editor/_partial-row-actions-seq-last?], :else [:ref :app.editor/_partial-row-actions-seq-down-button], :then [:ref :app.editor/_partial-row-actions-seq-down-disabled]}}
-
-  {:name :_partial-row-actions-seq-insert-button
-   :description "`+` — insert a new item BEFORE this one (`seq-insert-before` action → the append chooser with a `:position` body)."
-   :parent :hiccup
-   :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
-   :bind {:attrs [:value {:type "button", :class "action-icon", :title "Insert a new item before this one", :aria-label "Insert item before", :data-action "seq-insert-before"}], :tag [:value "button"], :children [:list-builder {:tail :append-only, :items [[:value "+"]]}]}}
-
-  {:name :_partial-row-actions-seq-item-editable?
-   :parent :and
-   :input {:values {:type :sequence, :description "Vector of values to AND.", :required true}}
-   :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.editor/_partial-row-actions-editable?] [:ref :app.editor/_partial-row-actions-seq-item?]]}]}}
-
-  {:name :_partial-row-actions-seq-up-button-or-nil
-   :parent :if
-   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
-   :bind {:test [:ref :app.editor/_partial-row-actions-seq-item-editable?], :then [:ref :app.editor/_partial-row-actions-seq-up-variant], :else [:value nil]}}
-
-  {:name :_partial-row-actions-seq-down-button-or-nil
-   :parent :if
-   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
-   :bind {:test [:ref :app.editor/_partial-row-actions-seq-item-editable?], :else [:value nil], :then [:ref :app.editor/_partial-row-actions-seq-down-variant]}}
-
-  {:name :_partial-row-actions-seq-insert-button-or-nil
-   :parent :if
-   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}}
-   :bind {:else [:value nil], :then [:ref :app.editor/_partial-row-actions-seq-insert-button], :test [:ref :app.editor/_partial-row-actions-seq-item-editable?]}}
-
   {:name :_partial-row-actions-use-site-children-raw
    :description "Raw button list for the use-site-arg context: ns / i / ↗ (always) + (when editable) × Remove-binding + ✎ Change-value + + Extend-in-place + (sequence items only) ↑ / ↓ / + Insert-before. Matches the legacy `useSiteArg` branch of `buildPopoverContent` in editor-overlay-fn.js, plus the always-on shared head from the line context."
    :parent :list
    :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
-   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.editor/_partial-row-actions-ns-button] [:ref :app.editor/_partial-row-actions-i-button] [:ref :app.editor/_partial-row-actions-open-button-or-nil] [:ref :app.editor/_partial-row-actions-peek-button-or-nil] [:ref :app.editor/_partial-row-actions-seq-up-button-or-nil] [:ref :app.editor/_partial-row-actions-seq-down-button-or-nil] [:ref :app.editor/_partial-row-actions-seq-insert-button-or-nil] [:ref :app.editor/_partial-row-actions-remove-use-site-button-or-nil] [:ref :app.editor/_partial-row-actions-change-use-site-button-or-nil] [:ref :app.editor/_partial-row-actions-extend-use-site-button-or-nil] [:ref :app.editor/_partial-row-actions-inheritance-button-or-nil]]}]}}
+   :bind {:items [:list-builder {:tail :append-only, :items [[:ref :app.editor/_partial-row-actions-ns-button] [:ref :app.editor/_partial-row-actions-i-button] [:ref :app.editor/_partial-row-actions-open-button-or-nil] [:ref :app.editor/_partial-row-actions-peek-button-or-nil] [:ref :app.editor/_partial-row-actions-remove-use-site-button-or-nil] [:ref :app.editor/_partial-row-actions-change-use-site-button-or-nil] [:ref :app.editor/_partial-row-actions-extend-use-site-button-or-nil] [:ref :app.editor/_partial-row-actions-inheritance-button-or-nil]]}]}}
 
   {:name :_partial-row-actions-use-site-children
    :parent :filter

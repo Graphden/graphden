@@ -114,6 +114,18 @@ async function checkSeries(page, bookmark) {
   const edit = page.getByRole('dialog', {name: 'Edit nums', exact: true});
   const field = edit.getByRole('textbox');
   assert.deepEqual(JSON.parse(await field.inputValue()), [0, 10]);
+  await field.fill('[10, 0, 10]');
+  const temporary = await change(page, edit, 'Save');
+  assert.equal(temporary['version-id'], (await binding())['version-id']);
+  assert.ok(temporary['version-id']);
+  assert.equal(await page.evaluate(() => window.gdUndoLast()), true);
+  await refresh();
+  const restored = await binding();
+  assert.equal(restored['binding-id'], before['binding-id']);
+  assert.notEqual(restored['version-id'], temporary['version-id']);
+  await revealInputs(page, 'Structured inputs');
+  await page.getByRole('button', {name: 'Edit nums', exact: true}).press('Enter');
+  assert.deepEqual(JSON.parse(await field.inputValue()), [0, 10]);
   await field.fill('[10, 0]');
   const saved = await change(page, edit, 'Save');
   await refresh();

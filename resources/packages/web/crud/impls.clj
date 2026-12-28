@@ -5,7 +5,7 @@
    function under `src/graphden/crud/*`, passing the implicit `ctx`
    symbol through as an explicit argument. The heavy logic — request
    parsing, write-time validation, type checks, the `process-*`
-   dispatchers, sequence ops and the type-API bodies — lives in those
+   dispatchers and the type-API bodies — lives in those
    `src/` namespaces so each base-fn impl stays a minimal primitive."
   (:require
     [graphden.crud.entities :as entities]
@@ -244,27 +244,6 @@
   (entities/apply-update-core parsed ctx))
 
 
-(defbase _apply-seq-append-atomic
-  "Refresh the binding and apply or reject under the same writer."
-  [parsed seq-binding]
-  (cr/record-effect! :db)
-  (entities/apply-seq-append-core parsed seq-binding ctx))
-
-
-(defbase _apply-seq-update-atomic
-  "Refresh the item and apply or reject under the same writer."
-  [parsed item]
-  (cr/record-effect! :db)
-  (entities/apply-seq-update-core parsed item ctx))
-
-
-(defbase _apply-seq-move-atomic
-  "Refresh the item and swap positions under the same writer."
-  [parsed item]
-  (cr/record-effect! :db)
-  (entities/apply-seq-move-core parsed item ctx))
-
-
 ;; === Tighten fn-typed binding effects ===
 ;; The validation chain + success path is a `:cond` graph fn-def
 ;; (`:process-tighten-binding-effects` in fns.edn). These base-fns are
@@ -304,7 +283,4 @@
    :query-ref-many-owners query-ref-many-owners
    :value-kinds value-kinds
    :_apply-create-atomic {:impl _apply-create-atomic :taint-propagate? true}
-   :_apply-update-atomic {:impl _apply-update-atomic :taint-propagate? true}
-   :_apply-seq-append-atomic {:impl _apply-seq-append-atomic :taint-propagate? true}
-   :_apply-seq-update-atomic {:impl _apply-seq-update-atomic :taint-propagate? true}
-   :_apply-seq-move-atomic {:impl _apply-seq-move-atomic :taint-propagate? true}})
+   :_apply-update-atomic {:impl _apply-update-atomic :taint-propagate? true}})

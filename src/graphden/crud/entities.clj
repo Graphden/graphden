@@ -24,7 +24,6 @@
     [graphden.crud.entities.invalidation :as inval]
     [graphden.crud.entities.list :as entity-list]
     [graphden.crud.entities.record-type :as record-type]
-    [graphden.crud.entities.seq :as seq-ops]
     [graphden.crud.entities.tighten :as tighten]
     [graphden.crud.entities.views :as views]
     [graphden.crud.package-guard :as pkg-guard]
@@ -50,7 +49,7 @@
   "Wrap `reason` in a Ring response with the canonical
    `<p class=\"error\">…</p>` body the editor's CSS expects. Centralises
    what was eight near-identical literal builders scattered across the
-   create/update/delete + sequence apply branches. The
+   create/update/delete branches. The
    `Content-Type` header is set explicitly so the response is correct
    regardless of whatever an upstream wrapper decides.
 
@@ -599,18 +598,6 @@
 
 ;; === Re-exports from sub-namespaces ==========================================
 ;;
-;; The sequence-ops and tighten domains live in
-;; `crud.entities.seq` / `crud.entities.tighten` to keep this file
-;; focused on the generic CRUD + record/list-type + delete chains.
-;; External callers (notably `web/crud/impls.clj` and
-;; `crud/entities_test.clj`) reach them via the historical
-;; `entities/<sym>` surface, so each public symbol is re-exported here
-;; as a Var — the same facade pattern `types.core` uses for
-;; `types.core.shapes`. New code can require the sub-ns directly.
-;;
-;; These were 12 `requiring-resolve` wrappers when the sub-nses still
-;; required this one back; they don't any more, so the lazy resolve
-;; (and its per-call Var lookup on the write path) is gone.
 
 (def affected-fn-ids           inval/affected-fn-ids)
 (def invalidate!               inval/invalidate!)
@@ -641,15 +628,6 @@
 (def apply-create-list-type-body     record-type/apply-create-list-type-body)
 (def apply-update-record-type-body   record-type/apply-update-record-type-body)
 (def apply-update-record-type-rollback record-type/apply-update-record-type-rollback)
-
-(def find-sequence-binding     seq-ops/find-sequence-binding)
-(def resolve-sequence-payload  seq-ops/resolve-sequence-payload)
-(def find-seq-append-binding   seq-ops/find-seq-append-binding)
-(def apply-seq-append-core     seq-ops/apply-seq-append-core)
-(def load-seq-remove-item      seq-ops/load-seq-remove-item)
-(def load-seq-update-item      seq-ops/load-seq-update-item)
-(def apply-seq-update-core     seq-ops/apply-seq-update-core)
-(def apply-seq-move-core       seq-ops/apply-seq-move-core)
 
 (def commit-tighten!           tighten/commit-tighten!)
 (def tighten-fn-type-impl!     tighten/tighten-fn-type-impl!)

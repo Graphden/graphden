@@ -51,28 +51,3 @@
       (is (= {:error "Failed to update entity" :http-status nil}
              (gh/exec-name :try-apply-update (assoc args :id-uuid id)))))
     (is (= [(assoc args :entity-type :fn) (assoc args :entity-type :fn :id-uuid id)] @calls))))
-
-
-(deftest sequence-graphs-render-rejections-after-the-atomic-call
-  (let [id (random-uuid)
-        append {:fn-id id :body {:value 1}}
-        update-parsed {:item-id id :body {:value 2}}
-        calls (atom [])]
-    (with-redefs [entities/apply-seq-append-core
-                  (fn [parsed binding _ctx]
-                    (swap! calls conj [:append parsed binding])
-                    {:error :crud/sequence-binding-changed})
-                  entities/apply-seq-update-core
-                  (fn [parsed item _ctx]
-                    (swap! calls conj [:update parsed item])
-                    {:error :crud/sequence-item-missing})
-                  entities/apply-seq-move-core
-                  (fn [parsed item _ctx]
-                    (swap! calls conj [:move parsed item])
-                    {:error :crud/sequence-item-missing})]
-      (is (= {:error "Sequence binding or inherited slot changed; refresh and retry" :http-status 409}
-             (gh/exec-name :try-apply-seq-append {:parsed append :seq-binding nil})))
-      (doseq [name [:try-apply-seq-update :try-apply-seq-move]]
-        (is (= {:error "Sequence item no longer exists" :http-status 404}
-               (gh/exec-name name {:parsed update-parsed :item nil})))))
-    (is (= [[:append append nil] [:update update-parsed nil] [:move update-parsed nil]] @calls))))

@@ -302,22 +302,9 @@ async function resolveJustCreatedFn(name, nsId, tries = 10, gapMs = 300) {
   return null;
 }
 
-// Point the use-site at `newFnId`: a binding's `ref-fn-id`, or a list
-// item's `ref` (PUT /api/sequence/item/:id, the same body append takes).
+// Point the use site at the new function.
 // No per-write undo entry — the caller records the combined inverse.
 async function rebindUseSite(arg, newFnId) {
-  if (arg?.['item-id']) {
-    try {
-      const r = await authFetch(API.api_sequence_item_item_id(arg['item-id']), {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ref: newFnId })
-      });
-      return r?.ok ? { ok: true } : { ok: false, error: await responseError(r) };
-    } catch (_) {
-      return { ok: false, error: 'network error' };
-    }
-  }
   return await writeBindingFields(arg, { 'ref-fn-id': newFnId }, { undo: false });
 }
 

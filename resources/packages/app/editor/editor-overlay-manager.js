@@ -214,19 +214,11 @@ function createPlaceholderOverlay(node, container) {
     && !(typeof isPackageOwnedFn === 'function' && isPackageOwnedFn(arg['fn-id']));
   if (!canBind && !diffD) return;
 
-  const isSeqAnchor = !!node.data('isSequenceAnchor');
-  const seqFnId = node.data('sequenceFnId') || arg['fn-id'];
-  // Nav-typed sequence (`:update-in` `:path`) whose structure can't be
-  // navigated further → no first item is valid, so skip the `+`.
-  const appendT = (canBind && isSeqAnchor && typeof appendNavType === 'function')
-                  ? appendNavType(seqFnId, arg['slot-id'])
-                  : undefined;
-  if (appendT === null) canBind = false;
   if (!canBind && !diffD) return;
 
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = 'placeholder-binder' + (isSeqAnchor ? ' is-seq-anchor' : '')
+  btn.className = 'placeholder-binder'
     + (node.data('optionalArg') ? ' is-optional' : '')
     + (node.data('deepArg') ? ' is-deep' : '');
   btn.dataset.nodeId = node.id();
@@ -243,25 +235,15 @@ function createPlaceholderOverlay(node, container) {
   const ownerName = lookups?.fnMap?.get(arg?.['fn-id'])?.name;
   if (ownerName) btn.dataset.fnName = ownerName;
   btn.textContent = '+';
-  const marker = (!isSeqAnchor && typeof slotMarkerName === 'function') ? slotMarkerName(arg) : null;
-  btn.title = (isSeqAnchor
-              ? (node.data('seqTail') ? 'Append the next item' : 'Add the first item')
-              : (marker
-                  ? ('Bind this ' + marker + '-typed slot (a ' + marker + ' kept in the vault, or a fn-ref to one)')
-                  : 'Bind this slot (literal value or fn-ref)'))
+  const marker = typeof slotMarkerName === 'function' ? slotMarkerName(arg) : null;
+  btn.title = (marker ? 'Bind this ' + marker + '-typed slot' : 'Bind this slot (literal value or fn-ref)')
     + (node.data('optionalArg') ? ' — optional input, the fn runs without it' : '')
     + (node.data('deepArg') ? ' — propagated from inside the composition; the binding lands on this fn' : '');
   btn.setAttribute('aria-label', btn.title);
 
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (isSeqAnchor && typeof appendSequenceItem === 'function') {
-      appendSequenceItem(seqFnId, btn, appendT,
-                         { elemType: (typeof seqElemType === 'function' ? seqElemType(arg) : null),
-                           // An EMPTY list's first `+` may also take a fn's
-                           // result as the whole list (see appendSequenceItem).
-                           wholeSlotArg: node.data('seqTail') ? null : arg });
-    } else if (typeof enterFreeArgBindEditMode === 'function') {
+    if (typeof enterFreeArgBindEditMode === 'function') {
       enterFreeArgBindEditMode(arg, btn);
     }
   });
@@ -358,7 +340,6 @@ function createNodeOverlays() {
         labelledGroups.add(groupId);
         createSeqGroupLabelOverlay(edge, container);
       }
-      createSeqItemOverlay(edge, container);
       return;
     }
     if (edge.data('argName')) createEdgeLabelOverlay(edge, container);

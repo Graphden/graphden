@@ -289,12 +289,8 @@ function getEffectiveSlotName(fnId, slotId) {
   return lookups.slotMap?.get(slotId)?.name || null;
 }
 
-// Build an arg-shape row from a graph node's `data` plus the
-// slot/binding lookups. Replaces `lookups.argMap.get(argId)` —
-// pulls the same fields (fn-id, slot-id, binding-id, item-id,
-// value, ref-id, type, name) directly from the layout-emitted
-// `slotId` / `bindingId` / `itemId` / `fnId` / `argType` / `value`
-// fields without needing the synth `:args` collection.
+// A layout anchor identifies a field, while the authorized owner view
+// supplies the editable binding, its version and the complete path.
 function argRowFromNode(nodeData) {
   if (!nodeData) return null;
   const data = (typeof nodeData.data === 'function') ? nodeData.data() : nodeData;
@@ -304,40 +300,31 @@ function argRowFromNode(nodeData) {
   // synth row); accept either so the helper covers both sources.
   const argId = data.argId || data.sourceArgId;
   const slotId = data.slotId;
-  const bindingId = data.bindingId;
-  const itemId = data.itemId;
   const fnId = data.fnId;
-  if (!argId && !slotId && !bindingId) return null;
+  if (!argId && !slotId) return null;
   const slot = slotId && lookups?.slotMap?.get(slotId);
-  const binding = bindingId && lookups?.bindingMap?.get(bindingId);
-  const item = itemId && lookups?.itemByItemId?.get(itemId);
+  const view = fnId && window.gdStructuredInputFor?.(fnId);
+  const field = view?.occupied?.find(row => row['display-id'] === (slotId || argId));
   const effName = fnId && slotId && (typeof getEffectiveSlotName === 'function')
                   ? getEffectiveSlotName(fnId, slotId) : null;
-  // A `literal: true` row stores a keyword as a bare string (the colon
-  // is stripped on the wire). Re-prefix it so the value materialises as
-  // the keyword it represents — otherwise classifyLiteralJS reads it as
-  // plain text and reports a false type mismatch.
-  const rawValue = (item && 'value' in item) ? item.value
-                 : (binding && 'value' in binding) ? binding.value
-                 : (data.value !== undefined ? data.value : null);
-  const isLiteralKw = (item?.literal === true || binding?.literal === true)
-                      && typeof rawValue === 'string'
-                      && rawValue.length > 0
-                      && rawValue.charAt(0) !== ':';
+  const name = field?.path?.at(-1) || effName || slot?.name || null;
+  const path = field?.path || view?.fields?.find(row => row.name === name)?.['rename-path'];
+  const policy = view?.policies?.find(row => JSON.stringify(row.path) === JSON.stringify(path))?.policy || {};
   return {
     id: argId,
     'fn-id': fnId,
     'slot-id': slotId,
-    'binding-id': bindingId,
-    'item-id': itemId,
-    name: effName || (slot?.name) || null,
-    type: data.argType || (slot?.['type-fn-id']
+    'binding-id': field?.['binding-id'],
+    'version-id': field?.['version-id'],
+    name, policy,
+    editable: !!path?.length && !field?.['has-scoped-bindings'],
+    'type-override-fn-id': policy['type-override-fn-id'],
+    type: field?.type || data.argType || (slot?.['type-fn-id']
                             ? lookups.fnMap.get(slot['type-fn-id'])?.name
                             : null),
-    position: item ? item.position : null,
-    value: isLiteralKw ? ':' + rawValue : rawValue,
-    'ref-id': (item?.['ref-fn-id']) || (binding?.['ref-fn-id']) || null,
-    description: (binding?.description) || (slot?.description) || null
+    value: field && Object.hasOwn(field, 'edit-value') ? field['edit-value'] : (data.value ?? null),
+    'ref-id': field?.['edit-ref']?.id || null,
+    description: slot?.description || null
   };
 }
 

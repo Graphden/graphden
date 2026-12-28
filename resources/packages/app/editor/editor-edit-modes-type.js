@@ -67,7 +67,9 @@ async function resolveTypeFnIdByName(typeName) {
   if (!typeName || !graphData) return '';
   const parentLess = f => !f['parent-ids'] || f['parent-ids'].length === 0;
   // Fast path: an already-loaded parent-less type-fn.
-  let fn = (graphData.fns || []).find(f => f.name === typeName && parentLess(f));
+  const candidates = (graphData.fns || []).filter(f => f.name === typeName && parentLess(f));
+  if (candidates.length > 1) return '';
+  let [fn] = candidates;
   // Slow path: the type-fn (primitive / refinement) may not be loaded —
   // it lives in the root bucket. Resolve it by name via the server.
   if (!fn && typeof resolveFnByName === 'function') {
@@ -79,17 +81,6 @@ async function resolveTypeFnIdByName(typeName) {
 
 function enterArgTypeEditMode(arg, anchorEl) {
   if (!arg) return;
-  // Capture pre-edit binding state so we can roll back if the user
-  // changes type to `:fn`, then cancels the chained fn-picker. Without
-  // this revert, the row is left as `:fn` with no ref — an orphaned
-  // mismatch the user has to discover via the red ring. Reverting
-  // makes "I changed my mind" a non-destructive operation.
-  const preEdit = {
-    typeOverrideFnId: arg['type-override-fn-id'] || '',
-    valueJson: arg.value == null ? '' : JSON.stringify(arg.value),
-    refFnId: arg['ref-id'] || arg['ref-fn-id'] || '',
-    type: arg.type ? String(arg.type).replace(/^:/, '') : null,
-  };
   openInlineEditPopover({
     anchorEl,
     ariaLabel: 'Change arg type',
@@ -127,60 +118,15 @@ function enterArgTypeEditMode(arg, anchorEl) {
       const newType = select.value;
       const curType = arg.type ? String(arg.type).replace(/^:/, '') : null;
       if (newType === curType) return true;  // no-op
-      // Type override = binding's `:type-override-fn-id` pointing at
-      // the type-row whose name matches the picker selection. The
-      // picker offers PRIMITIVES (`:text`, `:int`, …) AND
-      // REFINEMENTS (`:non-blank-text`, `:port`, …) — both are
-      // valid override targets, the only constraint is
-      // "parent-less" (rules out composed fn-defs that
-      // happen to share a name). The earlier "primitive only"
-      // filter (`!base-fn-id && !element-fn-id`) rejected
-      // refinements which the picker happily listed, leaving the
-      // user staring at a silent 400 from `writeBindingFields`.
       const overrideFnId = await resolveTypeFnIdByName(newType);
-      if (!(await writeBindingFields(arg, {
-        'type-override-fn-id': overrideFnId,
-        value: '',
-        'ref-fn-id': ''
-      })).ok) return false;
-      // Local arg-shape mirror — used by onSaved below to decide
-      // whether to chain into the fn-picker. The next initGraph()
-      // refetches authoritative state, so this only needs to live
-      // until then.
+      if (!overrideFnId) return false;
+      const result = await writeBindingFields(arg, {'type-override-fn-id': overrideFnId});
+      if (!result.ok) return result;
       arg.type = newType;
-      arg.value = null;
-      arg['ref-id'] = null;
       return true;
     },
     onSaved() {
-      const newType = arg.type ? String(arg.type).replace(/^:/, '') : null;
-      if (newType === 'fn' && typeof openFnPicker === 'function') {
-        // Allow self-reference but exclude only the fn the arg is
-        // attached to to keep things sane. Re-parent (Phase 3) will
-        // need the descendants exclusion.
-        const fnId = arg['fn-id'];
-        openFnPicker({
-          anchorEl: document.getElementById('graph-surface') || document.body,
-          excludeIds: fnId ? [fnId] : [],
-          expectedType: expectedSlotType(arg),
-          onPick: async (fn) => { await saveArgRef(arg, fn.id); },
-          onCancel: async () => {
-            // Roll back the type change so the row doesn't end up
-            // as `:fn` with no value/ref. We re-issue a write
-            // restoring the pre-edit binding fields, then refresh.
-            // If the rollback itself fails the row is left in the
-            // pending state and the mismatch indicator + explainer
-            // will surface it — better to fail loud than silently
-            // half-revert.
-            await writeBindingFields(arg, {
-              'type-override-fn-id': preEdit.typeOverrideFnId,
-              value: preEdit.valueJson,
-              'ref-fn-id': preEdit.refFnId,
-            });
-            if (typeof initGraph === 'function') await initGraph();
-          }
-        });
-      } else if (typeof initGraph === 'function') {
+      if (typeof initGraph === 'function') {
         return initGraph();
       }
     }

@@ -6,7 +6,7 @@
     [graphden.crud.request :as request]
     [graphden.crud.structured-input-bind :as bind]
     [graphden.crud.structured-input-change :as change]
-    [graphden.crud.structured-input-rename :as rename]
+    [graphden.crud.structured-input-metadata :as metadata]
     [graphden.input.access :as access]
     [graphden.input.authoring-principal :as principal]
     [graphden.system.branch-router :as router]
@@ -47,8 +47,8 @@
       (case [phase action]
         ["preview" "bind"] (bind/preview ctx input)
         ["apply" "bind"] (bind/bind! ctx input)
-        ["preview" "rename"] (rename/preview ctx input)
-        ["apply" "rename"] (rename/apply! ctx input)
+        (["preview" "rename"] ["preview" "configure"]) (metadata/preview ctx (keyword action) input)
+        (["apply" "rename"] ["apply" "configure"]) (metadata/apply! ctx (keyword action) input)
         (["preview" "edit"] ["preview" "remove"]) (change/preview ctx (keyword action) input)
         (["apply" "edit"] ["apply" "remove"]) (change/apply! ctx (keyword action) input)
         (refusal :input/invalid-command)))

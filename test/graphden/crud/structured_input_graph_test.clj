@@ -3,9 +3,8 @@
     [cheshire.core :as json]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.auth.provider :as auth]
-    [graphden.executor.compile-runtime :as runtime]
-    [graphden.executor.interface :as exec]
     [graphden.input.access :as access]
+    [graphden.input.route-mounts :as mounts]
     [graphden.input.wire-values :as wire-values]
     [graphden.packages.records.ids :as record-ids]
     [graphden.storage.protocol.core :as sp]
@@ -86,9 +85,8 @@
   (let [storage (:storage golden/*bootstrap*)
         owner (binding [access/*offline?* true] (seed-owner! storage "leaf-transport-fixture" []))
         token (str (random-uuid))
-        ctx (exec/create-context {:storage storage :auth-provider (auth/single-token-provider token)})
-        _ (runtime/rebuild! ctx)
-        app (router/create-router ctx "_app-ring-response")
+        ctx (assoc (:ctx golden/*bootstrap*) :auth-provider (auth/single-token-provider token))
+        app (router/create-router ctx "_app-ring-response" {:prepare-ring mounts/prepare-stock-application})
         create {:action "bind" :fn-id (str owner) :path ["profile" "name"] :value "original"}]
     (is (= 403 (:status (send-command app token "preview" (assoc create :offline? true)))))
     (let [leaf (get-in (input-view app token owner) [:fields 0 :fields 0])]
@@ -112,7 +110,8 @@
           (is (= [] (:fields view)))
           (is (= 1 (count occupied-fields)))
           (is (= {:path (:path create) :type "text" :binding-id id :edit-value "original"}
-                 (dissoc occupied :version-id)))
+                 (dissoc occupied :version-id :display-id)))
+          (is (uuid? (parse-uuid (:display-id occupied))))
           (let [version (:version-id occupied)
                 {:keys [status body]} (input-type-response app token owner id version)]
             (is (parse-uuid version))
@@ -173,9 +172,8 @@
     (let [storage (:storage golden/*bootstrap*)
           owner (seed-owner! storage "record-transport-fixture" [{:name "nickname" :type-fn-id (record-ids/primitive-fn-id :null)}])
           token (str (random-uuid))
-          ctx (exec/create-context {:storage storage :auth-provider (auth/single-token-provider token)})
-          _ (runtime/rebuild! ctx)
-          app (router/create-router ctx "_app-ring-response")
+          ctx (assoc (:ctx golden/*bootstrap*) :auth-provider (auth/single-token-provider token))
+          app (router/create-router ctx "_app-ring-response" {:prepare-ring mounts/prepare-stock-application})
           command {:fn-id (str owner)}
           commit! (fn [proposal]
                     (let [proposal (merge command proposal)

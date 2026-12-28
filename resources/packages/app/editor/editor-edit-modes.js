@@ -559,6 +559,31 @@ async function responseError(r) {
 }
 
 // A canvas gesture must identify one visible input on its owning function.
+async function writeInputPolicy(arg, fields, path, undo, current) {
+  const previous = arg.policy || {};
+  const policy = {...previous};
+  for (const [key, value] of Object.entries(fields)) {
+    if (key === 'type-override-fn-id' && value) policy[key] = value;
+    else if (['terminal', 'required'].includes(key) && (value === 'true' || value === true)) policy[key] = true;
+    else if (['terminal', 'required', 'type-override-fn-id'].includes(key) && (value === '' || value === false)) delete policy[key];
+    else return {ok: false, error: 'Unsupported input constraint.'};
+  }
+  const command = {action: 'configure', 'fn-id': arg['fn-id'], path, previous, policy};
+  const result = await submitStructuredCommand(command, null, current);
+  if (result.committed) {
+    arg.policy = policy;
+    if (undo && typeof gdUndoRecord === 'function') gdUndoRecord({
+      label: 'Configured ' + path.join('.'),
+      async undo() {
+        const restored = await submitStructuredCommand({...command, policy: previous, previous: policy});
+        if (restored.ok) await loadGraphData();
+        return restored;
+      }
+    });
+  }
+  return result;
+}
+
 async function writeBindingFields(arg, fields, opts = {}) {
   const fnId = arg?.['fn-id'];
   if (!fnId) return {ok: false, error: 'Select the function that owns this input.'};
@@ -567,11 +592,15 @@ async function writeBindingFields(arg, fields, opts = {}) {
     const id = arg['binding-id'];
     const bound = id && view.occupied?.find(row => row['binding-id'] === id);
     const free = !id && view.fields?.find(row => row.name === arg.name);
-    const path = bound?.path || (fields['rename-to'] ? free?.['rename-path'] : free?.['bind-path']);
+    const configuring = ['terminal', 'required', 'type-override-fn-id'].some(k => Object.hasOwn(fields, k))
+      && !Object.hasOwn(fields, 'value') && !Object.hasOwn(fields, 'ref-fn-id');
+    const path = bound?.path || ((configuring || fields['rename-to']) ? free?.['rename-path'] : free?.['bind-path']);
     if (!path?.length || bound?.['has-scoped-bindings'] ||
+        (arg['version-id'] && bound?.['version-id'] !== arg['version-id']) ||
         (arg['ref-id'] && bound?.['edit-ref']?.id !== arg['ref-id'])) {
       return {ok: false, error: 'Refresh the function and select an editable input.'};
     }
+    if (configuring) return await writeInputPolicy(arg, fields, path, opts.undo !== false);
     const field = bound ? structuredEditorField(bound) : {path, type: free.type};
     const command = {'fn-id': fnId};
     if (fields['rename-to']) {

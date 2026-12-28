@@ -105,7 +105,7 @@ function buildEdgeLabelOverlay(edge, container, label, overlayId) {
   const ownerId = editArg?.['fn-id'];
   const structured = ownerId && (lookups?.fnMap?.get(ownerId)?.['input-type-fn-id']
     || window.gdStructuredInputFor?.(ownerId));
-  const argEditable = !!ownerId && !structured && implementationFnIds?.has(ownerId)
+  const argEditable = !!ownerId && editArg.editable && implementationFnIds?.has(ownerId)
                    && (typeof isAuthenticated === 'function' && isAuthenticated());
   // Sequence-item edges encode an element/container relationship:
   // the leaf chip is the element type (from the slot's `:of`), and the

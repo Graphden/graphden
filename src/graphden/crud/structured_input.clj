@@ -279,6 +279,40 @@
               [[fn-id scope-path] target-path]))))))
 
 
+(defn field-policy
+  [row]
+  (into {} (filter (comp some? val)) (select-keys row [:terminal :required :type-override-fn-id])))
+
+
+(defn field-policies
+  [ctx owner uses fields]
+  (for [raw (vals (:bindings ctx))
+        :when (and (= owner (:fn-id raw)) (seq (field-policy raw)))
+        :let [row (rows/normalize raw)]
+        :when (= [uses fields] [(:scope-path row) (:target-path row)])]
+    row))
+
+
+(defn- editor-policies
+  "Expose only own policies for fields that the owner can currently edit."
+  [ctx graph view occupied]
+  (let [owner (:fn-id graph)
+        policies (filter #(and (= owner (:fn-id %)) (seq (field-policy %))) (vals (:bindings ctx)))]
+    (when (seq policies)
+      (let [free (for [field (tree-seq :fields :fields view)
+                       :let [path (:rename-path field)]
+                       :when path]
+                   [(get-in graph [:public-input :routes path :address]) path])
+            bound (for [{:keys [binding-id path]} occupied
+                        :let [{:keys [scope-path target-path]} (rows/normalize (get-in ctx [:bindings binding-id]))]]
+                    [[[owner scope-path] target-path] path])
+            visible (into {} (concat free bound))]
+        (into [] (keep (fn [raw]
+                         (let [{:keys [scope-path target-path] :as row} (rows/normalize raw)]
+                           (when-let [path (visible [[owner scope-path] target-path])]
+                             {:path path :policy (field-policy row)})))) policies)))))
+
+
 (defn- public-record-literal
   [{:keys [fields]} value]
   (if (and (map? value) (seq fields))
@@ -321,7 +355,11 @@
                            modes (wire-values/scalar-modes (:type field))
                            target (get-in ctx [:fns (:ref-fn-id row)])]
                        (when-let [version (get versions id)]
-                         (cond-> (assoc field :version-id version)
+                         (cond-> (assoc field :version-id version
+                                        :display-id (rows/display-slot-id
+                                                      (-> row
+                                                          (update :target-path rows/uuid-path)
+                                                          (update :scope-path rows/uuid-path))))
                            modes (assoc :scalar-input-modes modes)
                            (used id) (assoc :has-scoped-bindings true)
                            (and (not (used id)) (= "value" (:expression-kind row)))
@@ -494,6 +532,8 @@
                                         runnable? (and runnable (= :available (:status view)))
                                         basis (when runnable? (repeat-basis snapshot runnable (:fields view)))
                                         fields (when (and editor? (= :available (:status view))) (visible-occupied-fields ctx graph))
+                                        policies (when (and editable? (= :available (:status view)))
+                                                   (editor-policies ctx graph view fields))
                                         labels (when (and editor? (not editable?) (= :available (:status view)))
                                                  (mapv #(select-keys % [:path :type]) fields))]
                                     {:links (when links? (checked-links ctx fields))
@@ -506,6 +546,7 @@
                                               (merge (authoring/root-extend-offer exec-ctx snapshot ctx root runnable?))
                                               basis (assoc :run-repeat basis)
                                               (seq labels) (assoc :bound-fields labels)
+                                              (seq policies) (assoc :policies policies)
                                               (and editable? (= :available (:status view)))
                                               (assoc :occupied (occupied-editor-fields snapshot ctx graph fields)))}))))))
     (catch clojure.lang.ExceptionInfo error

@@ -1,12 +1,15 @@
 (ns ^:integration ^#:clj-kondo{:config (quote {:lint-as #:graphden.input.storage-test{with-storage clojure.core/let}})} graphden.input.storage-test
   "Real PostgreSQL checks of offline v2 storage, using the normal decorators."
   (:require
+    [cheshire.core :as json]
     [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.byo :as byo]
     [graphden.crud.entities.list :as entity-list]
+    [graphden.crud.structured-input :as structured]
     [graphden.crud.structured-input-bind :as bind-command]
     [graphden.crud.structured-input-change :as change]
+    [graphden.crud.structured-input-http :as input-http]
     [graphden.crud.structured-run :as structured-run]
     [graphden.executor.context :as exec-context]
     [graphden.executor.runtime :as runtime]
@@ -166,6 +169,32 @@
       (binding [access/*offline?* false]
         (is (= :input/offline-only
                (attempt #(sp/create-entity v :input-binding (literal ids [user] {})))))))))
+
+
+(deftest structured-constraints-require-current-policy-and-authority
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          {:keys [owner]} (seed! storage)
+          ctx (exec-context/create-context {:storage storage :base-fns {}})
+          command {:action "configure" :fn-id owner :path ["user" "name"] :previous {} :policy {:terminal true}}
+          submit (fn [phase body] (input-http/dispatch ctx phase {:body (json/generate-string body)}))
+          preview (submit "preview" command)
+          proposal (assoc command :expected-state (:expected-state preview))]
+      (is (:ok preview) (pr-str preview))
+      (is (empty? (sp/query-entities storage :input-binding {})))
+      (is (= 400 (:http-status (submit "preview" (assoc-in command [:policy :value] "not metadata")))))
+      (is (= 409 (:http-status (submit "apply" (assoc proposal :policy {:required true})))))
+      (binding [access/*offline?* false]
+        (is (= 403 (:http-status (submit "apply" proposal)))))
+      (is (:committed (submit "apply" proposal)))
+      (is (= 409 (:http-status (submit "apply" proposal))))
+      (is (= 409 (:http-status (submit "preview" command))))
+      (is (= [{:path [:user :name] :policy {:terminal true}}] (:policies (structured/read-input storage owner))))
+      (is (nil? (:policies (structured/read-input storage owner false))))
+      (let [reset (assoc command :previous (:policy command) :policy {})
+            ready (submit "preview" reset)]
+        (is (:committed (submit "apply" (assoc reset :expected-state (:expected-state ready)))))
+        (is (empty? (sp/query-entities storage :input-binding {})))))))
 
 
 (deftest preview-bind-is-branch-owned-and-rechecks-authorization-test

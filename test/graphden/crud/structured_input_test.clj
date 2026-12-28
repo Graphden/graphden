@@ -5,7 +5,7 @@
     [graphden.crud.structured-input :as structured]
     [graphden.crud.structured-input-bind :as bind]
     [graphden.crud.structured-input-change :as change]
-    [graphden.crud.structured-input-rename :as rename]
+    [graphden.crud.structured-input-metadata :as metadata]
     [graphden.crud.structured-run :as run]
     [graphden.executor.browser-source :as source]
     [graphden.input.context :as context]
@@ -303,10 +303,10 @@
             post (assoc-in ctx [:bindings id] row)
             path (#'change/checked-path {} post :remove command row)
             edit (#'change/replacement {} post row (assoc command :value "second") path)
-            renamed (#'rename/proposal {} ctx (assoc command :new-name "endpoint"))
+            renamed (#'metadata/proposal {} ctx (assoc command :new-name "endpoint"))
             marker (:row renamed)
             named (assoc-in ctx [:bindings (:id marker)] marker)
-            reset (#'rename/proposal {} named (assoc command :path [:endpoint] :new-name "url"))]
+            reset (#'metadata/proposal {} named (assoc command :path [:endpoint] :new-name "url"))]
         (is (= [slot] (:target-path row) (:target-path marker)))
         (is (= [:url] path))
         (is (= "second" (:value edit)))
@@ -315,4 +315,30 @@
       (with-redefs [run/checked-analysis (fn [exec snapshot root]
                                            (when (empty? (:bindings snapshot)) (analyze exec snapshot root)))]
         (is (thrown? clojure.lang.ExceptionInfo (bind/checked-row {} ctx command id)))
-        (is (thrown? clojure.lang.ExceptionInfo (#'rename/proposal {} ctx (assoc command :new-name "endpoint"))))))))
+        (is (thrown? clojure.lang.ExceptionInfo (#'metadata/proposal {} ctx (assoc command :new-name "endpoint"))))))))
+
+
+(deftest configure-validates-the-proposed-field-and-keeps-the-expression
+  (let [[owner input slot id] (repeatedly 4 random-uuid)
+        ctx (context/build-context
+              {:fns {owner {:id owner :input-type-fn-id input}}
+               :members {input [{:slot-id slot :position 0}]}
+               :fields {slot {:id slot :name "label" :required false :type-fn-id (ids/primitive-fn-id :text)}}
+               :bindings {}})
+        command {:fn-id owner :path [:label] :previous {} :policy {:terminal true :required true}}
+        configure (fn [snapshot cmd] (#'metadata/configure {} snapshot cmd))
+        expression (bind/checked-row {} ctx {:fn-id owner :path [:label] :value "hello"} id)]
+    (doseq [snapshot [ctx (assoc-in ctx [:bindings id] expression)]]
+      (let [{:keys [row operation]} (configure snapshot command)
+            updated (assoc-in snapshot [:bindings (:id row)] row)
+            reset (configure updated (assoc command :previous (:policy command) :policy {}))]
+        (is (= :create operation))
+        (is (not= id (:id row)))
+        (is (= (:policy command) (structured/field-policy row)))
+        (is (= :remove (:operation reset)))
+        (is (= (:id row) (get-in reset [:row :id])))
+        (is (thrown? clojure.lang.ExceptionInfo (configure updated command)))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (configure ctx (assoc command :policy {:type-override-fn-id (ids/primitive-fn-id :int)}))))
+    (doseq [invalid [{:required false} {:terminal "true"} {:resolver-fn-id id} {:type-override-fn-id "wrong"}]]
+      (is (thrown? clojure.lang.ExceptionInfo (#'metadata/normalize-policy invalid))))))

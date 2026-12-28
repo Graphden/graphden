@@ -73,6 +73,7 @@
       (throw (ex-info "The selected reference is unavailable" {:type :authz/forbidden})))
     {:action action :binding-version binding-version :target-version target-version
      :expression (cond-> (select-keys row [:expression-kind :value-present :value :ref-fn-id :scope-path :target-path])
+                   (#{:configure :reset-policy} action) (merge (select-keys row [:terminal :required :type-override-fn-id]))
                    (:resolver-fn-id row) (assoc :resolver-fn-id (:resolver-fn-id row))
                    (:public-root row) (assoc :public-root true)
                    (= "projection" (:expression-kind row)) (merge (select-keys row [:projection-scope-path :projection-path]))

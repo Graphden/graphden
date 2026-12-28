@@ -246,6 +246,20 @@ async function main() {
     };
     let fields = await profileFields();
     assert.deepEqual(fields.map(field => field.name).sort(), ['email', 'id', 'name']);
+    for (const enabled of [true, false]) {
+      await checkProfile(fields);
+      await page.getByRole('button', {name: 'Constraints profile.name', exact: true}).press('Enter');
+      const dialog = page.getByRole('dialog', {name: 'Constraints for profile.name', exact: true});
+      const seal = dialog.getByRole('checkbox', {name: 'Seal against descendants'});
+      assert.equal(await seal.isChecked(), !enabled);
+      await seal.setChecked(enabled);
+      await change(page, dialog, 'Save');
+      await page.waitForFunction(({id, enabled}) => {
+        const input = window.gdStructuredInputFor(id);
+        const row = input?.policies?.find(field => JSON.stringify(field.path) === '["profile","name"]');
+        return input?.status === 'available' && !!row?.policy?.terminal === enabled;
+      }, {id: owner, enabled});
+    }
     for (const [from, to] of [['name', 'display-name'], ['email', 'contact-email']]) {
       await checkProfile(fields);
       const path = 'profile.' + from;

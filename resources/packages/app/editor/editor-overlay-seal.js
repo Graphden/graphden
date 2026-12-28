@@ -41,8 +41,7 @@
 function gdSealInfo(arg, data) {
   const fnId = arg?.['fn-id'] || null;
   const slotId = arg?.['slot-id'] || null;
-  const own = (fnId && slotId && lookups?.bindingByFnSlot)
-    ? (lookups.bindingByFnSlot.get(fnId + '|' + slotId) || null) : null;
+  const own = arg?.policy || null;
   const slot = slotId ? lookups?.slotMap?.get(slotId) : null;
   const d = data || {};
   const above = (key) => (d[key] && d[key] !== fnId) ? d[key] : null;
@@ -172,10 +171,6 @@ function openSealPopover(arg, data, anchorEl) {
   const fnName = lookups?.fnMap?.get(info.fnId)?.name || 'this fn';
   const ownerId = info.slotId ? lookups?.slotOwnerById?.get(info.slotId) : null;
   const ownsSlot = !!ownerId && ownerId === info.fnId && gdSealCanEdit(ownerId);
-  // Closing a list needs a list binding to close: the `:list-closed` flag
-  // rides on the same row as the items, and creating a flag-only row
-  // would shadow the first append's own `:list-append` host.
-  const hasListBinding = info.own?.['list-append'] === true;
   let passiveOwner = null;
 
   const boxes = {};
@@ -240,10 +235,6 @@ function openSealPopover(arg, data, anchorEl) {
       if (canEdit) {
         box(wrap, 'terminal', 'Seal against descendants',
             info.here.terminal, !!info.above.sealedBy, !!info.above.sealedBy);
-        if (info.isSeq) {
-          box(wrap, 'list-closed', 'Close the list',
-              info.here.listClosed, !!info.above.listClosedBy || !hasListBinding, !!info.above.listClosedBy);
-        }
         if (info.slotOptional) {
           box(wrap, 'required', 'Require it here',
               info.here.required, !!info.above.requiredBy, !!info.above.requiredBy);
@@ -271,7 +262,7 @@ function openSealPopover(arg, data, anchorEl) {
     },
     doSave: async () => {
       const fields = {};
-      for (const key of ['terminal', 'list-closed', 'required']) {
+      for (const key of ['terminal', 'required']) {
         const b = boxes[key];
         if (b && !b.cb.disabled && b.cb.checked !== b.was) fields[key] = b.cb.checked ? 'true' : '';
       }

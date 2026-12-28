@@ -4,7 +4,7 @@
     [graphden.auth.provider :as auth]
     [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.structured-input-bind :as bind]
-    [graphden.crud.structured-input-rename :as rename-input]
+    [graphden.crud.structured-input-metadata :as rename-input]
     [graphden.executor.browser-source :as browser-source]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
@@ -225,8 +225,8 @@
           (doseq [[field [_ value]] fields]
             (is (:committed (bind! {:fn-id source :path [:profile field] :value value}))))
           (let [command {:fn-id source :path [:profile :name] :new-name "display-name"}
-                {:keys [expected-state]} (rename-input/preview ctx command)]
-            (is (:committed (rename-input/apply! ctx (assoc command :expected-state expected-state)))))
+                {:keys [expected-state]} (rename-input/preview ctx :rename command)]
+            (is (:committed (rename-input/apply! ctx :rename (assoc command :expected-state expected-state)))))
           (is (:committed (bind! {:fn-id consumer :path [:profile] :ref-fn-id source})))
           (let [definitions (browser-source/with-read-snapshot
                               storage
@@ -245,8 +245,8 @@
             (testing "a renamed field can move again when another field uses its original name"
               (doseq [[from to] [[:email "name"] [:display-name "email"]]
                       :let [command {:fn-id source :path [:profile from] :new-name to}
-                            {:keys [expected-state]} (rename-input/preview ctx command)]]
-                (is (:committed (rename-input/apply! ctx (assoc command :expected-state expected-state)))))
+                            {:keys [expected-state]} (rename-input/preview ctx :rename command)]]
+                (is (:committed (rename-input/apply! ctx :rename (assoc command :expected-state expected-state)))))
               (is (= #{"name" "email"}
                      (into #{} (keep :public-name) (sp/query-entities storage :input-binding {:fn-id source})))))
             (let [target (setup/create-versioned-test-storage)

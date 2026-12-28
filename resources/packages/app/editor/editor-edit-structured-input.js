@@ -126,7 +126,7 @@ function structuredCollectionHint(type, tagged, setShape) {
   switch (structuredJsonType(shape[1])) {
     case 'keyword': return '[":id", ":name"]';
     case 'text': return '["example"]';
-    case 'uuid': return '["00000000-0000-0000-0000-000000000000"]';
+    case 'uuid': return '["xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"]';
     case 'int': return '[1, 2]';
     case 'numeric':
     case 'float': return '[1.5, 2.5]';
@@ -293,6 +293,54 @@ function structuredJsonDraft(node, type) {
 }
 
 // Structured input actions share the inline edit popover.
+function openInputPolicyPopover(anchorEl, {fnId, isCurrent}, {path, type}) {
+  const view = window.gdStructuredInputFor(fnId);
+  const policy = view?.policies?.find(row => JSON.stringify(row.path) === JSON.stringify(path))?.policy || {};
+  const boxes = {};
+  let picker;
+  openInlineEditPopover({
+    anchorEl, ariaLabel: 'Constraints for ' + path.join('.'),
+    makeControl(host) {
+      for (const [key, caption] of [['required', 'Require this input'], ['terminal', 'Seal against descendants']]) {
+        const label = document.createElement('label');
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = policy[key] === true;
+        label.append(box, document.createTextNode(caption));
+        host.insertBefore(label, host.firstChild);
+        boxes[key] = box;
+      }
+      picker = document.createElement('select');
+      picker.setAttribute('aria-label', 'Input type constraint');
+      picker.appendChild(new Option('Keep current type', ''));
+      if (policy['type-override-fn-id']) picker.appendChild(new Option('Use declared type', ':reset'));
+      host.insertBefore(picker, host.firstChild);
+      if (type != null) loadCompatibleTypeOptions(picker, type, {includePrimitives: true});
+      return picker;
+    },
+    async doSave(control, dialog) {
+      const current = () => isCurrent() && dialog.isConnected;
+      if (!current()) return {ok: false, error: 'Refresh the selected function.'};
+      const patch = {};
+      for (const [key, box] of Object.entries(boxes)) {
+        if (box.checked !== !!policy[key]) patch[key] = box.checked;
+      }
+      if (control.value === ':reset') patch['type-override-fn-id'] = '';
+      else if (control.value) {
+        const id = await resolveTypeFnIdByName(control.value);
+        if (!id) return {ok: false, error: 'Select an unambiguous type.'};
+        patch['type-override-fn-id'] = id;
+      }
+      if (!Object.keys(patch).length) return true;
+      return writeInputPolicy({'fn-id': fnId, policy}, patch, path, true, current);
+    },
+    async onSaved() {
+      const inspector = anchorEl.closest('[data-inspector-inputs]');
+      await loadGraphData({keepExpandedTypePath: fnId + (inspector ? '/inspector-input' : '/structured-input')});
+    },
+  });
+}
+
 function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {
   const {fnId, isCurrent} = target;
   const {path, type, bindingId, versionId, scalarModes} = field;

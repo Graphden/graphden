@@ -648,6 +648,7 @@ function appendStructuredInputAction(row, target, action, verb, field) {
     event.stopPropagation();
     if (!ready()) return;
     if (action === 'type') showProvenancePopover(field, button, target);
+    else if (action === 'configure') openInputPolicyPopover(button, target, field);
     else openStructuredInputPopover(button, target, action, field);
   });
   row.insertBefore(button, row.querySelector('.type-inline-child'));
@@ -675,6 +676,7 @@ function appendStructuredInputFields(host, path, {inputDescriptor, ancestorTypes
       path: field['bind-path'], type: field.type, scalarModes: field['scalar-input-modes'],
     });
     appendStructuredInputAction(row, structuredBind, 'rename', 'Rename', {path: field['rename-path']});
+    appendStructuredInputAction(row, structuredBind, 'configure', 'Constraints', {...field, path: field['rename-path']});
     host.appendChild(row);
   }
 }
@@ -741,6 +743,7 @@ function appendOccupiedStructuredInputs(host, path, {inputDescriptor, ancestorTy
       group.appendChild(row);
       continue;
     }
+    appendStructuredInputAction(row, structuredBind, 'configure', 'Constraints', field);
     const binding = structuredEditorField(field);
     appendStructuredInputAction(row, structuredBind, 'edit', 'Edit', binding);
     appendStructuredInputAction(row, structuredBind, 'remove', 'Remove', binding);

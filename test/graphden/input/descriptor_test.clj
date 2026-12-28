@@ -146,3 +146,16 @@
     (is (= :bool (descriptor/read-type-at {:type :bool} [])))
     (is (= [:secret [:list :any]]
            (descriptor/read-type-at (assoc node :type [:secret {:items :sequence}]) [field])))))
+
+
+(deftest a-source-scalar-marker-retains-the-inner-storage-id
+  (is (descriptor/stored-source-type? [:secret :text] (ids/primitive-fn-id :text)))
+  (is (descriptor/stored-source-type? [:union :null [:secret :text]] (ids/primitive-fn-id :any)))
+  (is (not (descriptor/stored-source-type? [:secret :text] (ids/primitive-fn-id :int))))
+  (is (not (descriptor/stored-source-type? [:undeclared-marker :text] (ids/primitive-fn-id :text)))))
+
+
+(deftest transient-primitive-is-not-an-erased-standalone-storage-kind
+  (is (false? (descriptor/stored-source-type? :input-stream (ids/primitive-fn-id :any))))
+  (is (descriptor/stored-source-type? [:union :null :input-stream :text :jsonb] (ids/primitive-fn-id :any)))
+  (is (false? (descriptor/stored-source-type? [:union :null :unknown-native] (ids/primitive-fn-id :any)))))

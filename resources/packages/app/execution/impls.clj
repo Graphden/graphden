@@ -319,13 +319,13 @@
 
 (def impls
   {:_unresolved-failure-rows _unresolved-failure-rows
-   :resolve-fn                 {:impl resolve-fn :taint-propagate? true :materialized-result? true}
+   :resolve-fn                 {:impl resolve-fn :share-read? true :taint-propagate? true :materialized-result? true}
    :_execute-trace-facts _execute-trace-facts
    :viewer-path-trace          {:impl viewer-path-trace :taint-propagate? true}
    :debug-catch-arm!           debug-catch-arm!
    :debug-catch-disarm!        debug-catch-disarm!
    :debug-catch-status         debug-catch-status
-   :_execute-apply             {:impl _execute-apply :taint-propagate? true}
+   :_execute-apply             {:impl _execute-apply :once-per-input? true :taint-propagate? true}
    :_execution-read-facts {:impl _execution-read-facts :share-read? true}
    :cancel-execution!          cancel-execution!
    :resolve-fn-version-id      resolve-fn-version-id

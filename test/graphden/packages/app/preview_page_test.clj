@@ -1,4 +1,4 @@
-(ns graphden.packages.app.preview-page-test
+(ns ^:serial graphden.packages.app.preview-page-test
   "The interactive component preview — `GET /preview` (devcards L2).
    Drives the production `:_pv-handler` gate cascade through the
    via-graph harness: tenancy 403 (self-host-only), bad/unknown
@@ -7,6 +7,7 @@
   (:require
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.crud.fn-execution :as fn-exec]
     [graphden.executor.context :as exec-ctx]
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
@@ -179,12 +180,17 @@
             "the confirm link round-trips the fn-id (& escaped by the renderer)")
         (is (not (str/includes? body "eff-rendered"))
             "the component did NOT execute")))
-    (testing "with effects=confirm the component renders"
-      (let [r (*preview*
-                (preview-req (str "fn-id=" row-id "&effects=confirm")))
-            body (str (:body r))]
-        (is (= 200 (:status r)))
-        (is (str/includes? body "eff-rendered"))))))
+    (testing "one confirmed request submits the component exactly once"
+      (let [submit fn-exec/apply-execute
+            calls (atom [])
+            response (with-redefs [fn-exec/apply-execute
+                                   (fn [ctx parsed row]
+                                     (swap! calls conj (:id row))
+                                     (submit ctx parsed row))]
+                       (*preview* (preview-req (str "fn-id=" row-id "&effects=confirm"))))]
+        (is (= 200 (:status response)))
+        (is (str/includes? (str (:body response)) "eff-rendered"))
+        (is (= [row-id] @calls))))))
 
 
 (deftest component-preview-pane-cloud-button-test

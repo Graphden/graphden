@@ -18,12 +18,10 @@
     [graphden.packages.sync :as packages]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as router]
-    [graphden.system.init.packages]
     [graphden.test-infra.golden-app :as golden]
     [graphden.test-infra.installed-addition :as addition]
     [graphden.versioning.storage.core :as vs]
-    [graphden.versioning.storage.resolution :as resolution]
-    [integrant.core :as ig]))
+    [graphden.versioning.storage.resolution :as resolution]))
 
 
 (use-fixtures :once (golden/fixture (ns-name *ns*)))
@@ -112,6 +110,15 @@
       (is (= input (:input-type-fn-id (sp/read-entity storage :fn root)))))))
 
 
+(deftest rejects-overrides-of-admitted-primitives
+  (let [storage (:storage golden/*bootstrap*)
+        packages (loader/load-packages ["inputfixture"] {:primitive-inputs [admission power-admission]})
+        replacement (get-in golden/*bootstrap* [:ctx :base-fns :ceil])]
+    (is (some? replacement))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"primitive admission failed"
+          (packages/register-base-fns-from-packages! storage packages {:fixture-floor replacement})))))
+
+
 (deftest pinned-classpath-declaration-syncs-and-executes
   (let [storage (:storage golden/*bootstrap*)
         packages (loader/load-packages ["inputfixture"] {:primitive-inputs [admission power-admission]})
@@ -149,9 +156,6 @@
            (mapv #(:target-path (sp/read-entity storage :input-binding %)) power-bindings)))
     (is (= "unknown-input-field" (get-in (post child {:number 1}) [:error-data :code])))
     (is (= "invalid-structured-arguments" (get-in (post root {:unknown 1}) [:error-data :reason])))
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"primitive admission failed"
-          (ig/init-key :exec/base-fns {:storage storage :packages packages
-                                       :extra-base-fns {:fixture-floor (get-in golden/*bootstrap* [:ctx :base-fns :ceil])}})))
     (is (= #{root input child child-input} (set (keys before))))
     (is (= (conj (set power-bindings) binding) (set (keys before-binding))))
     (is (= [(str number-slot)] (:target-path (sp/read-entity storage :input-binding binding))))

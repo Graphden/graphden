@@ -175,11 +175,12 @@
     ;; export even when a storage representation deliberately erases them.
     (doseq [id ordered :let [d (get by-id id)] :when (or (:parent d) (:parents d))]
       (check/check-fn-def! (assoc d :fn-id id)))
-    (let [authored (snapshot/capture-policy @registry/*rich-types-override*)]
+    (let [authored (snapshot/capture-policy @registry/*rich-types-override*)
+          inputs (comp (type-check/projected-inputs graph) :id)]
       ;; Certify the exact reconstructed rows used by the existing snapshot
       ;; exporter, without manufacturing or weakening its provenance metadata.
       (doseq [id ordered]
-        (when-let [d (type-check/reconstruct-fn-def storage id)]
+        (when-let [d (type-check/reconstruct-fn-def storage id nil inputs)]
           (check/check-fn-def! d)))
       (let [checked (snapshot/capture-policy @registry/*rich-types-override*)]
         (update checked :classes

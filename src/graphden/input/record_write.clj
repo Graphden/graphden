@@ -7,7 +7,6 @@
 
 
 (def ^:private assoc-in-id (ids/fn-id "core.collections" :assoc-in))
-(def ^:private const-id (ids/fn-id "core.logic" :const))
 
 
 (defn- literal-write?
@@ -42,7 +41,8 @@
               bound (get-in analysis [:scopes (second scope) :bindings address])
               actual (get-in bound [:reference :actual-type])
               declared (:expected-type bound)
-              value [producer [(ids/slot-id const-id :value)]]
+              operand (domain/identity-path analysis scopes producer)
+              value [producer operand]
               value-type (get-in analysis [:scopes (second producer) :bindings value :reference :actual-type])]
           (when (and (= declared (:type (get expressions address)))
                      (or (= :any declared)
@@ -51,6 +51,6 @@
                      (types/record-type? actual) (types/subtype? actual expected)
                      (= actual (get-in analysis [:scopes (second producer) :signature :return])))
             (if (and (= actual value-type)
-                     (domain/native? analysis scopes producer const-id '{:value a} 'a #{}))
+                     operand)
               (recur value)
               (literal-write? analysis expressions scopes producer expected actual))))))))

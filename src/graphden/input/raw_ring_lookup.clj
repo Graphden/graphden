@@ -2,6 +2,7 @@
   "Recognize a checked callback's raw request at native Ring field readers."
   (:require
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.scoped-program-memo :as scoped]
     [graphden.input.variables :as variables]
@@ -10,7 +11,6 @@
 
 
 (def ^:private compact-selector (ids/fn-id "core.collections" :_callback-envelope-value))
-(def ^:private const-id (ids/fn-id "core.logic" :const))
 
 
 (def ^:private request-id (ids/fn-id "web.ring-adapter" :ring-request))
@@ -129,9 +129,11 @@
 (defn- ring-reader-chain
   [analysis expressions scopes read-sites carriers reader-scope field-key]
   (let [coll (argument scopes reader-scope :coll)
-        request (call analysis scopes (expressions coll) request-id const-id)
+        {:keys [scope target-id op]} (expressions coll)
+        request (when (and (= :invoke op) (= target-id request-id))
+                  (domain/identity-path analysis scopes scope))
         direct? (and (= :query-string field-key) (= :read (:op (expressions coll))))
-        value (if request (argument scopes request :value) coll)]
+        value (if request [scope request] coll)]
     (when (and (or request direct?) (lookup-abi/native-lookup? analysis scopes reader-scope :key)
                (literal? (expressions (argument scopes reader-scope :key)) field-key)
                (empty? (read-sites coll)) (empty? (read-sites value)))

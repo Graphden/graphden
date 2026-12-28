@@ -15,7 +15,7 @@
 
 (def ^:private native-ids
   (into {} (map (fn [[name module]] [name (ids/fn-id module name)]))
-        {:if "core.logic" :some? "core.logic" :is-a? "core.logic" :const "core.logic" :parse-uuid "core.system"}))
+        {:if "core.logic" :some? "core.logic" :is-a? "core.logic" :parse-uuid "core.system"}))
 
 
 (defn- native-binding
@@ -39,7 +39,11 @@
 
 (defn- const-source
   [graph path]
-  (let [{:keys [expression]} (native-binding graph path :const :value)]
+  (let [node (get-in graph [:scopes path])
+        implementation (get-in graph [::implementations (:fn-id node)])
+        operand (list-domain/identity-path implementation)
+        expression (when (and operand (= (:base-fn-id implementation) (first (:declaration-order node))))
+                     (get-in node [:bindings [[(:fn-id graph) path] operand] :expression]))]
     (when (= :projection (:kind expression))
       (loop [address ((juxt :scope :path) expression) seen #{}]
         (when-not (seen address)
@@ -723,10 +727,9 @@
     (if (= :literal (:op expression))
       expression
       (when-let [scope (list-domain/value-scope analysis expressions address)]
-        (let [id (:const native-ids)]
-          (when (list-domain/native? analysis scopes scope id {:value 'a} 'a #{})
-            (let [value (get expressions [scope [(ids/slot-id id :value)]])]
-              (when (= :literal (:op value)) value))))))))
+        (when-let [operand (list-domain/identity-path analysis scopes scope)]
+          (let [value (get expressions [scope operand])]
+            (when (= :literal (:op value)) value)))))))
 
 
 (defn- traverses-collection?

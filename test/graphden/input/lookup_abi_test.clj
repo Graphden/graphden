@@ -665,7 +665,7 @@
                                                                  :argument-paths {:a (second item)}}
                             :bindings {item (call c constant)}
                             :signature {:resolved-bindings {:tail (literal [])}}}
-                       [v c] {:fn-id constant :signature-source (native constant "core.logic" :const '{:value a} 'a)
+                       [v c] {:fn-id constant :signature-source (assoc-in (native constant "core.logic" :const '{:value a} 'a) [:root-entry :constructor-kind] :reference)
                               :signature {:resolved-bindings {:value (literal nil)}}}}}
         check #(#'lookup/null-zipmap-entry? %1 root %2 %3)]
     (is (check plan :first (literal true)))

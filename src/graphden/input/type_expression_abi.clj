@@ -22,7 +22,6 @@
 
 
 (def ^:private encode-id (ids/fn-id "core.system" :to-json-string))
-(def ^:private const-id (ids/fn-id "core.logic" :const))
 (def ^:private type-expression-id (ids/fn-id "core.refinements" :type-expression))
 (def ^:private zipmap-id (ids/fn-id "core.collections" :zipmap))
 (def ^:private values-path [(ids/slot-id zipmap-id :vals)])
@@ -278,8 +277,8 @@
             (or (nullable-choice analysis expressions scopes at expected)
                 (optional-lookup-type analysis expressions scopes at expected)
                 (when-let [producer (domain/value-scope analysis expressions at)]
-                  (when (domain/native? analysis scopes producer const-id '{:value a} 'a #{})
-                    (recur [producer (get-in scopes [producer :argument-paths :value])] visited))))
+                  (when-let [operand (domain/identity-path analysis scopes producer)]
+                    (recur [producer operand] visited))))
 
             :supplied
             (let [field (descriptor/find-node (:configured-contract frame) path)]
@@ -347,8 +346,7 @@
    resolves to a concrete type. Check the full asserted domain on demand."
   [analysis expressions scopes [scope path :as address] expected]
   (and (= :any (get-in expressions [address :type]))
-       (= path (get-in scopes [scope :argument-paths :value]))
-       (domain/native? analysis scopes scope const-id '{:value a} 'a #{})
+       (seq path) (= path (domain/identity-path analysis scopes scope))
        (when-let [source (domain/value-scope analysis expressions address)]
          (= expected
             (get-in analysis [:scopes (second scope) :bindings address :reference :actual-type])

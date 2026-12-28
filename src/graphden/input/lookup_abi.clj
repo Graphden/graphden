@@ -167,9 +167,10 @@
           (if (< position (count values))
             (let [child (direct-argument analysis vs (nth values position))
                   node (get-in analysis [:scopes (second child)])
-                  value (get-in node [:signature :resolved-bindings :value])]
-              (and child (domain/native-source? (:signature-source node) (ids/fn-id "core.logic" :const)
-                                                '{:value a} 'a #{})
+                  source (:signature-source node)
+                  label (first (keys (:argument-paths source)))
+                  value (get-in node [:signature :resolved-bindings label])]
+              (and child (domain/identity-path source)
                    (:value-present value) (nil? (:value value))))
             (and (:value-present default) (nil? (:value default)))))))))
 
@@ -496,20 +497,13 @@
                              (nullable-keyword-dictionary-source? graph inner)))))))))
 
 
-(def ^:private const-id (ids/fn-id "core.logic" :const))
-(def ^:private value-path [(ids/slot-id const-id :value)])
-
-
 (defn identity-projection-source
   "Match the native identity operand and its same-scope projection."
   [node scope expected-type]
-  (let [{:keys [base-fn-id root-entry argument-paths]} (:signature-source node)
+  (let [value-path (domain/identity-path (:signature-source node))
         arg (get-in node [:bindings [scope value-path]])
         [from field :as source] (get-in arg [:reference :source])]
-    (when (and (= const-id base-fn-id (:fn-id root-entry))
-               (= "core.logic" (:namespace root-entry)) (= :const (:name root-entry))
-               (= {:value 'a} (:args root-entry)) (= 'a (:return root-entry)) (empty? (:effects root-entry))
-               (= {:value value-path} argument-paths)
+    (when (and value-path
                (= scope from) (= 1 (count field))
                (= :projection (get-in arg [:expression :kind]) (get-in arg [:reference :mode]))
                (= source ((juxt :scope :path) (:expression arg)))
@@ -521,7 +515,7 @@
 (defn identity-record-source
   "Match the native identity argument and its same-scope, declared record projection."
   [node [scope path] expected-type]
-  (when (and (types/record-type? expected-type) (= value-path path) (= expected-type (get-in node [:signature :return])))
+  (when (and (types/record-type? expected-type) (= (domain/identity-path (:signature-source node)) path) (= expected-type (get-in node [:signature :return])))
     (identity-projection-source node scope expected-type)))
 
 
@@ -532,8 +526,9 @@
              (= expected-type (:actual-type reference)))
     (let [path (conj use-path binding-id)
           node (get-in graph [:scopes path])]
-      (when (= (:fn-id expression) (:fn-id node))
-        (identity-record-source node [[root path] value-path] expected-type)))))
+      (when (and (= (:fn-id expression) (:fn-id node)) (types/record-type? expected-type)
+                 (= expected-type (get-in node [:signature :return])))
+        (identity-projection-source node [root path] expected-type)))))
 
 
 (defn- independent-dictionary-domain

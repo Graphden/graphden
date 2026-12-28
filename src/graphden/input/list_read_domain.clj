@@ -14,6 +14,22 @@
        (= argument-paths (into {} (map (fn [name] [name [(ids/slot-id id name)]])) (keys fields)))))
 
 
+(defn identity-path
+  "The sole argument of a trusted pure identity. Require the exact same
+   physical signature in the analyzed graph and the compiled scope."
+  ([{:keys [root-entry argument-paths] :as source}]
+   (let [{:keys [fn-id args return constructor-kind]} root-entry]
+     (when (and (= :reference constructor-kind) (symbol? return)
+                (= 1 (count args)) (= return (first (vals args)))
+                (native-source? source fn-id args return #{}))
+       (first (vals argument-paths)))))
+  ([analysis scopes scope]
+   (let [source (get-in analysis [:scopes (second scope) :signature-source])
+         fields [:root-entry :base-fn-id :argument-paths]]
+     (when (= (select-keys source fields) (select-keys (get scopes scope) fields))
+       (identity-path source)))))
+
+
 (defn key-lookup?
   "Check the trusted lookup capability, full collection domain and physical ports."
   ([{:keys [root-entry] :as source}]

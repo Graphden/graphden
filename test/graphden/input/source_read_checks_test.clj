@@ -199,7 +199,7 @@
         source [scope field-path]
         expected [:union :jsonb :uuid]
         signature-source {:base-fn-id const-id :argument-paths {:value value-path}
-                          :root-entry {:fn-id const-id :namespace "core.logic" :name :const
+                          :root-entry {:fn-id const-id :namespace "core.logic" :name :const :constructor-kind :reference :effects #{}
                                        :args {:value 'a} :return 'a}}
         operand {:expected-type expected :expression {:kind :projection :scope scope :path field-path}
                  :reference {:mode :projection :source source :actual-type expected}}

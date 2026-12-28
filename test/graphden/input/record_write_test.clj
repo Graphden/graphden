@@ -117,7 +117,7 @@
         value-path [(ids/slot-id constant :value)]
         value [identity-scope value-path]
         writer-input [write-scope (second input)]
-        abi {:base-fn-id constant :root-entry {:fn-id constant :namespace "core.logic" :name :const
+        abi {:base-fn-id constant :root-entry {:fn-id constant :namespace "core.logic" :name :const :constructor-kind :reference
                                                :args '{:value a} :return 'a :effects #{}}
              :argument-paths {:value value-path}}
         bound (get-in analysis [:scopes [] :bindings address])

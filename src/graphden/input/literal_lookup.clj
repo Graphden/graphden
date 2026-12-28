@@ -9,7 +9,6 @@
     [graphden.types.core :as types]))
 
 
-(def ^:private const-id (ids/fn-id "core.logic" :const))
 (def ^:private scalar-types #{:null :bool :int :float :text :keyword :uuid})
 
 
@@ -45,9 +44,10 @@
 
 (defn- constant-map
   [graph address]
-  (let [constant (value-use graph address #(= const-id (:base-fn-id %)))
-        value (:value (literal-expression graph (operand-address constant :value)))]
-    (when (map? value) value)))
+  (when-let [[scope node] (value-use graph address domain/identity-path)]
+    (let [operand (domain/identity-path (:signature-source node))
+          value (:value (literal-expression graph [scope operand]))]
+      (when (map? value) value))))
 
 
 (defn keyword-map-read-type

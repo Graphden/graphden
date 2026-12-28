@@ -9,12 +9,12 @@
     [graphden.input.field-default :as field-default]
     [graphden.input.ir :as ir]
     [graphden.input.mapped-sequence :as mapped-sequence]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes]))
 
 
-(def ^:private const-id (ids/fn-id "core.logic" :const))
+;; Field expressions are local instructions, with no installed function identity.
+(def ^:private field-operation {:id "field-value" :op "const"})
 
 
 (defn- scope-primitive!
@@ -222,7 +222,7 @@
         emitted (if-let [{:keys [required key-type]} (get container-obligations address)]
                   {:kind "validate" :type {:recordKeys (mapv (juxt namespace name) required) :keyType (name key-type)} :expr emitted}
                   emitted)]
-    (function-plan (get address-ids address) const-id (get owners address)
+    (function-plan (get address-ids address) (:id field-operation) (get owners address)
                    [{:name "value" :expr emitted}])))
 
 
@@ -265,7 +265,7 @@
     (when (> (+ (count expressions) (count scopes)) browser/max-functions)
       (ir/reject! :browser-function-limit {}))
     (check-depth! expressions scopes root-scope)
-    (let [primitives (into #{{:id (str const-id) :op "const"}}
+    (let [primitives (into #{field-operation}
                            (map #(scope-primitive! allow-fn? %)) (vals scopes))
           encode (browser/literal-encoder)
           scope-ids (plan-ids "scope-" (keys scopes))

@@ -674,7 +674,7 @@
         leaf [[owner [parent]] [field member]]
         type {:value [:union :text [:map :keyword :any]]}
         abi {:base-fn-id native :argument-paths {:value path}
-             :root-entry {:fn-id native :namespace "core.logic" :name :const
+             :root-entry {:fn-id native :namespace "core.logic" :name :const :constructor-kind :reference
                           :args '{:value a} :return 'a :effects #{}}}
         projection (fn [[scope path :as source]]
                      {:expected-type type :expression {:kind :projection :scope scope :path path}
@@ -708,7 +708,7 @@
         actual {:status :int}
         expected [:union :null {:status :int}]
         abi {:base-fn-id native
-             :root-entry {:fn-id native :namespace "core.logic" :name :const
+             :root-entry {:fn-id native :namespace "core.logic" :name :const :constructor-kind :reference
                           :args '{:value a} :return 'a :effects #{}}
              :argument-paths {:value (second operand)}}
         source-binding {:binding-id writer :expected-type expected
@@ -1170,7 +1170,7 @@
       (is (= :any (comparison-read analysis expressions)))
       (is (nil? (comparison-read (assoc-in analysis [:scopes [picked] :signature :return] :text) expressions)))
       (is (nil? (comparison-read analysis (assoc-in expressions [address :binding-id] (random-uuid))))))
-    (let [constant (entry "core.logic" :const '{:value a} 'a)
+    (let [constant (assoc-in (entry "core.logic" :const '{:value a} 'a) [:root-entry :constructor-kind] :reference)
           analysis (-> graph
                        (assoc-in [:scopes [picked] :signature-source] constant)
                        (assoc-in [:scopes [] :bindings peer] (literal :keyword :keep)))
@@ -1292,7 +1292,7 @@
         expected {:id :uuid :attrs [:map :text :any]}
         actual [:union expected {:error :text}]
         abi {:base-fn-id native :argument-paths {:value [(ids/slot-id native :value)]}
-             :root-entry {:fn-id native :namespace "core.logic" :name :const :args '{:value a} :return 'a :effects #{}}}
+             :root-entry {:fn-id native :namespace "core.logic" :name :const :constructor-kind :reference :args '{:value a} :return 'a :effects #{}}}
         expression {:op :invoke :type expected :binding-id writer :target-id native :scope producer}
         binding {:address address :binding-id writer :origin-fn-id owner :expected-type expected
                  :expression {:kind :ref :fn-id native} :reference {:mode :value :actual-type actual}}
@@ -2873,29 +2873,37 @@
     (is (not (#'ir/empty-vector-fields? {:items [] :name 42} (assoc actual :name :int) expected)))))
 
 
+(def ^:private identity-id (ids/fn-id "other.module" :carry))
+
+
+(def ^:private identity-abi
+  {:base-fn-id identity-id :argument-paths {:payload [(ids/slot-id identity-id :payload)]}
+   :root-entry {:fn-id identity-id :namespace "other.module" :name :carry :constructor-kind :reference
+                :args '{:payload t} :return 't :effects #{}}})
+
+
 (deftest constant-record-keeps-its-checked-empty-vector-read
   (let [scope [(random-uuid) []]
-        address [scope [(ids/slot-id (ids/fn-id "core.logic" :const) :value)]]
+        address [scope [(ids/slot-id identity-id :payload)]]
         actual {:name :text :items [:list :never]}
         declared {:name :text :items [:list {:id :uuid}]}
         check (fn [value result]
                 (let [binding {:binding-id (random-uuid) :expression {:kind :value :value value}
                                :reference {:mode :literal :actual-type actual}}
-                      node {:bindings {address binding} :signature {:return result}}]
+                      node {:signature-source identity-abi :bindings {address binding} :signature {:return result}}]
                   (#'ir/constant-record-type {:scopes {[] node}}
-                                             {address {:op :literal :value value :type actual}} {} address)))]
-    (with-redefs [list-domain/native? (constantly true)]
-      (is (= actual (check {:name "A" :items []} declared)))
-      (is (nil? (check {:name "A" :items ["invalid"]} declared)))
-      (is (nil? (check {:name "A" :items []} (assoc declared :name :int))))
-      (is (nil? (check {:name "A" :items []} (assoc declared :items :text)))))))
+                                             {address {:op :literal :value value :type actual}} {scope identity-abi} address)))]
+    (is (= actual (check {:name "A" :items []} declared)))
+    (is (nil? (check {:name "A" :items ["invalid"]} declared)))
+    (is (nil? (check {:name "A" :items []} (assoc declared :name :int))))
+    (is (nil? (check {:name "A" :items []} (assoc declared :items :text))))))
 
 
 (deftest stored-constant-validates-empty-lists-at-the-typed-consumer
   (let [[owner target call] (repeatedly 3 random-uuid)
         scope [owner [call]]
         address [[owner []] [(random-uuid)]]
-        operand [scope [(ids/slot-id (ids/fn-id "core.logic" :const) :value)]]
+        operand [scope [(ids/slot-id identity-id :payload)]]
         actual {:items [:list :never]}
         expected {:items [:list {:id :uuid}]}
         value {:items []}
@@ -2904,17 +2912,16 @@
         literal {:binding-id (random-uuid) :expression {:kind :value :value value}
                  :reference {:mode :literal :actual-type actual}}
         analysis {:scopes {[] {:bindings {address consumer}}
-                           [call] {:fn-id target :signature {:return actual} :bindings {operand literal}}}
+                           [call] {:fn-id target :signature-source identity-abi :signature {:return actual} :bindings {operand literal}}}
                   :obligations [{:address address :kind :container-type :trigger :container-materialization
                                  :expected-type expected}]}
         expressions {address {:op :invoke :scope scope :target-id target :binding-id call :type expected}
                      operand {:op :literal :type actual :value value}}]
-    (with-redefs [list-domain/native? (constantly true)]
-      (let [plan (#'ir/read-obligations analysis expressions {} {})]
-        (is (= [expected] (get-in plan [:value-obligations address])))
-        (is (thrown? clojure.lang.ExceptionInfo (validator/validate! expected {:items [{:id 1}]}))))
-      (is (nil? (#'ir/stored-record-literal-read-type
-                 analysis (assoc-in expressions [operand :value] {:items [1]}) {} address expected))))))
+    (let [plan (#'ir/read-obligations analysis expressions {scope identity-abi} {})]
+      (is (= [expected] (get-in plan [:value-obligations address])))
+      (is (thrown? clojure.lang.ExceptionInfo (validator/validate! expected {:items [{:id 1}]}))))
+    (is (nil? (#'ir/stored-record-literal-read-type
+               analysis (assoc-in expressions [operand :value] {:items [1]}) {scope identity-abi} address expected)))))
 
 
 (deftest projected-union-checks-the-consumer-and-refuses-other-origins

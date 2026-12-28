@@ -548,13 +548,11 @@
 
 (defn- constant-record-type
   [analysis expressions scopes [scope path :as operand]]
-  (let [constant (ids/fn-id "core.logic" :const)
-        {:keys [op value type]} (get expressions operand)
+  (let [{:keys [op value type]} (get expressions operand)
         node (get-in analysis [:scopes (second scope)])
         binding (get-in node [:bindings operand])
         declared (get-in node [:signature :return])]
-    (when (and (= [(ids/slot-id constant :value)] path)
-               (list-domain/native? analysis scopes scope constant '{:value a} 'a #{})
+    (when (and path (= (list-domain/identity-path analysis scopes scope) path)
                (= :literal op) (map? value) (uuid? (:binding-id binding))
                (= {:kind :value :value value} (:expression binding))
                (= :literal (get-in binding [:reference :mode]))
@@ -573,7 +571,7 @@
   (when (and (some types/record-type? (or (types/union-members expected) [expected]))
              (validatable-type? expected))
     (when-let [producer (list-domain/value-scope analysis expressions address)]
-      (let [operand [producer [(ids/slot-id (ids/fn-id "core.logic" :const) :value)]]
+      (let [operand [producer (list-domain/identity-path analysis scopes producer)]
             consumer (get-in analysis [:scopes (second scope) :bindings address])]
         (when-let [type (constant-record-type analysis expressions scopes operand)]
           (when (and (= expected (:expected-type consumer) (get-in expressions [address :type]))
@@ -845,7 +843,7 @@
               :invoke
               (when (and (permitted type) (permitted expected-type) (= expected (:actual-type reference)))
                 (when-let [producer (list-domain/value-scope analysis expressions at)]
-                  (let [operand [producer [(ids/slot-id (ids/fn-id "core.logic" :const) :value)]]]
+                  (let [operand [producer (list-domain/identity-path analysis scopes producer)]]
                     (when (and (= expected (get-in analysis [:scopes (second producer) :signature :return]))
                                (or (= expected (constant-record-type analysis expressions scopes operand))
                                    (zipmap/closed-record-result? analysis expressions scopes producer expected)))
@@ -1202,7 +1200,7 @@
            (= {:kind :value :value :keep} (:expression literal))
            (= {:mode :literal :actual-type :keyword} (:reference literal))
            (list-domain/native? analysis scopes scope equal-id equal-args :bool #{})
-           (list-domain/native? analysis scopes source (ids/fn-id "core.logic" :const) '{:value a} 'a #{})
+           (list-domain/identity-path analysis scopes source)
            (= :any (get-in analysis [:scopes (second source) :signature :return]))))))
 
 

@@ -576,9 +576,9 @@
 
 (defn- optional-identity-input
   [graph scope implementation node declaration result]
-  (let [{:keys [base-fn-id root-entry argument-paths]} implementation
-        constant (ids/fn-id "core.logic" :const)
-        address [scope (:value argument-paths)]
+  (let [constant (:base-fn-id implementation)
+        operand (domain/identity-path implementation)
+        address [scope operand]
         bound (get-in node [:bindings address])
         [from path :as source] (get-in bound [:reference :source])
         field (when (= from scope) (descriptor/find-node (:configured-contract node) path))
@@ -587,9 +587,7 @@
         [parent outer] supplied
         input (when supplied (descriptor/find-node (get-in graph [:scopes (second parent) :configured-contract]) outer))]
     (when (and (nil? (:return-type-fn-id declaration)) (= [constant] (:parent-ids declaration))
-               (= constant base-fn-id (:fn-id root-entry)) (= "core.logic" (:namespace root-entry)) (= :const (:name root-entry))
-               (= {:value 'a} (:args root-entry)) (= 'a (:return root-entry)) (= #{} (:effects root-entry))
-               (= {:value [(ids/slot-id constant :value)]} argument-paths) (= :projection (get-in bound [:reference :mode]))
+               operand (= :projection (get-in bound [:reference :mode]))
                (= scope from) (= 1 (count path)) (false? (:required field))
                (not (contains? field :default)) (nil? (:default-source field))
                (or (nil? forwarded) (= :projection (get-in forwarded [:reference :mode])))

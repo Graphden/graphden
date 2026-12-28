@@ -81,9 +81,9 @@
         actual (get-in binding [:reference :actual-type])
         proof (get-in node [:metadata-proofs (:binding-id binding)])
         row (:policy-row proof)
-        constant (ids/fn-id "core.logic" :const)]
+        constant (get-in scopes [producer :base-fn-id])]
     (and (= constant (:target-id (expressions address)))
-         (domain/native? analysis scopes producer constant '{:value a} 'a #{})
+         (domain/identity-path analysis scopes producer)
          (= address (:address binding) (:address proof))
          (= (:binding-id binding) (:id row))
          (= [] (:scope-path row)) (= (:fn-id node) (:fn-id row))
@@ -175,8 +175,8 @@
   "Keep a closed constant's narrower validators when an outer projection
    requests a record with wider fields, including opaque union arms."
   [analysis expressions scopes invocation producer expected]
-  (let [constant (ids/fn-id "core.logic" :const)
-        address [producer [(ids/slot-id constant :value)]]
+  (let [operand (domain/identity-path analysis scopes producer)
+        address [producer operand]
         cell (expressions address)
         node (get-in analysis [:scopes (second producer)])
         binding (get-in node [:bindings address])
@@ -190,15 +190,15 @@
                   (get-in analysis [:scopes (second (first invocation)) :bindings invocation :reference :actual-type]))
                (= expected (get-in expressions [invocation :type]))
                (types/subtype? actual expected)
-               (domain/native? analysis scopes producer constant '{:value a} 'a #{}))
+               operand)
       (->Fields actual))))
 
 
 (defn- forwarded-literal
   [analysis expressions scopes invocation producer expected]
-  (let [constant (ids/fn-id "core.logic" :const)
-        input [producer [(ids/slot-id constant :value)]]]
-    (when (and (domain/native? analysis scopes producer constant '{:value a} 'a #{})
+  (let [operand (domain/identity-path analysis scopes producer)
+        input [producer operand]]
+    (when (and operand
                (exact-record-edge? analysis expressions invocation expected)
                (= expected (get-in analysis [:scopes (second producer) :signature :return]))
                (= :read (get-in expressions [input :op])))

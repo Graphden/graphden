@@ -9,7 +9,7 @@
 
 (def ^:private natives
   (into {} (map (fn [[ns-label name]] [(ids/fn-id ns-label name) name]))
-        [["core.logic" :if] ["core.logic" :const] ["core.logic" :cond] ["core.system" :try]
+        [["core.logic" :if] ["core.logic" :cond] ["core.system" :try]
          ["core.system" :call] ["core.system" :throw]
          ["core.collections" :concat] ["core.collections" :distinct] ["core.collections" :sort]
          ["core.collections" :vec] ["core.collections" :zipmap]
@@ -21,6 +21,7 @@
   (cond
     (= :key (:lookup-mode entry)) :lookup
     (domain/association? entry) :write
+    (= :reference (:constructor-kind entry)) :identity
     :else (natives (:fn-id entry))))
 
 
@@ -201,7 +202,8 @@
                                     (validator/shallow-type? (types/list-elem type)))
                           :filter (and (= filter-arguments (:args entry)) (= '[:list a] (:return entry))
                                        (= #{} (:effects entry)) (validator/shallow-type? (types/list-elem type)))
-                          :const (next? (port child :value))
+                          :identity (when-let [operand (domain/identity-path analysis scopes child)]
+                                      (next? [child operand]))
                           :if (every? #(next? (port child %)) [:then :else])
                           false)))))
               (known?
@@ -237,7 +239,8 @@
                                      (= 'a (:return entry)) (= #{} (:effects entry))
                                      (= :closure (:op (expressions (arg :func))))
                                      (every? #(next? (arg %)) [:init :func]))
-                        :const (next? (arg :value))
+                        :identity (when-let [operand (domain/identity-path analysis scopes child)]
+                                    (next? [child operand]))
                         :throw true
                         :write (let [k (:value (literal (arg :key)))]
                                  (and (keyword? k) (next? (arg :map))

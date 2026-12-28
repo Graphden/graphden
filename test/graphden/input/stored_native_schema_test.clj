@@ -5,19 +5,18 @@
     [graphden.executor.runtime :as runtime]
     [graphden.input.compile :as input]
     [graphden.input.context :as context]
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.generic-runtime :as generic]
     [graphden.input.native-schema :as native]
-    [graphden.input.package-execution :as execution]
-    [graphden.input.source-snapshot :as snapshot]
     [graphden.input.stored-implementations :as implementations]
     [graphden.input.variables :as variables]
     [graphden.packages.native-abi :as native-abi]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]
     [graphden.packages.records.types :as records]
     [graphden.schema.graph.schema :as schema]
     [graphden.storage.postgres.codec :as codec]
     [graphden.storage.protocol.core :as sp]
+    [graphden.test-infra.input-rows :as stored-rows]
     [graphden.types.core :as types]
     [graphden.types.field-receipt :as receipt]))
 
@@ -46,21 +45,43 @@
     (is (= 'a d))))
 
 
+(defn- native-records
+  [module native-defs]
+  (let [field #(if (and (map? %) (:type %)) % {:type %})]
+    (stored-rows/parse-module {:input-format 2 :namespace module
+                               :fns (mapv #(update % :input (fn [fields] (update-vals fields field))) native-defs)})))
+
+
+(defn- register!
+  [module base impl]
+  (let [label (:name base)]
+    (registry/record-rich-types! (ids/fn-id module label) label
+                                 (assoc base :namespace module :args (:input base) :impl impl))))
+
+
+(defn- inherited
+  [records parent]
+  (let [ctx (stored-rows/collect records parent (constantly nil))]
+    (into {} (for [field (:fields (descriptor/resolve-contract ctx parent))]
+               [(:name field) (select-keys field [:type :description :required :default])]))))
+
+
 (defn- fixture
   [base child impl]
-  (let [source (mapv #(assoc % :namespace "stored-native-fixture") [base child])
-        owner (ids/fn-id "stored-native-fixture" (:name child))
-        base-id (ids/fn-id "stored-native-fixture" (:name base))
-        prepared (parse/prepare-module source {} {})
-        _ (registry/record-rich-types! base-id (:name base) (assoc base :namespace "stored-native-fixture" :impl impl))
-        roots (:by-id @registry/*rich-types-override*)
-        package (snapshot/package-index prepared source)
-        frozen (:context (snapshot/freeze-invocation package owner roots))
+  (let [path "stored-native-fixture"
+        owner (ids/fn-id path (:name child))
+        base-id (ids/fn-id path (:name base))
+        roots (:by-id (register! path base impl))
+        originals (native-records path [base])
+        declaration (merge {:input (inherited originals base-id) :bind {}} child)
+        reader (stored-rows/parse-module originals {(:name base) base-id}
+                                         {:input-format 2 :namespace path :fns [declaration]})
+        frozen (stored-rows/collect (into originals reader) owner (constantly nil))
         rows (select-keys frozen [:fns :fields :members :bindings])
         cold (context/build-context rows)
         trusted {base-id {:signature (get roots base-id) :impl impl}}]
     {:owner owner :base base-id :rows rows :context cold :trusted trusted
-     :source #(execution/compile-package package owner roots {base-id impl})
+     :source #(input/compile-stored frozen owner trusted)
      :stored #(input/compile-stored cold owner trusted)}))
 
 
@@ -88,7 +109,7 @@
 
 (deftest record-parent-contributes-input-without-competing-with-native-implementation
   (let [{:keys [owner rows trusted]}
-        (fixture {:name :text-input :args {:value :text} :return-type :text}
+        (fixture {:name :text-input :input {:value :text} :return-type :text}
                  {:name :with-schema :parent :text-input}
                  (fn [args _] (runtime/resolve-arg args :value)))
         [schema-id label-id member-id] (repeatedly 3 random-uuid)
@@ -120,8 +141,8 @@
 (deftest cold-generics-keep-nominal-identity-and-native-results
   (doseq [value [nil false 42]]
     (let [{:keys [source stored context rows]}
-          (fixture {:name :some? :args {:value 'a} :return-type :bool}
-                   {:name :closed :parent :some? :args {:value {:value value}}}
+          (fixture {:name :some? :input {:value 'a} :return-type :bool}
+                   {:name :closed :parent :some? :bind {:value [:value value]}}
                    (fn [args _] (some? (runtime/resolve-arg args :value))))]
       (is (= (some? value) ((:invoke (source)) {} {}) ((:invoke (stored)) {} {})))
       (is (= (:fns context) (:fns rows)))
@@ -130,8 +151,8 @@
 
 (deftest nullable-map-abi-is-reconstructed-with-its-validator
   (let [{:keys [source stored]}
-        (fixture {:name :assoc :args {:map [:union :null [:map 'a :any]] :key :any :value :any} :return-type :any}
-                 {:name :closed :parent :assoc :args {:map {:value {:x 1}}}}
+        (fixture {:name :assoc :input {:map [:union :null [:map 'a :any]] :key :any :value :any} :return-type :any}
+                 {:name :closed :parent :assoc :bind {:map [:value {:x 1}]}}
                  (fn [args _]
                    (assoc (runtime/resolve-arg args :map)
                           (runtime/resolve-arg args :key) (runtime/resolve-arg args :value))))]
@@ -142,8 +163,8 @@
 
 (deftest generic-return-binder-retains-inferred-result
   (let [{:keys [source stored]}
-        (fixture {:name :identity :args {:value 'a} :return-type 'a}
-                 {:name :closed :parent :identity :args {:value {:value 42}}}
+        (fixture {:name :identity :input {:value 'a} :return-type 'a}
+                 {:name :closed :parent :identity :bind {:value [:value 42]}}
                  (fn [args _] (runtime/resolve-arg args :value)))]
     (doseq [compiled [(source) (stored)]]
       (is (= 42 ((:invoke compiled) {} {}))))))
@@ -151,8 +172,8 @@
 
 (deftest erased-generics-require-the-exact-physical-abi
   (let [{:keys [base owner context trusted rows]}
-        (fixture {:name :some? :args {:value 'a} :return-type :bool}
-                 {:name :closed :parent :some? :args {:value {:value false}}}
+        (fixture {:name :some? :input {:value 'a} :return-type :bool}
+                 {:name :closed :parent :some? :bind {:value [:value false]}}
                  (fn [args _] (some? (runtime/resolve-arg args :value))))
         field (ids/slot-id base :value)
         alias-id (random-uuid)
@@ -171,8 +192,8 @@
 
 (deftest dictionary-key-and-value-binders-survive-cold-storage
   (let [{:keys [source stored]}
-        (fixture {:name :lookup :args {:table [:map 'a 'b] :key 'a :default 'b} :return-type 'b}
-                 {:name :closed :parent :lookup :args {:table {:value {:x 10}}}}
+        (fixture {:name :lookup :input {:table [:map 'a 'b] :key 'a :default 'b} :return-type 'b}
+                 {:name :closed :parent :lookup :bind {:table [:value {:x 10}]}}
                  (fn [args _]
                    (get (runtime/resolve-arg args :table)
                         (runtime/resolve-arg args :key) (runtime/resolve-arg args :default))))]
@@ -185,7 +206,7 @@
 
 (deftest nullable-public-map-retains-explicit-nil-and-rejects-scalars
   (let [{:keys [source stored]}
-        (fixture {:name :assoc :args {:map [:union :null [:map :keyword :any]] :key :any :value :any} :return-type :any}
+        (fixture {:name :assoc :input {:map [:union :null [:map :keyword :any]] :key :any :value :any} :return-type :any}
                  {:name :typed :parent :assoc}
                  (fn [args _]
                    (assoc (runtime/resolve-arg args :map)
@@ -198,8 +219,8 @@
 
 (deftest nested-generic-record-preserves-field-identities
   (let [{:keys [source stored owner context trusted rows]}
-        (fixture {:name :nested :args {:record {:item 'a}} :return-type 'a}
-                 {:name :closed :parent :nested :args {:record {:value {:item 42}}}}
+        (fixture {:name :nested :input {:record {:item 'a}} :return-type 'a}
+                 {:name :closed :parent :nested :bind {:record [:value {:item 42}]}}
                  (fn [args _] (:item (runtime/resolve-arg args :record))))
         nested-id (ids/anonymous-fn-id (ids/shape-hash {:item 'a}))
         nested-field (ids/slot-id nested-id :item)]
@@ -216,7 +237,7 @@
 (deftest unresolved-native-values-remain-unrestricted-at-runtime
   (doseq [[name return impl] [[:some? :bool (fn [args _] (some? (runtime/resolve-arg args :value)))]
                               [:identity 'a (fn [args _] (runtime/resolve-arg args :value))]]]
-    (let [{:keys [source stored]} (fixture {:name name :args {:value 'a} :return-type return}
+    (let [{:keys [source stored]} (fixture {:name name :input {:value 'a} :return-type return}
                                            {:name :open :parent name} impl)]
       (doseq [compiled [(source) (stored)]]
         (is (= (= :identity name) (types/type-var? (get-in compiled [:analysis :scopes [] :signature :return]))))
@@ -226,7 +247,7 @@
 
 (deftest generic-map-keeps-its-constructors-and-concrete-value-domain
   (let [{:keys [source stored]}
-        (fixture {:name :maps :args {:table [:map :text [:map 'a :int]]} :return-type :any}
+        (fixture {:name :maps :input {:table [:map :text [:map 'a :int]]} :return-type :any}
                  {:name :open :parent :maps}
                  (fn [args _] (runtime/resolve-arg args :table)))]
     (doseq [compiled [(source) (stored)]]
@@ -239,8 +260,8 @@
 
 (deftest solved-map-binders-still-reject-incompatible-runtime-values
   (let [{:keys [source stored]}
-        (fixture {:name :lookup :args {:table [:map 'a 'b] :key 'a :default 'b} :return-type 'b}
-                 {:name :closed :parent :lookup :args {:table {:value {:x 10}}}}
+        (fixture {:name :lookup :input {:table [:map 'a 'b] :key 'a :default 'b} :return-type 'b}
+                 {:name :closed :parent :lookup :bind {:table [:value {:x 10}]}}
                  (fn [args _] (get (runtime/resolve-arg args :table) (runtime/resolve-arg args :key) (runtime/resolve-arg args :default))))]
     (doseq [compiled [(source) (stored)]]
       (is (= :int (get-in compiled [:analysis :scopes [] :signature :return])))
@@ -251,7 +272,7 @@
 
 (deftest generic-payload-validation-stays-at-its-lazy-read
   (let [{:keys [source stored]}
-        (fixture {:name :guarded :args {:enabled :bool :payload [:map 'a :int]} :return-type :any}
+        (fixture {:name :guarded :input {:enabled :bool :payload [:map 'a :int]} :return-type :any}
                  {:name :open :parent :guarded}
                  (fn [args _] (if (runtime/resolve-arg args :enabled) (runtime/resolve-arg args :payload) false)))]
     (doseq [compiled [(source) (stored)]]
@@ -262,7 +283,7 @@
 
 (deftest unbound-callable-contracts-are-not-validated-as-universal-data
   (let [{:keys [source stored]}
-        (fixture {:name :apply :args {:f [:fn {:item 'a} 'b #{}] :item 'a} :return-type 'b}
+        (fixture {:name :apply :input {:f [:fn {:item 'a} 'b #{}] :item 'a} :return-type 'b}
                  {:name :open :parent :apply}
                  (fn [_ _] (throw (ex-info "Must never execute" {}))))]
     (is (= :supplied-callable-validation-required (code source)))
@@ -271,23 +292,25 @@
 
 (deftest graph-callables-share-their-checked-value-binders
   (let [module-name "generic-hof"
-        source (mapv #(assoc % :namespace module-name)
-                     [{:name :apply :args {:f [:fn {:item 'a} 'b #{}] :item 'a} :return-type 'b}
-                      {:name :identity :args {:value 'a} :return-type 'a}
-                      {:name :callback :parent :identity :args {:value {:as :item}} :lambda-params [:item]}
-                      {:name :owner :parent :apply :args {:f :callback}}])
+        native-defs [{:name :apply :input {:f [:fn {:item 'a} 'b #{}] :item 'a} :return-type 'b}
+                     {:name :identity :input {:value 'a} :return-type 'a}]
         apply-id (ids/fn-id module-name :apply)
         identity-id (ids/fn-id module-name :identity)
         owner (ids/fn-id module-name :owner)
         apply-impl (fn [args _] ((runtime/resolve-arg args :f) (runtime/resolve-arg args :item)))
         identity-impl (fn [args _] (runtime/resolve-arg args :value))
         impls {apply-id apply-impl identity-id identity-impl}
-        _ (doseq [base (take 2 source)]
-            (registry/record-rich-types! (ids/fn-id module-name (:name base)) (:name base) (assoc base :impl (get impls (ids/fn-id module-name (:name base))))))
+        _ (doseq [base native-defs] (register! module-name base (impls (ids/fn-id module-name (:name base)))))
         roots (:by-id @registry/*rich-types-override*)
-        prepared (parse/prepare-module source {} {})
-        package (snapshot/package-index prepared source)
-        frozen (:context (snapshot/freeze-invocation package owner roots))
+        originals (native-records module-name native-defs)
+        source {:input-format 2 :namespace module-name
+                :fns [{:name :callback :parent :identity :lambda-params [:item]
+                       :input (assoc (inherited originals identity-id) :item {:type :any :description nil :required false})
+                       :bind {:value [:project [:item]]}}
+                      {:name :owner :parent :apply :input (inherited originals apply-id)
+                       :bind {:f [:ref :generic-hof/callback]}}]}
+        derived (stored-rows/parse-module originals {:apply apply-id :identity identity-id} source)
+        frozen (stored-rows/collect (into originals derived) owner (constantly nil))
         cold (context/build-context (select-keys frozen [:fns :fields :members :bindings]))
         value-codec (codec/create-codec)
         json-cold (fn [fields]
@@ -296,7 +319,7 @@
                               #(update-vals % (fn [row]
                                                 (sp/decode-row value-codec (sp/encode-row value-codec row schema/fn-fields) fields))))))
         trusted (into {} (for [[id impl] impls] [id {:signature (get roots id) :impl impl}]))]
-    (doseq [compiled [(execution/compile-package package owner roots impls) (input/compile-stored cold owner trusted)
+    (doseq [compiled [(input/compile-stored frozen owner trusted) (input/compile-stored cold owner trusted)
                       (input/compile-stored (json-cold schema/fn-fields) owner trusted)
                       (input/compile-stored (json-cold nil) owner trusted)]
             value [42 "value" false nil]]
@@ -304,7 +327,7 @@
 
 
 (deftest runtime-universal-binders-require-their-native-scope-origin
-  (let [{:keys [source]} (fixture {:name :identity :args {:value 'a} :return-type 'a}
+  (let [{:keys [source]} (fixture {:name :identity :input {:value 'a} :return-type 'a}
                                   {:name :open :parent :identity}
                                   (fn [args _] (runtime/resolve-arg args :value)))
         analysis (:analysis (source))
@@ -322,8 +345,8 @@
 
 (deftest reconstructed-generic-abi-checks-exact-sibling-and-return-fks
   (let [{:keys [base owner rows trusted]}
-        (fixture {:name :assoc :args {:map [:union :null [:map 'a :any]] :key :any :value :any} :return-type :any}
-                 {:name :closed :parent :assoc :args {:map {:value {:x 1}}}}
+        (fixture {:name :assoc :input {:map [:union :null [:map 'a :any]] :key :any :value :any} :return-type :any}
+                 {:name :closed :parent :assoc :bind {:map [:value {:x 1}]}}
                  (fn [args _]
                    (assoc (runtime/resolve-arg args :map)
                           (runtime/resolve-arg args :key) (runtime/resolve-arg args :value))))
@@ -338,12 +361,11 @@
 
 
 (deftest a-trusted-union-may-retain-the-physical-fk-of-one-member
-  (let [base-def {:name :head :args {:coll [:list :text]} :return-type [:union :null :text]}
+  (let [base-def {:name :head :input {:coll [:list :text]} :return-type [:union :null :text]}
         child-def {:name :closed :parent :head}
         {:keys [base owner rows trusted]}
         (fixture base-def child-def (fn [args _] (first (runtime/resolve-arg args :coll))))
-        declarations (mapv #(assoc % :namespace "stored-native-fixture") [base-def child-def])
-        boot-rows (parse/parse-prepared-module (parse/prepare-module declarations {} {}))
+        boot-rows (native-records "stored-native-fixture" [base-def])
         nullable [:union :null [:list :text]]
         signature (assoc-in (get-in trusted [base :signature]) [:args :coll] nullable)
         signed (get (native-abi/with-physical-abis {base signature} boot-rows) base)
@@ -364,8 +386,8 @@
 
 (deftest abbreviated-callable-fks-retain-their-exact-normalized-generic-abi
   (let [{:keys [base owner rows trusted]}
-        (fixture {:name :hof :args {:f {:type [:fn {:item 'a} 'b #{}]} :arg 'a} :return-type 'b}
-                 {:name :closed :parent :hof :args {:arg {:value 7}}}
+        (fixture {:name :hof :input {:f {:type [:fn {:item 'a} 'b #{}]} :arg 'a} :return-type 'b}
+                 {:name :closed :parent :hof :bind {:arg [:value 7]}}
                  (fn [_ _] (throw (ex-info "Resolution must not call native code" {}))))
         field (ids/slot-id base :f)
         type-id (get-in rows [:fields field :type-fn-id])
@@ -385,8 +407,8 @@
 
 (deftest abbreviated-callable-spellings-cannot-substitute-nested-any-aliases
   (let [{:keys [base owner rows trusted]}
-        (fixture {:name :hof :args {:f {:type [:fn {:item :any} 'b #{}]} :arg 'a} :return-type 'b}
-                 {:name :closed :parent :hof :args {:arg {:value 7}}}
+        (fixture {:name :hof :input {:f {:type [:fn {:item :any} 'b #{}]} :arg 'a} :return-type 'b}
+                 {:name :closed :parent :hof :bind {:arg [:value 7]}}
                  (fn [_ _] (throw (ex-info "Resolution must not call native code" {}))))
         field (ids/slot-id base :f)
         raw [:fn {:item :aliased-any} 'b #{}]
@@ -401,12 +423,11 @@
 
 (deftest abbreviated-callback-lists-require-the-published-argument
   (let [callback [:fn {} :null]
-        base-def {:name :service :args {:tasks {:type [:list callback]}} :return-type callback}
+        base-def {:name :service :input {:tasks {:type [:list callback]}} :return-type callback}
         child-def {:name :closed :parent :service}
         {:keys [base owner rows trusted]}
         (fixture base-def child-def (fn [_ _] (throw (ex-info "Unexpected invocation" {}))))
-        declarations (mapv #(assoc % :namespace "stored-native-fixture") [base-def child-def])
-        boot-rows (parse/parse-prepared-module (parse/prepare-module declarations {} {}))
+        boot-rows (native-records "stored-native-fixture" [base-def])
         signature (get-in trusted [base :signature])
         signed (get (native-abi/with-physical-abis {base signature} boot-rows) base)
         resolve-row #(implementations/resolve-closure (context/build-context rows) owner

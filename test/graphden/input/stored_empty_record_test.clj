@@ -5,14 +5,8 @@
     [graphden.input.compile :as input]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
-    [graphden.input.module :as module]
-    [graphden.input.package-execution :as execution]
     [graphden.input.record-constructor :as constructor]
-    [graphden.input.source :as source]
-    [graphden.input.source-context :as source-context]
-    [graphden.input.source-snapshot :as snapshot]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]
     [graphden.test-infra.input-rows :as stored-rows]))
 
 
@@ -22,20 +16,16 @@
 (defn- fixture
   [forms name]
   (let [module-name "empty-record-fixture"
-        originals (mapv #(assoc % :namespace module-name) forms)
         owner (ids/fn-id module-name name)
-        prepared (parse/prepare-module originals {} {})
-        environment (source-context/environment prepared)
-        checked (source/verify-module (source/plan-module originals prepared) prepared)
-        v2 {:input-format 2 :namespace module-name :fns (mapv #(dissoc (:proposed %) :namespace) (:definitions checked))}
-        parsed (module/parse-module-v2 v2 {:context-for (fn [definition]
-                                                          (let [[normalized rows] (source-context/lower-declarations environment definition)]
-                                                            (source-context/declaration-context environment normalized rows [])))})
-        records (:records parsed)
+        v2 {:input-format 2 :namespace module-name :fns forms}
+        records (stored-rows/parse-module v2)
         cold (stored-rows/collect records owner (constantly nil))
-        package (snapshot/package-index prepared originals)]
+        tables (group-by :kind records)
+        index #(into {} (map (juxt :id identity)) (tables %))
+        parsed (context/build-context {:fns (index :fn) :fields (index :slot)
+                                       :members (group-by :fn-id (:fn-slot tables)) :bindings {}})]
     {:owner owner :records records :cold cold :module v2
-     :source (execution/compile-package package owner {} {})
+     :source (input/compile-stored parsed owner {})
      :stored (input/compile-stored cold owner {})}))
 
 

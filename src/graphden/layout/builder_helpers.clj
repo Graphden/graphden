@@ -212,12 +212,8 @@
 (defn- closest-flagged-binding
   "Walk `fn-id` and its `:parent-ids` closure (BFS, self first) and
    return the closest binding on `slot-id` — or on a renamed view of
-   it — whose `flag` is true, else nil. The same walk
-   `crud.validation/ancestor-binding-flag?` does at write time — minus
-   the self-skip: here the reader must see their OWN seal too, so the
-   edge carries who sealed it and the client can tell `sealed here` (a
-   lifted seal is one PUT away) from `sealed above` (a `+` that the
-   server would refuse)."
+   it — whose flag is true. Include the current owner so the editor
+   can distinguish local policy from an inherited restriction."
   [lookups fn-id slot-id flag]
   (let [{:keys [fn-map bindings-by-fn slot-map]} lookups
         target (canon-slot-id slot-map slot-id)]
@@ -240,9 +236,9 @@
 
      :sealedBy      fn-id (str) of the closest `:terminal true` binding
                     on the chain — descendants may not bind the slot
-                    (`validation/terminal-rej`);
+                    (including nested fields);
      :listClosedBy  fn-id of the closest `:list-closed true` binding —
-                    descendants may not append (`list-closed-rej`);
+                    descendants may not append;
      :requiredBy    fn-id of the closest `:required true` binding on a
                     slot the declaration left optional — the ratchet
                     (`compile.bindings/effective-required?`).

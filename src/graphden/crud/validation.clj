@@ -1,17 +1,14 @@
 (ns graphden.crud.validation
   "Server-side write-time guards for the web/crud base functions.
 
-   Cycle checks, multi-inheritance collision checks, value-override
-   + `:list-closed` enforcement and constraint-shape validation —
-   every guard the generic `create-entity` / `update-entity` and the
-   form-driven `process-*` paths run before touching storage.
-
-   Depends only on `graphden.crud.request` from the crud.* tree."
+   Check dependency edges, inheritance and constraints before writing.
+   The structured input analyzer enforces seals across scopes and paths."
   (:require
     [graphden.clients.vault :as vault]
     [graphden.crud.secret-shape :as secret-shape]
     [graphden.executor.compile.lookups :as l]
     [graphden.executor.registry.core :as registry]
+    [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.protocol.generic-constraints :as gc]
@@ -22,15 +19,6 @@
 
 
 ;; === Cycle-check on writes ==================================================
-;;
-;; The `validate-no-dependency-cycle!` protocol is implemented and
-;; contract-tested but, until this commit, was never invoked on the
-;; CRUD write path — a user could `POST /api/entities/binding` with a
-;; `ref-fn-id` that closed a cycle and the server happily stored it,
-;; trusting the editor's client-side `wouldCycle` to filter such
-;; requests. That contract is now enforced server-side too: every
-;; edge-introducing write runs through `cycle-check-rej!` before
-;; touching storage.
 ;;
 ;; Self-reference (`owner = ref`) is allowed by design — recursion
 ;; is bounded at runtime by `*max-depth*`. See `constraints.clj`'s
@@ -195,218 +183,6 @@
     (mi-collision-check storage (:parent-ids entity-data))))
 
 
-;; === Inheritance-chain binding inspections ==================================
-;;
-;; The validators below walk the inheritance chain to check whether
-;; some ancestor's binding on a slot blocks the current write:
-;;
-;;   - `value-override-rej` rejects any binding write on a slot whose
-;;     inheritance chain already supplies a `:value` or `:ref-fn-id`.
-;;     That encodes the LEGO rule "arguments aren't overridden — to
-;;     change behaviour, create a new fn-def" as an auto-rule (no
-;;     per-binding flag needed).
-;;
-;;   - `list-closed-rej` enforces the only declared-and-still-used
-;;     binding flag: `:list-closed true` on an ancestor seals a
-;;     sequence slot, descendants can't append more items.
-
-(defn ancestor-binding-flag?
-  "Walk the PARENT chain of `fn-id` (skipping fn-id's own bindings)
-   and return true iff any ancestor's binding on `slot-id` has
-   `(flag-key ancestor-binding) = true`. Used to gate `:list-closed`
-   enforcement.
-
-   BFS by frontier level: two batched storage queries per level
-   (`:fn {:id frontier}` for the next layer's parent-ids; `:binding
-   {:fn-id frontier :slot-id slot-id}` for any flagged ancestor on
-   the way up). Avoids the O(depth) read-entity + per-ancestor
-   binding-query N+1 — same shape as the inheritance-chain batcher
-   in `crud.fn-execution.lookup`."
-  [storage fn-id slot-id flag-key]
-  (let [seed (when fn-id (sp/read-entity storage :fn fn-id))]
-    (loop [frontier (->> (:parent-ids seed)
-                         (remove nil?)
-                         distinct
-                         vec)
-           seen #{}]
-      (if (empty? frontier)
-        false
-        (let [bindings (sp/query-entities storage :binding
-                                          {:fn-id frontier :slot-id slot-id})
-              flagged? (some #(true? (get % flag-key)) bindings)]
-          (if flagged?
-            true
-            (let [fn-rows (sp/query-entities storage :fn {:id frontier})
-                  seen' (into seen frontier)
-                  next-frontier (->> fn-rows
-                                     (mapcat :parent-ids)
-                                     (remove nil?)
-                                     (remove seen')
-                                     distinct
-                                     vec)]
-              (recur next-frontier seen'))))))))
-
-
-(defn- ancestor-binding-has-value?
-  "True iff some ancestor of `fn-id` has a binding on `slot-id` whose
-   `:value-present` (intent) or `:ref-fn-id` is set — i.e. carries an
-   actual value, not just a type-narrowing or rename annotation.
-   `:value-present`, NOT `(some? :value)`, because `{:default nil}`
-   in fns.edn is a legitimate value-binding (pinned to literal nil)
-   that should block descendants from re-binding, same as any other.
-   Walks parent-ids BFS, one batched query per level, same shape as
-   `ancestor-binding-flag?`."
-  [storage fn-id slot-id]
-  (let [seed (when fn-id (sp/read-entity storage :fn fn-id))]
-    (loop [frontier (->> (:parent-ids seed) (remove nil?) distinct vec)
-           seen #{}]
-      (if (empty? frontier)
-        false
-        (let [bindings (sp/query-entities storage :binding
-                                          {:fn-id frontier :slot-id slot-id})
-              valued? (some (fn [b]
-                              (or (true? (:value-present b))
-                                  (some? (:ref-fn-id b))))
-                            bindings)]
-          (if valued?
-            true
-            (let [fn-rows (sp/query-entities storage :fn {:id frontier})
-                  next-seen (into seen frontier)
-                  next-frontier (->> fn-rows
-                                     (mapcat :parent-ids)
-                                     (remove nil?)
-                                     (remove next-seen)
-                                     distinct
-                                     vec)]
-              (recur next-frontier next-seen))))))))
-
-
-(def seal-reasons
-  "The three seal refusals, worded once — the API path (`write-rej`) and
-   the bundle path (`ancestor-seal-rej`, run by `packages.sync/sync-bundle!`
-   over an MCP / registry bundle before it is written) say the same thing."
-  {:constraint-violation/value-override
-   (str "Binding rejected: an ancestor in the inheritance chain "
-        "already supplied a value (or fn-ref) for this slot. "
-        "Arguments with a value are implicitly final — if you "
-        "need different behaviour, create a new fn-def instead "
-        "of overriding the inherited value.")
-   :constraint-violation/terminal-seal
-   (str "Binding rejected: an ancestor in the inheritance chain marked "
-        "this slot `:terminal true`, sealing it against descendant "
-        "overrides. Create a new fn-def instead of overriding it.")
-   :constraint-violation/list-closed
-   (str "List rejected: an ancestor in the inheritance "
-        "chain marked this list `:list-closed true`, "
-        "sealing it against further `:list-append`.")})
-
-
-(defn ancestor-seal-rej
-  "The seal rules over an arbitrary VIEW of the graph, so a bundle about
-   to be written can be checked against storage OVERLAID with its own
-   rows (a bundle may carry the sealing parent and the offending child
-   together): `parents-of` (fn-id → parent-ids) and `binding-of`
-   (fn-id, slot-id → the binding row or nil). Walks the ancestors of
-   `fn-id` BFS (never `fn-id`'s own binding — the sealer may bind its
-   own slot) and returns `{:type :reason}` for the first seal the
-   proposed binding breaks, else nil:
-
-     :terminal true          → :terminal-seal
-     value / ref present     → :value-override — unless the proposal is
-                               a LIST write (append / item): extending
-                               an inherited list is how lists compose
-     :list-closed true       → :list-closed, for a list write
-
-   The same rules `value-override-rej` / `terminal-rej` /
-   `list-closed-rej` apply on the API path, over storage."
-  [{:keys [parents-of binding-of]} fn-id slot-id {:keys [list-write?]}]
-  (let [rej (fn [k] {:type k :reason (seal-reasons k)})]
-    (loop [frontier (vec (distinct (remove nil? (parents-of fn-id))))
-           seen #{}]
-      (when (seq frontier)
-        (let [bs (keep #(binding-of % slot-id) frontier)
-              sealed? (some #(true? (:terminal %)) bs)
-              valued? (some #(or (true? (:value-present %)) (some? (:ref-fn-id %))) bs)
-              closed? (some #(true? (:list-closed %)) bs)]
-          (cond
-            sealed? (rej :constraint-violation/terminal-seal)
-            (and valued? (not list-write?)) (rej :constraint-violation/value-override)
-            (and closed? list-write?) (rej :constraint-violation/list-closed)
-            :else
-            (let [seen' (into seen frontier)]
-              (recur (->> frontier
-                          (mapcat parents-of)
-                          (remove nil?)
-                          (remove seen')
-                          distinct
-                          vec)
-                     seen'))))))))
-
-
-(defn value-override-rej
-  "Reject a `:binding` write whose `(fn-id, slot-id)` already has a
-   value-carrying binding somewhere in the inheritance chain. The
-   rule encodes the LEGO principle 'arguments aren't overridden — if
-   you need different behaviour, create a different fn-def'. Only
-   value-carrying ancestor bindings count: a rename / type-narrowing
-   binding (`:value` nil, `:ref-fn-id` nil) is treated as an
-   intentional template slot waiting to be filled, not an override.
-
-   Triggered on the binding being WRITTEN — the writer's own value
-   matters only if the ancestor is sealed; this validator doesn't
-   second-guess what the writer is doing, it just checks whether an
-   ancestor already committed a value here."
-  [storage entity-type entity-data]
-  (when (and (= entity-type :binding)
-             (:fn-id entity-data)
-             (:slot-id entity-data))
-    (when (ancestor-binding-has-value? storage (:fn-id entity-data)
-                                       (:slot-id entity-data))
-      {:reason (seal-reasons :constraint-violation/value-override)})))
-
-
-(defn terminal-rej
-  "Reject a `:binding` write whose `(fn-id, slot-id)` chain has a
-   `:terminal true` ancestor binding (§4.3). `:terminal` is the EXPLICIT
-   author seal — it generalizes `value-override-rej`'s automatic value-seal to
-   slots that carry NO value yet: a template slot the author wants locked
-   against descendant binding, or a ref / type-override frozen as final. Reuses
-   the `ancestor-binding-flag?` walker (same shape as `:list-closed`)."
-  [storage entity-type entity-data]
-  (when (and (= entity-type :binding)
-             (:fn-id entity-data)
-             (:slot-id entity-data))
-    (when (ancestor-binding-flag? storage (:fn-id entity-data)
-                                  (:slot-id entity-data) :terminal)
-      {:reason (seal-reasons :constraint-violation/terminal-seal)})))
-
-
-(defn list-closed-rej
-  "Reject a sequence-slot write whose `(fn-id, slot-id)` chain has a
-   `:list-closed true` ancestor binding. Triggered on either:
-
-   - A new `:binding` with `:list-append true` (the descendant tries
-     to extend a sealed list).
-   - A new `:binding-list-item` whose binding's chain is closed."
-  [storage entity-type entity-data]
-  (let [check (fn [fn-id slot-id]
-                (when (ancestor-binding-flag? storage fn-id slot-id :list-closed)
-                  {:reason (seal-reasons :constraint-violation/list-closed)}))]
-    (case entity-type
-      :binding
-      (when (and (true? (:list-append entity-data))
-                 (:fn-id entity-data)
-                 (:slot-id entity-data))
-        (check (:fn-id entity-data) (:slot-id entity-data)))
-
-      :binding-list-item
-      (when-let [bid (:binding-id entity-data)]
-        (when-let [b (sp/read-entity storage :binding bid)]
-          (check (:fn-id b) (:slot-id b))))
-
-      nil)))
-
-
 (defn resolve-constraint-refs-to-ids
   "Batched name → fn-id resolution for the set of bare-name strings
    produced by `gc/constraint-type-ref-names`. Names that don't resolve
@@ -417,6 +193,11 @@
     (->> (sp/query-entities storage :fn {:name (vec names)})
          (keep :id)
          set)))
+
+
+(defn- target-field
+  [row]
+  (some-> row :target-path rows/uuid-path peek))
 
 
 (defn cycle-check-rej
@@ -447,16 +228,10 @@
           (some #(cycle-check-pair storage own-id %) fk-refs)
           (some #(cycle-check-pair storage own-id %) constraint-refs)))
 
-    :binding
+    :input-binding
     (let [own-id (:fn-id entity-data)
-          ;; A ref into a `:fn-ref` slot is an IDENTITY edge: the target
-          ;; is named, never evaluated, so it is no dependency and the
-          ;; walk over the target's closure has nothing to find (two
-          ;; services may name each other). Skipping it also matters
-          ;; for cost: naming the editor's own listener would otherwise
-          ;; walk the whole app package and trip `chain-too-deep`.
-          slot (when (and (:ref-fn-id entity-data) (:slot-id entity-data))
-                 (sp/read-entity storage :slot (:slot-id entity-data)))
+          slot (when-let [field (and (:ref-fn-id entity-data) (target-field entity-data))]
+                 (sp/read-entity storage :slot field))
           identity? (ids/identity-edge? entity-data slot)]
       (or (when-not identity?
             (cycle-check-pair storage own-id (:ref-fn-id entity-data)))
@@ -475,13 +250,6 @@
                           "the owner's args (unbounded recursion at "
                           "first force)")})
           (cycle-check-pair storage own-id (:resolver-fn-id entity-data))))
-
-    :binding-list-item
-    ;; Items live under a binding; the OWNING fn-id is the cycle's
-    ;; owner side. Look it up before validating.
-    (when-let [bid (:binding-id entity-data)]
-      (when-let [b (sp/read-entity storage :binding bid)]
-        (cycle-check-pair storage (:fn-id b) (:ref-fn-id entity-data))))
 
     nil))
 
@@ -659,7 +427,7 @@
    `{:resolver-fn-id X}`-only PUT, the `:resolver-fn-id` of a
    `{:value …}`-only PUT) must see the row the write will produce."
   [storage data]
-  (if-let [row (some->> (:id data) (sp/read-entity storage :binding))]
+  (if-let [row (some->> (:id data) (sp/read-entity storage :input-binding))]
     (merge row data)
     data))
 
@@ -672,7 +440,7 @@
    value straight into a plain slot, bypassing the type system's
    no-strip rule at runtime (same rationale as `secret-path-rej`)."
   [storage entity-type data]
-  (when (and (#{:binding} entity-type) (:resolver-fn-id data))
+  (when (and (= :input-binding entity-type) (:resolver-fn-id data))
     (let [data (with-stored-binding storage data)
           resolver (sp/read-entity storage :fn (:resolver-fn-id data))]
       (cond
@@ -704,7 +472,7 @@
 
         (some-> (registry/rich-type-of-id (:id resolver)) :return
                 types/contains-hide-result-marker?)
-        (let [slot (some->> (:slot-id data) (sp/read-entity storage :slot))
+        (let [slot (some->> (target-field data) (sp/read-entity storage :slot))
               owner-fs (when slot
                          (first (sp/query-entities storage :fn-slot
                                                    {:slot-id (:id slot)})))
@@ -721,15 +489,7 @@
 
 
 (defn vault-path-rej
-  "Guard a TENANT's secret binding path (docs/SECRETS.md § Per-org vault
-   paths): when `vault-resolver?` holds for the binding's `:resolver-fn-id`
-   — the resolver is, or inherits from, a vault base-fn, so the stored
-   `:value` is a KV path read with the platform token — the path must be
-   in normal form and under the tenant's own `org/<org-id>/` prefix
-   (`vault/stored-path-rejection`). nil on the platform tier. Shared by the
-   entity write path (`write-rej`) and the bundle sync
-   (`packages.sync/records-vault-path-rej`), each supplying its own view of
-   the resolver's ancestry."
+  "Check a tenant secret path using the resolved binding owner and resolver."
   [vault-resolver? binding]
   (when (and (not (tctx/current-platform-tier?))
              (some-> (:resolver-fn-id binding) vault-resolver?))
@@ -749,7 +509,7 @@
 
 (defn- binding-vault-path-rej
   [storage entity-type data]
-  (when (and (= :binding entity-type) (not (tctx/current-platform-tier?)))
+  (when (and (= :input-binding entity-type) (not (tctx/current-platform-tier?)))
     (vault-path-rej #(storage-vault-resolver? storage %)
                     (with-stored-binding storage data))))
 
@@ -787,7 +547,7 @@
    validated by the compile pipeline separately.
 
    Two write directions:
-   - a `:binding` write that refs a fn: reject when the target's
+   - a `:input-binding` write that refs a fn: reject when the target's
      declared params are invalid AND the binding sits on the
      `:handler` slot of a bare route;
    - a `:fn` write that declares `:lambda-params`: reject when the
@@ -799,13 +559,13 @@
    contract to editor-authored fns."
   [storage entity-type data]
   (case entity-type
-    :binding
+    :input-binding
     (when-let [ref-id (:ref-fn-id data)]
       (let [target (sp/read-entity storage :fn ref-id)]
         (when (and target
                    (not (route-shape/valid-handler-lambda-params?
                           (:lambda-params target)))
-                   (handler-slot? storage (:slot-id data))
+                   (handler-slot? storage (target-field data))
                    (some->> (:fn-id data) (bare-route-fn? storage)))
           {:reason (str "handler " (pr-str (:name target))
                         " declares :lambda-params "
@@ -820,10 +580,10 @@
                       (:lambda-params data)))
                (:id data))
       (when-let [handler-use (some (fn [b]
-                                     (when (and (handler-slot? storage (:slot-id b))
+                                     (when (and (handler-slot? storage (target-field b))
                                                 (bare-route-fn? storage (:fn-id b)))
                                        b))
-                                   (sp/query-entities storage :binding
+                                   (sp/query-entities storage :input-binding
                                                       {:ref-fn-id (:id data)}))]
         {:reason (str ":lambda-params " (pr-str (vec (:lambda-params data)))
                       " is invalid for a bare-route handler — this fn is"
@@ -892,12 +652,6 @@
                (assoc :type :constraint-violation/constraint-shape))
        (some-> (mi-collision-rej storage entity-type entity-data)
                (assoc :type :constraint-violation/mi-collision))
-       (some-> (value-override-rej storage entity-type entity-data)
-               (assoc :type :constraint-violation/value-override))
-       (some-> (terminal-rej storage entity-type entity-data)
-               (assoc :type :constraint-violation/terminal-seal))
-       (some-> (list-closed-rej storage entity-type entity-data)
-               (assoc :type :constraint-violation/list-closed))
        (some-> (reparent-cross-branch-rej storage entity-type entity-data)
                (assoc :type :constraint-violation/reparent-cross-branch))
        (some-> (resolver-rej storage entity-type entity-data)

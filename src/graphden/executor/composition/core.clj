@@ -285,7 +285,7 @@
    `extra-defs-by-name` are the already-known names and fn-def shapes
    (base-fns, prior syncs) the slot resolver reaches, as in
    `sync-fns-to-storage!`, which writes exactly these records. Also the
-   no-DB view of a package corpus (`packages.corpus-seals-test`)."
+   in-memory view of a package corpus."
   [fn-defs extra-name->id extra-defs-by-name]
   (:records (prepare-compositions fn-defs extra-name->id extra-defs-by-name)))
 

@@ -1,8 +1,7 @@
 (ns graphden.crud.validation-test
   "DB-backed tests for the server-side write-time guards in
    `graphden.crud.validation` — cycle detection, MI-collision,
-   value-override + `:list-closed` enforcement, constraint-shape
-   validation, and the `write-rej` aggregator.
+   constraint validation, and the `write-rej` aggregator.
 
    Follows the container pattern of `crud-tighten-test`: a shared
    PostgreSQL container, a fresh storage per test."
@@ -23,12 +22,9 @@
 ;; Storage scenario helpers
 ;; ============================================================================
 
-(defn- make-binding!
-  "Create a raw binding row with arbitrary extra fields
-   (`:list-append`, `:list-closed`, …) — `bind-value!` only covers
-   the plain value case."
-  [storage fields]
-  (sp/create-entity storage :binding fields))
+(defn- reference!
+  [storage owner slot target]
+  (setup/create-input! storage owner [slot] {:expression-kind "ref" :ref-fn-id target}))
 
 
 (defn- cyclic-ref-graph!
@@ -43,8 +39,8 @@
         a      (setup/create-composed-fn! storage "cyc-a" (:id base))
         b      (setup/create-composed-fn! storage "cyc-b" (:id base))
         c      (setup/create-composed-fn! storage "cyc-c" (:id base))]
-    (setup/bind-ref! storage (:id b) (:id slot-x) (:id c))
-    (setup/bind-ref! storage (:id c) (:id slot-x) (:id a))
+    (reference! storage (:id b) (:id slot-x) (:id c))
+    (reference! storage (:id c) (:id slot-x) (:id a))
     {:a (:id a) :b (:id b) :c (:id c) :slot-x (:id slot-x)}))
 
 
@@ -141,158 +137,6 @@
                                          {:parent-ids [(:id p1) (:id p2)]}))))
         (finally (sp/close storage))))))
 
-
-;; ============================================================================
-;; ancestor-binding-flag? / list-closed-rej
-;; ============================================================================
-
-(deftest ancestor-binding-flag-test
-  (testing ":list-closed set on a parent's binding is visible from the child"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [parent (setup/create-base-fn! storage "abf-parent")
-              slot   (setup/create-slot! storage "items" :any)
-              _      (setup/attach-slot! storage (:id parent) (:id slot) 0)
-              _      (make-binding! storage {:fn-id (:id parent) :slot-id (:id slot)
-                                             :list-closed true})
-              child  (setup/create-composed-fn! storage "abf-child" (:id parent))]
-          (is (true? (v/ancestor-binding-flag? storage (:id child) (:id slot) :list-closed))))
-        (finally (sp/close storage)))))
-
-  (testing "no ancestor → false"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [f    (setup/create-base-fn! storage "abf-orphan")
-              slot (setup/create-slot! storage "s" :int)]
-          (is (false? (v/ancestor-binding-flag? storage (:id f) (:id slot) :list-closed))))
-        (finally (sp/close storage))))))
-
-
-(deftest value-override-rej-test
-  (testing "binding write rejected when an ancestor already supplied a value"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [parent (setup/create-base-fn! storage "vor-value-parent")
-              slot   (setup/create-slot! storage "s" :int)
-              _      (setup/attach-slot! storage (:id parent) (:id slot) 0)
-              _      (make-binding! storage {:fn-id (:id parent) :slot-id (:id slot)
-                                             :value 42})
-              child  (setup/create-composed-fn! storage "vor-value-child" (:id parent))
-              rej    (v/value-override-rej storage :binding
-                                           {:fn-id (:id child) :slot-id (:id slot)})]
-          (is (some? rej))
-          (is (re-find #"already supplied a value" (:reason rej))))
-        (finally (sp/close storage)))))
-
-  (testing "binding write rejected when an ancestor already supplied a ref-fn-id"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [parent (setup/create-base-fn! storage "vor-ref-parent")
-              target (setup/create-base-fn! storage "vor-ref-target")
-              slot   (setup/create-slot! storage "s" :any)
-              _      (setup/attach-slot! storage (:id parent) (:id slot) 0)
-              _      (make-binding! storage {:fn-id (:id parent) :slot-id (:id slot)
-                                             :ref-fn-id (:id target)})
-              child  (setup/create-composed-fn! storage "vor-ref-child" (:id parent))
-              rej    (v/value-override-rej storage :binding
-                                           {:fn-id (:id child) :slot-id (:id slot)})]
-          (is (some? rej)))
-        (finally (sp/close storage)))))
-
-  (testing "ancestor with rename / type-narrowing only (no value, no ref) → child write allowed"
-    ;; Mirrors `:ex-keyword-key-assoc :args {:key {:type :keyword}}` →
-    ;; `:ex-keyword-key-status :args {:key :status}` — parent narrows
-    ;; type, child fills value, no override happens.
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [parent (setup/create-base-fn! storage "vor-narrow-parent")
-              type-fn (setup/create-base-fn! storage "vor-narrow-type")
-              slot   (setup/create-slot! storage "s" :any)
-              _      (setup/attach-slot! storage (:id parent) (:id slot) 0)
-              ;; Parent binding has only :type-override-fn-id — no value.
-              _      (make-binding! storage {:fn-id (:id parent) :slot-id (:id slot)
-                                             :type-override-fn-id (:id type-fn)})
-              child  (setup/create-composed-fn! storage "vor-narrow-child" (:id parent))]
-          (is (nil? (v/value-override-rej storage :binding
-                                          {:fn-id (:id child) :slot-id (:id slot)}))))
-        (finally (sp/close storage)))))
-
-  (testing "no ancestor binding at all → child write allowed"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [parent (setup/create-base-fn! storage "vor-empty-parent")
-              slot   (setup/create-slot! storage "s" :int)
-              _      (setup/attach-slot! storage (:id parent) (:id slot) 0)
-              child  (setup/create-composed-fn! storage "vor-empty-child" (:id parent))]
-          (is (nil? (v/value-override-rej storage :binding
-                                          {:fn-id (:id child) :slot-id (:id slot)}))))
-        (finally (sp/close storage)))))
-
-  (testing "non-:binding writes → nil (validator only fires for :binding entity-type)"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (is (nil? (v/value-override-rej storage :slot
-                                        {:fn-id (random-uuid) :slot-id (random-uuid)})))
-        (is (nil? (v/value-override-rej storage :fn
-                                        {:fn-id (random-uuid) :slot-id (random-uuid)})))
-        (finally (sp/close storage))))))
-
-
-(deftest list-closed-rej-test
-  (testing "`:list-append` binding on a list sealed by an ancestor is rejected"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [parent (setup/create-base-fn! storage "lc-parent")
-              slot   (setup/create-slot! storage "items" :int)
-              _      (setup/attach-slot! storage (:id parent) (:id slot) 0)
-              _      (make-binding! storage {:fn-id (:id parent) :slot-id (:id slot)
-                                             :list-closed true})
-              child  (setup/create-composed-fn! storage "lc-child" (:id parent))]
-          ;; A descendant trying to extend the sealed list.
-          (let [rej (v/list-closed-rej storage :binding
-                                       {:fn-id (:id child) :slot-id (:id slot)
-                                        :list-append true})]
-            (is (some? rej))
-            (is (re-find #"list-closed" (:reason rej))))
-          ;; Without `:list-append true` there is nothing to seal against.
-          (is (nil? (v/list-closed-rej storage :binding
-                                       {:fn-id (:id child) :slot-id (:id slot)}))))
-        (finally (sp/close storage))))))
-
-
-(deftest terminal-rej-test
-  (testing "a binding on a slot an ancestor sealed `:terminal true` is rejected (§4.3)"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [parent (setup/create-base-fn! storage "term-parent")
-              slot   (setup/create-slot! storage "arg" :int)
-              _      (setup/attach-slot! storage (:id parent) (:id slot) 0)
-              _      (make-binding! storage {:fn-id (:id parent) :slot-id (:id slot)
-                                             :terminal true})
-              child  (setup/create-composed-fn! storage "term-child" (:id parent))]
-          ;; A descendant trying to override the sealed slot — rejected even
-          ;; though no VALUE was set on the ancestor (the explicit seal goes
-          ;; beyond value-override-rej's automatic value-seal).
-          (let [rej (v/terminal-rej storage :binding
-                                    {:fn-id (:id child) :slot-id (:id slot)
-                                     :value 5 :value-present true})]
-            (is (some? rej))
-            (is (re-find #"terminal" (:reason rej))))
-          ;; Non-:binding entity types are never terminal-checked.
-          (is (nil? (v/terminal-rej storage :slot
-                                    {:fn-id (:id child) :slot-id (:id slot)})))
-          ;; A sibling slot with no terminal ancestor is freely bindable.
-          (let [free (setup/create-slot! storage "other" :int)]
-            (setup/attach-slot! storage (:id parent) (:id free) 1)
-            (is (nil? (v/terminal-rej storage :binding
-                                      {:fn-id (:id child) :slot-id (:id free)
-                                       :value 1 :value-present true})))))
-        (finally (sp/close storage))))))
-
-
-;; ============================================================================
-;; resolve-base-name
-;; ============================================================================
 
 (deftest resolve-base-name-test
   (testing "a primitive id resolves to its own keyword"
@@ -396,15 +240,15 @@
 ;; ============================================================================
 
 (deftest cycle-check-rej-test
-  (testing ":binding ref-fn-id that closes a cycle is rejected"
+  (testing ":input-binding ref-fn-id that closes a cycle is rejected"
     (let [storage (setup/create-test-storage)]
       (try
         (let [{:keys [a b]} (cyclic-ref-graph! storage)]
           ;; a→b would close a→b→c→a.
-          (is (some? (v/cycle-check-rej storage :binding
+          (is (some? (v/cycle-check-rej storage :input-binding
                                         {:fn-id a :ref-fn-id b})))
           ;; b→b self-ref, and an unrelated edge, are fine.
-          (is (nil? (v/cycle-check-rej storage :binding
+          (is (nil? (v/cycle-check-rej storage :input-binding
                                        {:fn-id b :ref-fn-id b}))))
         (finally (sp/close storage)))))
 
@@ -418,18 +262,18 @@
       (try
         (let [{:keys [a b slot-x]} (cyclic-ref-graph! storage)
               slot-s (setup/create-slot! storage "s" :fn-ref)]
-          (is (some? (v/cycle-check-rej storage :binding
-                                        {:fn-id a :slot-id slot-x :ref-fn-id b}))
+          (is (some? (v/cycle-check-rej storage :input-binding
+                                        {:fn-id a :target-path [slot-x] :ref-fn-id b}))
               "through the call slot the edge still closes the cycle")
-          (is (nil? (v/cycle-check-rej storage :binding
-                                       {:fn-id a :slot-id (:id slot-s) :ref-fn-id b}))
+          (is (nil? (v/cycle-check-rej storage :input-binding
+                                       {:fn-id a :target-path [(str (random-uuid)) (str (:id slot-s))] :ref-fn-id b}))
               "through the identity slot it is not a dependency")
-          (is (nil? (v/cycle-check-rej storage :binding
-                                       {:fn-id a :slot-id slot-x :ref-fn-id b
+          (is (nil? (v/cycle-check-rej storage :input-binding
+                                       {:fn-id a :target-path [slot-x] :ref-fn-id b
                                         :type-override-fn-id (:type-fn-id slot-s)}))
               "a binding-level override to :fn-ref makes the edge identity too")
-          (is (some? (v/cycle-check-rej storage :binding
-                                        {:fn-id a :slot-id (:id slot-s) :ref-fn-id b
+          (is (some? (v/cycle-check-rej storage :input-binding
+                                        {:fn-id a :target-path [(:id slot-s)] :ref-fn-id b
                                          :type-override-fn-id (:type-fn-id
                                                                 (sp/read-entity storage :slot slot-x))}))
               "and an override away from :fn-ref makes it a call edge again"))
@@ -441,7 +285,7 @@
     (let [storage (setup/create-test-storage)]
       (try
         (let [{:keys [a b]} (cyclic-ref-graph! storage)
-              rej (v/write-rej storage :binding {:fn-id a :ref-fn-id b})]
+              rej (v/write-rej storage :input-binding {:fn-id a :ref-fn-id b})]
           (is (= :constraint-violation/dependency-cycle (:type rej)))
           (is (string? (:reason rej))))
         (finally (sp/close storage)))))
@@ -458,7 +302,7 @@
       (try
         (let [a (setup/create-base-fn! storage "wr-clean-a")
               b (setup/create-base-fn! storage "wr-clean-b")]
-          (is (nil? (v/write-rej storage :binding
+          (is (nil? (v/write-rej storage :input-binding
                                  {:fn-id (:id a) :ref-fn-id (:id b)}))))
         (finally (sp/close storage))))))
 
@@ -505,27 +349,27 @@
               good-req (fn-with-params! storage "rhs-good-req" ["request"])
               good-empty (fn-with-params! storage "rhs-good-empty" [])
               derived (fn-with-params! storage "rhs-derived" nil)]
-          (let [rej (v/write-rej storage :binding {:fn-id route
-                                                   :slot-id handler-slot
-                                                   :ref-fn-id (:id bad)})]
+          (let [rej (v/write-rej storage :input-binding {:fn-id route
+                                                         :target-path [handler-slot]
+                                                         :ref-fn-id (:id bad)})]
             (is (= :constraint-violation/route-handler-shape (:type rej))
                 "a 2+-param declared shape mis-binds the raw ring request")
             (is (string? (:reason rej))))
-          (is (nil? (v/write-rej storage :binding {:fn-id route
-                                                   :slot-id handler-slot
-                                                   :ref-fn-id (:id good-req)}))
+          (is (nil? (v/write-rej storage :input-binding {:fn-id route
+                                                         :target-path [handler-slot]
+                                                         :ref-fn-id (:id good-req)}))
               "[:request] threads correctly")
-          (is (nil? (v/write-rej storage :binding {:fn-id route
-                                                   :slot-id handler-slot
-                                                   :ref-fn-id (:id good-empty)}))
+          (is (nil? (v/write-rej storage :input-binding {:fn-id route
+                                                         :target-path [handler-slot]
+                                                         :ref-fn-id (:id good-empty)}))
               "[] (static response) threads correctly")
-          (is (nil? (v/write-rej storage :binding {:fn-id route
-                                                   :slot-id handler-slot
-                                                   :ref-fn-id (:id derived)}))
+          (is (nil? (v/write-rej storage :input-binding {:fn-id route
+                                                         :target-path [handler-slot]
+                                                         :ref-fn-id (:id derived)}))
               "nil lambda-params = derived, validated by the compile pipeline")
-          (is (nil? (v/write-rej storage :binding {:fn-id route
-                                                   :slot-id other-slot
-                                                   :ref-fn-id (:id bad)}))
+          (is (nil? (v/write-rej storage :input-binding {:fn-id route
+                                                         :target-path [other-slot]
+                                                         :ref-fn-id (:id bad)}))
               "a non-:handler slot doesn't carry the contract"))
         (finally (sp/close storage)))))
 
@@ -537,9 +381,9 @@
               _ (setup/attach-slot! storage (:id base) (:id hslot) 0)
               owner (setup/create-composed-fn! storage "rhs-plain-owner" (:id base))
               bad (fn-with-params! storage "rhs-bad-elsewhere" ["oops"])]
-          (is (nil? (v/write-rej storage :binding {:fn-id (:id owner)
-                                                   :slot-id (:id hslot)
-                                                   :ref-fn-id (:id bad)}))
+          (is (nil? (v/write-rej storage :input-binding {:fn-id (:id owner)
+                                                         :target-path [(:id hslot)]
+                                                         :ref-fn-id (:id bad)}))
               "only the :get-route/:post-route closure carries the raw
                positional calling convention"))
         (finally (sp/close storage))))))
@@ -551,7 +395,7 @@
       (try
         (let [{:keys [route handler-slot]} (bare-route-scenario! storage)
               h (fn-with-params! storage "rhs-live" ["request"])]
-          (setup/bind-ref! storage route handler-slot (:id h))
+          (reference! storage route handler-slot (:id h))
           (let [rej (v/write-rej storage :fn {:id (:id h)
                                               :lambda-params ["request" "limit"]})]
             (is (= :constraint-violation/route-handler-shape (:type rej))
@@ -629,26 +473,26 @@
             _ (setup/attach-slot! storage (:id owner) (:id owner-slot) 0)]
         (testing "nonexistent resolver → rejected"
           (is (re-find #"does not resolve"
-                       (:reason (v/write-rej storage :binding
+                       (:reason (v/write-rej storage :input-binding
                                              {:fn-id (:id owner)
                                               :resolver-fn-id (random-uuid)
                                               :value "v" :value-present true})))))
         (testing "plain resolver into plain slot → allowed"
-          (is (nil? (v/write-rej storage :binding
+          (is (nil? (v/write-rej storage :input-binding
                                  {:fn-id (:id owner)
                                   :resolver-fn-id (:id plain)
                                   :value "v" :value-present true}))))
         (testing "resolver without a stored input → rejected (classify-slot
                   would silently treat the slot as free)"
           (is (re-find #"stored input"
-                       (:reason (v/write-rej storage :binding
+                       (:reason (v/write-rej storage :input-binding
                                              {:fn-id (:id owner)
                                               :resolver-fn-id (:id plain)})))))
         (testing "SELF-resolver → rejected as a cycle (unbounded recursion
                   at first force; write guard mirrors forward-deps-of)"
-          (is (some? (v/write-rej storage :binding
+          (is (some? (v/write-rej storage :input-binding
                                   {:fn-id (:id owner)
-                                   :slot-id (:id owner-slot)
+                                   :target-path [(:id owner-slot)]
                                    :resolver-fn-id (:id owner)
                                    :value "v" :value-present true})))))
       (finally (sp/close storage)))))

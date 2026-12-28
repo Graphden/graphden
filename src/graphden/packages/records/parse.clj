@@ -371,7 +371,7 @@
   "Map-shaped arg-value branch of `arg-value->binding-fields`. Carries
    every recognised key (`:as`, `:ref`, `:value`, `:type`, `:append`,
    `:closed`, `:required`, `:terminal`, `:secret-path`) and emits the
-   corresponding binding columns. `:terminal true` seals the slot (§4.3 `validation/terminal-rej`).
+   corresponding binding columns. `:terminal true` seals the slot.
    Falls back to `:value <whole-map>` when none of the recognised keys
    are present (literal map binding).
 

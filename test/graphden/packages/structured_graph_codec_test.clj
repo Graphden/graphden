@@ -1336,6 +1336,7 @@
         [row] (filter #(= :input-binding (:kind %)) (:records parsed))]
     (let [policy (assoc entry :bind {} :configure {[:value :value] {:type :text :description "Help"}})
           field-row (first (filter #(= :input-binding (:kind %)) (:records (parse dependencies policy))))]
+      (is (= (:id row) (:id field-row)))
       (is (= [[link] [field] nil "Help" (ids/primitive-fn-id :text)]
              ((juxt :scope-path :target-path :expression-kind :description :type-override-fn-id) field-row)))
       (is (thrown? clojure.lang.ExceptionInfo (parse dependencies (assoc policy :configure {[:value :missing] {:type :text}}))))
@@ -1357,7 +1358,7 @@
           (is (= [slot] (:target-path (first (filter #(= writer (:id %)) renamed)))))))
       (is (thrown? clojure.lang.ExceptionInfo (parse dependencies (assoc-in (capture private) [:bind [:value :unknown]] [:project [private]])))))
     (is (= [child [link] [field] "Ada"] ((juxt :fn-id :scope-path :target-path :value) row)))
-    (is (= (ids/binding-id child field) (:id row)))
+    (is (= (reduce ids/binding-id child [link field]) (:id row)))
     (is (thrown? clojure.lang.ExceptionInfo (parse (frozen base) entry)))
     (is (thrown? clojure.lang.ExceptionInfo (parse (assoc dependencies :bindings {}) entry)))
     (is (thrown? clojure.lang.ExceptionInfo (parse dependencies (assoc entry :bind {[:value :unknown] [:value "Ada"]}))))))

@@ -687,9 +687,9 @@
 (defn- scoped-route
   [graph {:keys [fn-id contract scope] :as ctx} path form]
   (let [[tag payload] (when (vector? form) form)
-        {[[owner prefix] [field :as target]] :address :as route} (scoped-address graph fn-id path)]
+        {[[owner prefix] target] :address :as route} (scoped-address graph fn-id path)]
     (when-not (and (vector? form) (= 2 (count form))) (reject! :invalid-derived-scope))
-    (let [row {:kind :input-binding :id (ids/binding-id owner field) :fn-id owner :scope-path prefix :target-path target :value-present false}]
+    (let [row {:kind :input-binding :id (reduce ids/binding-id owner (concat prefix target)) :fn-id owner :scope-path prefix :target-path target :value-present false}]
       (case tag
         :project
         (if (and (vector? payload) (next payload))
@@ -720,13 +720,13 @@
    An annotation alone leaves its field unoccupied."
   [graph {:keys [fn-id resolve-config-type]} routes path {:keys [type description] :as spec}]
   (let [bound (get routes path)
-        {[[owner prefix] [field :as target]] :address :as route} (or bound (scoped-address graph fn-id path))]
+        {[[owner prefix] target] :address :as route} (or bound (scoped-address graph fn-id path))]
     (when-not (and (map? spec) (seq spec) (every? #{:type :description} (keys spec))
                    (or (not (contains? spec :description)) (string? description))
                    (or (not bound) (and (= "ref" (get-in bound [:row :expression-kind])) (= #{:type} (set (keys spec))))))
       (reject! :unsupported-derived-configuration))
     (let [base (or (:row bound)
-                   {:kind :input-binding :id (ids/binding-id owner field) :fn-id owner :scope-path prefix
+                   {:kind :input-binding :id (reduce ids/binding-id owner (concat prefix target)) :fn-id owner :scope-path prefix
                     :target-path target :expression-kind nil :value-present false})
           row (cond-> base
                 description (assoc :description description)

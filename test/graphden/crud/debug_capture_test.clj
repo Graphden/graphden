@@ -13,6 +13,7 @@
     [clojure.test :refer [deftest is testing]]
     [graphden.crud.debug-capture :as dbg]
     [graphden.crud.fn-execution.lookup :as lookup]
+    [graphden.crud.structured-run :as structured-run]
     [graphden.crud.fn-execution.persist :as persist]
     [graphden.executor.compile-runtime :as cr]
     [graphden.storage.protocol.core :as sp]
@@ -148,7 +149,7 @@
                                 "accept" "text/html"}
                       :body "payload"})]
     (with-redefs [lookup/resolve-fn-version-id (fn [_ _] (random-uuid))
-                  lookup/free-arg-slot-map-cached (fn [_ _] {:request (random-uuid)})
+                  structured-run/public-free-slots (fn [_ _] {:request (random-uuid)})
                   lookup/graph-hash-cached (fn [_ _] "cafe0000")
                   persist/create-pending-row! (fn [& more] (reset! row-extra (last more)) {:id row-id})
                   persist/persist-args! (fn [_ _ args _] (reset! args-written args))
@@ -201,7 +202,7 @@
                             (catch clojure.lang.ExceptionInfo _ nil))
                        (second @writes))]
     (with-redefs [lookup/resolve-fn-version-id (fn [_ _] (random-uuid))
-                  lookup/free-arg-slot-map-cached (fn [_ _] {:request (random-uuid)})
+                  structured-run/public-free-slots (fn [_ _] {:request (random-uuid)})
                   lookup/graph-hash-cached (fn [_ _] "cafe0000")
                   persist/create-pending-row! (fn [& _] {:id (random-uuid)})
                   persist/persist-args! (fn [& _] nil)

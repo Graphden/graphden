@@ -11,9 +11,9 @@
     [graphden.accounts.crypto :as crypto]
     [graphden.accounts.provider :as accounts-provider]
     [graphden.auth.provider :as auth]
-    [graphden.crud.fn-execution.lookup :as lookup]
     [graphden.crud.fn-execution.persist :as persist]
     [graphden.crud.request :as req]
+    [graphden.crud.structured-run :as structured-run]
     [graphden.crud.type-check :as type-check]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.registry.core :as registry]
@@ -141,7 +141,7 @@
   (authorize-handler! ctx fn-id)
   (when (type-check/type-check-fn-after-mutation! (:storage ctx) fn-id)
     (throw (ex-info "Resolve the handler's type errors first" {:type :http-host/invalid})))
-  (let [free-args (set (keys (lookup/free-arg-slot-map ctx fn-id)))
+  (let [free-args (set (keys (structured-run/public-free-slots ctx fn-id)))
         info (registry/rich-type-of-id fn-id)
         response-row (sp/read-entity (:storage ctx) :fn (ids/fn-id "core.system" :ring-response-shape))
         expected (when response-row (type-check/type-fn->rich-type (:storage ctx) response-row))

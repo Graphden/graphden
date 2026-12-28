@@ -10,7 +10,6 @@
   (:require
     [graphden.crud.entities :as entities]
     [graphden.crud.entities.list :as entity-list]
-    [graphden.crud.fn-execution.lookup :as fn-exec-lookup]
     [graphden.crud.request :as request]
     [graphden.crud.structured-input :as structured-input]
     [graphden.crud.structured-run :as structured-run]
@@ -85,7 +84,7 @@
   "One canonical public slot surface and its safe capture-target names."
   [fn-id]
   (cr/record-effect! :db)
-  (fn-exec-lookup/free-arg-facts ctx fn-id))
+  (structured-run/free-arg-facts ctx fn-id))
 
 
 (defbase service-blocking-free-args

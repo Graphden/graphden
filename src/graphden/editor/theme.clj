@@ -4,9 +4,9 @@
   (:require
     [clojure.string :as str]
     [graphden.crud.fn-execution :as execution]
-    [graphden.crud.fn-execution.lookup :as lookup]
     [graphden.crud.fn-execution.persist :as persist]
     [graphden.crud.request :as request]
+    [graphden.crud.structured-run :as structured-run]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.context :as context]
     [graphden.executor.registry.core :as registry]
@@ -163,7 +163,7 @@
   (let [row (authorized-row ctx id)
         epoch (context/invalidation-epoch ctx)]
     (when-not (plain-pure? id) (reject! "not-plain-pure" 422))
-    (let [free (lookup/free-arg-slot-map-cached ctx id)]
+    (let [free (structured-run/public-free-slots ctx id)]
       (when-not (every? #(contains? free %) (keys args))
         (reject! "invalid-arguments" 400)))
     (let [result (binding [persist/*max-execution-wall-ms* wall-ms

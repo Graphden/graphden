@@ -30,6 +30,7 @@
     [clojure.tools.logging :as log]
     [graphden.crud.fn-execution.lookup :as lookup]
     [graphden.crud.fn-execution.persist :as persist]
+    [graphden.crud.structured-run :as structured-run]
     [graphden.executor.compile-eager :as ce]
     [graphden.executor.compile-runtime :as cr]
     [graphden.storage.protocol.core :as sp]
@@ -249,7 +250,7 @@
                    ;; submitted one.
                    (assoc (dissoc extra :args)
                           :graph-hash (graph-hash-or-nil branch-ctx handler-fn-id)))
-             free-slots (lookup/free-arg-slot-map-cached branch-ctx handler-fn-id)]
+             free-slots (structured-run/public-free-slots branch-ctx handler-fn-id)]
          ;; The row is created AFTER the run (a failed persist can't leak
          ;; a zombie pending row), so correct :started-at back to the
          ;; handler-entry time for an honest duration.

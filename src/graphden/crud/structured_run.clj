@@ -215,7 +215,7 @@
              (do (authorize-dependencies! ctx (cons parent (keep :ref-fn-id writers))) true))))))
 
 
-(defn- structured-free-slots
+(defn- public-surface
   [ctx storage root authorize!]
   (authorize-dependencies! ctx [root])
   (let [frozen (try (view/collect storage root authorize!)
@@ -223,30 +223,48 @@
                       (when-not (and (= :stored-input-function-limit (:code (ex-data error)))
                                      (closed-declaration? ctx (view/collect-declaration storage root authorize!) root))
                         (throw error))))]
-    (if frozen (free-slots (get-in (checked-input ctx frozen root) [:analysis :public-input])) {})))
+    (when frozen (get-in (checked-input ctx frozen root) [:analysis :public-input]))))
 
 
-(defn- projected-free-slots
-  [ctx root other-slots]
+(defn- project-public-input
+  [ctx root project other-slots]
   (source/with-context-snapshot
     ctx (request/require-storage ctx)
     (fn [storage authorize!]
       (let [ctx (assoc ctx :storage storage)]
         (if (:input-type-fn-id (sp/read-entity storage :fn root))
-          (structured-free-slots ctx storage root authorize!)
+          (project (public-surface ctx storage root authorize!))
           (other-slots ctx root))))))
+
+
+(defn- field-facts
+  [surface]
+  (let [slots (free-slots surface)]
+    {:entries (mapv (fn [{:keys [name required-now?]}]
+                      {:ext-name name :slot-id (get slots name) :optional? (not required-now?)
+                       :captured? nil :via nil})
+                    (get-in surface [:root :fields]))
+     :via-names {}}))
+
+
+(defn free-arg-facts
+  "The editor displays the same exposed root fields that Run accepts."
+  [ctx root]
+  (if root
+    (project-public-input ctx root field-facts lookup/free-arg-facts)
+    {:entries [] :via-names {}}))
 
 
 (defn public-free-slots
   "Read the checked public input even when the result cannot cross HTTP."
   [ctx root]
-  (projected-free-slots ctx root lookup/free-arg-slot-map))
+  (project-public-input ctx root free-slots lookup/free-arg-slot-map))
 
 
 (defn service-blocking-free-args
   "Structured inputs already separate deferred callback inputs from the root."
   [ctx root]
-  (projected-free-slots ctx root lookup/service-blocking-free-args))
+  (project-public-input ctx root free-slots lookup/service-blocking-free-args))
 
 
 (defn- prepare-run

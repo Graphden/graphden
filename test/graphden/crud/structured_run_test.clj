@@ -181,6 +181,9 @@
                        :body (json/parse-string true)))]
       (is (= -8 (:result response)) (pr-str response))
       (is (= [[config value nil]] (mapv (juxt :slot-id :value :ref-fn-version-id) rows)))
+      (let [entries (:entries (run/free-arg-facts ctx projected-child))]
+        (is (= [[:config config]] (mapv (juxt :ext-name :slot-id) entries)))
+        (is (= (run/public-free-slots ctx projected-child) (into {} (map (juxt :ext-name :slot-id)) entries))))
       (is (= {:config (str config)} (:slots basis)))
       (is (and (string? (:graph-hash basis)) (= (:graph-hash basis) (:graph-hash detail))))
       (is (and (string? (:branch-id basis)) (= (:branch-id basis) (:branch-id detail))))

@@ -4,7 +4,7 @@
     [clojure.string :as str]
     [clojure.test :refer [deftest is]]
     [graphden.crud.fn-execution :as execution]
-    [graphden.crud.fn-execution.lookup :as lookup]
+    [graphden.crud.structured-run :as structured-run]
     [graphden.crud.fn-execution.persist :as persist]
     [graphden.crud.request :as request]
     [graphden.editor.theme :as theme]
@@ -35,7 +35,7 @@
       (with-redefs [recheck/call-with-ctx-slices (fn [_ thunk] (thunk))
                     registry/rich-type-of-id (fn [_] @signature)
                     registry/trace-capture-class (fn [_ _] @visibility)
-                    lookup/free-arg-slot-map-cached (fn [_ _] {:base {}})
+                    structured-run/public-free-slots (fn [_ _] {:base {}})
                     execution/apply-execute
                     (fn [exec-ctx parsed row]
                       (swap! calls conj [:run (:id row) (:allowed-effects exec-ctx)

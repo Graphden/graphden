@@ -42,6 +42,7 @@
     [graphden.crud.fn-execution :as fn-exec]
     [graphden.crud.fn-execution.lookup :as lookup]
     [graphden.crud.request :as request]
+    [graphden.crud.structured-run :as structured-run]
     [graphden.packages.owned :as owned]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tc]
@@ -161,7 +162,7 @@
    explicitly admits nil default to nil (see `blocking-frees`)."
   [ctx fn-row timeout-ms]
   (let [storage (request/require-storage ctx)
-        free (lookup/free-arg-slot-map-cached ctx (:id fn-row))
+        free (structured-run/public-free-slots ctx (:id fn-row))
         blocking (if (seq free)
                    (blocking-frees free (nullable-slot-pred storage (vec (vals free))))
                    free)]

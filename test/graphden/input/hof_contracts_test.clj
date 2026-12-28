@@ -36,7 +36,7 @@
                     {:binding-id id :expression {:kind :ref :fn-id fn-id}
                      :reference {:mode :value :actual-type type}})
         native {:base-fn-id zip :argument-paths {:keys keys-path :vals vals-path}
-                :root-entry {:fn-id zip :namespace "core.collections" :name :zipmap
+                :root-entry {:fn-id zip :namespace "core.collections" :name :zipmap :collection-op :pair-lists
                              :args '{:keys [:list k] :vals [:list v]} :return '[:map k v] :effects #{}}}
         scopes {root native list-scope {:argument-paths {:item-0 [:item-0]}
                                         :generated-list {:operands [:item-0] :append-only? true :infer-return? true}}}

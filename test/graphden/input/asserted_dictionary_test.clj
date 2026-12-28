@@ -45,7 +45,7 @@
   (let [root-id (random-uuid)
         root [root-id []]
         assertion (native "core.logic" :assert-eq '{:actual a :expected a} 'a)
-        zipped (native "core.collections" :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v])
+        zipped (assoc-in (native "core.collections" :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v]) [:root-entry :collection-op] :pair-lists)
         selected (:argument-paths assertion)
         binding (random-uuid)
         child [root-id [binding]]
@@ -139,8 +139,8 @@
 
 
 (deftest selected-assertion-fields-retain-count-refinements
-  (let [source (native "core.collections" :select-keys
-                       '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any])
+  (let [source (assoc-in (native "core.collections" :select-keys
+                                 '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any]) [:root-entry :collection-op] :select-fields)
         domain {:count [:refine :int [:>= 0]] :items [:list :any]}
         literal {:count 1 :items ["ok"]}
         matches? @#'asserted/selected-record?]
@@ -152,7 +152,7 @@
 
 
 (deftest collection-comparison-keeps-required-row-fields
-  (let [source (native "core.collections" :vec '{:coll [:list a]} '[:list a])
+  (let [source (assoc-in (native "core.collections" :vec '{:coll [:list a]} '[:list a]) [:root-entry :collection-op] :realize-vector)
         rows [:list {:count [:refine :int [:>= 0]] :fn-name :any}]
         literal [{:count 2 :fn-name "a" :fn-id (random-uuid)}]
         accepts? @#'asserted/selected-rows?]

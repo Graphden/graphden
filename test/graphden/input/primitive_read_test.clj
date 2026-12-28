@@ -14,6 +14,6 @@
 (deftest data-primitive-reads-use-the-common-validator-capability
   (let [address [[(random-uuid) []] [(random-uuid)]]]
     (doseq [type (disj types/primitives :fn :fn-ref)]
-      (is (= type (#'ir/field-read-type {} address type :read)) (str type)))
+      (is (= type (#'ir/field-read-type {} {} address type :read)) (str type)))
     (doseq [type [:fn :fn-ref 'a [:fn {:item :any} :any]]]
-      (is (nil? (#'ir/field-read-type {} address type :read)) (str type)))))
+      (is (nil? (#'ir/field-read-type {} {} address type :read)) (str type)))))

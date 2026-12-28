@@ -13,13 +13,14 @@
         [["core.logic" :if] ["core.system" :try]
          ["core.system" :call] ["core.system" :throw]
          ["core.collections" :concat] ["core.collections" :distinct] ["core.collections" :sort]
-         ["core.collections" :vec] ["core.collections" :zipmap]
          ["core.hof" :filter] ["core.hof" :map] ["core.hof" :reduce]]))
 
 
 (defn- operation
   [entry]
   (cond
+    (= :realize-vector (:collection-op entry)) :vec
+    (= :pair-lists (:collection-op entry)) :zipmap
     (= :pairs (:lazy-list-mode entry)) :cond
     (= :key (:lookup-mode entry)) :lookup
     (domain/association? entry) :write

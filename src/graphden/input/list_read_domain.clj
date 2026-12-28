@@ -90,6 +90,28 @@
              (select-keys (get scopes scope) [:root-entry :base-fn-id :argument-paths]))))))
 
 
+(def ^:private collection-contracts
+  '{:pair-lists [{:keys [:list k] :vals [:list v]} [:map k v]]
+    :realize-vector [{:coll [:list a]} [:list a]]
+    :map-keys [{:map [:map k v]} [:list k]]
+    :map-values [{:map [:map k v]} [:list v]]
+    :select-fields [{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any]]})
+
+
+(defn collection-op?
+  "Require a trusted collection operation with matching physical fields,
+   argument types, result and effects in the analyzed implementation."
+  ([{:keys [root-entry] :as source} op]
+   (let [[args result] (get collection-contracts op)]
+     (and (some? args) (= op (:collection-op root-entry))
+          (native-source? source (:fn-id root-entry) args result #{}))))
+  ([analysis scopes scope op]
+   (let [source (get-in analysis [:scopes (second scope) :signature-source])]
+     (and (collection-op? source op)
+          (= (select-keys source [:root-entry :base-fn-id :argument-paths])
+             (select-keys (get scopes scope) [:root-entry :base-fn-id :argument-paths]))))))
+
+
 (defn materialized-output?
   "Check the registered implementation and the exact domain it materializes."
   [analysis scopes child expected]
@@ -130,12 +152,9 @@
           (or (types/union-members element) [element])))
 
 
-(def ^:private vec-id (ids/fn-id "core.collections" :vec))
-
-
 (defn- native-vec?
   [analysis scopes scope]
-  (native? analysis scopes scope vec-id '{:coll [:list a]} '[:list a] #{}))
+  (collection-op? analysis scopes scope :realize-vector))
 
 
 (defn- native-vector-result?
@@ -177,10 +196,8 @@
           actual (get-in analysis [:scopes (second scope) :bindings address :reference :actual-type])]
       (when (and (arms :null) (arms [:list :any]))
         (when-let [source (checked-list-result-scope analysis expressions address actual expected)]
-          (when (or (native? analysis scopes source (ids/fn-id "core.collections" :keys)
-                             '{:map [:map k v]} '[:list k] #{})
-                    (native? analysis scopes source (ids/fn-id "core.collections" :vals)
-                             '{:map [:map k v]} '[:list v] #{}))
+          (when (or (collection-op? analysis scopes source :map-keys)
+                    (collection-op? analysis scopes source :map-values))
             [:union :null [:list :any]]))))))
 
 
@@ -188,7 +205,6 @@
   "Keep the sort operand check while admitting the native keys result for an empty map."
   [analysis expressions scopes [scope path :as address] expected]
   (let [sort-id (ids/fn-id "core.collections" :sort)
-        keys-id (ids/fn-id "core.collections" :keys)
         source (value-scope analysis expressions address)
         binding (get-in analysis [:scopes (second scope) :bindings address])
         returned (get-in analysis [:scopes (second source) :signature :return])
@@ -200,7 +216,7 @@
                (= expected (:expected-type binding) (get-in expressions [address :type]))
                (types/list-type? returned) (= returned (get-in binding [:reference :actual-type]))
                (native? analysis scopes scope sort-id '{:coll [:union [:list a] [:set a]]} '[:list a] #{})
-               (native? analysis scopes source keys-id '{:map [:map k v]} '[:list k] #{}))
+               (collection-op? analysis scopes source :map-keys))
       (let [checked (if (types/type-var? element) :any element)]
         (types/make-union [:null [:list checked] [:set checked]])))))
 
@@ -239,7 +255,7 @@
   "The vec consumer realizes every filtered row. Retain the complete check
    on flat record fields without forcing nested collections."
   [analysis expressions scopes [scope path :as address] expected]
-  (when (and (= path [(ids/slot-id vec-id :coll)]) (types/list-type? expected)
+  (when (and (= path (get-in scopes [scope :argument-paths :coll])) (types/list-type? expected)
              (types/record-type? (types/list-elem expected))
              (every? #(every? #{:any :null :text :int :bool :uuid :keyword :numeric}
                               (or (types/union-members %) [%]))
@@ -397,7 +413,7 @@
 (defn realized-vector-input-type
   "Check a generated list at a native vec read that already realizes its elements."
   [analysis expressions scopes [scope path :as address] expected]
-  (when (and (= path [(ids/slot-id vec-id :coll)])
+  (when (and (= path (get-in scopes [scope :argument-paths :coll]))
              (types/list-type? expected) (shallow-element-type? (types/list-elem expected))
              (native-vec? analysis scopes scope)
              (generated-argument-list analysis expressions scopes address 'a expected))
@@ -453,13 +469,12 @@
   "Native keys returns nil on an empty map. Native vec realizes that
    case as an empty vector, while ordinary list checks still apply."
   [analysis expressions scopes [scope path :as address] expected]
-  (when (and (= [:list :any] expected) (= [(ids/slot-id vec-id :coll)] path))
+  (when (and (= [:list :any] expected) (= (get-in scopes [scope :argument-paths :coll]) path))
     (let [source (value-scope analysis expressions address)
           binding (get-in analysis [:scopes (second scope) :bindings address])]
       (when (and source (= expected (:expected-type binding) (get-in expressions [address :type])
                            (get-in binding [:reference :actual-type])
                            (get-in analysis [:scopes (second source) :signature :return]))
                  (native-vec? analysis scopes scope)
-                 (native? analysis scopes source (ids/fn-id "core.collections" :keys)
-                          '{:map [:map k v]} '[:list k] #{}))
+                 (collection-op? analysis scopes source :map-keys))
         [:union :null [:list :any]]))))

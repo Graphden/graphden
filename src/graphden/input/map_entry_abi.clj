@@ -10,7 +10,6 @@
 
 (def ^:private collector (ids/fn-id "core.collections" :into))
 (def ^:private mapper (ids/fn-id "core.hof" :map))
-(def ^:private vectorizer (ids/fn-id "core.collections" :vec))
 (def ^:private collection-arm '[:union :null [:list :any] [:map a :any]])
 
 
@@ -26,14 +25,14 @@
 
 (defn- entry-list
   [analysis expressions scopes vec-scope]
-  (let [slot (ids/slot-id vectorizer :coll)
-        address [vec-scope [slot]]
+  (let [path (get-in scopes [vec-scope :argument-paths :coll])
+        address [vec-scope path]
         {child :scope :keys [op type binding-id target-id]} (get expressions address)
         {:keys [generated-list base-fn-id root-entry argument-paths]} (get scopes child)
         owner (get-in analysis [:scopes (second vec-scope) :fn-id])]
     (when (and (= :invoke op) (uuid? owner) (= owner (:owner-id generated-list))
                (= {:owner-id owner :operands [:item-0 :item-1] :infer-return? true} generated-list))
-      (let [{:keys [builder-id tail-id] link :binding-id} (lists/origin owner slot)
+      (let [{:keys [builder-id tail-id] link :binding-id} (lists/origin owner (first path))
             tail [child [tail-id]]
             variable (variables/type-in-scope child 'a)
             result [:list [:union :text variable]]
@@ -66,7 +65,7 @@
                (= :invoke map-op) (= :closure vec-op)
                (domain/native? analysis scopes scope collector {:to collection-arm :from collection-arm} '[:union [:list :any] [:map a :any]] #{})
                (domain/native? analysis scopes map-scope mapper '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{})
-               (domain/native? analysis scopes vec-scope vectorizer '{:coll [:list a]} '[:list a] #{}))
+               (domain/collection-op? analysis scopes vec-scope :realize-vector))
       (let [{:keys [address tail result]} (entry-list analysis expressions scopes vec-scope)]
         (when (and result (= [:map :any :any] (get-in analysis [:scopes (second scope) :signature :return]))
                    (= :value (:mode (bind from))) (= [:list result] (:actual-type (bind from)) (get-in analysis [:scopes (second map-scope) :signature :return]))

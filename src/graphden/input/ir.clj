@@ -76,6 +76,12 @@
          (= path [(ids/slot-id id argument)] (get argument-paths argument)))))
 
 
+(defn- collection-argument?
+  [analysis scopes [scope path] operation argument]
+  (and (= path (get-in scopes [scope :argument-paths argument]))
+       (list-domain/collection-op? analysis scopes scope operation)))
+
+
 (defn- write-argument?
   [analysis [[_ scope] path] argument]
   (let [source (get-in analysis [:scopes scope :signature-source])]
@@ -215,7 +221,7 @@
 
 
 (defn- open-map-read
-  [analysis address expected op]
+  [analysis scopes address expected op]
   (when (#{:invoke :read} op)
     (let [outer-list? (types/list-type? expected)
           arms (set (types/union-members (if outer-list? (types/list-elem expected) expected)))
@@ -238,7 +244,7 @@
                    (nil-predicate-read? analysis address expected op)))
           [:union :null [:list :any] [:map :any :any]]
           (and (not outer-list?) (= #{:null} (disj arms (first maps)))
-               (native-argument? analysis address "core.collections" :select-keys :m))
+               (collection-argument? analysis scopes address :select-fields :m))
           [:union :null [:map :any :any]])))))
 
 
@@ -383,7 +389,7 @@
 
           (and (= expected actual (:expected-type binding)) (types/list-type? expected)
                (text-list-record? (types/list-elem expected))
-               (native-argument? analysis address "core.collections" :vec :coll))
+               (collection-argument? analysis scopes address :realize-vector :coll))
           (mapped-records/->ComputedElements (types/list-elem expected))
 
           (and (= [:list :jsonb] expected (:expected-type binding))
@@ -917,7 +923,7 @@
 
 
 (defn- computed-collection-read
-  [analysis [[_ scope] :as address] expected op]
+  [analysis scopes [[_ scope] :as address] expected op]
   (when (= :invoke op)
     (let [{:keys [expected-type reference]} (get-in analysis [:scopes scope :bindings address])
           {:keys [mode actual-type]} reference
@@ -941,10 +947,10 @@
                                      (native-argument? analysis address "core.logic" :if :else))
                                  (or (= [:map :any :any] expected) (validatable-record? expected)))
                             (and (= [:list :jsonb] expected)
-                                 (native-argument? analysis address "core.collections" :zipmap :vals))
+                                 (collection-argument? analysis scopes address :pair-lists :vals))
                             (and (types/list-type? expected) (jsonb-scalar-union? (types/list-elem expected))
                                  ;; These native operations already realize their full input.
-                                 (or (native-argument? analysis address "core.collections" :vec :coll)
+                                 (or (collection-argument? analysis scopes address :realize-vector :coll)
                                      (native-argument? analysis address "core.collections" :distinct :coll)
                                      (native-argument? analysis address "core.hof" :filter :coll)
                                      (native-argument? analysis address "core.hof" :map :coll)))))))
@@ -991,7 +997,7 @@
                  (and (= expected hiccup-list)
                       (= expected (get-in analysis [:scopes (second (first address)) :bindings address :reference :actual-type]))
                       (when-let [source (generated-list-source analysis address :operand)]
-                        (native-argument? analysis source "core.collections" :zipmap :vals)))))
+                        (collection-argument? analysis scopes source :pair-lists :vals)))))
     (when-let [producer (list-domain/value-scope analysis expressions address)]
       (when (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :list)
                                  {:items [:list :any]} [:list :any] #{})
@@ -1013,7 +1019,7 @@
 
 
 (defn- field-read-type
-  [analysis [[_ scope] :as address] expected op]
+  [analysis scopes [[_ scope] :as address] expected op]
   (or (lookup-abi/declared-jsonb-read analysis address expected op)
       (when (and (= :read op) (= [:map :text :any] expected)
                  (projected-empty-map? analysis address expected))
@@ -1091,9 +1097,9 @@
                              (native-argument? analysis address "storage.pg" :decode-row :row))
                     actual-type)
                   (literal-lookup/keyword-map-read-type analysis address expected actual-type))))))
-      (open-map-read analysis address expected op)
+      (open-map-read analysis scopes address expected op)
       (selected-list-read analysis address expected op)
-      (computed-collection-read analysis address expected op)
+      (computed-collection-read analysis scopes address expected op)
       (lookup-abi/collection-read-domain analysis address expected op)
       (lookup-abi/keys-map-read-domain analysis address expected op)
       (optional-conditional-domain analysis address expected op)))
@@ -1164,10 +1170,9 @@
   [analysis expressions scopes [scope path :as address] expected]
   (when (and (equal-fields path) (= [:union :null [:list :uuid]] expected)
              (list-domain/native? analysis scopes scope equal-id equal-args :bool #{}))
-    (let [vec-id (ids/fn-id "core.collections" :vec)
-          producer (list-domain/value-scope analysis expressions address)
-          coll [producer [(ids/slot-id vec-id :coll)]]]
-      (when (and (list-domain/native? analysis scopes producer vec-id '{:coll [:list a]} '[:list a] #{})
+    (let [producer (list-domain/value-scope analysis expressions address)
+          coll [producer (get-in scopes [producer :argument-paths :coll])]]
+      (when (and (list-domain/collection-op? analysis scopes producer :realize-vector)
                  (= [:list :any] (get-in analysis [:scopes (second producer) :signature :return])))
         (when-let [{:keys [child item-paths operands tail-address]}
                    (list-domain/generated-argument-list analysis expressions scopes coll 'a [:list :any])]
@@ -1268,9 +1273,7 @@
                     (native-argument? analysis address "core.logic" :if :then)
                     (native-argument? analysis address "core.logic" :if :else)))
            (and (= '[:list a] declared)
-                (native-argument? analysis address "core.collections" :vec :coll)
-                (list-domain/native? analysis scopes scope (ids/fn-id "core.collections" :vec)
-                                     '{:coll [:list a]} '[:list a] #{}))
+                (collection-argument? analysis scopes address :realize-vector :coll))
            (and (= '[:union :null [:list a]] declared)
                 (native-argument? analysis address "core.hof" :filter :coll)
                 (list-domain/native? analysis scopes scope (ids/fn-id "core.hof" :filter)
@@ -1448,14 +1451,11 @@
 (defn- supplied-selection-keys?
   "An inherited sequence field loses element precision. Keep the keyword
    list validator at select-keys, where the projected value is consumed."
-  [analysis expressions scopes [scope path :as address] source expected]
-  (let [id (ids/fn-id "core.collections" :select-keys)]
-    (and (= [:list :keyword] expected (get-in expressions [address :type])
-            (get-in analysis [:scopes (second scope) :bindings address :expected-type]))
-         (= [(ids/slot-id id :ks)] path)
-         (= {:op :supplied :type :sequence} (expressions source))
-         (list-domain/native? analysis scopes scope id
-                              '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any] #{}))))
+  [analysis expressions scopes [scope :as address] source expected]
+  (and (= [:list :keyword] expected (get-in expressions [address :type])
+          (get-in analysis [:scopes (second scope) :bindings address :expected-type]))
+       (= {:op :supplied :type :sequence} (expressions source))
+       (collection-argument? analysis scopes address :select-fields :ks)))
 
 
 (defn- supplied-json-list?
@@ -1518,8 +1518,7 @@
   (when (and (types/list-type? expected)
              (list-domain/shallow-element-type? (types/list-elem expected))
              (= [:read expected] ((juxt :op :type) (expressions address)))
-             (list-domain/native? analysis scopes scope (ids/fn-id "core.collections" :vec)
-                                  '{:coll [:list a]} '[:list a] #{}))
+             (list-domain/collection-op? analysis scopes scope :realize-vector))
     (let [coll [scope (get-in scopes [scope :argument-paths :coll])]
           bindings (get-in analysis [:scopes (second scope) :bindings])]
       (when (and (= expected (:expected-type (bindings address)))
@@ -1608,7 +1607,7 @@
   ;; retains vec's free element variable until the field validator runs.
   (when (and (or (= [:list :any] expected)
                  (and (types/list-type? expected) (types/type-var? (types/list-elem expected))))
-             (native-argument? analysis address "core.collections" :vec :coll)
+             (collection-argument? analysis scopes address :realize-vector :coll)
              (lookup-with-empty-list-default? analysis expressions scopes address #{:effects}))
     [:union [:list :any] [:set :any]]))
 
@@ -1747,12 +1746,12 @@
 (defn- selected-keyword-list-read
   [analysis expressions scopes [scope :as address] expected]
   ;; select-keys treats an explicitly supplied nil as an empty key sequence.
-  (when (= [:list :keyword] expected)
-    (let [ks [scope [(ids/slot-id (ids/fn-id "core.collections" :select-keys) :ks)]]
+  (when (and (= [:list :keyword] expected)
+             (list-domain/collection-op? analysis scopes scope :select-fields))
+    (let [ks [scope (get-in scopes [scope :argument-paths :ks])]
           source (checked-projection-source analysis expressions ks expected #{})]
       (when (and source (= scope (first source))
-                 (or (= address ks) (= address source))
-                 (native-argument? analysis ks "core.collections" :select-keys :ks))
+                 (or (= address ks) (= address source)))
         (let [binding (get-in analysis [:scopes (second scope) :bindings source])
               producer (list-domain/value-scope analysis expressions source)]
           (when (and (:callback-selector? binding) (= expected (:expected-type binding))
@@ -1787,14 +1786,12 @@
   (when (and (validatable-record? expected) (every? validator/shallow-type? (vals expected)))
     (when-let [source (checked-projection-source analysis expressions address expected #{})]
       (when-let [producer (list-domain/value-scope analysis expressions source)]
-        (let [id (ids/fn-id "core.collections" :select-keys)
-              node (get-in analysis [:scopes (second producer)])
+        (let [node (get-in analysis [:scopes (second producer)])
               binding (get-in analysis [:scopes (second (first source)) :bindings source])
               selected (get-in node [:signature :resolved-bindings :ks :list-elements])
               fields (mapv :value selected)]
           (when (and (= expected (get-in binding [:reference :actual-type]) (get-in node [:signature :return]))
-                     (list-domain/native? analysis scopes producer id
-                                          '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any] #{})
+                     (list-domain/collection-op? analysis scopes producer :select-fields)
                      (seq fields) (= (count selected) (count expected)) (= (set fields) (set (keys expected)))
                      (every? #(= [:keyword true] ((juxt :type :value-present) %)) selected))
             expected))))))
@@ -2042,7 +2039,7 @@
                       (when (and (= :invoke op) (empty? additional-types)
                                  (list-domain/nil-fallback-entry? (get-in scopes [(first address) :root-entry])))
                         (coalesced-record-read analysis expressions scopes address expected-type))
-                      (field-read-type analysis address expected-type op)
+                      (field-read-type analysis scopes address expected-type op)
                       (declared-data-read-type analysis address expected-type op)
                       (generated-operand-read-type analysis expressions address expected-type)
                       (lookup-abi/empty-operand-read-type analysis expressions scopes address expected-type)
@@ -2085,7 +2082,7 @@
                       (when (empty? additional-types)
                         (collection-results/read-type analysis expressions scopes closures address expected-type
                                                       #(when-let [source (generated-list-source analysis address :operand)]
-                                                         (native-argument? analysis source "core.collections" :zipmap :vals))))
+                                                         (collection-argument? analysis scopes source :pair-lists :vals))))
                       (when (empty? additional-types)
                         (or (collection-results/lookup-map-result analysis expressions scopes address expected-type)
                             (empty-dictionary-list-read analysis expressions scopes address expected-type)))

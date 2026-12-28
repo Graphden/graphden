@@ -3,12 +3,8 @@
   (:refer-clojure :exclude [list?])
   (:require
     [graphden.input.list-read-domain :as domain]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator]))
-
-
-(def ^:private zip-id (ids/fn-id "core.collections" :zipmap))
 
 
 (defn- text-fields?
@@ -46,8 +42,8 @@
     (when (and record (empty? more) (some #{:empty-map} arms) (every? simple-keyword? (keys record)))
       (let [matches? #(text-operand? analysis expressions scopes % record projected)]
         (when (if listed
-                (and (= path [(ids/slot-id zip-id :vals)])
-                     (domain/native? analysis scopes scope zip-id '{:keys [:list k] :vals [:list v]} '[:map k v] #{})
+                (and (= path (get-in scopes [scope :argument-paths :vals]))
+                     (domain/collection-op? analysis scopes scope :pair-lists)
                      (when-let [child (domain/value-scope analysis expressions address)]
                        (let [{:keys [generated-list argument-paths]} (scopes child)]
                          (some #(matches? [child (argument-paths %)]) (:operands generated-list)))))

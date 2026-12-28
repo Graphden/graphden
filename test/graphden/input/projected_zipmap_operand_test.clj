@@ -14,7 +14,7 @@
         vals-field (ids/slot-id zipper :vals)
         vals-address [scope [vals-field]]
         native {:base-fn-id zipper
-                :root-entry {:fn-id zipper :namespace "core.collections" :name :zipmap
+                :root-entry {:fn-id zipper :namespace "core.collections" :name :zipmap :collection-op :pair-lists
                              :args '{:keys [:list k] :vals [:list v]} :return '[:map k v] :effects #{}}
                 :argument-paths {:keys [(ids/slot-id zipper :keys)] :vals [vals-field]}}
         {:keys [builder-id binding-id tail-id]} (lists/origin owner vals-field)

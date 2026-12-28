@@ -2,11 +2,9 @@
   "Validate a stored SQL subselect and its ordered predicate at the native reads."
   (:require
     [graphden.input.list-read-domain :as domain]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
 
-(def ^:private vec-id (ids/fn-id "core.collections" :vec))
 (def ^:private subselect-type {:from :keyword :select [:list :keyword] :where [:list :any]})
 (def ^:private predicate-type [:list (types/make-union [:keyword subselect-type])])
 
@@ -28,13 +26,13 @@
            (domain/map-write? analysis scopes producer)
            (literal? expressions (argument :map) {:select [:id] :from :fn})
            (literal? expressions (argument :key) :where)
-           (domain/native? analysis scopes where vec-id '{:coll [:list a]} '[:list a] #{})))))
+           (domain/collection-op? analysis scopes where :realize-vector)))))
 
 
 (defn- operands
   [analysis expressions scopes [scope path :as address]]
-  (when (and (= path [(ids/slot-id vec-id :coll)])
-             (domain/native? analysis scopes scope vec-id '{:coll [:list a]} '[:list a] #{}))
+  (when (and (= path (get-in scopes [scope :argument-paths :coll]))
+             (domain/collection-op? analysis scopes scope :realize-vector))
     (when-let [{:keys [child item-paths tail-address] local-operands :operands}
                (domain/generated-argument-list analysis expressions scopes address 'a predicate-type)]
       (let [[op column select :as fields] (mapv #(vector child (item-paths %)) local-operands)]
@@ -57,7 +55,7 @@
     subselect-type
     (let [[root usage] scope
           parent [root (when (seq usage) (pop usage))]
-          predicate [parent [(ids/slot-id vec-id :coll)]]]
+          predicate [parent (get-in scopes [parent :argument-paths :coll])]]
       (when (= address (:subselect (operands analysis expressions scopes predicate)))
         expected))
     nil))

@@ -288,8 +288,8 @@
         type '[:list [:union :null [:map a :any]]]
         checked [:list [:union :null [:map :any :any]]]
         read-type #'ir/open-map-read]
-    (is (= checked (mapped/computed-list-type (read-type analysis address type :invoke))))
-    (is (= checked (read-type (dissoc analysis :dependencies) address type :invoke)))))
+    (is (= checked (mapped/computed-list-type (read-type analysis {} address type :invoke))))
+    (is (= checked (read-type (dissoc analysis :dependencies) {} address type :invoke)))))
 
 
 (deftest native-materialized-record-list-keeps-its-element-validator
@@ -325,7 +325,7 @@
                                                   :root-entry {:fn-id native :namespace "web.html" :name :hiccup
                                                                :args {:children [:list :hiccup-node]}}}
                                :bindings {address {:reference {:mode :value :actual-type expected}}}}}}
-        check #(#'ir/field-read-type % address expected :invoke)]
+        check #(#'ir/field-read-type % {} address expected :invoke)]
     (is (= expected (mapped/computed-list-type (check analysis))))
     (is (= expected (check (assoc-in analysis [:scopes [] :bindings address :reference :actual-type] [:list :any]))))
     (let [id (ids/fn-id "core.collections" :list)
@@ -387,7 +387,7 @@
         domain [:union :null [:list :any] [:map :any :any] [:set :any]]
         check (validator/build domain)
         unread (lazy-seq (throw (ex-info "Form-data elements were forced" {})))]
-    (is (= domain (#'ir/field-read-type {} address domain :read)))
+    (is (= domain (#'ir/field-read-type {} {} address domain :read)))
     (is (identical? unread (check unread)))
     (is (= #{:selected} (check #{:selected})))
     (is (thrown? clojure.lang.ExceptionInfo (check "not form data")))))
@@ -484,7 +484,7 @@
                   (get (#'ir/projected-stored-list-read graph cells {} reader expected) :type)))]
     (let [id (ids/fn-id "core.collections" :vec)
           abi {:base-fn-id id :argument-paths {:coll [(ids/slot-id id :coll)]}
-               :root-entry {:fn-id id :namespace "core.collections" :name :vec :effects #{}
+               :root-entry {:fn-id id :namespace "core.collections" :name :vec :collection-op :realize-vector :effects #{}
                             :args '{:coll [:list a]} :return '[:list a]}}
           graph (-> analysis
                     (assoc-in [:scopes [] :bindings source :expected-type] :any)
@@ -631,7 +631,7 @@
                     :root-entry {:fn-id id :namespace "core.collections" :name name :lookup-mode (when (= :get name) :key)
                                  :args args :return result :effects #{}}})
         reader (host-abi native :contains? '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any} :bool)
-        zip (host-abi zipper :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v])
+        zip (assoc-in (host-abi zipper :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v]) [:root-entry :collection-op] :pair-lists)
         address [root (get-in reader [:argument-paths :coll])]
         dict [:map :any :any]
         expected [:union :null [:list :any] dict [:set :any]]
@@ -796,7 +796,7 @@
         expected '[:union :null [:list :any] [:map k$fixture :any]]
         original {:expression {:kind :value :value {}} :reference {:mode :literal :actual-type :empty-map}}
         read-type (fn [binding domain op]
-                    (#'ir/field-read-type {:scopes {[] {:bindings {address binding}}}} address domain op))
+                    (#'ir/field-read-type {:scopes {[] {:bindings {address binding}}}} {} address domain op))
         check (read-type original expected :literal)]
     (is (= [:refine [:map :any :any] [:= {}]] check))
     (is (= {} (validator/validate! check {})))
@@ -1025,12 +1025,12 @@
 
 
 (deftest native-map-enumeration-preserves-an-explicit-null-arm
-  (doseq [[name element] [[:keys 'k] [:vals 'v]]]
+  (doseq [[name element op] [[:keys 'k :map-keys] [:vals 'v :map-values]]]
     (let [[owner edge] (repeatedly 2 random-uuid)
           scope [owner []]
           child [owner [edge]]
           id (ids/fn-id "core.collections" name)
-          abi {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name name
+          abi {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name name :collection-op op
                                            :args '{:map [:map k v]} :return [:list element] :effects #{}}
                :argument-paths {:map [(ids/slot-id id :map)]}}
           address [scope [(random-uuid)]]
@@ -1064,8 +1064,8 @@
                     :root-entry {:fn-id id :namespace "core.collections" :name name
                                  :args args :return returned :effects #{}}
                     :argument-paths (into {} (map (fn [key] [key [(ids/slot-id id key)]])) (keys args))}))
-        vec-entry (native :vec '{:coll [:list a]} '[:list a])
-        keys-entry (native :keys '{:map [:map k v]} '[:list k])
+        vec-entry (assoc-in (native :vec '{:coll [:list a]} '[:list a]) [:root-entry :collection-op] :realize-vector)
+        keys-entry (assoc-in (native :keys '{:map [:map k v]} '[:list k]) [:root-entry :collection-op] :map-keys)
         keys-id (:base-fn-id keys-entry)
         address [scope (get-in vec-entry [:argument-paths :coll])]
         expected [:list :any]
@@ -1098,7 +1098,7 @@
                                  :args args :return returned :effects #{}}
                     :argument-paths (into {} (map (fn [key] [key [(ids/slot-id id key)]])) (keys args))}))
         sort-entry (native :sort '{:coll [:union [:list a] [:set a]]} '[:list a])
-        keys-entry (native :keys '{:map [:map k v]} '[:list k])
+        keys-entry (assoc-in (native :keys '{:map [:map k v]} '[:list k]) [:root-entry :collection-op] :map-keys)
         keys-id (:base-fn-id keys-entry)
         address [scope (get-in sort-entry [:argument-paths :coll])]
         expected [:union [:list :any] [:set :any]]
@@ -1458,7 +1458,7 @@
                                   :argument-paths {argument path}}
                           graph {:scopes {[] {:signature-source source
                                               :bindings {address {:reference {:mode :value :actual-type actual}}}}}}]
-                      (#'ir/field-read-type graph address type op)))]
+                      (#'ir/field-read-type graph {} address type op)))]
     (doseq [argument [:then :else]]
       (let [check (read-type argument type :invoke)]
         (is (= type check))
@@ -1511,7 +1511,7 @@
                  :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}))
         filter-abi (abi "core.hof" :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]} '[:list a])
         map-abi (abi "core.hof" :map '{:coll [:union :null [:list a]] :func [:fn {:item a} b :any :unknown]} '[:list b])
-        zip-abi (abi "core.collections" :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v])
+        zip-abi (assoc-in (abi "core.collections" :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v]) [:root-entry :collection-op] :pair-lists)
         root [(random-uuid) []]
         rows [(first root) [(random-uuid)]]
         item [(first root) (conj (second rows) (random-uuid))]
@@ -1546,7 +1546,7 @@
         child [owner [binding-id]]
         tail [child [tail-id]]
         native {:base-fn-id zipper
-                :root-entry {:fn-id zipper :namespace "core.collections" :name :zipmap :effects #{}
+                :root-entry {:fn-id zipper :namespace "core.collections" :name :zipmap :collection-op :pair-lists :effects #{}
                              :args '{:keys [:list k] :vals [:list v]} :return '[:map k v]}
                 :argument-paths {:keys [(ids/slot-id zipper :keys)] :vals [(ids/slot-id zipper :vals)]}}
         generated {:base-fn-id builder-id
@@ -1763,13 +1763,17 @@
   (let [owner (random-uuid)
         read-type (fn [module native field expected actual & [declared]]
                     (let [id (ids/fn-id module native)
-                          source (if (= native :get)
-                                   (lookup-fixture/implementation :key)
+                          source (case native
+                                   :get (lookup-fixture/implementation :key)
+                                   :vec {:base-fn-id id :root-entry {:fn-id id :namespace module :name native
+                                                                     :collection-op :realize-vector :effects #{}
+                                                                     :args '{:coll [:list a]} :return '[:list a]}
+                                         :argument-paths {:coll [(ids/slot-id id :coll)]}}
                                    {:base-fn-id id :root-entry {:fn-id id :namespace module :name native}
                                     :argument-paths {field [(ids/slot-id id field)]}})
                           address [[owner []] (get-in source [:argument-paths field])]
                           node {:signature-source source :bindings {address {:expected-type declared :reference {:mode :value :actual-type actual}}}}]
-                      (#'ir/field-read-type {:scopes {[] node}} address expected :invoke)))
+                      (#'ir/field-read-type {:scopes {[] node}} {[owner []] source} address expected :invoke)))
         record {:name :text :required :bool}
         dictionary [:map [:union :keyword :text] :any]
         lookup [:union :null [:list :any] dictionary]
@@ -2054,7 +2058,7 @@
               {:base-fn-id id :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
                :root-entry {:fn-id id :name name :namespace "core.collections" :args args :return return :effects #{}}})
         assoc-abi (assoc-in (abi assoc-id :assoc '{:map [:union :null [:map a :any]] :key :any :value :any} :any) [:root-entry :map-key-arg] :key)
-        zip-abi (abi zip-id :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v])
+        zip-abi (assoc-in (abi zip-id :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v]) [:root-entry :collection-op] :pair-lists)
         scopes {assoc-scope assoc-abi zip zip-abi}
         output [reader [(random-uuid)]]
         operand [assoc-scope (get-in assoc-abi [:argument-paths :map])]
@@ -2094,7 +2098,7 @@
                         [binding] {:signature-source {:generated-list {:operands [:item-0]} :argument-paths {:item-0 item}}
                                    :bindings {operand {:reference {:mode :value :actual-type [:union :empty-map {:name :text}]}}}}}
                :dependencies [{:from [[owner []] input] :to scope :mode :value}]}
-        validator #(when-let [t (#'ir/field-read-type % operand '[:union :null [:map a$builder :any]] :invoke)] t)]
+        validator #(when-let [t (#'ir/field-read-type % {} operand '[:union :null [:map a$builder :any]] :invoke)] t)]
     (is (= [:union :null [:map :any :any]] (validator graph)))
     (is (= [:union :null [:map :any :any]]
            (validator (assoc-in graph [:scopes [binding] :bindings operand :reference :actual-type] :jsonb))))
@@ -2129,7 +2133,7 @@
 
 
 (deftest nullable-unconstrained-map-operands-keep-their-structural-check
-  (let [check #(#'ir/field-read-type {} [[(random-uuid) []] []] % :read)]
+  (let [check #(#'ir/field-read-type {} {} [[(random-uuid) []] []] % :read)]
     (doseq [shape [[:union :null [:map :keyword :any]]
                    [:union :null [:map :any :any]]
                    [:union [:map :any :any] [:list :any] :null]]]
@@ -2481,14 +2485,14 @@
                   :scopes {[] {:signature-source {:base-fn-id native :root-entry native-entry :argument-paths {:inputs maps}}}
                            [usage] {:signature-source {:generated-list {:operands [:item]} :argument-paths {:item [item]}}
                                     :bindings {address {:reference {:mode :value :actual-type :any}}}}}}]
-    (is (= [:union :null [:map :any :any]] (#'ir/field-read-type analysis address expected :invoke)))
+    (is (= [:union :null [:map :any :any]] (#'ir/field-read-type analysis {} address expected :invoke)))
     (let [record-analysis (assoc-in analysis [:scopes [usage] :bindings address :reference :actual-type]
                                     {:get :any :middleware [:list :any]})
-          check (#'ir/field-read-type record-analysis address expected :invoke)]
+          check (#'ir/field-read-type record-analysis {} address expected :invoke)]
       (is (= [:union :null [:map [:union :keyword :text] :any]] check))
       (is (= {"get" {} :middleware []} ((validator/build check) {"get" {} :middleware []})))
       (is (thrown? clojure.lang.ExceptionInfo ((validator/build check) {42 {}}))))
-    (is (= expected (#'ir/field-read-type (assoc-in analysis [:scopes [] :signature-source :base-fn-id] root)
+    (is (= expected (#'ir/field-read-type (assoc-in analysis [:scopes [] :signature-source :base-fn-id] root) {}
                                           address expected :invoke)))))
 
 
@@ -2678,7 +2682,7 @@
         result [:union :empty-map {:field :text}]
         expected [:map :any :any]
         signature {:base-fn-id id :argument-paths {:map field}
-                   :root-entry {:fn-id id :name :keys :namespace "core.collections"
+                   :root-entry {:fn-id id :name :keys :collection-op :map-keys :namespace "core.collections"
                                 :args '{:map [:map k v]} :return '[:list k] :effects #{}}}
         bound {:expected-type expected :binding-id writer :expression {:kind :ref :fn-id target}
                :reference {:mode :value :actual-type result}}
@@ -3108,7 +3112,7 @@
                    {:base-fn-id id
                     :root-entry {:fn-id id :namespace module :name name :args fields :return result :effects #{}}
                     :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys fields))}))
-        receiver (native "core.collections" :vec '{:coll [:list a]} '[:list a])
+        receiver (assoc-in (native "core.collections" :vec '{:coll [:list a]} '[:list a]) [:root-entry :collection-op] :realize-vector)
         built (native "core.collections" :list {:items [:list :any]} [:list :any])
         choice (native "core.logic" :if '{:test :any :then a :else b} :any)
         address [scope (get-in receiver [:argument-paths :coll])]
@@ -3330,7 +3334,7 @@
         scope [owner [step]]
         id (ids/fn-id "core.collections" :select-keys)
         abi {:base-fn-id id :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) [:m :ks])
-             :root-entry {:fn-id id :namespace "core.collections" :name :select-keys :effects #{}
+             :root-entry {:fn-id id :namespace "core.collections" :name :select-keys :collection-op :select-fields :effects #{}
                           :args '{:m [:union :null [:map a :any]] :ks [:list :keyword]}
                           :return [:map :keyword :any]}}
         domain [:list :keyword]

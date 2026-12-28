@@ -1055,9 +1055,9 @@
    :count {:impl count-fn :taint-propagate? true}
    :empty? {:impl empty?-fn :taint-propagate? true}
    :contains? {:impl contains?-fn :taint-propagate? true}
-   :keys {:impl keys-fn :return-type-rule keys-return-rule
+   :keys {:collection-op :map-keys :impl keys-fn :return-type-rule keys-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :vals {:impl vals-fn :return-type-rule vals-return-rule
+   :vals {:collection-op :map-values :impl vals-fn :return-type-rule vals-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :merge {:map-merge-arg :maps :constructor-kind :lists :impl merge-fn :return-type-rule merge-return-rule
            :local-type-rules #{:return-type-rule} :taint-propagate? true}
@@ -1077,9 +1077,9 @@
    :flatten {:impl flatten-fn :return-type-rule flatten-return-rule
              :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :distinct {:impl distinct-fn :taint-propagate? true}
-   :select-keys {:impl select-keys-fn :return-type-rule select-keys-return-rule
+   :select-keys {:collection-op :select-fields :impl select-keys-fn :return-type-rule select-keys-return-rule
                  :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :zipmap {:constructor-kind :lists :impl zipmap-fn :return-type-rule zipmap-return-rule
+   :zipmap {:collection-op :pair-lists :constructor-kind :lists :impl zipmap-fn :return-type-rule zipmap-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :update-vals {:impl update-vals-fn :return-type-rule update-vals-return-rule
                  :local-type-rules #{:return-type-rule} :taint-propagate? true}
@@ -1093,7 +1093,7 @@
                :nav-types-rule update-in-nav-rule}
    :list {:constructor-kind :lists :impl list-fn :forwards-arg :items :return-type-rule list-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :vec {:impl vec-fn :taint-propagate? true}
+   :vec {:collection-op :realize-vector :impl vec-fn :taint-propagate? true}
    :pairs->map {:impl pairs->map-fn :return-type-rule pairs->map-return-rule
                 :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :position-in {:impl position-in-fn :taint-propagate? true}

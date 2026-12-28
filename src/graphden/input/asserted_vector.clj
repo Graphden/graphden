@@ -8,10 +8,8 @@
 
 
 (def ^:private assertion (ids/fn-id "core.logic" :assert-eq))
-(def ^:private vectorizer (ids/fn-id "core.collections" :vec))
 (def ^:private actual-path [(ids/slot-id assertion :actual)])
 (def ^:private expected-path [(ids/slot-id assertion :expected)])
-(def ^:private vector-path [(ids/slot-id vectorizer :coll)])
 
 
 (defn- asserted-operand
@@ -30,7 +28,7 @@
                (= target-id (get-in analysis [:scopes (second child) :fn-id]))
                (= {:kind :ref :fn-id target-id} (:expression input))
                (some #{{:from address :to child :mode :value :binding-id binding-id :target-fn-id target-id}} (:dependencies analysis))
-               (domain/native? analysis scopes child vectorizer '{:coll [:list a]} '[:list a] #{}))
+               (domain/collection-op? analysis scopes child :realize-vector))
       child)))
 
 
@@ -40,7 +38,7 @@
    vec input and vec result all have the concrete type [:list :any]."
   [analysis expressions scopes]
   (if-let [scope (asserted-operand analysis expressions scopes)]
-    (let [address [scope vector-path]
+    (let [address [scope (get-in scopes [scope :argument-paths :coll])]
           {child :child tail :tail-address} (domain/generated-argument-list analysis expressions scopes address 'a [:list :any])
           variable (when child (variables/type-in-scope child 'a))]
       (if (and tail (= [:list :any] (get-in analysis [:scopes (second scope) :signature :return]))

@@ -444,9 +444,6 @@
             (types/map-type? collection) (types/map-key collection)))))
 
 
-(def ^:private keys-id (ids/fn-id "core.collections" :keys))
-
-
 (defn- projected-text-dictionary?
   "The record rule for assoc names a literal text key with a keyword.
    At a dictionary boundary the runtime map still has the original key.
@@ -698,8 +695,7 @@
                              (dissoc :return-type-rule))
                          inferred-entry)
         inferred-entry (nullable-operands/map-removal-signature node inferred-entry)
-        inferred-entry (if (and (= keys-id base-fn-id)
-                                (lookup-abi/literal-text-keys? graph (get-in facts [:bindings-info :map :address])))
+        inferred-entry (if (lookup-abi/literal-text-keys? graph (get-in facts [:bindings-info :map :address]) implementation)
                          (-> inferred-entry (assoc :return [:list :text]) (dissoc :return-type-rule))
                          inferred-entry)
         inferred-entry (if (empty-cond-append? graph scope implementation (get-in facts [:bindings-info (lazy-list/pair-argument implementation)]))

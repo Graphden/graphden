@@ -134,8 +134,7 @@
       (let [node (get-in graph [:scopes path])
             fields (get-in node [:signature :resolved-bindings :keys])
             names (:value fields)]
-        (when (and (domain/native-source? (:signature-source node) (ids/fn-id "core.collections" :zipmap)
-                                          '{:keys [:list k] :vals [:list v]} '[:map k v] #{})
+        (when (and (domain/collection-op? (:signature-source node) :pair-lists)
                    (:value-present fields) (vector? names) (every? keyword? names)
                    (= (count names) (count (set names))))
           (let [values (direct-argument graph producer :vals)
@@ -151,10 +150,8 @@
   "A heterogeneous value list can infer a union too wide for a single
    field. A truncated key requires a proven literal nil lookup default."
   [analysis [_ path :as scope] key default]
-  (let [source (get-in analysis [:scopes path :signature-source])
-        id (ids/fn-id "core.collections" :zipmap)]
-    (when (and scope (keyword? key)
-               (domain/native-source? source id '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
+  (let [source (get-in analysis [:scopes path :signature-source])]
+    (when (and scope (keyword? key) (domain/collection-op? source :pair-lists))
       (let [ks (direct-argument analysis scope :keys)
             vs (direct-argument analysis scope :vals)
             names (mapv #(get-in analysis [:scopes (second ks) :signature :resolved-bindings %])
@@ -604,10 +601,6 @@
         nil))))
 
 
-(def ^:private keys-id (ids/fn-id "core.collections" :keys))
-(def ^:private keys-field (ids/slot-id keys-id :map))
-
-
 (defn- value-producer
   [graph [[_ path] :as address]]
   (let [{:keys [binding-id reference expression]} (get-in graph [:scopes path :bindings address])
@@ -629,16 +622,19 @@
 (defn literal-text-keys?
   "Record inference normalizes field names. A fresh assoc preserves the
    original string, including through a get of the same freshly written key."
-  [graph [_ path :as address]]
-  (when (= [keys-field] path)
-    (let [source (value-producer graph address)]
-      (boolean
-        (or (fresh-text-key source)
-            (when (= :key (get-in source [:signature-source :root-entry :lookup-mode]))
-              (let [{:keys [coll key]} (get-in source [:signature :resolved-bindings])
-                    outer (value-producer graph (:address coll))]
-                (and (:value-present key) (string? (:value key)) (= (:value key) (fresh-text-key outer))
-                     (fresh-text-key (value-producer graph (get-in outer [:signature :resolved-bindings :value :address])))))))))))
+  ([graph [[_ via] :as address]]
+   (literal-text-keys? graph address (get-in graph [:scopes via :signature-source])))
+  ([graph [_ path :as address] implementation]
+   (when (and (= path (get-in implementation [:argument-paths :map]))
+              (domain/collection-op? implementation :map-keys))
+     (let [source (value-producer graph address)]
+       (boolean
+         (or (fresh-text-key source)
+             (when (= :key (get-in source [:signature-source :root-entry :lookup-mode]))
+               (let [{:keys [coll key]} (get-in source [:signature :resolved-bindings])
+                     outer (value-producer graph (:address coll))]
+                 (and (:value-present key) (string? (:value key)) (= (:value key) (fresh-text-key outer))
+                      (fresh-text-key (value-producer graph (get-in outer [:signature :resolved-bindings :value :address]))))))))))))
 
 
 (defn text-keys-read
@@ -646,12 +642,12 @@
   [analysis expressions scopes [scope path :as address] expected]
   (let [node (get-in analysis [:scopes (second scope)])
         actual (get-in node [:bindings address :reference :actual-type])]
-    (when (and (= [keys-field] path) (types/map-type? expected)
+    (when (and (= (get-in scopes [scope :argument-paths :map]) path) (types/map-type? expected)
                (= :keyword (types/map-key expected)) (types/record-type? actual)
                (= 1 (count actual)) (= (types/map-val expected) (first (vals actual)))
                (= [:list :text] (get-in node [:signature :return]))
                (domain/value-scope analysis expressions address)
-               (domain/native? analysis scopes scope keys-id '{:map [:map k v]} '[:list k] #{})
+               (domain/collection-op? analysis scopes scope :map-keys)
                (literal-text-keys? analysis address))
       [:map :text :any])))
 
@@ -660,23 +656,22 @@
   "The value binder of native keys is private to its map argument. Preserve
    the checked key type, or keep the nil of an optional lookup into an unpinned map."
   [analysis [owner path :as address] expected op]
-  (when (and (= :invoke op) (= [keys-field] path) (types/map-type? expected))
+  (when (and (= :invoke op) (types/map-type? expected))
     (let [node (get-in analysis [:scopes (second owner)])
-          {:keys [root-entry base-fn-id argument-paths]} (:signature-source node)
+          implementation (:signature-source node)
           {:keys [reference] :as binding} (get-in node [:bindings address])
           value-type (variables/type-in-scope owner 'v)
           unpinned (variables/type-in-scope owner '[:map k v])]
       (when (and (= :value (:mode reference)) (= :any (:actual-type reference))
-                 (= keys-id base-fn-id (:fn-id root-entry)) (= ["core.collections" :keys] ((juxt :namespace :name) root-entry))
-                 (= '{:map [:map k v]} (:args root-entry)) (= '[:list k] (:return root-entry)) (empty? (:effects root-entry))
-                 (= {:map path} argument-paths))
+                 (= path (get-in implementation [:argument-paths :map]))
+                 (domain/collection-op? implementation :map-keys))
         (or (when (and (= unpinned expected (:expected-type binding)
                           (types/resolve (:substitution analysis) unpinned))
                        (= '[:map k v] (:type (descriptor/find-node (:declared-contract node) path)))
                        (empty? (:metadata-proofs node)) (optional-field-lookup? analysis binding))
               [:union :null [:map :any :any]])
             (when (and (= :text (types/map-key expected)) (= value-type (types/map-val expected)))
-              (independent-dictionary-domain node value-type expected keys-field keys-field)))))))
+              (independent-dictionary-domain node value-type expected (first path) (first path))))))))
 
 
 (defn- projected-collection-domain
@@ -697,7 +692,7 @@
 
 
 (defn- dictionary-argument
-  [{:keys [fn-id name args return] module-ns :namespace :as entry}]
+  [{{:keys [fn-id name args return] module-ns :namespace :as entry} :root-entry :as source}]
   (or (dictionary-reader-argument entry 'a)
       (when (and (= "core.collections" module-ns) (= #{} (:effects entry))
                  (or (and (= :count name) (= fn-id (ids/fn-id "core.collections" :count))
@@ -713,38 +708,34 @@
                  (= return :any)
                  (= args '{:m [:union :null [:map a :any]] :f [:fn {:value v} w :any :unknown]}))
         {:argument :m :path [(ids/slot-id fn-id :m)]})
-      (when (and (= fn-id (ids/fn-id "core.collections" :select-keys))
-                 (= [module-ns name] ["core.collections" :select-keys])
-                 (= #{} (:effects entry))
-                 (= return [:map :keyword :any])
-                 (= args '{:m [:union :null [:map a :any]] :ks [:list :keyword]}))
-        {:argument :m :path [(ids/slot-id fn-id :m)]})))
+      (when (domain/collection-op? source :select-fields)
+        {:argument :m :path (get-in source [:argument-paths :m])})))
 
 
 (defn open-keys-input?
   "The native keys operation accepts every map when both binders remain
    unconstrained. Do not generalize a concrete key or value requirement."
   [graph [scope path :as address] expected]
-  (let [id (ids/fn-id "core.collections" :keys)
-        node (get-in graph [:scopes (second scope)])
-        signature (:signature-source node)
-        declared (variables/type-in-scope (variables/implementation-scope id scope) '[:map k v])]
-    (and (= path [(ids/slot-id id :map)] (get-in signature [:argument-paths :map]))
-         (= declared expected (types/resolve (:substitution graph) declared))
+  (let [node (get-in graph [:scopes (second scope)])
+        signature (:signature-source node)]
+    (and (= path (get-in signature [:argument-paths :map]))
          (= [:map :any :any] (get-in node [:bindings address :expected-type]))
-         (domain/native-source? signature id '{:map [:map k v]} '[:list k] #{}))))
+         (domain/collection-op? signature :map-keys)
+         (let [implementation (variables/implementation-scope (:base-fn-id signature) scope)
+               declared (variables/type-in-scope implementation '[:map k v])]
+           (= declared expected (types/resolve (:substitution graph) declared))))))
 
 
 (defn keys-result-input
   "Check the realized dictionary at keys without traversing its values."
   [analysis expressions scopes [scope :as address] expected]
-  (when (= [:map :any :any] expected)
-    (let [id (ids/fn-id "core.collections" :keys)
+  (when (and (= [:map :any :any] expected)
+             (domain/collection-op? analysis scopes scope :map-keys))
+    (let [id (get-in scopes [scope :base-fn-id])
           declared (variables/type-in-scope (variables/implementation-scope id scope) '[:map k v])
           producer (domain/value-scope analysis expressions address)
           result (get-in analysis [:scopes (second producer) :signature :return])]
       (when (and producer (open-keys-input? analysis address declared)
-                 (domain/native? analysis scopes scope id '{:map [:map k v]} '[:list k] #{})
                  (= result (get-in analysis [:scopes (second scope) :bindings address :reference :actual-type]))
                  (types/union-type? result)
                  (every? #(or (= :empty-map %) (types/record-type? %)) (types/union-members result)))
@@ -756,7 +747,7 @@
   [graph [[_ scope :as owner] path] expected]
   (let [node (get-in graph [:scopes scope])
         {:keys [root-entry base-fn-id argument-paths]} (:signature-source node)
-        {argument :argument native-path :path} (dictionary-argument root-entry)
+        {argument :argument native-path :path} (dictionary-argument (:signature-source node))
         implementation (variables/implementation-scope base-fn-id owner)
         variable (variables/type-in-scope implementation 'a)]
     (when (and argument (= base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))
@@ -788,7 +779,7 @@
   [analysis [[_ scope :as owner] path :as address] expected op]
   (let [node (get-in analysis [:scopes scope])
         {:keys [root-entry base-fn-id argument-paths]} (:signature-source node)
-        {arg :argument native-path :path} (dictionary-argument root-entry)
+        {arg :argument native-path :path} (dictionary-argument (:signature-source node))
         binding (get-in node [:bindings [owner native-path]])
         variable (variables/type-in-scope owner 'a)
         declared (variables/type-in-scope owner (get-in root-entry [:args arg]))
@@ -966,7 +957,7 @@
 
 
 (def ^:private collection-returns
-  {:first '[:union :null a] :reverse '[:list a] :sort-by '[:list a] :vec '[:list a]
+  {:first '[:union :null a] :reverse '[:list a] :sort-by '[:list a]
    :group-by '[:map b [:list a]] :filter '[:list a] :map '[:list b]})
 
 
@@ -1076,7 +1067,7 @@
         node (get-in analysis [:scopes (second scope)])]
     (when (and (verified-native? node native) (= base-fn-id (:fn-id root-entry))
                (domain/association? root-entry) (= #{} (:effects root-entry))
-               (dictionary-argument root-entry))
+               (dictionary-argument (:signature-source node)))
       native)))
 
 
@@ -1307,11 +1298,13 @@
                    (= :map name) (assoc :func '[:fn {:item a} b :any :unknown])
                    keyed? (assoc :key-fn '[:fn {:item a} b #{} :unknown])
                    (= :filter name) (assoc :pred '[:fn {:item a} :bool #{} :unknown]))]
-    (when (and (verified-native? node (get scopes scope)) (contains? collection-returns name) (= module (:namespace root-entry))
-               (= (ids/fn-id module name) base-fn-id (:fn-id root-entry))
-               (= expected args) (= (collection-returns name) return) (= #{} (:effects root-entry))
-               (= argument-paths (into {} (map (fn [k] [k [(ids/slot-id base-fn-id k)]])) (keys expected))))
-      {:name name :paths argument-paths})))
+    (if (domain/collection-op? analysis scopes scope :realize-vector)
+      {:name :realize-vector :paths argument-paths}
+      (when (and (verified-native? node (get scopes scope)) (contains? collection-returns name) (= module (:namespace root-entry))
+                 (= (ids/fn-id module name) base-fn-id (:fn-id root-entry))
+                 (= expected args) (= (collection-returns name) return) (= #{} (:effects root-entry))
+                 (= argument-paths (into {} (map (fn [k] [k [(ids/slot-id base-fn-id k)]])) (keys expected))))
+        {:name name :paths argument-paths}))))
 
 
 (defn positional-collection-callback?
@@ -1329,18 +1322,13 @@
         {kind :name paths :paths} (collection-abi analysis scopes producer)
         callback (get closures [producer (:func paths)])
         node (get-in analysis [:scopes (second (:scope callback))])
-        {:keys [root-entry base-fn-id argument-paths]} (:signature-source node)
-        native (ids/fn-id "core.collections" :zipmap)
         key-facts (get-in node [:signature :resolved-bindings :keys :list-elements])
         row (get-in node [:signature :return])
         actual (get-in analysis [:scopes (second (first address)) :bindings address :reference :actual-type])]
     ;; The checked ordered list includes its entire tail. An open record type
     ;; alone would also admit non-keyword entries.
     (and (= :invoke (:op edge)) (= :map kind) (= [:item] (:parameters callback))
-         (= [native "core.collections" :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v] #{}]
-            ((juxt :fn-id :namespace :name :args :return :effects) root-entry))
-         (verified-native? node (get scopes (:scope callback))) (= native base-fn-id)
-         (= {:keys [(ids/slot-id native :keys)] :vals [(ids/slot-id native :vals)]} argument-paths)
+         (domain/collection-op? analysis scopes (:scope callback) :pair-lists)
          (types/record-type? row) (vector? key-facts) (seq key-facts)
          (every? #(and (true? (:value-present %)) (= :keyword (:type %)) (keyword? (:value %))) key-facts)
          (= (set (keys row)) (set (map :value key-facts)))
@@ -1398,7 +1386,7 @@
             domain
             (let [child (:scope edge)
                   next-abi (collection-abi analysis scopes child)]
-              (when (and (#{:reverse :sort-by :filter :vec} (:name next-abi))
+              (when (and (#{:reverse :sort-by :filter :realize-vector} (:name next-abi))
                          (= list-type (get-in analysis [:scopes (second child) :signature :return])))
                 (recur child (get-in next-abi [:paths :coll]) list-type)))))))))
 
@@ -1415,7 +1403,7 @@
                  (types/list-type? actual) (types/primitive? (types/list-elem actual))
                  (= #{:null actual} (set (types/union-members expected)))
                  (= actual (get-in analysis [:scopes (second child) :signature :return]))
-                 (#{:reverse :vec} (:name (collection-abi analysis scopes child))))
+                 (#{:reverse :realize-vector} (:name (collection-abi analysis scopes child))))
         expected))))
 
 

@@ -107,14 +107,13 @@
 
 (defn- grouping-source
   [analysis expressions scopes [scope path :as address]]
-  (let [vals-id (ids/fn-id "core.collections" :vals)
-        group-id (ids/fn-id "core.hof" :group-by)
+  (let [group-id (ids/fn-id "core.hof" :group-by)
         expected (get-in expressions [address :type])
         bound (get-in analysis [:scopes (second scope) :bindings address])]
     (when (and (contains? #{[:map :any [:list :any]] [:map :any [:list [:map :keyword :any]]]} expected)
                (= expected (:expected-type bound) (get-in bound [:reference :actual-type]))
-               (= path [(ids/slot-id vals-id :map)])
-               (domain/native? analysis scopes scope vals-id '{:map [:map k v]} '[:list v] #{}))
+               (= path (get-in scopes [scope :argument-paths :map]))
+               (domain/collection-op? analysis scopes scope :map-values))
       (when-let [producer (domain/value-scope analysis expressions address)]
         (when (and (= expected (get-in analysis [:scopes (second producer) :signature :return]))
                    (domain/native? analysis scopes producer group-id
@@ -159,14 +158,13 @@
   (when (= [:list :any] parameter)
     (let [[{[consumer port] :from} & other] (filter #(= [:graph-callable scope] ((juxt :mode :to) %)) (:dependencies analysis))
           map-id (ids/fn-id "core.hof" :map)
-          vals-id (ids/fn-id "core.collections" :vals)
           collection [consumer [(ids/slot-id map-id :coll)]]]
       (when (and (empty? other) (= port [(ids/slot-id map-id :func)])
                  (domain/native? analysis scopes consumer map-id
                                  '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
                                  '[:list b] #{}))
         (when-let [enum (domain/value-scope analysis expressions collection)]
-          (when-let [group (grouping-source analysis expressions scopes [enum [(ids/slot-id vals-id :map)]])]
+          (when-let [group (grouping-source analysis expressions scopes [enum (get-in scopes [enum :argument-paths :map])])]
             (let [group-input [group (get-in scopes [group :argument-paths :coll])]
                   group-bound (get-in analysis [:scopes (second group) :bindings group-input])]
               (and (= [:list [:map :keyword :any]] (get-in group-bound [:reference :actual-type]))
@@ -176,10 +174,8 @@
 (defn empty-map-sequence-result?
   "The native map enumerators return nil for an empty map."
   [analysis scopes scope]
-  (or (domain/native? analysis scopes scope (ids/fn-id "core.collections" :keys)
-                      '{:map [:map k v]} '[:list k] #{})
-      (domain/native? analysis scopes scope (ids/fn-id "core.collections" :vals)
-                      '{:map [:map k v]} '[:list v] #{})))
+  (or (domain/collection-op? analysis scopes scope :map-keys)
+      (domain/collection-op? analysis scopes scope :map-values)))
 
 
 (defn materialized-field-list
@@ -222,8 +218,7 @@
                (types/map-type? actual) (= :keyword (types/map-key actual)))
       (when-let [child (domain/value-scope analysis expressions address)]
         (when (and (= actual (get-in analysis [:scopes (second child) :signature :return]))
-                   (domain/native? analysis scopes child (ids/fn-id "core.collections" :zipmap)
-                                   '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
+                   (domain/collection-op? analysis scopes child :pair-lists))
           dictionary)))))
 
 
@@ -249,8 +244,7 @@
           (or (when (= dictionary (get-in bound [:reference :actual-type]))
                 (or (lookup-record-dictionary analysis expressions scopes producer dictionary)
                     (when (and (= dictionary (get-in analysis [:scopes (second producer) :signature :return]))
-                               (domain/native? analysis scopes producer (ids/fn-id "core.collections" :zipmap)
-                                               '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
+                               (domain/collection-op? analysis scopes producer :pair-lists))
                       dictionary)))
               (when (or (domain/native? analysis scopes producer (ids/fn-id "core.collections" :update-vals)
                                         '{:m [:union :null [:map a :any]]
@@ -426,7 +420,7 @@
            (let [sort-id (ids/fn-id "core.collections" :sort)]
              (or (domain/native? analysis scopes scope sort-id '{:coll [:union [:list a] [:set a]]} '[:list a] #{})
                  (domain/native? analysis scopes scope sort-id '{:coll [:list a]} '[:list a] #{})))
-           (domain/native? analysis scopes child (ids/fn-id "core.collections" :keys) '{:map [:map k v]} '[:list k] #{}))
+           (domain/collection-op? analysis scopes child :map-keys))
       expected
 
       (and child (types/list-type? expected)

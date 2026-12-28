@@ -18,8 +18,6 @@
 (def ^:private invoke-id (ids/fn-id "core.system" :invoke))
 (def ^:private func-path [(ids/slot-id invoke-id :func)])
 (def ^:private arg-path [(ids/slot-id invoke-id :arg)])
-(def ^:private zipmap-id (ids/fn-id "core.collections" :zipmap))
-(def ^:private zipmap-paths (set (for [field [:keys :vals]] [(ids/slot-id zipmap-id field)])))
 (def ^:private query-id (ids/fn-id "storage.pg" :pg-query))
 
 
@@ -222,9 +220,10 @@
                    (step? (get-in scopes [scope :root-entry]) step-address graph))
           expected))
 
-      (and (= :invoke op) (types/list-type? expected) (= expected type) (zipmap-paths (second address)))
-      (when (and (contains? (::state-constructors graph) (second (first address)))
-                 (= zipmap-id (get-in scopes [(first address) :base-fn-id]))
+      (and (= :invoke op) (types/list-type? expected) (= expected type)
+           (contains? (::state-constructors graph) (second (first address))))
+      (when (and (domain/collection-op? graph scopes (first address) :pair-lists)
+                 (some #{(second address)} (vals (get-in scopes [(first address) :argument-paths])))
                  (get-in scopes [scope :generated-list])
                  (not (types/type-any? types/type-var? expected))
                  (= expected (get-in graph [:scopes (second scope) :signature :return])))
@@ -250,10 +249,9 @@
     (into #{}
           (keep (fn [{[scope path] :from :keys [to mode]}]
                   (let [{:keys [base-fn-id root-entry]} (get-in graph [:scopes (second scope) :signature-source])
-                        target (get-in graph [:scopes (second to) :signature-source :root-entry])]
+                        target (get-in graph [:scopes (second to) :signature-source])]
                     (when (and (= :value mode)
-                               (= [zipmap-id "core.collections" :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v] #{}]
-                                  ((juxt :fn-id :namespace :name :args :return :effects) target))
+                               (domain/collection-op? target :pair-lists)
                                (some (fn [{:keys [parent callback self]}]
                                        (condp = base-fn-id
                                          fix-id (and (= parent scope) (= path [(ids/slot-id fix-id :input)]))

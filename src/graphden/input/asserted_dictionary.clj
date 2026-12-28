@@ -13,7 +13,6 @@
 
 
 (def ^:private assertion (ids/fn-id "core.logic" :assert-eq))
-(def ^:private zipper (ids/fn-id "core.collections" :zipmap))
 (def ^:private actual-path [(ids/slot-id assertion :actual)])
 (def ^:private expected-path [(ids/slot-id assertion :expected)])
 (def ^:private assertion-args '{:actual a :expected a})
@@ -34,8 +33,8 @@
 
 (defn- ordered-prefix
   [graph scope argument]
-  (let [field (ids/slot-id zipper argument)
-        path [field]
+  (let [path (get-in graph [:scopes (second scope) :signature-source :argument-paths argument])
+        field (first path)
         bound (get-in graph [:scopes (second scope) :bindings [scope path]])]
     (when-let [child (invoked-scope graph scope path)]
       (let [node (get-in graph [:scopes (second child)])
@@ -82,7 +81,7 @@
         (if (and child (or (types/map-type? broad)
                            (and (types/record-type? broad) (= (set (keys narrow)) (set (keys broad)))))
                  (= broad (get-in result [:signature :return]))
-                 (domain/native-source? native zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{})
+                 (domain/collection-op? native :pair-lists)
                  (let [resolved (get-in result [:signature :resolved-bindings])
                        key-facts (or (get-in resolved [:keys :list-elements]) (:facts (ordered-prefix graph child :keys)))
                        values (or (get-in resolved [:vals :list-elements]) (:facts (ordered-prefix graph child :vals)))]
@@ -134,7 +133,7 @@
   [source broad literal]
   (and (types/list-type? broad) (comparable-row? (types/list-elem broad))
        (vector? literal) (seq literal) (every? map? literal)
-       (or (domain/native-source? source (ids/fn-id "core.collections" :vec) '{:coll [:list a]} '[:list a] #{})
+       (or (domain/collection-op? source :realize-vector)
            (domain/native-source? source (ids/fn-id "core.hof" :map)
                                   '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{}))
        (fits? broad literal)))
@@ -146,9 +145,8 @@
   [source broad literal]
   (and (map? literal) (comparable-row? broad)
        (= (set (keys broad)) (set (keys literal)))
-       (or (domain/native-source? source (ids/fn-id "core.collections" :select-keys)
-                                  '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any] #{})
-           (domain/native-source? source zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
+       (or (domain/collection-op? source :select-fields)
+           (domain/collection-op? source :pair-lists))
        (fits? broad literal)))
 
 
@@ -268,10 +266,10 @@
           fixed-keys (get-in facts [:keys :list-elements])
           fixed-values (get-in facts [:vals :list-elements])
           builder (ordered-prefix graph zip :vals)
-          values (domain/value-scope graph expressions [zip [(ids/slot-id zipper :vals)]])
+          values (domain/value-scope graph expressions [zip (get-in scopes [zip :argument-paths :vals])])
           addresses (:addresses builder)
           typed (zipmap (map :value fixed-keys) (map :type fixed-values))]
-      (when (and zip values (domain/native? graph scopes zip zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{})
+      (when (and zip values (domain/collection-op? graph scopes zip :pair-lists)
                  (= values (:scope builder)) (seq addresses)
                  (= (count expected) (count fixed-keys) (count fixed-values) (count addresses))
                  (every? #(and (:value-present %) (= :keyword (:type %))) fixed-keys)
@@ -302,8 +300,7 @@
                (or (and (= :any actual)
                         (domain/key-lookup? graph scopes child))
                    (and (= [:list :any] actual)
-                        (or (domain/native? graph scopes child (ids/fn-id "core.collections" :vec)
-                                            '{:coll [:list a]} '[:list a] #{})
+                        (or (domain/collection-op? graph scopes child :realize-vector)
                             (domain/native? graph scopes child (ids/fn-id "core.collections" :conj)
                                             '{:coll [:union :null [:list :any] [:map a :any]] :item :any} :any #{})))))
       (mapped/->ComputedElements elem))))

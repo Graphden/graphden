@@ -23,8 +23,6 @@
 
 (def ^:private encode-id (ids/fn-id "core.system" :to-json-string))
 (def ^:private type-expression-id (ids/fn-id "core.refinements" :type-expression))
-(def ^:private zipmap-id (ids/fn-id "core.collections" :zipmap))
-(def ^:private values-path [(ids/slot-id zipmap-id :vals)])
 
 
 (defn encoder-source?
@@ -376,7 +374,8 @@
         (types/make-union [:null expected])
         expected)
 
-      (and (= values-path path) (types/list-type? expected))
+      (and (types/list-type? expected) (= path (get-in scopes [scope :argument-paths :vals]))
+           (domain/collection-op? analysis scopes scope :pair-lists))
       (when-let [operands (record-operands analysis expressions scopes scope)]
         (let [element (types/list-elem expected)
               type (record-type analysis scope)

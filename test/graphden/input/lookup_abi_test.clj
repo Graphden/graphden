@@ -16,7 +16,7 @@
         address [scope [field]]
         value-type (variables/type-in-scope scope 'v)
         expected [:map :text value-type]
-        entry {:namespace "core.collections" :name :keys :fn-id keys-id :args '{:map [:map k v]} :return '[:list k] :effects #{}}
+        entry {:namespace "core.collections" :name :keys :collection-op :map-keys :fn-id keys-id :args '{:map [:map k v]} :return '[:list k] :effects #{}}
         node {:signature-source {:base-fn-id keys-id :root-entry entry :argument-paths {:map [field]}}
               :signature {:return [:list :text]}
               :bindings {address {:reference {:mode :value :actual-type :any}}}}
@@ -44,7 +44,7 @@
         domain [:list :text]
         source {:base-fn-id id :root-entry {:fn-id id :name :assert-eq :namespace "core.logic"} :argument-paths {:actual [field]}}
         node {:signature-source source :bindings {address {:reference {:mode :value :actual-type domain}}}}
-        proof (fn [n] (#'ir/field-read-type {:scopes {[] n}} address domain :invoke))
+        proof (fn [n] (#'ir/field-read-type {:scopes {[] n}} {} address domain :invoke))
         check (validator/build (proof node))]
     (is (= ["get"] (check ["get"])))
     (is (thrown? clojure.lang.ExceptionInfo (check [:get])))
@@ -76,8 +76,8 @@
 
 
 (deftest native-key-selection-uses-only-its-private-map-key-binder
-  (let [source (native-source "core.collections" :select-keys
-                              '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any])
+  (let [source (assoc-in (native-source "core.collections" :select-keys
+                                        '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any]) [:root-entry :collection-op] :select-fields)
         id (:base-fn-id source)
         scope [(random-uuid) []]
         address [scope (get-in source [:argument-paths :m])]
@@ -101,7 +101,7 @@
         address [[root []] [field]]
         result [:list [:list :any]]
         expected [:union :null result]
-        enumerator (native-source "core.collections" :vals '{:map [:map k v]} '[:list v])
+        enumerator (assoc-in (native-source "core.collections" :vals '{:map [:map k v]} '[:list v]) [:root-entry :collection-op] :map-values)
         reversed (native-source "core.collections" :reverse '{:coll [:list a]} '[:list a])
         check (fn [source type]
                 (let [id (:base-fn-id source)
@@ -193,7 +193,7 @@
   (let [[owner getter-id binding-id] (repeatedly 3 random-uuid)
         scope [owner []]
         child [owner [binding-id]]
-        keys-abi (native-source "core.collections" :keys '{:map [:map k v]} '[:list k])
+        keys-abi (assoc-in (native-source "core.collections" :keys '{:map [:map k v]} '[:list k]) [:root-entry :collection-op] :map-keys)
         get-abi (native-source "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]]
                                                          :key :any :default :any} :any)
         path (get-in keys-abi [:argument-paths :map])
@@ -379,14 +379,14 @@
         list-type [:list [:map :keyword :any]]
         expected [:union :null list-type]
         graph {:scopes {[] {:bindings {address {:reference {:mode :value :actual-type list-type}}}}}}
-        domain (#'ir/field-read-type graph address expected :invoke)
+        domain (#'ir/field-read-type graph {} address expected :invoke)
         check (validator/build domain)]
     (is (= list-type domain))
     (let [opaque (Object.) value [{:name false :opaque opaque}]]
       (is (identical? value (check value))))
     (is (thrown? clojure.lang.ExceptionInfo (check [{"bad-key" false}])))
     (is (thrown? clojure.lang.ExceptionInfo (check [false])))
-    (is (nil? (#'ir/field-read-type (assoc-in graph [:scopes [] :bindings address :reference :actual-type] [:list :any]) address expected :invoke)))))
+    (is (nil? (#'ir/field-read-type (assoc-in graph [:scopes [] :bindings address :reference :actual-type] [:list :any]) {} address expected :invoke)))))
 
 
 (deftest a-concrete-parameter-keeps-the-checked-runtime-domain-of-each-native-reader
@@ -452,7 +452,7 @@
         ports (:argument-paths assoc-abi)
         assoc-abi (assoc-in assoc-abi [:root-entry :physical-abi :arguments]
                             (into {} (map (fn [[k [id]]] [k {:field-id id}])) ports))
-        vector-abi (native-source "core.collections" :vec '{:coll [:list a]} '[:list a])
+        vector-abi (assoc-in (native-source "core.collections" :vec '{:coll [:list a]} '[:list a]) [:root-entry :collection-op] :realize-vector)
         scopes {outer assoc-abi inner assoc-abi vector-scope vector-abi}
         operand (fn [scope k] [scope (ports k)])
         base {:from :fn-execution :select [:*] :order-by [[:started-at :desc]]}
@@ -581,7 +581,8 @@
         fresh (fn [id k]
                 {:fn-id id :signature-source (native-source "core.collections" :assoc '{:map [:union :null [:map a :any]] :key :any :value :any} :any)
                  :signature {:resolved-bindings {:map (literal {}) :key (literal k) :value {:address value}}}})
-        graph {:scopes {[] {:bindings {address (edge a get-id)}}
+        graph {:scopes {[] {:signature-source (assoc-in (native-source "core.collections" :keys '{:map [:map k v]} '[:list k]) [:root-entry :collection-op] :map-keys)
+                            :bindings {address (edge a get-id)}}
                         [a] {:fn-id get-id :signature-source {:base-fn-id (native :get) :root-entry {:lookup-mode :key}}
                              :signature {:resolved-bindings {:coll {:address coll} :key (literal "post")}}
                              :bindings {coll (edge b outer-id)}}
@@ -657,7 +658,7 @@
         edge (fn [from path id] {:from from :to [owner path] :mode :value :target-fn-id id})
         literal (fn [x] {:value-present true :value x})
         plan {:dependencies [(edge kp [k] key-list) (edge vp [v] value-list) (edge item [v c] constant)]
-              :scopes {[] {:signature-source (native zip "core.collections" :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v])
+              :scopes {[] {:signature-source (assoc-in (native zip "core.collections" :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v]) [:root-entry :collection-op] :pair-lists)
                            :bindings {kp (call k key-list) vp (call v value-list)}}
                        [k] {:fn-id key-list :signature-source {:generated-list {:append-only? true :operands [:a :b]}}
                             :signature {:resolved-bindings {:a (literal :first) :b (literal :last) :tail (literal [])}}}
@@ -705,7 +706,7 @@
                     :argument-paths (into {} (for [key (keys args)] [key [(ids/slot-id id key)]]))}))
         reader (assoc-in (native :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any)
                          [:root-entry :lookup-mode] :key)
-        zip (native :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v])
+        zip (assoc-in (native :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v]) [:root-entry :collection-op] :pair-lists)
         coll [[owner []] (get-in reader [:argument-paths :coll])]
         vals-address [[owner [z]] (get-in zip [:argument-paths :vals])]
         call (fn [id] {:binding-id id :expression {:kind :ref :fn-id id} :reference {:mode :value}})

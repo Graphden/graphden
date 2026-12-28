@@ -110,7 +110,7 @@
 
 (deftest filter-rows-must-be-consumed-by-the-checked-vector
   (let [filter-source (hof-source :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]})
-        vec-source (consumer "core.collections" :vec '{:coll [:list a]} '[:list a])
+        vec-source (assoc-in (consumer "core.collections" :vec '{:coll [:list a]} '[:list a]) [:root-entry :collection-op] :realize-vector)
         [root writer target] (repeatedly 3 random-uuid)
         scope [root []]
         child [root [writer]]
@@ -155,3 +155,21 @@
     (is (nil? (prove pred (assoc-in closure [:call-sites 0 :address] address))))
     (is (nil? (prove pred (assoc-in closure [:type 1 :item] :any))))
     (is (nil? (prove [owner (get-in filter-source [:argument-paths :coll])] closure)))))
+
+
+(deftest collection-behavior-requires-the-actual-registered-implementation
+  (let [id (ids/fn-id "fixture.rows" :columns)
+        source {:base-fn-id id :argument-paths {:map [(ids/slot-id id :map)]}
+                :root-entry {:fn-id id :namespace "fixture.rows" :name :columns
+                             :args '{:map [:map k v]} :return '[:list k] :effects #{}
+                             :collection-op :map-keys}}
+        root [(random-uuid) []]
+        graph {:scopes {[] {:signature-source source}}}]
+    (is (domain/collection-op? graph {root source} root :map-keys))
+    (doseq [changed [(update source :root-entry dissoc :collection-op)
+                     (assoc-in source [:root-entry :effects] #{:db})
+                     (assoc-in source [:root-entry :name] :other)
+                     (assoc-in source [:argument-paths :map] [(random-uuid)])
+                     (assoc-in source [:root-entry :return] '[:list v])]]
+      (is (not (domain/collection-op? changed :map-keys)))
+      (is (not (domain/collection-op? graph {root changed} root :map-keys))))))

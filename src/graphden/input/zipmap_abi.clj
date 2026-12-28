@@ -9,17 +9,14 @@
     [graphden.types.validator :as validator]))
 
 
-(def ^:private zipper (ids/fn-id "core.collections" :zipmap))
-
-
 (defn- native-zipmap?
   [analysis scopes scope]
-  (domain/native? analysis scopes scope zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
+  (domain/collection-op? analysis scopes scope :pair-lists))
 
 
 (defn- open-list-argument
   [analysis expressions scopes zip argument binder]
-  (let [address [zip [(ids/slot-id zipper argument)]]
+  (let [address [zip (get-in scopes [zip :argument-paths argument])]
         type (get-in expressions [address :type])]
     (when-let [{:keys [child tail-address]} (domain/generated-argument-list analysis expressions scopes address binder type)]
       (let [variable (types/resolve (:substitution analysis) (variables/type-in-scope child binder))
@@ -35,10 +32,9 @@
    A supplied tail whose variable remains open admits arbitrary elements.
    Keep the consumer's existing result checks after zipmap runs."
   [analysis expressions scopes]
-  (if-let [zippers (seq (keep (fn [[scope donor]] (when (= zipper (:base-fn-id donor)) scope)) scopes))]
+  (if-let [zippers (seq (filter #(native-zipmap? analysis scopes %) (keys scopes)))]
     (let [reads (into #{} (keep :source) (vals expressions))
           lists (for [scope zippers
-                      :when (domain/native? analysis scopes scope zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{})
                       [argument binder] [[:keys 'k] [:vals 'v]]
                       :let [{:keys [address tail] :as builder} (open-list-argument analysis expressions scopes scope argument binder)]
                       :when (and builder (not-any? reads [address tail]))]
@@ -52,14 +48,14 @@
 
 (defn- generated-argument-list
   [analysis expressions scopes [zip path :as address] argument binder expected]
-  (when (and (= [(ids/slot-id zipper argument)] path) (native-zipmap? analysis scopes zip))
+  (when (and (= (get-in scopes [zip :argument-paths argument]) path) (native-zipmap? analysis scopes zip))
     (domain/generated-argument-list analysis expressions scopes address binder expected)))
 
 
 (defn- fixed-keys
   [consumer expressions zip]
   (let [{:keys [list-elements value-present value]} (get-in consumer [:signature :resolved-bindings :keys])
-        address [zip [(ids/slot-id zipper :keys)]]
+        address [zip (get-in consumer [:signature-source :argument-paths :keys])]
         cell (get expressions address)
         binding (get-in consumer [:bindings address])]
     (cond
@@ -114,7 +110,7 @@
   "Return the fixed keys and their value addresses in native zipmap order."
   [analysis expressions scopes scope type]
   (let [node (get-in analysis [:scopes (second scope)])
-        values [scope [(ids/slot-id zipper :vals)]]]
+        values [scope (get-in scopes [scope :argument-paths :vals])]]
     (when (and (types/record-type? type) (not (types/type-any? types/type-var? type))
                (= type (get-in node [:signature :return])))
       (when-let [{fields :keys :keys [child operands item-paths]}
@@ -140,7 +136,7 @@
   "Keep every checked value type when a closed zipmap builds a record."
   [analysis expressions scopes [scope path :as address] expected]
   (let [record (get-in analysis [:scopes (second scope) :signature :return])]
-    (when (and (= [(ids/slot-id zipper :vals)] path) (= expected (get-in expressions [address :type])))
+    (when (and (= path (get-in scopes [scope :argument-paths :vals])) (= expected (get-in expressions [address :type])))
       (when-let [operands (closed-record-fields analysis expressions scopes scope record)]
         (let [combined [:list (types/make-union (vals record))]]
           (when (and (not (types/subtype? combined expected)) (types/subtype? expected combined)
@@ -192,7 +188,7 @@
   [analysis expressions scopes [[root use-path :as list-scope] path :as address] expected]
   (when (and (seq use-path) (types/record-type? expected) (not (types/type-any? types/type-var? expected)))
     (let [zip [root (pop use-path)]
-          vals-address [zip [(ids/slot-id zipper :vals)]]
+          vals-address [zip (get-in scopes [zip :argument-paths :vals])]
           list-type (get-in expressions [vals-address :type])
           {result :scope :keys [op type binding-id target-id]} (get expressions address)
           builder (get scopes list-scope)
@@ -234,8 +230,8 @@
                (= :value (:mode reference))
                (= expected type (:actual-type reference) (get-in analysis [:scopes (second zip) :signature :return]))
                (native-zipmap? analysis scopes zip))
-      (let [key-variable (get-in expressions [[zip [(ids/slot-id zipper :keys)]] ::open-element-variable])
-            val-variable (get-in expressions [[zip [(ids/slot-id zipper :vals)]] ::open-element-variable])
+      (let [key-variable (get-in expressions [[zip (get-in scopes [zip :argument-paths :keys])] ::open-element-variable])
+            val-variable (get-in expressions [[zip (get-in scopes [zip :argument-paths :vals])] ::open-element-variable])
             checked [:map (open-map-component (types/map-key expected) key-variable)
                      (open-map-component (types/map-val expected) val-variable)]]
         (when (and (not= expected checked) (not (types/type-any? types/type-var? checked)))
@@ -260,11 +256,10 @@
 
 (defn- key-only-consumer?
   [analysis scopes [scope path] expected result]
-  (let [keys-id (ids/fn-id "core.collections" :keys)
-        coll (get-in scopes [scope :argument-paths :coll])]
-    (or (and (= path [(ids/slot-id keys-id :map)]) (= expected result)
-             (domain/native? analysis scopes scope keys-id '{:map [:map k v]} '[:list k] #{}))
-        (and (= path coll)
+  (let [paths (get-in scopes [scope :argument-paths])]
+    (or (and (= path (:map paths)) (= expected result)
+             (domain/collection-op? analysis scopes scope :map-keys))
+        (and (= path (:coll paths))
              (= #{:null [:list :any] [:map [:list :any] :any] [:set :any]} (set (types/union-members expected)))
              (domain/key-lookup? analysis scopes scope)))))
 

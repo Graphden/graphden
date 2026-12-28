@@ -158,14 +158,13 @@
 
 (defn- boolean-field?
   [graph expressions scopes zipper key]
-  (let [id (ids/fn-id "core.collections" :zipmap)
-        literal (expressions [zipper [(ids/slot-id id :keys)]])
+  (let [literal (expressions [zipper (get-in scopes [zipper :argument-paths :keys])])
         fields (:value literal)
-        values (domain/value-scope graph expressions [zipper [(ids/slot-id id :vals)]])
+        values (domain/value-scope graph expressions [zipper (get-in scopes [zipper :argument-paths :vals])])
         {:keys [argument-paths generated-list]} (scopes values)
         operands (:operands generated-list)]
     (when (and values (:infer-return? generated-list) (:append-only? generated-list)
-               (domain/native? graph scopes zipper id '{:keys [:list k] :vals [:list v]} '[:map k v] #{})
+               (domain/collection-op? graph scopes zipper :pair-lists)
                (= :literal (:op literal)) (vector? fields) (every? keyword? fields)
                (= (count fields) (count operands) (count (set fields)))
                (some #{key} fields))
@@ -200,7 +199,7 @@
            (= :literal (:op key) (:op fallback)) (keyword? (:value key)) (boolean? (:value fallback))
            (= :read (:op reader)) (empty? extra) (= [:item [] (:source reader)] ((juxt :parameter :value-path :target) site))
            (= :supplied (:op (expressions (:source reader))))
-           (domain/native? graph scopes vector-scope (ids/fn-id "core.collections" :vec) '{:coll [:list a]} '[:list a] #{})
+           (domain/collection-op? graph scopes vector-scope :realize-vector)
            (domain/native? graph scopes mapper (ids/fn-id "core.hof" :map)
                            '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{})
            (= :closure (:op callback))

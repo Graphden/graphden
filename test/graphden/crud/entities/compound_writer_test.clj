@@ -9,6 +9,7 @@
     [graphden.executor.context :as context]
     [graphden.executor.interface :as executor]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.access :as access]
     [graphden.packages.records :as records]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
@@ -147,13 +148,15 @@
             slot (sp/create-entity storage :slot {:name "callback" :type-fn-id (:id broad)})
             _ (setup/attach-slot! storage (:id parent) (:id slot) 0)
             owner (setup/create-composed-fn! storage "tighten-owner" (:id parent))
-            binding (sp/create-entity storage :binding {:fn-id (:id owner) :slot-id (:id slot)})
+            binding (setup/create-input! storage (:id owner) [(:id slot)] {:description "callback"})
             result (after-competing-write
                      storage
-                     #(sp/update-entity % :binding (:id binding) {:type-override-fn-id (:id narrow)})
+                     (fn [bound]
+                       (access/with-binding-write (:id owner) (:id binding)
+                                                  #(sp/update-entity bound :input-binding (:id binding) {:type-override-fn-id (:id narrow)})))
                      #(tighten/tighten-fn-type-impl! storage (:id binding) {:effects ["io"]}))]
         (is (= 400 (:status result)))
-        (is (= (:id narrow) (:type-override-fn-id (sp/read-entity storage :binding (:id binding)))))
+        (is (= (:id narrow) (:type-override-fn-id (sp/read-entity storage :input-binding (:id binding)))))
         (is (empty? (filter :anonymous-hash (sp/query-entities storage :fn {}))))))))
 
 
@@ -170,23 +173,23 @@
               slot (sp/create-entity storage :slot {:name "callback" :type-fn-id (:id broad)})
               _ (setup/attach-slot! storage (:id parent) (:id slot) 0)
               owner (setup/create-composed-fn! storage "owner" (:id parent))
-              binding (sp/create-entity storage :binding {:fn-id (:id owner) :slot-id (:id slot)})]
+              binding (setup/create-input! storage (:id owner) [(:id slot)] {:description "callback"})]
           (when shared?
             (sp/create-entity storage :fn
                               {:id type-id :anonymous-hash hash-hex :constraint constraint}))
           ;; Reject the binding write after a missing anonymous type was created.
           (jdbc/execute! (tx/datasource storage)
-                         ["ALTER TABLE binding_version ADD CONSTRAINT fail_tighten
+                         ["ALTER TABLE input_binding_version ADD CONSTRAINT fail_tighten
                             CHECK (type_override_fn_id IS NULL)"])
           (try
             (is (thrown? Exception
                   (tighten/tighten-fn-type-impl! storage (:id binding) {:effects ["io"]})))
-            (is (nil? (:type-override-fn-id (sp/read-entity storage :binding (:id binding)))))
+            (is (nil? (:type-override-fn-id (sp/read-entity storage :input-binding (:id binding)))))
             (is (= shared? (some? (sp/read-entity storage :fn type-id)))
                 "rollback preserves a pre-existing deduplicated identity")
             (finally
               (jdbc/execute! (tx/datasource storage)
-                             ["ALTER TABLE binding_version DROP CONSTRAINT fail_tighten"]))))))))
+                             ["ALTER TABLE input_binding_version DROP CONSTRAINT fail_tighten"]))))))))
 
 
 (deftest form-error-sentinels-abort-before-response-formatting

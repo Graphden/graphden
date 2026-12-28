@@ -877,22 +877,20 @@
 (deftest strip-impl-of-hides-only-flagged-fns
   (let [graph {:fns        [{:id "A" :parent-ids ["P"] :name "a"}
                             {:id "B" :parent-ids ["Q"] :name "b"}]
-               :bindings   [{:id "bA" :fn-id "A" :value 1}
-                            {:id "bB" :fn-id "B" :value 2}]
-               :list-items [{:binding-id "bA" :position 0}
-                            {:binding-id "bB" :position 0}]
+               :input-bindings [{:id "bA" :fn-id "A" :scope-path [] :target-path ["s"]
+                                 :expression-kind "value" :value [1] :value-present true}
+                                {:id "bB" :fn-id "B" :scope-path [] :target-path ["s"]
+                                 :expression-kind "value" :value [2] :value-present true}]
                :fn-slots   [{:fn-id "A" :slot-id "s"}]
                :slots      [{:id "s" :name "in"}]
                :namespaces [{:id "n"}]}
         fn-by (fn [r id] (first (filter #(= id (:id %)) (:fns r))))]
-    (testing "a hidden fn loses parent-ids + bindings + list-items"
+    (testing "a hidden fn loses parents and input values"
       (let [r (entities/strip-impl-of graph #{"A"})]
         (is (= [] (:parent-ids (fn-by r "A"))) "hidden fn parent-ids blanked")
         (is (= ["Q"] (:parent-ids (fn-by r "B"))) "visible fn parent-ids intact")
-        (is (= #{"bB"} (into #{} (map :id) (:bindings r)))
-            "only the hidden fn's bindings dropped")
-        (is (= #{"bB"} (into #{} (map :binding-id) (:list-items r)))
-            "the hidden fn's list-items dropped with its binding")))
+        (is (= [["bB" [2]]] (mapv (juxt :id :value) (:input-bindings r)))
+            "Only the visible function's list value survives")))
     (testing "the SIGNATURE (fn-slots / slots) and discoverability survive"
       (let [r (entities/strip-impl-of graph #{"A"})]
         (is (= (:fn-slots graph) (:fn-slots r)) "fn-slots untouched")

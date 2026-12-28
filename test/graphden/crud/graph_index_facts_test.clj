@@ -16,7 +16,7 @@
         reads (atom 0)
         graph {:fns [{:id own :name "own" :org-id "index-owner" :parent-ids [parent]}
                      {:id foreign :name "foreign" :org-id "other" :parent-ids []}]
-               :slots [] :fn-slots [] :bindings [] :list-items []}
+               :slots [] :fn-slots [] :input-bindings []}
         unexpected (fn [op] (throw (ex-info "Unexpected index storage call" {:op op})))
         storage (reify sp/StorageCRUD
                   (query-entities

@@ -18,7 +18,6 @@
 (def ^:private shared (uid 3))
 (def ^:private mine (uid 4))
 (def ^:private src-slot (uid 20))
-(def ^:private renamed-slot (uid 21))
 
 
 (def ^:private rows
@@ -27,13 +26,14 @@
          {:id helper :name nil :parent-ids [base]}
          {:id shared :name "shared" :parent-ids [base]}
          {:id mine :name "mine" :parent-ids [shared]}]
-   :slots [{:id src-slot :name "v" :type-fn-id base}
-           {:id renamed-slot :name "w" :type-fn-id base :source-slot-id src-slot}]
-   :fn-slots [{:fn-id base :slot-id src-slot :position 0}
-              {:fn-id shared :slot-id renamed-slot :position 0}]
-   :bindings [{:id (uid 30) :fn-id shared :slot-id src-slot :ref-fn-id helper}
-              {:id (uid 31) :fn-id mine :slot-id src-slot :value 1 :value-present true}]
-   :list-items [{:id (uid 40) :binding-id (uid 30) :position 0 :value 1}]})
+   :slots [{:id src-slot :name "v" :type-fn-id base}]
+   :fn-slots [{:fn-id base :slot-id src-slot :position 0}]
+   :input-bindings [{:id (uid 30) :fn-id shared :scope-path [] :target-path [src-slot]
+                     :expression-kind "ref" :ref-fn-id helper}
+                    {:id (uid 31) :fn-id mine :scope-path [] :target-path [src-slot]
+                     :expression-kind "value" :value [1] :value-present true}
+                    {:id (uid 40) :fn-id shared :scope-path [] :target-path [src-slot]
+                     :public-name "w"}]})
 
 
 (deftest nothing-hidden-ships-the-rows-as-they-are
@@ -50,9 +50,8 @@
           by-id (into {} (map (juxt :id identity)) (:fns out))]
       (testing "the hidden fn: no parents, marked concealed"
         (is (= {:id shared :name "shared" :parent-ids [] :concealed? true} (get by-id shared))))
-      (testing "none of its bindings, list items or internal renames"
-        (is (= [(uid 31)] (mapv :id (:bindings out))))
-        (is (= [] (:list-items out)))
+      (testing "none of its input references or internal renames"
+        (is (= [[(uid 31) [1]]] (mapv (juxt :id :value) (:input-bindings out))))
         (is (not-any? #(= shared (:fn-id %)) (:fn-slots out))))
       (testing "the anonymous helper only it was built from is left out"
         (is (not (contains? by-id helper))))

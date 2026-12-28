@@ -62,7 +62,7 @@
     (fn [_]
       (let [effects (atom 0)
             seen (atom [])
-            ctx {:graph-cache (atom {:fns [] :slots [] :fn-slots [] :bindings [] :binding-list-items []})
+            ctx {:graph-cache (atom {:fns [] :slots [] :fn-slots [] :input-bindings []})
                  :compiled-registry (atom {selected-id (fn [_ _] (swap! effects inc))})
                  :execute-guard (fn [_ id]
                                   (swap! seen conj [id tc/*current-principal*])
@@ -86,7 +86,7 @@
       (let [entered (promise)
             proceed (promise)
             seen (atom [])
-            ctx {:graph-cache (atom {:fns [] :slots [] :fn-slots [] :bindings [] :binding-list-items []})
+            ctx {:graph-cache (atom {:fns [] :slots [] :fn-slots [] :input-bindings []})
                  :compiled-registry (atom {selected-id (fn [_ _] tc/*current-principal*)})
                  :execute-guard (fn [_ id]
                                   (swap! seen conj [id tc/*current-principal*])

@@ -7,11 +7,10 @@
 (defn edges
   "One edge per semantic use. The caller must pass a graph already filtered for
    its viewer; this pure index does not make authorization decisions."
-  [{:keys [fns slots fn-slots bindings list-items input-bindings]}]
+  [{:keys [fns slots fn-slots input-bindings]}]
   (let [visible-owners (into #{} (map :id) fns)
         input-owners (group-by :input-type-fn-id (filter :input-type-fn-id fns))
         slot-by-id (into {} (map (juxt :id identity)) slots)
-        binding-by-id (into {} (map (juxt :id identity)) bindings)
         edge (fn [owner target kind slot-name]
                (when (and (contains? visible-owners owner) target)
                  (cond-> {:fn-id owner :target-id target :kind kind}
@@ -22,19 +21,6 @@
           (mapcat (fn [{:keys [id parent-ids]}]
                     (keep #(edge id % :parent-of nil) parent-ids))
                   fns)
-          (keep (fn [{:keys [fn-id slot-id ref-fn-id]}]
-                  (edge fn-id ref-fn-id :ref-of
-                        (:name (get slot-by-id slot-id))))
-                bindings)
-          (keep (fn [{:keys [binding-id ref-fn-id]}]
-                  (when-let [{:keys [fn-id slot-id]} (get binding-by-id binding-id)]
-                    (edge fn-id ref-fn-id :ref-of
-                          (:name (get slot-by-id slot-id)))))
-                list-items)
-          (keep (fn [{:keys [fn-id slot-id resolver-fn-id]}]
-                  (edge fn-id resolver-fn-id :resolver-of
-                        (:name (get slot-by-id slot-id))))
-                bindings)
           (mapcat (fn [{:keys [fn-id target-path ref-fn-id resolver-fn-id type-override-fn-id]}]
                     (let [field (peek target-path)
                           id (if (string? field) (parse-uuid field) field)
@@ -59,11 +45,7 @@
                     (when-let [slot (get slot-by-id slot-id)]
                       (let [owners (if-let [callers (input-owners fn-id)] (map :id callers) [fn-id])]
                         (keep #(edge % (:type-fn-id slot) :slot-of (:name slot)) owners))))
-                  fn-slots)
-          (keep (fn [{:keys [fn-id slot-id type-override-fn-id]}]
-                  (edge fn-id type-override-fn-id :binding-of
-                        (:name (get slot-by-id slot-id))))
-                bindings))))))
+                  fn-slots))))))
 
 
 (defn by-source

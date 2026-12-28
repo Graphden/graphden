@@ -29,10 +29,10 @@
   "A named child of `assoc` binding every slot the same way."
   [n nm]
   (let [fid (uid n)]
-    {:fn {:id fid :name nm :namespace-id (uid 1) :parent-ids [assoc-id]}
-     :bindings [{:id (uid (+ 100 n)) :fn-id fid :slot-id slot-map :value {:class "x"} :value-present true}
-                {:id (uid (+ 200 n)) :fn-id fid :slot-id slot-key :value :title :value-present true}
-                {:id (uid (+ 300 n)) :fn-id fid :slot-id slot-value :ref-fn-id text-id}]}))
+    {:fn {:id fid :name nm :namespace-id (uid 1) :parent-ids [assoc-id] :input-type-fn-id (uid 20)}
+     :input-bindings [{:id (uid (+ 100 n)) :fn-id fid :scope-path [] :target-path [slot-map] :expression-kind "value" :value {:class "x"} :value-present true}
+                      {:id (uid (+ 200 n)) :fn-id fid :scope-path [] :target-path [slot-key] :expression-kind "value" :value :title :value-present true}
+                      {:id (uid (+ 300 n)) :fn-id fid :scope-path [] :target-path [slot-value] :expression-kind "ref" :ref-fn-id text-id}]}))
 
 
 (defn- graph
@@ -47,8 +47,7 @@
      :fn-slots [{:fn-id assoc-id :slot-id slot-map :position 0}
                 {:fn-id assoc-id :slot-id slot-key :position 1}
                 {:fn-id assoc-id :slot-id slot-value :position 2}]
-     :bindings (into (:bindings a) (:bindings b))
-     :list-items []}))
+     :input-bindings (into (:input-bindings a) (:input-bindings b))}))
 
 
 (defn- stub-ctx
@@ -58,7 +57,14 @@
    (reify sp/StorageCRUD
      (query-entities [_ _ _] ns-rows)
 
-     (query-entities [_ _ _ _] ns-rows))})
+     (query-entities [_ _ _ _] ns-rows)
+
+
+     sp/StorageBoundedQuery
+
+     (query-bounded-entities
+       [_ _ where _]
+       (filterv (comp (set (:fn-id where)) :fn-id) (:input-bindings g))))})
 
 
 (defn- dup-ids
@@ -88,7 +94,7 @@
         epoch (atom 0)
         reads (atom [])
         links (atom [])
-        g (update (graph) :fns into
+        g (update {:fns [{:id assoc-id :name "assoc" :parent-ids []}]} :fns into
                   [{:id owner :name "run" :namespace-id (uid 1) :parent-ids [assoc-id] :input-type-fn-id (uid 53)}
                    {:id target :name "_helper" :namespace-id (uid 1) :parent-ids [assoc-id]}])
         ctx (assoc (stub-ctx g) :invalidation-count epoch

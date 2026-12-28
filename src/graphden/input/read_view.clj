@@ -77,7 +77,7 @@
                             (when-not (contains? ids fn-id)
                               (context/reject! :invalid-owner {}))
                             (when (or ref-fn-id resolver-fn-id type-override-fn-id)
-                              {:fn-id fn-id :slot-id (peek (rows/uuid-path target-path))
+                              {:fn-id fn-id :target-path (rows/uuid-path target-path)
                                :ref-fn-id ref-fn-id :resolver-fn-id resolver-fn-id
                                :type-override-fn-id type-override-fn-id})))
                     bindings))))

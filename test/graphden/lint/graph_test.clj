@@ -45,8 +45,7 @@
               {:fn-id assoc-id :slot-id slot-key :position 1}
               {:fn-id assoc-id :slot-id slot-value :position 2}
               {:fn-id const-id :slot-id slot-const :position 0}]
-   :bindings []
-   :list-items []})
+   :input-bindings []})
 
 
 (defn- composed
@@ -54,23 +53,23 @@
    value by ref."
   [n nm value-ref]
   (let [fid (uid n)]
-    {:fn {:id fid :name nm :namespace-id (uid 2) :parent-ids [assoc-id]}
-     :bindings [{:id (uid (+ 100 n)) :fn-id fid :slot-id slot-map :value {:class "x"} :value-present true}
-                {:id (uid (+ 200 n)) :fn-id fid :slot-id slot-key :value :title :value-present true}
-                {:id (uid (+ 300 n)) :fn-id fid :slot-id slot-value :ref-fn-id value-ref}]}))
+    {:fn {:id fid :name nm :namespace-id (uid 2) :parent-ids [assoc-id] :input-type-fn-id (uid 90)}
+     :input-bindings [{:id (uid (+ 100 n)) :fn-id fid :scope-path [] :target-path [slot-map] :expression-kind "value" :value {:class "x"} :value-present true}
+                      {:id (uid (+ 200 n)) :fn-id fid :scope-path [] :target-path [slot-key] :expression-kind "value" :value :title :value-present true}
+                      {:id (uid (+ 300 n)) :fn-id fid :scope-path [] :target-path [slot-value] :expression-kind "ref" :ref-fn-id value-ref}]}))
 
 
 (defn- graph-with
   [& composed-rows]
   (-> (base-rows)
       (update :fns into (map :fn composed-rows))
-      (update :bindings into (mapcat :bindings composed-rows))))
+      (update :input-bindings into (mapcat :input-bindings composed-rows))))
 
 
 (deftest graph->fn-defs-test
   (let [title {:fn {:id (uid 30) :name "title" :namespace-id (uid 1) :parent-ids [const-id]
                     :return-type-fn-id text-id :lambda-params [] :branch-local? true}
-               :bindings [{:id (uid 130) :fn-id (uid 30) :slot-id slot-const :value "t" :value-present true}]}
+               :input-bindings [{:id (uid 130) :fn-id (uid 30) :scope-path [] :target-path [slot-const] :expression-kind "value" :value "t" :value-present true}]}
         page (composed 31 "page" (uid 30))
         {:keys [fn-defs base-fn-names]} (lg/graph->fn-defs (graph-with title page) ns-rows)
         by-name (into {} (map (juxt :name identity)) fn-defs)]
@@ -79,32 +78,22 @@
       (is (= #{:assoc :const :text} base-fn-names)))
     (testing "the fn-def carries id, dotted namespace, qualified parent + refs, and the declaration fields"
       (is (= {:id (uid 30) :name :title :namespace "app" :parents [:const]
-              :args {:value {:value "t"}} :return-type :text :lambda-params [] :branch-local? true}
-             (:title by-name)))
-      (is (= {:id (uid 31) :name :page :namespace "app.editor" :parents [:assoc]
-              :args {:map {:value {:class "x"}} :key {:value :title} :value :app/title}}
-             (:page by-name))))))
+              :return-type :text :lambda-params [] :branch-local? true}
+             (dissoc (:title by-name) ::lint/stored-input)))
+      (is (= #{["app" :title]} (::lint/input-references (:page by-name))))
+      (is (= #{[[] [slot-map]] [[] [slot-key]] [[] [slot-value]]}
+             (set (keys (::lint/stored-input (:page by-name)))))))))
 
 
 (deftest graph->fn-defs-shapes-test
-  (testing "list bindings become vectors of items; renames fold into {:as}; type pins into {:type}"
-    (let [fid (uid 40)
-          renamed-slot (uid 41)
-          g (-> (base-rows)
-                (update :fns conj {:id fid :name "rows" :namespace-id (uid 1) :parent-ids [assoc-id]})
-                (update :slots conj {:id renamed-slot :name "row" :type-fn-id text-id :source-slot-id slot-map})
-                (update :fn-slots conj {:fn-id fid :slot-id renamed-slot :position 0})
-                (update :bindings into [{:id (uid 140) :fn-id fid :slot-id slot-key :list-append true}
-                                        {:id (uid 141) :fn-id fid :slot-id slot-value :ref-fn-id const-id
-                                         :type-override-fn-id text-id}])
-                (update :list-items into [{:binding-id (uid 140) :position 1 :value 2}
-                                          {:binding-id (uid 140) :position 0 :ref-fn-id const-id}
-                                          {:binding-id (uid 140) :position 2 :value :kw :literal true}]))
-          [fd] (:fn-defs (lg/graph->fn-defs g ns-rows))]
-      (is (= {:map {:as :row}
-              :key [:const {:value 2} {:value :kw :literal? true}]
-              :value {:ref :const :type :text}}
-             (:args fd)))))
+  (testing "two scoped uses of one nested field remain distinct without exposing literals"
+    (let [g (graph-with (composed 40 "nested" const-id))
+          inputs (for [scope [(uid 140) (uid 240)]]
+                   {:id (random-uuid) :fn-id (uid 40) :scope-path [scope] :target-path [slot-key slot-value]
+                    :expression-kind "value" :value "private" :value-present true})
+          [fd] (:fn-defs (lg/graph->fn-defs (update g :input-bindings into inputs) ns-rows))]
+      (is (= 5 (count (::lint/stored-input fd))))
+      (is (not (str/includes? (pr-str fd) "private")))))
   (testing "a nameless row gets an _anon- label the engine treats as generated"
     (let [g (-> (base-rows) (update :fns conj {:id (uid 50) :name nil :parent-ids [assoc-id]}))
           [fd] (:fn-defs (lg/graph->fn-defs g ns-rows))]
@@ -113,7 +102,7 @@
 
 (deftest lint-graph-test
   (let [title {:fn {:id (uid 30) :name "title" :namespace-id (uid 1) :parent-ids [const-id]}
-               :bindings [{:id (uid 130) :fn-id (uid 30) :slot-id slot-const :value "t" :value-present true}]}
+               :input-bindings [{:id (uid 130) :fn-id (uid 30) :scope-path [] :target-path [slot-const] :expression-kind "value" :value "t" :value-present true}]}
         a (composed 31 "page-attrs" (uid 30))
         b (composed 32 "row-attrs" (uid 30))
         g (graph-with title a b)]
@@ -140,7 +129,14 @@
    (reify sp/StorageCRUD
      (query-entities [_ _ _] @ns-atom)
 
-     (query-entities [_ _ _ _] @ns-atom))})
+     (query-entities [_ _ _ _] @ns-atom)
+
+
+     sp/StorageBoundedQuery
+
+     (query-bounded-entities
+       [_ _ where _]
+       (filterv (comp (set (:fn-id where)) :fn-id) (:input-bindings @graph-atom))))})
 
 
 (deftest lint-branch-relints-when-a-type-row-moves-test
@@ -152,7 +148,8 @@
         t-new (uid 61)
         extra {:fns [{:id t-old :name "t-old" :parent-ids []}
                      {:id t-new :name "t-new" :parent-ids []}]}
-        g (-> (graph-with (composed 62 "a-attrs" t-old) (composed 63 "b-attrs" t-new))
+        g (-> (graph-with (assoc-in (composed 62 "a-attrs" const-id) [:fn :return-type-fn-id] t-old)
+                          (assoc-in (composed 63 "b-attrs" const-id) [:fn :return-type-fn-id] t-new))
               (update :fns into (:fns extra)))
         cache (atom g)
         ctx (stub-ctx cache (atom ns-rows))
@@ -182,7 +179,7 @@
   (let [probe (fn [n nm]
                 (-> (composed n nm const-id)
                     (assoc-in [:fn :input-type-fn-id] (uid 90))
-                    (dissoc :bindings)))
+                    (dissoc :input-bindings)))
         cache (atom (graph-with (probe 62 "one") (probe 63 "two")))
         ctx (stub-ctx cache (atom ns-rows))
         value (atom "distinct")

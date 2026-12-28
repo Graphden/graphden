@@ -695,7 +695,7 @@
 
 
 (defn usage-graph
-  "Probe visibility in the same concealment pass as legacy bindings. Only
+  "Probe input visibility before reading any stored references. Only
    read structured links for owners whose implementation survived. Neither
    the probes nor the links enter the shared graph cache. Explorer filters
    only force this request-local projection for uses and unused queries."
@@ -703,11 +703,11 @@
   (let [probes (for [{:keys [id input-type-fn-id]} (:fns snapshot)
                      :when input-type-fn-id]
                  {:fn-id id ::probe true})
-        graph (conceal (cond-> snapshot (seq probes) (update :bindings into probes)))]
+        graph (conceal (cond-> snapshot (seq probes) (update :input-bindings into probes)))]
     (if (seq probes)
-      (let [owners (into #{} (comp (filter ::probe) (map :fn-id)) (:bindings graph))
+      (let [owners (into #{} (comp (filter ::probe) (map :fn-id)) (:input-bindings graph))
             links (delay (input-view/reference-bindings (request/require-storage ctx) owners))]
-        (assoc graph :bindings (filterv (complement ::probe) (:bindings graph))
+        (assoc graph :input-bindings (filterv (complement ::probe) (:input-bindings graph))
                ::input-links links))
       graph)))
 
@@ -716,7 +716,7 @@
   "Resolve the request-local input links only for an actual dependency walk."
   [graph]
   (refs/edges (if-let [links (::input-links graph)]
-                (update graph :bindings into @links)
+                (update graph :input-bindings into @links)
                 graph)))
 
 
@@ -730,7 +730,7 @@
           candidates (input-view/reference-candidates storage field target)
           snapshot (if candidates
                      {:fns (sp/query-entities storage :fn {:id (vec (conj candidates target))})
-                      :bindings []}
+                      :input-bindings []}
                      (load-graph-entities-uncached storage))
           graph (usage-graph ctx conceal (assoc snapshot :namespaces (usage-namespaces ctx)))]
       (if (and (::input-links graph) (some #(= target (:id %)) (:fns graph)))

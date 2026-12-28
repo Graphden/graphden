@@ -19,7 +19,7 @@
              {:id contract}
              {:id target}]
         slots [{:id field :name "callback"}]
-        snapshot {:fns fns :slots slots :bindings []}
+        snapshot {:fns fns :slots slots :input-bindings []}
         reads (atom [])
         unexpected #(throw (ex-info "Unexpected storage access" {:method %}))
         storage (reify
@@ -84,6 +84,8 @@
       (is (= [{:fn-id visible}] (owners :resolver-fn-id)))
       (is (= [#{visible} #{visible}] @reads)))
     (is (identical? snapshot @cache))
-    (is (not-any? #(contains? % :value) (view/reference-bindings storage #{visible})))
+    (let [links (view/reference-bindings storage #{visible})]
+      (is (not-any? #(contains? % :value) links))
+      (is (every? #(and (= 2 (count (:target-path %))) (= field (peek (:target-path %)))) links)))
     (is (true? (pin/in-use? storage #{target})))
     (is (= #{visible hidden} (last @reads)))))

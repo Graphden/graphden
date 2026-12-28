@@ -2,14 +2,9 @@
   "The graph lint over a LIVE branch — the editor's side of
    `graphden.lint.core`.
 
-   The corpus gate lints fns.edn; the editor lints what the branch
-   resolves to right now. Both feed the same engine, so this namespace
-   is only a translation: the per-ctx graph snapshot (fn / slot /
-   fn-slot / binding / list-item rows, org-sliced and branch-resolved —
-   `crud.types-api/cached-or-load-graph`) is rebuilt into the EDN
-   fn-def shape the loader produces, with every reference spelled as
-   a namespace-qualified keyword so the engine's index resolves it the
-   way package sync would.
+   Both the package gate and the editor use the same lint engine. Index
+   visible input references and hash local input expressions by address.
+   Literal values stay out of findings and the incremental lint memo.
 
    Rows the package sync wrote (`packages.owned`) are platform fn-defs
    for the engine's `:platform-fn?` — never dead-code subjects, never a
@@ -75,48 +70,6 @@
       (fn-name-kw row))))
 
 
-(defn- list-item-value
-  [ref it]
-  (cond
-    (:ref-fn-id it) (ref (:ref-fn-id it))
-    (:literal it) {:value (:value it) :literal? true}
-    :else {:value (:value it)}))
-
-
-(defn- binding-value
-  "One binding row (+ its list items) → the fns.edn arg value shape."
-  [ref items b]
-  (let [type-kw (some-> (:type-override-fn-id b) ref)
-        base (cond
-               (:list-append b) (mapv #(list-item-value ref %) (sort-by :position items))
-               (:ref-fn-id b) (ref (:ref-fn-id b))
-               (:value-present b) {:value (:value b)}
-               :else nil)
-        spec (cond-> {}
-               type-kw (assoc :type type-kw)
-               (:terminal b) (assoc :terminal true)
-               (:required b) (assoc :required true)
-               (:resolver-fn-id b) (assoc :resolver (ref (:resolver-fn-id b))))]
-    (cond
-      (vector? base) base
-      (and (keyword? base) (seq spec)) (assoc spec :ref base)
-      (keyword? base) base
-      (map? base) (merge base spec)
-      (seq spec) spec
-      :else {})))
-
-
-(defn- with-rename
-  "Fold a renamed-view slot into the arg value: `{:as new-name}` on top
-   of whatever the source slot binds."
-  [v new-name]
-  (cond
-    (nil? v) {:as new-name}
-    (keyword? v) {:ref v :as new-name}
-    (map? v) (assoc v :as new-name)
-    :else v))
-
-
 (defn- index-targets
   [graph {:keys [fn-id ref-fn-id resolver-fn-id type-override-fn-id]}]
   (let [targets (remove nil? [ref-fn-id resolver-fn-id type-override-fn-id])]
@@ -152,60 +105,35 @@
 
 
 (defn- graph-indexes
-  "The per-fn groupings `fn-def-of` reads — built once per snapshot."
-  [{:keys [fns slots fn-slots bindings list-items] :as graph} ns-rows]
+  "Resolve declarations against the current branch and namespace snapshot."
+  [{:keys [fns] :as graph} ns-rows]
   (let [fn-by-id (into {} (map (juxt :id identity)) fns)
         ns-path (ns-paths ns-rows)]
     {:fn-by-id fn-by-id
      :input-targets (::input-targets graph)
      :input-shapes (::input-shapes graph)
      :ns-path ns-path
-     :ref (partial ref-kw fn-by-id ns-path)
-     :slot-by-id (into {} (map (juxt :id identity)) slots)
-     :items-by-binding (group-by :binding-id list-items)
-     :bindings-by-fn (group-by :fn-id bindings)
-     :fn-slots-by-fn (group-by :fn-id fn-slots)}))
+     :ref (partial ref-kw fn-by-id ns-path)}))
 
 
 (defn- fn-def-of
-  "One COMPOSED fn row as an EDN fn-def (`:id` / `:name` / `:namespace` /
-   `:parents` / `:args` / `:return-type` / `:lambda-params` /
-   `:expects-effects` / `:branch-local?`), every reference spelled as a
-   namespace-qualified keyword."
-  [{:keys [ns-path ref slot-by-id items-by-binding bindings-by-fn fn-slots-by-fn input-targets input-shapes fn-by-id]} row]
-  (let [slot-name (fn [slot-id] (some-> (get slot-by-id slot-id) :name keyword))
-        bound (into {}
-                    (keep (fn [b]
-                            (when-let [k (slot-name (:slot-id b))]
-                              [k (binding-value ref (get items-by-binding (:id b)) b)])))
-                    (get bindings-by-fn (:id row)))
-        renames (keep (fn [fs]
-                        (let [s (get slot-by-id (:slot-id fs))]
-                          (when-let [src (:source-slot-id s)]
-                            [(slot-name src) (keyword (:name s))])))
-                      (get fn-slots-by-fn (:id row)))
-        args (reduce (fn [m [src-name new-name]]
-                       (if src-name
-                         (update m src-name with-rename new-name)
-                         m))
-                     bound
-                     renames)]
-    (cond-> {:id (:id row)
-             :name (fn-name-kw row)
-             :namespace (or (ns-path (:namespace-id row)) "")
-             :parents (into [] (keep ref) (:parent-ids row))
-             :args args}
-      (get input-shapes (:id row))
-      (assoc ::lint/stored-input (get input-shapes (:id row)))
-      (:input-type-fn-id row)
-      (assoc ::lint/input-references
-             (into #{} (comp (keep fn-by-id) (filter composed-row?)
-                             (map (fn [target] [(or (ns-path (:namespace-id target)) "") (fn-name-kw target)])))
-                   (get input-targets (:id row))))
-      (:return-type-fn-id row) (assoc :return-type (ref (:return-type-fn-id row)))
-      (some? (:lambda-params row)) (assoc :lambda-params (:lambda-params row))
-      (some? (:expects-effects row)) (assoc :expects-effects (:expects-effects row))
-      (:branch-local? row) (assoc :branch-local? true))))
+  "Resolve visible references and attach the digest of each local input."
+  [{:keys [ns-path ref input-targets input-shapes fn-by-id]} row]
+  (cond-> {:id (:id row)
+           :name (fn-name-kw row)
+           :namespace (or (ns-path (:namespace-id row)) "")
+           :parents (into [] (keep ref) (:parent-ids row))}
+    (get input-shapes (:id row))
+    (assoc ::lint/stored-input (get input-shapes (:id row)))
+    (get input-targets (:id row))
+    (assoc ::lint/input-references
+           (into #{} (comp (keep fn-by-id) (filter composed-row?)
+                           (map (fn [target] [(or (ns-path (:namespace-id target)) "") (fn-name-kw target)])))
+                 (get input-targets (:id row))))
+    (:return-type-fn-id row) (assoc :return-type (ref (:return-type-fn-id row)))
+    (some? (:lambda-params row)) (assoc :lambda-params (:lambda-params row))
+    (some? (:expects-effects row)) (assoc :expects-effects (:expects-effects row))
+    (:branch-local? row) (assoc :branch-local? true)))
 
 
 (defn- vocabulary
@@ -219,7 +147,9 @@
    plus the set of base-fn / type-row names refs may resolve to.
    `ns-rows` are the `:ns` rows the snapshot does not carry."
   [{:keys [fns] :as graph} ns-rows]
-  (let [ix (graph-indexes graph ns-rows)]
+  (let [owners (into #{} (map :id) fns)
+        indexed (reduce (partial index-local-input owners) graph (:input-bindings graph))
+        ix (graph-indexes indexed ns-rows)]
     {:fn-defs (into [] (comp (filter composed-row?) (map #(fn-def-of ix %))) fns)
      :base-fn-names (vocabulary fns)}))
 
@@ -296,31 +226,17 @@
 
 
 (defn- rows-by-fn
-  "The rows that make up each fn — `{fn-id [fn-row fn-slot-rows binding-rows item-rows]}`
-   — so two snapshots can be compared per fn by row identity."
-  [{:keys [fns fn-slots bindings list-items]}]
-  (let [fs (group-by :fn-id fn-slots)
-        bs (group-by :fn-id bindings)
-        items (group-by :binding-id list-items)]
-    (into {}
-          (map (fn [row]
-                 [(:id row)
-                  [row
-                   (get fs (:id row))
-                   (get bs (:id row))
-                   (mapcat #(get items (:id %)) (get bs (:id row)))]]))
-          fns)))
+  "Input links and digests are compared separately in delta-state."
+  [{:keys [fns fn-slots]}]
+  (let [members (group-by :fn-id fn-slots)]
+    (into {} (map (fn [row] [(:id row) [row (members (:id row))]])) fns)))
 
 
 (defn- same-rows?
-  "Row-for-row identity: a write splices FRESH row objects for the fns it
-   touched and keeps every other object, so identity is the cheap and
-   exact 'did this fn's rows move' check."
-  [[fn-a slots-a binds-a items-a] [fn-b slots-b binds-b items-b]]
+  [[fn-a slots-a] [fn-b slots-b]]
   (and (identical? fn-a fn-b)
-       (= (count slots-a) (count slots-b)) (every? true? (map identical? slots-a slots-b))
-       (= (count binds-a) (count binds-b)) (every? true? (map identical? binds-a binds-b))
-       (= (count items-a) (count items-b)) (every? true? (map identical? items-a items-b))))
+       (= (count slots-a) (count slots-b))
+       (every? true? (map identical? slots-a slots-b))))
 
 
 (defn changed-fn-ids

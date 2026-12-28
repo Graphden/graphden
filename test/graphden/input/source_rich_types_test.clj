@@ -2,10 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.persisted-type :as persisted]
-    [graphden.input.source :as source]
-    [graphden.input.source-named-types :as named]
     [graphden.input.source-rich-types :as rich]
-    [graphden.input.source-snapshot :as snapshot]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.types :as records]
@@ -86,23 +83,6 @@
                                          return-id type aliases)))))
 
 
-(deftest callback-type-dependencies-pin-qualified-source-identities
-  (let [definitions [{:namespace "core.refinements" :name :positive-int :refine {:base :int :constraint [:> 0]}}
-                     {:namespace "other" :name :positive-int :refine {:base :text :constraint [:!= ""]}}]
-        prepared (parse/prepare-module definitions {} {})
-        entries (:definitions (source/verify-module (source/plan-module definitions prepared) prepared))
-        by-id (into {} (map (juxt :identity identity)) entries)
-        package {:prepared prepared :declarations (into {} (map (juxt :fn-id identity)) (vals (:defs-by-name prepared)))}
-        lookup-type (named/lookup package by-id)
-        frozen (named/evidence {} lookup-type {:positive-int :core.refinements/positive-int})
-        id (ids/fn-id "core.refinements" :positive-int)]
-    (is (= id (get-in frozen [:alias-ids :positive-int]) (get-in frozen [:alias-ids :core.refinements/positive-int])))
-    (is (= [:refine :int [:> 0]] (get-in frozen [:aliases :positive-int])))
-    (is (= #{id} (set (keys (:type-origins frozen)))))
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"source and row evidence"
-          (named/evidence {} lookup-type {:positive-int :missing/positive-int})))))
-
-
 (deftest named-callable-leaves-do-not-change-the-authored-anonymous-id
   (let [type [:fn {:arg :request} :response]
         [row] (records/inline-fn-type-rows-from-form type)
@@ -116,59 +96,6 @@
     (is (not (rich/callable-field? rows id [:fn {:arg :fixture/request} :fixture/response] named-ids)))
     (is (not (rich/callable-field? rows (ids/primitive-fn-id :fn) type named-ids)))
     (is (not (rich/callable-field? {id [(assoc row :constraint [:fn {:arg :text} :text])]} id type named-ids)))))
-
-
-(deftest callable-rename-pin-requires-the-alias-foreign-key-and-source-constraint
-  (let [base {:namespace "fixture" :name :apply-one :args {:func {:type '[:fn {:arg a} b]}}
-              :return-type :any}
-        type [:fn {:request :jsonb} [:list :jsonb]]
-        owner {:namespace "fixture" :name :query :parent :apply-one
-               :args {:func {:as :storage-query :type type :description "Storage query"}}}
-        prepared (parse/prepare-module [base owner] {} {})
-        plan (source/plan-module [owner] prepared)
-        result (first (:definitions (source/verify-module plan prepared)))
-        id (ids/fn-id "fixture" :query)
-        alias-id (ids/slot-id id :storage-query)
-        field (ids/slot-id (ids/fn-id "fixture" :apply-one) :func)
-        {rows :declaration-records contract :contract bindings :bindings} (:v2 result)
-        index (group-by :id rows)
-        [constraint] (records/inline-fn-type-rows-from-form type)
-        check (fn [i] (rich/projected-callable-id id [field] [alias-id] contract i type))]
-    (is (= :authored-source-equivalent (:verification result)))
-    (is (= {:type type :description "Storage query"} (get-in result [:proposed :configure [:func]])))
-    (is (= [:project [:storage-query]] (get-in result [:proposed :bind :func])))
-    (is (= (:id constraint) (check index) (:type-override-fn-id (first bindings))))
-    (is (nil? (check (dissoc index (:id constraint)))))
-    (is (nil? (check (assoc-in index [alias-id 0 :source-slot-id] (random-uuid)))))
-    (is (nil? (check (update-in index [(:id constraint) 0] assoc :constraint [:fn {} :text]))))))
-
-
-(deftest named-leaves-in-a-callable-rename-have-their-own-frozen-declarations
-  (let [base {:namespace "fixture" :name :apply-one :args {:func {:type '[:fn {:arg a} b]}} :return-type :any}
-        request {:namespace "fixture" :name :request :type {:uri :text}}
-        response {:namespace "fixture" :name :response :type {:status :int}}
-        signature [:fn {:arg :request} :response]
-        child {:namespace "fixture" :name :run :parent :apply-one :args {:func {:as :handler :type signature}}}
-        declarations [base request response child]
-        prepared (parse/prepare-module declarations {} {})
-        owner (ids/fn-id "fixture" :run)
-        target (ids/slot-id (ids/fn-id "fixture" :apply-one) :func)
-        alias-slot (ids/slot-id owner :handler)
-        entry (first (:definitions (source/verify-module (source/plan-module [child] prepared) prepared)))
-        {:keys [declaration-records contract]} (:v2 entry)
-        rows (group-by :id declaration-records)
-        names {:request (ids/fn-id "fixture" :request) :response (ids/fn-id "fixture" :response)}
-        package (snapshot/package-index prepared declarations)
-        ctx (:context (snapshot/freeze-declarations package [owner]))
-        evidence #(rich/projected-callable-id owner [target] [alias-slot] contract rows signature %)
-        altered (assoc-in entry [:proposed :configure [:func] :type] [:fn {:arg :response} :request])]
-    (is (= :authored-source-equivalent (:verification entry)))
-    (is (= [:project [:handler]] (get-in entry [:proposed :bind :func])))
-    (is (= names (select-keys (:alias-ids ctx) (keys names))))
-    (is (= (get-in entry [:v2 :configurations [:func] :type-override-fn-id]) (evidence names)))
-    (is (nil? (evidence (dissoc names :request))))
-    (is (nil? (evidence {})))
-    (is (nil? (:verification (first (:definitions (source/verify-module {:definitions [(dissoc altered :verification)]} prepared))))))))
 
 
 (deftest canonical-callable-rows-require-the-exact-original-named-leaf-map

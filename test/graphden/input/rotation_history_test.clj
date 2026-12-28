@@ -20,7 +20,8 @@
         reader (assoc-in (signature "sample" :events
                                     {:target-kind :text :target-id [:union :null :uuid]} rows #{:db})
                          [:root-entry :materialized-result?] true)
-        consumer (signature "core.collections" :reverse '{:coll [:list a]} '[:list a] #{})
+        consumer (assoc-in (signature "core.collections" :reverse '{:coll [:list a]} '[:list a] #{})
+                           [:root-entry :collection-op] :reverse-items)
         target (:base-fn-id reader)
         route (random-uuid)
         parent [route [(random-uuid)]]

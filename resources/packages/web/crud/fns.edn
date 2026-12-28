@@ -741,10 +741,11 @@
    :alias-sources {:type-str {:path [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 :parsed :map :type-str], :type :text}, :id-uuid {:path [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 :parsed :id-uuid], :type :uuid}, :form-data {:path [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 :parsed :map :form-data], :type :core.refinements/nullable-keyword-map}, :entity-data {:path [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 :parsed :map :entity-data], :type :core.refinements/nullable-keyword-map}, :entity-type {:path [:$lexical-49407a79-1053-5dda-9b50-a91725ed7b24 :parsed :map :vals :item-0 :entity-type], :type :text}}
    :return-type :keyword-map}
 
-  {:name :fn-names-with-tag
-   :description "Vec of fn-NAMES (as strings) declared with `tag` in their `:tags` set. Used to discover tagged base-fns declaratively — e.g. `(:secret-shape)` resolves to the secret-leaf row's name without hardcoding `\"secret-leaf\"` anywhere. Pure: derefs the in-memory `rich-types-registry` atom, no storage round-trip."
-   :input {:tag {:type :text :description "Tag keyword as text, e.g. \"secret-shape\" / \"admin-only-vault\"."}}
-   :return-type [:list :text]}
+  {:name :sole-parent-tagged?
+   :description "True when the row has exactly one parent and its installed declaration carries the tag."
+   :input {:tag {:type :text :description "Declaration tag."}
+           :row {:type :nullable-fn-row-shape :description "Function row to inspect."}}
+   :return-type :bool}
 
   ;; Reverse-junction lookup. Used by the in-use guard
   ;; (`:_delete-fn-in-use-reason`), the find-fn-usages chain

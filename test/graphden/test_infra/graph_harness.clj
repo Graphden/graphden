@@ -32,12 +32,13 @@
   [ns-ident]
   (fn [t]
     (exec/with-clean-registry
-      #(let [graph (setup/bootstrap-crud-graph-from-golden!*
-                     ns-ident ["core" "web" "app"])]
-         (try
-           (binding [*graph* graph]
-             (t))
-           (finally (setup/close-graph! graph)))))))
+      (fn []
+        (exec/with-isolated-rich-types
+          #(let [graph (setup/bootstrap-application! ns-ident {})]
+             (try
+               (binding [*graph* (assoc graph ::handlers (atom {}))]
+                 (t))
+               (finally (setup/close-graph! graph)))))))))
 
 
 (defn uniq
@@ -92,14 +93,18 @@
 
 (defn- route-entry
   [{:keys [ctx storage all-name->id] :as graph} route]
-  (cond
-    (= :api-branches-root route)
-    (installed/execute-repeated ctx (all-name->id route) {:storage-query 2} {:storage-query (storage-query graph)})
-
-    (not (identical? storage (get-in ctx [:stock-source :storage])))
-    (installed/execute-branch-local ctx (all-name->id route) {})
-
-    :else (exec-name route {})))
+  (let [id (all-name->id route)
+        ready (if (identical? storage (get-in ctx [:stock-source :storage]))
+                (installed/prepare ctx id)
+                (installed/prepare-branch-local ctx id))
+        backend (delay (storage-query graph))
+        ;; Each HTTP method can expose an independent storage port.
+        args (reduce-kv (fn [args path {:keys [kind whole-bindable?]}]
+                          (if (and (= :input-field kind) whole-bindable? (= :storage-query (peek path)))
+                            (assoc-in args path @backend)
+                            args))
+                        {} (::installed/routes ready))]
+    (exec/execute ready id args)))
 
 
 (defn route-handler
@@ -112,13 +117,12 @@
             handler (get-in verbs [(name method) "handler"])]
         (when-not (and (= path uri) (ifn? handler))
           (throw (ex-info "Unexpected route contract" {:route route-name :path path :method method})))
-        (case (:graphden.executor/lambda-params (meta handler))
-          [:storage-query :request]
-          (let [query (storage-query graph)]
-            #(handler {:request (installed/ring-request %) :storage-query query}))
-          [:request :default]
-          #(handler {:request (installed/ring-request %) :default nil})
-          #(handler (installed/ring-request %))))
+        (let [params (:graphden.executor/lambda-params (meta handler))
+              backend (when (some #{:storage-query} params) (storage-query graph))]
+          (if (next params)
+            #(handler (cond-> {:request (installed/ring-request %)}
+                        backend (assoc :storage-query backend)))
+            #(handler (installed/ring-request %)))))
       #(setup/via-graph graph handler-name %))))
 
 
@@ -126,3 +130,15 @@
   "Use the declared route callback for nested request bindings in stock graphs."
   [route-name handler-name {:keys [request-method uri] :as request}]
   ((route-handler route-name handler-name request-method uri) request))
+
+
+(defn dispatch
+  "Prepare a route once per golden clone and pass the original URI and request through."
+  [route path handler {:keys [request-method] :as request}]
+  (let [cache (::handlers *graph*)
+        k [route path handler request-method]
+        invoke (or (get (some-> cache deref) k)
+                   (let [f (route-handler route handler request-method path)]
+                     (when cache (swap! cache assoc k f))
+                     f))]
+    (invoke request)))

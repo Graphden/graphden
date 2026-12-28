@@ -1053,15 +1053,12 @@
                              snapshot))))
 
 
-(defn fn-names-with-tag
-  "Return the set of fn-NAMES (keywords) declared with `tag` in their
-   `:tags`. Used by policy callers (admin-only-vault gate) to discover
-   tagged base-fns declaratively instead of hardcoding names."
+(defn fn-ids-with-tag
+  "Return registered identities directly. A matching display name in a
+   different namespace cannot grant a capability or change a policy."
   [tag]
-  (->> (vals (:by-id (rich-types-view)))
-       (keep (fn [info]
-               (when (contains? (:tags info) tag) (:name info))))
-       set))
+  (into #{} (keep (fn [[id info]] (when (contains? (:tags info) tag) id)))
+        (:by-id (rich-types-view))))
 
 
 ;; =============================================================================

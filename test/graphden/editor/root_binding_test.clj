@@ -51,8 +51,8 @@
                        [(assoc root :resolver-fn-id (random-uuid)) selector-edge]
                        [(assoc root :value-present true) selector-edge]
                        [root (assoc selector-edge :value-present true)]
-                       [(assoc root :list-closed true) selector-edge]
-                       [(assoc root :list-append true) selector-edge] [(assoc root :scope-path [(random-uuid)]) selector-edge]
+                       [(assoc root :terminal true) selector-edge]
+                       [(assoc root :type-override-fn-id (random-uuid)) selector-edge] [(assoc root :scope-path [(random-uuid)]) selector-edge]
                        [root (assoc selector-edge :ref-fn-id (random-uuid))]]]
         (reset! rows changed)
         (is (thrown? clojure.lang.ExceptionInfo (binding/capture! db authorize!)))))))

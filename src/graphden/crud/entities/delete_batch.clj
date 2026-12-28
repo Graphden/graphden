@@ -60,9 +60,7 @@
 (defn- validate-identities!
   [storage receipts]
   (let [rows (sp/read-entities storage :fn (mapv :id receipts))
-        leaf-names (mapv name (registry/fn-names-with-tag :secret-shape))
-        leaf-ids (when (seq leaf-names)
-                   (map :id (sp/query-entities storage :fn {:name leaf-names})))]
+        leaf-ids (registry/fn-ids-with-tag :secret-shape)]
     (doseq [expected receipts
             :let [row (get rows (:id expected))]
             :when row]

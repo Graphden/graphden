@@ -929,7 +929,7 @@
       (let [visible (subtree)]
         (is (= #{root resolver} (ids visible))
             "re-walk removes the concealed resolver's dependency")
-        (is (and (empty? (:bindings visible)) (not (str/includes? (pr-str visible) "private")))
+        (is (and (not (contains? visible :input-bindings)) (not (str/includes? (pr-str visible) "private")))
             "the concealed resolver's wiring stays private"))
       (finally
         (reset! entity-list/view-impl-filter previous)
@@ -1081,7 +1081,7 @@
               (let [visible (tenancy/apply-graph-read-filter (entity-list/graph-subtree c id))]
                 (is (not-any? #(= (:id hidden) (:id %)) (:fns visible)))
                 (is (not (str/includes? (pr-str visible) "private-value")))
-                (is (every? #(not (contains? % :type-override)) (:bindings visible))))))))
+                (is (not (contains? visible :input-bindings))))))))
       (finally (sp/close storage)))))
 
 

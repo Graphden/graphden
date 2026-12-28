@@ -18,6 +18,7 @@
     [graphden.storage.protocol.core :as sp]
     [graphden.system.api-routes-js :as api-js]
     [graphden.system.api-url-drift :as drift]
+    [graphden.system.branch-router :as br]
     [graphden.test-infra.golden-app :as ga]
     [graphden.versioning.storage.core :as versioned]))
 
@@ -133,9 +134,8 @@
 
 
 (deftest full-app-router-includes-conflict-free-batch-route-test
-  (let [{:keys [ctx storage]} ga/*bootstrap*
-        router (setup/exec-with-storage ctx storage (ga/fn-id :_router) {})
-        paths (set (drift/router-paths router))]
+  (let [router (setup/application-router (:ctx ga/*bootstrap*))
+        paths (set (drift/router-paths (br/handler-for router nil)))]
     (is (contains? paths "/api/functions/delete-batch"))
     (is (contains? paths "/api/entities/:type/:id"))
     (is (str/includes? (api-js/routes->js-bundle (vec paths))
@@ -207,8 +207,8 @@
   (let [storage (:storage ga/*bootstrap*)
         shipped (sp/read-entity storage :fn (ga/fn-id :const))
         companion (fresh-fn)
-        leaf-name (first (registry/fn-names-with-tag :secret-shape))
-        secret (fresh-fn {:parent-ids [(ga/fn-id leaf-name)]})]
+        leaf-id (first (registry/fn-ids-with-tag :secret-shape))
+        secret (fresh-fn {:parent-ids [leaf-id]})]
     (is (= :authz/forbidden (refusal #(delete! [companion shipped]))))
     (is (= :graph-write/secret-delete (refusal #(delete! [companion secret]))))
     (is (= (:id companion) (:id (sp/read-entity storage :fn (:id companion)))))))

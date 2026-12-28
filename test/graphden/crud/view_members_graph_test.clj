@@ -17,14 +17,9 @@
 (use-fixtures :once (harness/exec-fixture (str (ns-name *ns*))))
 
 
-(defn- call
-  [name args]
-  (harness/execute-stock name args))
-
-
 (defn- cohort
   [rows namespaces definitions effects problems run]
-  (let [env {:base {:fns rows :slots [] :fn-slots [] :bindings [] :list-items []}
+  (let [env {:base {:fns rows :slots [] :fn-slots [] :input-bindings []}
              :roled-fns (delay rows) :namespaces (delay namespaces) :rev-index (delay {})}
         rich registry/rich-type-of-id
         query sp/query-entities
@@ -110,27 +105,31 @@
 
 
 (deftest graph-selector-intersects-before-the-final-cap
-  (let [ids (vec (repeatedly 507 random-uuid))
+  (let [select-members (harness/prepare-stock "view-members")
+        ids (vec (repeatedly 507 random-uuid))
         rows (mapv (fn [i id] {:id id :name (str "match-" i) :parent-ids [] :role :fn}) (range) ids)]
     (cohort rows [] [] {} {}
             (fn [_]
-              (let [result (call "view-members" {:name "match"})]
+              (let [result (select-members {:name "match"})]
                 (is (= 507 (:total result)))
                 (is (true? (:truncated? result)))
                 (is (= (subvec ids 0 500) (mapv :id (:fns result)))))
-              (let [result (call "view-members" {:name "match-506"})]
+              (let [result (select-members {:name "match-506"})]
                 (is (= [(last ids)] (mapv :id (:fns result))))
                 (is (= 1 (:total result)))
                 (is (false? (:truncated? result))))))))
 
 
 (deftest canonical-cohort-rejects-forged-or-over-budget-selection
-  (let [id (random-uuid) hidden (random-uuid)
-        rows [{:id id :name "visible" :parent-ids [] :role :fn}]
+  (let [id (random-uuid) hidden (random-uuid) descriptor (random-uuid)
+        rows [{:id descriptor :name nil :parent-ids [] :role :type}
+              {:id id :name "visible" :parent-ids [] :role :fn}]
+        select-members (harness/prepare-stock "view-members")
         filters (views/normalise-filters {:name "visible"})]
     (cohort rows [] [] {} {}
             (fn [_]
               (doseq [selection [{:ids [hidden] :total 1 :truncated? false}
+                                 {:ids [descriptor] :total 1 :truncated? false}
                                  {:ids [id id] :total 2 :truncated? false}
                                  {:ids (repeat 501 id) :total 501 :truncated? true}
                                  {:ids [id] :total 0 :truncated? false}]]
@@ -144,6 +143,8 @@
                                (reset! snapshot facts)
                                {:ids [id] :total 1 :truncated? false}))]
                 (is (= [id] (mapv :id (:fns result))))
+                (is (= [id] (mapv :id (:rows @snapshot))))
+                (is (true? (get-in @snapshot [:known-ids descriptor])))
                 (is (= #{:id :name :namespace-path :effects :kinds :problems :used-targets :unused?}
                        (set (keys (first (:rows @snapshot))))))
                 (is (not (contains? @snapshot :storage)))
@@ -155,9 +156,9 @@
                               :candidate {:id hidden :name "forged"}}]
                   (if (:stock-source harness/*context*)
                     (is (= :unknown-input-field
-                           (try (call "view-members" forged) nil
+                           (try (select-members forged) nil
                                 (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))
-                    (is (= [id] (mapv :id (:fns (call "view-members" forged))))))))))))
+                    (is (= [id] (mapv :id (:fns (select-members forged))))))))))))
 
 
 (deftest public-view-inputs-retain-their-owned-slot-identities
@@ -178,12 +179,13 @@
                    {:id caller :name (str label "-caller") :parent-ids [hidden]}]]
         (sp/create-entity storage :fn row))
       (context/invalidate-graph-cache! harness/*context* [target hidden caller])
-      (reset! entity-list/view-impl-filter nil)
-      (is (= #{hidden caller} (set (map :id (:fns (call "view-members" {:uses [target]}))))))
-      (reset! entity-list/view-impl-filter #(entities/strip-impl-of % #{hidden}))
-      (is (= [] (:fns (call "view-members" {:uses [target]}))))
-      (is (= [caller] (mapv :id (:fns (call "view-members" {:uses [hidden]})))))
-      (is (= [] (:parent-ids (first (:fns (call "view-members" {:name (str label "-owner")}))))))
+      (let [select-members (harness/prepare-stock "view-members")]
+        (reset! entity-list/view-impl-filter nil)
+        (is (= #{hidden caller} (set (map :id (:fns (select-members {:uses [target]}))))))
+        (reset! entity-list/view-impl-filter #(entities/strip-impl-of % #{hidden}))
+        (is (= [] (:fns (select-members {:uses [target]}))))
+        (is (= [caller] (mapv :id (:fns (select-members {:uses [hidden]})))))
+        (is (= [] (:parent-ids (first (:fns (select-members {:name (str label "-owner")})))))))
       (finally (reset! entity-list/view-impl-filter previous)))))
 
 
@@ -201,10 +203,11 @@
     (context/invalidate-graph-cache!
       harness/*context*
       (into [(:id inner) (:id outer)] (map :id rows)))
-    (let [initial (call "view-members" {:views [(:id outer)]})
+    (let [select-members (harness/prepare-stock "view-members")
+          initial (select-members {:views [(:id outer)]})
           selected (set (map :id (:fns initial)))
           omitted (first (remove #(selected (:id %)) rows))
-          narrowed (call "view-members" {:views [(:id outer)] :name (:name omitted)})]
+          narrowed (select-members {:views [(:id outer)] :name (:name omitted)})]
       (is (= 502 (:total initial)))
       (is (= 500 (count (:fns initial))))
       (is (true? (:truncated? initial)))

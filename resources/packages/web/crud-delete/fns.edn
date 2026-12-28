@@ -9,7 +9,6 @@
                {:name :_anon-cc0822f97efac5e3, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-fn-parent-owners]}, :public-names {[:coll :pred :value :b :parsed] [:project [:coll :coll :target-id :parsed]], [:coll :coll :target-id :parsed] :parsed}}
                {:name :_anon-f3c9d404b1c1ac35, :input {:uri {:type [:union :null :text], :description nil, :required true}}, :parent :web.crud/_entity-uri-params, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:uri [:ref :web.crud/_anon-ce24e4606c47c75a]}, :public-names {[:uri :request] :request}}
                {:name :_anon-1da5422e5ddf54aa, :input {:coll {:type :any, :description "Collection to test — map, list, string, or nil.", :required true}}, :parent :core.collections/empty?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:coll [:ref :web.crud/_delete-ns-child-fns]}, :public-names {[:coll :coll :coll :coll :coll :hsql :value :coll :item-2 :value :coll :item-2 :parsed] :parsed}}
-               {:name :_anon-91aee2582567e211, :input {:item {:type :any, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:item]], :key [:value :name]}}
                {:name :_anon-235614d9e5d62dd4, :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:ref :web.crud/_entity-route-params], :key [:value :id]}}
                {:name :_anon-6c41102d6e255d23, :input {:value {:type :any, :description "Value to test for nilness.", :required true}}, :parent :core.logic/nil?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:value [:ref :web.crud/_anon-8d0bd8343cde05d3]}, :public-names {[:value :parsed] :parsed}}
                {:name :_anon-a593d1bdddb34659, :input {:string {:type [:union :null :text], :description "String to convert (nil-safe).", :required true}, :param-name {:type :text, :description nil, :required false}}, :parent :core.strings/str-to-keyword, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:project [:param-name]]}, :configure {[:string] {:type :text}}}
@@ -132,9 +131,6 @@
   ;;   1. entity-type = :fn AND id present (cheap gate)
   ;;   2. resolve the target fn row by id
   ;;   3. compare its `:parent-ids` against `[<secret-leaf-fn-id>]`
-  ;; The secret-leaf id is discovered via `:fn-names-with-tag` so
-  ;; admins can swap which tag carries "secret-shape" by editing
-  ;; `web/vault/fns.edn`'s `:tags` declaration — no Clojure rebuild.
   {:name :_delete-fn-is-secret?
    :description "Guard #2 — the targeted entity is a secret-shaped fn-def (`:vault-get` / `:secret-leaf`). Bounce to `DELETE /api/secrets/:fn-id` so OpenBao stays in sync."
    :parent :and
@@ -165,77 +161,11 @@
    :bind {:id [:ref :web.crud/_delete-target-id], :entity-type [:value "fn"]}
    :public-names {[:id :parsed] :parsed}}
 
-  {:name :_delete-target-parent-ids
-   :parent :get
-   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-   :bind {:default [:value nil], :key [:value :parent-ids], :coll [:ref :web.crud/_delete-target-fn-row]}
-   :public-names {[:coll :id :parsed] :parsed}}
-
   {:name :_delete-target-has-secret-shape?
-   :description "True iff `parent-ids` is exactly `[<secret-leaf-fn-id>]` — pure secret, no MI siblings."
-   :parent :equal?
-   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
-   :bind {:a [:ref :web.crud/_delete-target-parent-ids], :b [:ref :web.crud/_delete-secret-leaf-parent-vec]}}
-
-  ;; Secret-leaf id discovered via `:fn-names-with-tag` so changing
-  ;; the "secret-shape" tag declaration in `web/vault/fns.edn` flows
-  ;; through here automatically.
-  {:name :_delete-secret-leaf-names
-   :parent :fn-names-with-tag
-   :input {:tag {:type :text, :description "Tag keyword as text, e.g. \"secret-shape\" / \"admin-only-vault\".", :required true}}
-   :bind {:tag [:value "secret-shape"]}}
-
-  {:name :_delete-secret-leaf-name
-   :parent :first :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
-   :bind {:coll [:ref :web.crud/_delete-secret-leaf-names]}}
-
-  {:name :_delete-secret-leaf-rows
-   :parent :resolve-fn-rows
-   :input {:identities {:type [:list :jsonb], :description nil, :required true}, :pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :version-rows {:type [:list :jsonb], :description nil, :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :branch-chain {:type [:list :uuid], :description nil, :required true}, :version-id-field {:type :keyword, :description nil, :required true}, :version-data-fields {:type [:list :keyword], :description nil, :required true}}
-   :bind {:identities [:ref :web.crud/_delete-secret-leaf-identities], :branch-chain [:ref :storage.branches/current-branch-chain]}}
-
-  ;; Filter the fn identities by name in SQL — resolve ~1 row, not the
-  ;; whole fn table. An empty `:where` here scanned + version-resolved
-  ;; EVERY fn (thousands) just to find the one secret-leaf. `fn.name` is
-  ;; stable across versions (measured 0 divergence) so the identity filter
-  ;; is safe; the post-resolve `:_delete-secret-leaf-name-eq?` stays as a
-  ;; defensive exact match. The where is BUILT from the (dynamic, tag-
-  ;; derived) name value, never a free slot — so the Ring request can't
-  ;; leak into it.
-  {:name :_delete-secret-leaf-where
-   :parent :assoc-empty
-   :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
-   :bind {:key [:value :name], :value [:ref :web.crud/_delete-secret-leaf-name]}}
-
-  {:name :_delete-secret-leaf-identities
-   :parent :storage-query-identities
-   :input {:entity-type {:type :text, :description "Entity table name, e.g. \"fn\" or \"input-binding\".", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
-   :bind {:entity-type [:value "fn"], :where [:ref :web.crud/_delete-secret-leaf-where]}}
-
-  {:name :_delete-secret-leaf-filtered
-   :parent :filter
-   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
-   :bind {:coll [:ref :web.crud/_delete-secret-leaf-rows], :pred [:ref :web.crud/_delete-secret-leaf-name-eq?]}}
-
-  {:name :_delete-secret-leaf-name-eq?
-   :parent :equal?
-   :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
-   :bind {:a [:ref :web.crud/_anon-91aee2582567e211], :b [:ref :web.crud/_delete-secret-leaf-name]}
-   :public-names {[:a :item] :item}}
-
-  {:name :_delete-secret-leaf-row
-   :parent :first :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
-   :bind {:coll [:ref :web.crud/_delete-secret-leaf-filtered]}}
-
-  {:name :_delete-secret-leaf-id
-   :parent :get :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
-   :bind {:default [:value nil], :coll [:ref :web.crud/_delete-secret-leaf-row], :key [:value :id]}}
-
-  {:name :_delete-secret-leaf-parent-vec
-   :description "Single-element vec `[<secret-leaf-id>]` used as the comparison target for `:parent-ids`. nil id ⇒ `[nil]` which never matches a real `:parent-ids` row."
-   :parent :vec
-   :input {:coll {:type [:list a], :description "Sequence / collection to coerce.", :required true}}
-   :bind {:coll [:list-builder {:tail :append-only, :items [[:ref :web.crud/_delete-secret-leaf-id]]}]}}
+   :description "Only a function with a single secret-shaped parent uses the secret deletion flow."
+   :parent :sole-parent-tagged?
+   :input {:tag {:type :text, :description "Declaration tag.", :required true}, :row {:type [:union :null {:constraint :jsonb, :description [:union :null :text], :element-fn-id [:union :null :uuid], :namespace-id [:union :null :uuid], :base-fn-id [:union :null :uuid], :return-type-fn-id [:union :null :uuid], :anonymous-hash [:union :null :text], :parent-ids [:list :uuid], :name [:union :null :text], :expects-effects :jsonb, :branch-local? [:union :bool :null], :id :uuid, :input-type-fn-id [:union :null :uuid]}], :description "Function row to inspect.", :required true}}
+   :bind {:tag [:value "secret-shape"], :row [:ref :web.crud/_delete-target-fn-row]}}
 
   ;; In-use reason as graph composition
   ;; over three storage queries. Counts:

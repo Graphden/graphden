@@ -45,21 +45,13 @@
 
 
 (defn- filter-graph-to-fn-ids
-  "Filter every row in `graph` down to those that participate in the
-   given `fn-id-set`. Mirrors the `subtree-fn-id-closure` edge rules:
-   own bindings + own list-items + own fn-slots + their referenced
-   slots."
+  "Keep the selected owners, their input links, memberships and fields."
   [graph fn-id-set]
   (let [kept-fns        (filterv #(contains? fn-id-set (:id %))     (:fns graph))
         kept-fn-slots   (filterv #(contains? fn-id-set (:fn-id %))  (:fn-slots graph))
         kept-slot-ids   (into #{} (map :slot-id) kept-fn-slots)
-        kept-slots      (filterv #(contains? kept-slot-ids (:id %)) (:slots graph))
-        kept-bindings   (filterv #(contains? fn-id-set (:fn-id %))  (:bindings graph))
-        kept-binding-ids (into #{} (map :id) kept-bindings)
-        kept-items      (filterv #(contains? kept-binding-ids (:binding-id %))
-                                 (:list-items graph))]
-    (cond-> {:fns kept-fns :slots kept-slots :fn-slots kept-fn-slots
-             :bindings kept-bindings :list-items kept-items}
+        kept-slots      (filterv #(contains? kept-slot-ids (:id %)) (:slots graph))]
+    (cond-> {:fns kept-fns :slots kept-slots :fn-slots kept-fn-slots}
       (:input-bindings graph)
       (assoc :input-bindings (filterv #(contains? fn-id-set (:fn-id %)) (:input-bindings graph))))))
 
@@ -85,7 +77,7 @@
 (defn strip-impl-of
   "Hide the internal COMPOSITION of the fns whose ids are in `hidden-fn-ids`
    from a graph dump: blank each hidden fn's `:parent-ids` and drop its
-   bindings + binding-list-items, leaving its SIGNATURE (name / namespace /
+   input expressions, leaving its SIGNATURE (name / namespace /
    return-type / fn-slots / slots) intact. The fn stays discoverable and
    executable — only how it is built is concealed; the executor runs the full
    graph server-side, so hiding this from a viewer never affects execution.
@@ -96,26 +88,13 @@
   [graph hidden-fn-ids]
   (if (empty? hidden-fn-ids)
     graph
-    (let [dropped-binding-ids (into #{}
-                                    (comp (filter #(contains? hidden-fn-ids (:fn-id %)))
-                                          (map :id))
-                                    (:bindings graph))]
-      (cond-> graph
-        (:fns graph)        (update :fns
-                                    (fn [fns]
-                                      (mapv #(if (contains? hidden-fn-ids (:id %))
-                                               (blanked-row %)
-                                               %)
-                                            fns)))
-        (:bindings graph)   (update :bindings
-                                    (fn [bs]
-                                      (filterv #(not (contains? hidden-fn-ids (:fn-id %))) bs)))
-        (:input-bindings graph)
-        (update :input-bindings (fn [bs] (filterv #(not (contains? hidden-fn-ids (:fn-id %))) bs)))
-        (:list-items graph) (update :list-items
-                                    (fn [items]
-                                      (filterv #(not (contains? dropped-binding-ids (:binding-id %)))
-                                               items)))))))
+    (cond-> graph
+      (:fns graph)
+      (update :fns (fn [rows]
+                     (mapv #(if (contains? hidden-fn-ids (:id %)) (blanked-row %) %) rows)))
+      (:input-bindings graph)
+      (update :input-bindings (fn [rows]
+                                (filterv #(not (contains? hidden-fn-ids (:fn-id %))) rows))))))
 
 
 ;; Seam: a `(fn [graph-dump] -> graph-dump)` the tenancy addon installs to
@@ -149,9 +128,9 @@
     #{}
     (let [ids (into #{} (keep :id) fn-rows)
           seen (into #{} (map :fn-id)
-                     (:bindings (apply-view-impl-filter
-                                  {:fns (vec fn-rows)
-                                   :bindings (mapv (fn [id] {:fn-id id}) ids)})))]
+                     (:input-bindings (apply-view-impl-filter
+                                        {:fns (vec fn-rows)
+                                         :input-bindings (mapv (fn [id] {:fn-id id}) ids)})))]
       (into #{} (remove seen) ids))))
 
 
@@ -244,7 +223,7 @@
    (if (nil? @view-impl-filter)
      {:graph graph :hidden #{}}
      (let [scope (when root-ids (subtree-fn-id-closure graph root-ids))
-           bound (into #{} (map :fn-id) (concat (:bindings graph) (:input-bindings graph)))
+           bound (into #{} (map :fn-id) (:input-bindings graph))
            rows (filterv #(and (or (nil? scope) (contains? scope (:id %)))
                                (has-composition? bound %))
                          (:fns graph))
@@ -552,14 +531,8 @@
   "`{namespace-id {:count n :types n :plain n}}` over the named fns —
    the memoised half of the tree payload."
   [base roled-fns]
-  (let [;; Secret-leaf ids resolved WITHOUT a query: registry tag → base-fn
-        ;; NAMES (globally unique for base-fns) → id match over the
-        ;; in-memory graph. Empty when web.vault isn't loaded.
-        secret-leaf-ids (let [names (into #{} (map name)
-                                          (registry/fn-names-with-tag :secret-shape))]
-                          (into #{}
-                                (comp (filter (comp names str :name)) (map :id))
-                                (:fns base)))
+  (let [tagged (registry/fn-ids-with-tag :secret-shape)
+        secret-leaf-ids (into #{} (comp (map :id) (filter tagged)) (:fns base))
         secret-shaped? (fn [f] (boolean (some #(secret-shape/secret-fn? f %) secret-leaf-ids)))]
     (counters/count! :sidebar/tree-kinds-computed)
     (into {}
@@ -617,7 +590,7 @@
 (defn- concealed-list-env
   "`env` over the graph AS THE CURRENT VIEWER MAY SEE IT (the view-impl
    seam): a fn whose composition is hidden keeps its signature and loses
-   its parent-ids / bindings / list-items, so every axis evaluated over
+   its parent-ids / input expressions, so every axis evaluated over
    the env — `uses` (no match THROUGH a hidden fn: the answer would be a
    membership oracle for its internals), `unused`, a graph view's decoded
    filters — sees only what the viewer could read, and the light rows
@@ -804,7 +777,7 @@
 
 
 (defn graph-full
-  "Every `{:fns :slots :fn-slots :bindings :list-items :namespaces}` —
+  "Every `{:fns :slots :fn-slots :namespaces}` —
    ~4.5 MB on a 3000-fn graph; the editor's initial load."
   [ctx]
   (let [e (env ctx)]

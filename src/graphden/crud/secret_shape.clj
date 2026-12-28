@@ -22,16 +22,12 @@
 
 
 (defn- fn-ids-with-tag
-  "Resolve `tag` to the set of storage fn-ids for every base-fn
-   declared with that tag in `:tags`. Returns nil when the registry
-   has no entries (web.vault not loaded yet) so callers can branch
-   on the empty result without a separate package-loaded check."
+  "Only registered identities present in this branch participate in policy."
   [storage tag]
-  (let [names (registry/fn-names-with-tag tag)]
-    (when (seq names)
-      (set (map :id
-                (sp/query-entities storage :fn
-                                   {:name (mapv name names)}))))))
+  (let [ids (registry/fn-ids-with-tag tag)]
+    (if (seq ids)
+      (set (keys (sp/read-entities storage :fn (vec ids))))
+      #{})))
 
 
 (defn find-admin-only-vault-base-fn-ids

@@ -56,10 +56,8 @@
    `:secret-shape`-tagged base-fn); the same rule `ns-kind-counts` uses,
    with the leaf ids resolved once."
   [base]
-  (let [names (into #{} (map name) (registry/fn-names-with-tag :secret-shape))
-        leaf-ids (into #{}
-                       (comp (filter (comp names str :name)) (map :id))
-                       (:fns base))]
+  (let [tagged (registry/fn-ids-with-tag :secret-shape)
+        leaf-ids (into #{} (comp (map :id) (filter tagged)) (:fns base))]
     (fn [f] (boolean (some #(secret-shape/secret-fn? f %) leaf-ids)))))
 
 
@@ -372,7 +370,10 @@
                       (decoded-view-facts ctx env))
         expanded (view-clause-cohort by-view normalized-filters)
         filters (:filters expanded)
-        rows @(:roled-fns env)
+        ;; Views list named functions. Anonymous input descriptors can be
+        ;; reference targets, but never need a selector invocation.
+        visible @(:roled-fns env)
+        rows (filterv :name visible)
         by-id (into {} (map (juxt :id identity)) rows)
         uses (into #{} (mapcat :uses) filters)
         kinds (into #{} (mapcat :kinds) filters)
@@ -393,7 +394,7 @@
                      :unsupported-views (vec (:unsupported-views expanded))
                      :limit view-result-cap
                      :requested-uses (vec uses)
-                     :known-ids (zipmap (keys by-id) (repeat true))
+                     :known-ids (zipmap (map :id visible) (repeat true))
                      :referenced-clauses (mapv #(-> (view-clause-cohort by-view (normalise-filters (:filters (get by-view %)))) :filters)
                                                (filter by-view (:referenced-views expanded)))
                      :rows (mapv (fn [row]

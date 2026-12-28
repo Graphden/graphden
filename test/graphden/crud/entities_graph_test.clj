@@ -23,6 +23,7 @@
     [graphden.crud.structured-input-change :as change]
     [graphden.crud.structured-input-metadata :as metadata]
     [graphden.crud.types-api :as types-api]
+    [graphden.executor.compile-runtime :as cr]
     [graphden.executor.context :as ctx]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
@@ -86,7 +87,8 @@
 
 (defn- via-update-record
   [request]
-  (-> (gh/dispatch :api-types-record-update "/record-update" :types-update-record-handler request) :body (cheshire/parse-string true)))
+  (let [{:keys [body status]} (gh/dispatch :api-types-record-update "/record-update" :types-update-record-handler request)]
+    (assoc (cheshire/parse-string body true) ::status status)))
 
 
 ;; ============================================================================
@@ -324,15 +326,16 @@
 
 
 (deftest process-delete-entity-secret-gate-test
-  ;; Seed a `secret-leaf` base-fn + a secret-shaped child of it (a
-  ;; composed fn whose parent-ids is exactly [secret-leaf-id]).
-  ;; NOTE: :secret-leaf is registered by `core` packages bootstrap,
-  ;; so we look it up by name rather than re-creating.
   (let [storage (:storage *graph*)
-        sl (or (first (sp/query-entities storage :fn {:name "secret-leaf"}))
-               (setup/create-base-fn! storage "secret-leaf" :text))
-        sec (setup/create-composed-fn! storage (uniq "_secret-pwd") (:id sl))]
-
+        [leaf & more] (registry/fn-ids-with-tag :secret-shape)
+        _ (is (and (uuid? leaf) (empty? more) (some? (sp/read-entity storage :fn leaf))))
+        sec (setup/create-composed-fn! storage (uniq "_secret-pwd") leaf)]
+    (testing "the storage write also rejects a direct delete without HTTP preflight"
+      (is (= :graph-write/secret-delete
+             (try
+               (entities/delete-entity :fn (:id sec) (:ctx *graph*))
+               (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
+      (is (some? (sp/read-entity storage :fn (:id sec)))))
     (testing "deleting a secret-shaped fn through generic /api/entities/fn → 409"
       (let [resp (via-delete {:uri (str "/api/entities/fn/" (:id sec))
                               :request-method :delete})]
@@ -547,7 +550,7 @@
             ;; test can touch, so the process-global registry is safe.
             _       (owned/record-owned-ids! [rec-id])
             res     (put-rec rec-id)]
-        (is (= 403 (:http-status res)))
+        (is (= 403 (::status res)))
         (is (re-find #"package-owned" (:error res)))
         (is (= before (fss-of rec-id)))))
 
@@ -666,26 +669,14 @@
 
 
 (deftest seedless-writes-do-not-drop-the-compiled-registry-test
-  ;; A write answers the question "which compiled closures can this have changed?"
-  ;; — and for a `:ns` or a `:slot` the honest answer is "none". Both used to
-  ;; answer `nil` instead, which the invalidator reads as "I don't know" and
-  ;; handles by dropping the WHOLE compiled registry. The next request then
-  ;; rebuilt every fn in the graph.
-  ;;
-  ;; Measured against the e2e graph (4137 fns) before the fix:
-  ;;
-  ;;   POST /api/entities/ns    390 ms  ->  next request  49.6 s
-  ;;   POST /api/entities/slot  361 ms  ->  next request  49.8 s
-  ;;   (a seeded :fn or :input-binding write   ->  next request    12 ms)
-  ;;
-  ;; Reads either side of it cost 14 ms. Every type-editing test in the e2e suite
-  ;; creates slots, which is why three of those files cost 165 s, 115 s and 114 s
-  ;; against a median of 8 s for the rest. A registry left cold here is not a slow
-  ;; test — it is a fifty-second stall for whoever asks next, in the editor as
-  ;; much as in CI.
+  ;; Installed routes compile on demand. Prime the same graph and dependency
+  ;; indexes as server startup before exercising invalidation on a warm branch.
   (let [ctx (:ctx *graph*)
         registry (:compiled-registry ctx)
-        warm-count (fn [] (count @registry))]
+        warm-count (fn [] (count (:reverse-deps @(:compile-deps ctx))))]
+    (cr/rebuild! ctx)
+    (is (some? @registry))
+    (is (pos? (warm-count)))
 
     (testing ":ns — a namespace reaches no compiled closure"
       (via-create (form-req "/api/entities/ns" (str "name=" (uniq "seedless-ns"))))
@@ -695,7 +686,7 @@
         (via-create (form-req "/api/entities/ns" (str "name=" (uniq "seedless-ns"))))
         (is (some? @registry) "still warm after a second namespace")
         (is (= n (warm-count))
-            "and no fn was recompiled — a namespace changes no closure")))
+            "the namespace write preserves the reverse dependency index")))
 
     (testing ":slot — nothing exposes a slot until an fn-slot says so"
       (let [storage (:storage *graph*)
@@ -707,7 +698,7 @@
         (is (some? @registry)
             "creating a slot must not drop the compiled registry")
         (is (= n (warm-count))
-            "and no fn was recompiled — nothing exposes the slot yet")
+            "the unattached slot adds no reverse dependencies")
 
         (testing "and the cache still learns about the slot"
           ;; The registry is untouched, but the graph cache DOES hold slot rows —
@@ -726,7 +717,7 @@
         (via-create (form-req "/api/entities/fn" (str "name=" (uniq "seeded-fn"))))
         (is (some? @registry) "the registry stays warm on the delta path too")
         (is (>= (warm-count) n)
-            "and keeps every closure it had already compiled")))))
+            "and keeps the dependency index populated")))))
 
 
 ;; ============================================================================
@@ -814,7 +805,8 @@
     (doseq [params [{} {"scope" "view"} {"scope" "subtree"}]]
       (let [body (via-entities params)]
         (is (contains? body :slots) (pr-str params))
-        (is (contains? body :bindings) (pr-str params))))))
+        (is (contains? body :fn-slots) (pr-str params))
+        (is (not-any? #(contains? body %) [:input-bindings :bindings :list-items]) (pr-str params))))))
 
 
 (deftest graph-index-projection-test

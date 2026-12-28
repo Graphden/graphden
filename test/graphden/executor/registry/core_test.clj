@@ -371,3 +371,13 @@
       (reg/record-rich-types-raw! other :same {:return :text :args {} :namespace "other"})
       (is (= :int (:return (reg/rich-type-of (keyword "" "same")))))
       (is (= :text (:return (reg/rich-type-of :other/same)))))))
+
+
+(deftest tags-belong-to-the-registered-identity
+  (let [leaf (random-uuid)
+        other (random-uuid)
+        entries {leaf {:name :lookup :namespace "vault" :tags #{:secret-shape}}
+                 other {:name :lookup :namespace "project"}}]
+    (binding [reg/*rich-types-override* (atom {:by-id entries :by-name {:lookup other}})]
+      (is (= #{leaf} (reg/fn-ids-with-tag :secret-shape)))
+      (is (empty? (reg/fn-ids-with-tag :admin-only-vault))))))

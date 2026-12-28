@@ -156,7 +156,8 @@
     ;; Callable argument projection derives from the supplied type expression.
     ;; Namespace paths come from the scoped graph snapshot.
     :fn-type-args :_candidate-ns-facts
-    :fn-names-with-tag :fn-return-type :_form-decode-raw :fn-stats-raw :fn-type-bound-effects
+    :_list-secrets-path-slot-id :_secret-leaf-fn-id :ref-owner-bindings :resolver-owner-bindings
+    :sole-parent-tagged? :fn-return-type :_form-decode-raw :fn-stats-raw :fn-type-bound-effects
     :fork-package-fns
     :_free-arg-facts :free-arg-slot-map :free-memory :future :get :get-entity
     :_execution-read-facts :get-in :graph-fn-defs :graph-rows :group-by :gt :gte :gzip-bytes

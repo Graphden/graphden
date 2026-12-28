@@ -25,7 +25,7 @@
                {:name :_anon-93a60ca774a99972, :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}, :request {:type :any, :required false}}, :parent :core.logic/if, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:else [:value nil], :test [:ref :web.crud/_anon-79f1f65be89b5e61], :then [:ref :web.crud/_anon-7897347f342e6ab4], [:then :request] [:project [:request]], [:test :request] [:project [:request]]}}
                {:name :_anon-3d27412113a3d8e0, :input {:item {:type {:name :text, :kind :text, :type-ref :keyword}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}, :parent :core.collections/get, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:default [:value nil], :coll [:project [:item]], :key [:value :type-ref]}, :configure {[:coll] {:type :web.crud/_type-name-entry-shape}}}
                {:name :_anon-524e334597529c44, :input {:map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}, :parent :core.collections/assoc-empty, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:key [:value :slot-name], :value [:ref :web.crud/_types-usage-slot-name]}, :public-names {[:value :usage] :usage}}
-               {:name :_anon-197abe31ec98cd44, :input {:row {:type :any, :description "Resolved fn row, as `:resolve-fn-rows` yields it (the caller guards nil — a nil row reads as slot-shaped).", :required true}}, :parent :web.crud/slot-shaped-type-row?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:row [:ref :web.crud/_update-record-type-fn-row]}, :public-names {[:row :coll :identities :where :value :parsed] :parsed, [:row :coll :identities :where :value :default] :default}}
+               {:name :_anon-197abe31ec98cd44, :input {:row {:type :any, :description "Resolved fn row, as `:resolve-fn-rows` yields it (the caller guards nil — a nil row reads as slot-shaped).", :required true}}, :parent :web.crud/slot-shaped-type-row?, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:row [:ref :web.crud/_update-record-type-fn-row]}, :public-names {[:row :coll :where :value :parsed] :parsed, [:row :coll :where :value :default] :default}}
                {:name :_anon-f5f0c392ca341d0f, :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}, :parent :core.collections/zipmap, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:keys [:list-builder {:tail :append-only, :items [[:value :ok] [:value :results]]}], :vals [:list-builder {:tail :append-only, :items [[:value true] [:ref :web.crud/_types-compatible-many-results]]}]}}
                {:name :_anon-640626fe3e8c8853, :input {:string {:type :any, :description "Candidate string. Non-string / blank → nil.", :required false}, :request {:type :any, :required false}}, :parent :core.system/parse-uuid, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:string [:ref :web.crud/_anon-89701b9d8a655786], [:string :request] [:project [:request]]}}
                {:name :_anon-06001b18a1add904, :input {:parts {:type :sequence, :description "Items to stringify and concatenate. Each item may be a literal or a fn-ref.", :required true}}, :parent :core.strings/str, :description "Synthetic — extracted from an inline anon fn-def.", :bind {:parts [:list-builder {:tail :append-only, :items [[:value "fn "] [:ref :web.crud/_anon-b86b3e0c2f443352] [:value " not found"]]}]}, :public-names {[:parts :item-1 :parsed] :parsed}}
@@ -1563,14 +1563,8 @@
   ;; identity row matching the id.
   {:name :_update-record-type-fn-rows
    :description "Look up the target fn row by parsed fn-id. Empty when the row doesn't exist."
-   :parent :resolve-fn-rows
-   :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :identities {:type [:list :jsonb], :description nil, :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}, :version-rows {:type [:list :jsonb], :description nil, :required true}, :branch-chain {:type [:list :uuid], :description nil, :required true}, :version-id-field {:type :keyword, :description nil, :required true}, :version-data-fields {:type [:list :keyword], :description nil, :required true}}
-   :bind {:identities [:ref :web.crud/_update-record-type-fn-identities], :branch-chain [:ref :storage.branches/current-branch-chain]}
-   :public-names {[:identities :where :value :default] :default, [:identities :where :value :parsed] :parsed}}
-
-  {:name :_update-record-type-fn-identities
-   :parent :storage-query-identities
-   :input {:entity-type {:type :text, :description "Entity table name, e.g. \"fn\" or \"input-binding\".", :required true}, :where {:type [:union :null [:map :keyword :any]], :description "Equality-map (`{:column value}` or `{:column [v1 v2 …]}` for IN). Empty / nil → full scan.", :required true}}
+   :parent :query-entities
+   :input {:entity-type {:type :text, :description "Entity-name keyword as string.", :required true}, :where {:type [:map :keyword :any], :description "Column-match filter — `{column-keyword value}`. Defaults to `{}` (all rows).", :required true}}
    :bind {:where [:ref :web.crud/_update-record-type-where], :entity-type [:value "fn"]}
    :public-names {[:where :value :default] :default, [:where :value :parsed] :parsed}}
 
@@ -1579,14 +1573,14 @@
    :parent :first
    :input {:coll {:type [:union :null [:list a]], :description "List to take the first of.", :required true}}
    :bind {:coll [:ref :web.crud/_update-record-type-fn-rows]}
-   :public-names {[:coll :identities :where :value :parsed] :parsed, [:coll :identities :where :value :default] :default}}
+   :public-names {[:coll :where :value :parsed] :parsed, [:coll :where :value :default] :default}}
 
   {:name :_update-record-type-fn-not-found?
    :description "True when the storage lookup didn't find a fn row with the parsed fn-id."
    :parent :nil?
    :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
    :bind {:value [:ref :web.crud/_update-record-type-fn-row]}
-   :public-names {[:value :coll :identities :where :value :parsed] :parsed, [:value :coll :identities :where :value :default] :default}}
+   :public-names {[:value :coll :where :value :parsed] :parsed, [:value :coll :where :value :default] :default}}
 
   {:name :_update-record-type-err-id-required
    :description "Static 400 rejection — id missing or not a UUID."
@@ -1612,13 +1606,13 @@
    :input {:entity-type {:type :text, :description "Entity-type name (\"fn\", \"input-binding\", \"fn-slot\", \"slot\").", :required true}, :row {:type [:union :null [:map :keyword :any]], :description "The row being written (entity-data for a create, the pre-image for an update); nil short-circuits to nil.", :required true}}
    :bind {:row [:ref :web.crud/_update-record-type-fn-row], :entity-type [:value "fn"]}
    :configure {[:row] {:type :core.refinements/nullable-keyword-map}}
-   :public-names {[:row :coll :identities :where :value :default] :default, [:row :coll :identities :where :value :parsed] :parsed}}
+   :public-names {[:row :coll :where :value :default] :default, [:row :coll :where :value :parsed] :parsed}}
 
   {:name :_update-record-type-pkg-blocked?
    :parent :some?
    :input {:value {:type :any, :description "Value to test for nilness.", :required true}}
    :bind {:value [:ref :web.crud/_update-record-type-pkg-reason]}
-   :public-names {[:value :row :coll :identities :where :value :default] :default, [:value :row :coll :identities :where :value :parsed] :parsed}}
+   :public-names {[:value :row :coll :where :value :default] :default, [:value :row :coll :where :value :parsed] :parsed}}
 
   {:name :_update-record-type-err-pkg
    :description "403 rejection — the target fn is package-synced. `:http-status` is read by `:json-envelope-response`."
@@ -1626,7 +1620,7 @@
    :return-type :error-result-status-shape
    :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
    :bind {:keys [:list-builder {:tail :append-only, :items [[:value :ok] [:value :error] [:value :http-status]]}], :vals [:list-builder {:tail :append-only, :items [[:value false] [:ref :web.crud/_update-record-type-pkg-reason] [:value 403]]}]}
-   :public-names {[:vals :item-1 :row :coll :identities :where :value :parsed] :parsed, [:vals :item-1 :row :coll :identities :where :value :default] :default}}
+   :public-names {[:vals :item-1 :row :coll :where :value :parsed] :parsed, [:vals :item-1 :row :coll :where :value :default] :default}}
 
   ;; The diff-and-apply rewrites the row's OWN fn-slots — meaningful only
   ;; for a record type-row. On a composed fn / base-fn / list / union it
@@ -1640,7 +1634,7 @@
    :parent :not
    :input {:value {:type :any, :description "Any value; truthy → false, falsy → true.", :required true}}
    :bind {:value [:ref :web.crud/_anon-197abe31ec98cd44]}
-   :public-names {[:value :row :coll :identities :where :value :default] :default, [:value :row :coll :identities :where :value :parsed] :parsed}}
+   :public-names {[:value :row :coll :where :value :default] :default, [:value :row :coll :where :value :parsed] :parsed}}
 
   {:name :_update-record-type-err-not-record
    :description "400 rejection — the target fn is not a record type-row."

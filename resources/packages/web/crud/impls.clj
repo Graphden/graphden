@@ -16,7 +16,6 @@
     [graphden.crud.types-api :as types-api]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.defbase :refer [defbase]]
-    [graphden.executor.registry.core :as registry]
     [graphden.packages.function-source :as function-source]
     [graphden.schema.graph.schema :as graph-schema]
     [graphden.storage.protocol.core :as sp]
@@ -185,19 +184,14 @@
   (types-api/all-rich-types ctx))
 
 
-(defbase fn-names-with-tag
-  "Set of fn-NAMES (as text/strings) declared with the given `tag` in
-   their `:tags`. Single library call over
-   `registry/fn-names-with-tag`. Used by callers that need to find
-   tagged base-fns declaratively instead of hardcoding name strings:
-   e.g. the secret-leaf lookup chain queries by `:secret-shape` tag
-   so admins can swap which base-fn is the leaf shape by editing
-   `fns.edn`-tags only.
-
-   Keyword names from the registry are stringified so the result
-   composes cleanly into `:list-entities :where {:name <vec-of-strs>}`."
-  [tag]
-  (mapv name (registry/fn-names-with-tag (keyword tag))))
+(defbase sole-parent-tagged?
+  "Check the parent by identity in the installed declaration snapshot."
+  [tag row]
+  (let [signatures (:graphden.packages.owned/native-signatures (meta (:base-fns ctx)))
+        [parent & others] (:parent-ids row)]
+    (when-not signatures
+      (throw (ex-info "Installed declarations are required" {:type :registry/unavailable})))
+    (boolean (and parent (empty? others) (contains? (:tags (get signatures parent)) (keyword tag))))))
 
 
 (defbase query-ref-many-owners
@@ -279,7 +273,7 @@
    :fn-impl-visible? {:impl fn-impl-visible? :share-read? true}
    :structured-input-contract {:impl structured-input-contract :taint-propagate? true}
    :all-rich-types all-rich-types
-   :fn-names-with-tag fn-names-with-tag
+   :sole-parent-tagged? sole-parent-tagged?
    :query-ref-many-owners query-ref-many-owners
    :value-kinds value-kinds
    :_apply-create-atomic {:impl _apply-create-atomic :taint-propagate? true}

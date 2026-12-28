@@ -253,7 +253,11 @@
   (let [id (random-uuid)
         signature {:fn-id id :collection-op :build-list :constructor-kind :lists :forwards-arg :items}
         constructors #(#'mounts/list-constructors (with-meta {} {::owned/native-signatures {id %}}))]
-    (is (= #{id} (constructors signature)))
+    (is (= {id :items} (constructors signature)))
+    (let [join {:fn-id id :collection-op :join-lists :args {:colls [:list [:list :any]]}}]
+      (is (= {id :colls} (constructors join)))
+      (is (empty? (constructors (dissoc join :args))))
+      (is (empty? (constructors (assoc join :fn-id (random-uuid))))))
     (doseq [bad [(assoc signature :fn-id (random-uuid)) (dissoc signature :collection-op)
                  (assoc signature :forwards-arg :other) (dissoc signature :constructor-kind)]]
       (is (empty? (constructors bad))))))
@@ -311,3 +315,12 @@
               method {:parent-ids []} loop-id {:parent-ids [loop-id]}}]
     (with-redefs [view/authorized-functions (fn [_ ids _] (select-keys rows ids))]
       (is (= #{leaf} (#'mounts/list-descendants nil nil #{leaf method loop-id} #{list-id}))))))
+
+
+(deftest joined-mounts-splice-groups-without-flattening-route-vectors
+  (let [first-route ["/a" {:get :a}]
+        second-route ["/b" {:get :b}]
+        tree {:join? true :children [{:group :first :children [{:target first-route}]}
+                                     {:group :empty :children []}
+                                     {:group :second :children [{:target second-route}]}]}]
+    (is (= [first-route second-route] (mounts/route-values tree :target)))))

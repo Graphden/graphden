@@ -24,12 +24,14 @@
 
 (defn- list-constructors
   [base]
-  (into #{} (keep (fn [[id signature]]
-                    (when (and (= id (:fn-id signature))
-                               (= :build-list (:collection-op signature))
-                               (= :lists (:constructor-kind signature))
-                               (= :items (:forwards-arg signature)))
-                      id)))
+  (into {} (keep (fn [[id signature]]
+                   (when (= id (:fn-id signature))
+                     (cond
+                       (and (= :build-list (:collection-op signature))
+                            (= :lists (:constructor-kind signature))
+                            (= :items (:forwards-arg signature))) [id :items]
+                       (and (= :join-lists (:collection-op signature))
+                            (= {:colls [:list [:list :any]]} (:args signature))) [id :colls]))))
         (::owned/native-signatures (meta base))))
 
 
@@ -41,10 +43,15 @@
   (context/reject! :unrecognized-route-mounts {:fn-id owner}))
 
 
-(defn- plain-row?
-  [{:keys [scope-path target-path] :as row}]
-  (and (empty? scope-path) (= 1 (count target-path))
+(defn- unconfigured-reference?
+  [{:keys [target-path] :as row}]
+  (and (= 1 (count target-path))
        (not-any? some? (map row [:public-name :resolver-fn-id :type-override-fn-id :required :terminal]))))
+
+
+(defn- plain-row?
+  [row]
+  (and (empty? (:scope-path row)) (unconfigured-reference? row)))
 
 
 (defn- items
@@ -53,7 +60,7 @@
         list-id (first (:parent-ids declaration))]
     (or (when (and (contains? constructors list-id)
                    (not-any? #(some? (get declaration %)) [:base-fn-id :return-type-fn-id :constraint :lambda-params]))
-          (constructor/bound-operands view by-owner owner list-id (ids/slot-id list-id :items)))
+          (constructor/bound-operands view by-owner owner list-id (ids/slot-id list-id (if (= :colls (get constructors list-id)) :colls :items))))
         (reject! owner))))
 
 
@@ -72,9 +79,14 @@
                   [group path lineage]
                   (when (or (contains? lineage group) (> (count path) 64)) (reject! group))
                   (let [{:keys [constructor-binding operands]} (items view by-owner group constructors)
+                        join? (= :colls (get constructors (first (get-in view [:fns group :parent-ids]))))
                         lineage (conj lineage group)]
                     (when (neg? (vswap! remaining - (count operands))) (reject! group))
-                    {:group group
+                    ;; A join can only splice verified route groups. A leaf
+                    ;; here would splice the path and method map separately.
+                    (when (and join? (not-every? #(contains? groups (:ref-fn-id %)) operands))
+                      (reject! group))
+                    {:group group :join? join?
                      :children (mapv (fn [{:keys [expression-kind id ref-fn-id value value-present]}]
                                        (let [address (conj path constructor-binding id)]
                                          (case expression-kind
@@ -91,16 +103,20 @@
    caller owns the branch snapshot and supplies one authorized leaf factory
    for each complete occurrence address."
   [tree invoke-leaf]
-  (letfn [(realize-items
+  (letfn [(realize-group
+            [{:keys [children join?]}]
+            (let [values (realize-items children)]
+              (if join? (into [] cat values) values)))
+          (realize-items
             [[item & more :as local-items]]
             (lazy-seq
               (when (seq local-items)
                 (cons (cond
-                        (:group item) (realize-items (:children item))
+                        (:group item) (realize-group item)
                         (contains? item :literal) (:literal item)
                         :else (invoke-leaf item))
                       (realize-items more)))))]
-    (realize-items (:children tree))))
+    (realize-group tree)))
 
 
 (defn- list-descendants
@@ -342,9 +358,9 @@
 
 
 (defn- whole-field
-  [analysis owner path]
+  [analysis owner scope path]
   (let [[route & others] (keep (fn [[names entry]]
-                                 (when (and (= [[owner []] path] (:address entry))
+                                 (when (and (= [[owner scope] path] (:address entry))
                                             (= :input-field (:kind entry)) (:whole-bindable? entry)) names))
                                (get-in analysis [:public-input :routes]))]
     (when-not (and (seq route) (empty? others)) (reject! owner))
@@ -355,17 +371,33 @@
   [ctx storage authorize! {:keys [router mount-binding mount-root groups bind-inputs application?]} backend]
   (let [{:keys [detached-binding] :as frozen} (view/collect-for-removal storage router mount-binding authorize!)
         binding (some-> detached-binding rows/normalize)]
-    (when-not (and binding (plain-row? binding) (= "ref" (:expression-kind binding))
+    (when-not (and binding (unconfigured-reference? binding) (= "ref" (:expression-kind binding))
                    (= mount-root (:ref-fn-id binding)))
       (reject! router))
     (let [execution (context/build-context (dissoc frozen :snapshot-id :detached-binding))
           {:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) execution router)
-          route (whole-field analysis router (:target-path binding))
+          route (whole-field analysis router (:scope-path binding) (:target-path binding))
           values (prepare storage mount-root groups authorize! (list-constructors (:base-fns ctx))
                           #(prepare-factory ctx storage authorize! % bind-inputs backend application?))
           compiled (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [router invoke])]
       #(runtime/with-fresh-call-cache
          (fn [] (runtime/execute compiled router (route-inputs route values)))))))
+
+
+(defn prepare-mounted-router
+  "Prepare a router with a single stored reference to its route collection.
+   Resolve the complete occurrence, including inherited ports, in the same
+   authorized snapshot used to compile the detached router."
+  [ctx router]
+  (source/with-snapshot
+    (:storage ctx)
+    (fn [storage authorize!]
+      (let [[row & others] (view/owner-bindings storage router authorize!)]
+        (when-not (and row (empty? others) (= "ref" (:expression-kind row)) (uuid? (:ref-fn-id row)))
+          (reject! router))
+        (compile-router ctx storage authorize!
+                        {:router router :mount-binding (:id row) :mount-root (:ref-fn-id row)
+                         :bind-inputs (constantly {})} nil)))))
 
 
 (defn prepare-router
@@ -487,7 +519,7 @@
                                      (assoc (or router-options stock) :bind-inputs (if query (partial backend-inputs storage-port query) (constantly {}))
                                             :application? (or (some? envelope-backend) (and stock? (not needs-backend?))))
                                      envelope-backend)
-        router-path (whole-field analysis handler [function-port])
+        router-path (whole-field analysis handler [] [function-port])
         request-path (application-request-path analysis handler)
         request-type (get-in analysis [:public-input :routes request-path :type])
         request-keys #{:request-method :uri :query-string :headers :body :async-channel}

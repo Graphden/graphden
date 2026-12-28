@@ -1,17 +1,16 @@
 (ns graphden.crud.typed-rename-reconstruction-test
-  "Stored rename views must retain their declared type when CRUD rebuilds
-   the fn-def for a check, independently of unrelated binding references."
+  "Public input names change independently of field, scope and type identities."
   (:require
     [cheshire.core :as json]
-    [clojure.test :refer [deftest is testing use-fixtures]]
+    [clojure.test :refer [deftest is use-fixtures]]
     [graphden.crud.type-check :as tc]
     [graphden.crud.types-api :as ta]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
-    [graphden.packages.export :as export]
-    [graphden.packages.records.parse :as parse]
+    [graphden.input.access :as access]
+    [graphden.input.rows :as rows]
     [graphden.storage.protocol.core :as sp]
     [graphden.types.core :as types]
     [graphden.types.diagnostics :as diag]))
@@ -20,178 +19,149 @@
 (use-fixtures :once (setup/create-container-fixture) exec/with-isolated-rich-types)
 
 
-(defn- renamed-child!
-  "A composed fn with an otherwise unbound :input renamed to typed :event.
-   Its type row is deliberately absent from parents, return and value refs."
-  [storage type-id]
-  (let [parent (setup/create-base-fn! storage "rename-source" :int)
-        source (setup/create-slot! storage "input" :any)
-        child (setup/create-composed-fn! storage "renamed-child" (:id parent))
-        view (sp/create-entity storage :slot
-                               {:name "event" :source-slot-id (:id source)
-                                :type-fn-id type-id :required true})]
-    (setup/attach-slot! storage (:id parent) (:id source) 0)
-    (setup/attach-slot! storage (:id child) (:id view) 0)
-    (sp/create-entity storage :binding {:fn-id (:id child) :slot-id (:id source)})
-    (registry/record-rich-types-raw! (:id parent) :rename-source
-                                     {:return :int :args {:input :any} :effects #{}})
-    child))
-
-
-(deftest primitive-type-on-renamed-slot-survives-recheck
-  (binding [diag/*diagnostics-override* (atom {})]
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [child (renamed-child! storage (get setup/primitive-fn-ids :text))]
-          (testing "reconstruction fetches a type referenced only by a rename view"
-            (is (= {:input {:as :event :type :text}}
-                   (:args (tc/reconstruct-fn-def storage (:id child))))))
-          (testing "the public recheck records the narrowed argument, not :any"
-            (is (nil? (tc/type-check-fn-after-mutation! storage (:id child))))
-            (is (= :text (get-in (registry/rich-type-of-id (:id child))
-                                 [:args :event])))))
-        (finally (sp/close storage))))))
-
-
-(deftest namespaced-rename-type-keeps-its-identity
-  (binding [diag/*diagnostics-override* (atom {})
-            types/*type-aliases-override* (atom {})]
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [left (sp/create-entity storage :ns {:name "left"})
-              right (sp/create-entity storage :ns {:name "right"})
-              _ (sp/create-entity storage :fn
-                                  {:name "event" :namespace-id (:id left)
-                                   :constraint {:kind :int}})
-              right-type (sp/create-entity storage :fn
-                                           {:name "event" :namespace-id (:id right)
-                                            :constraint {:kind :text}})
-              child (renamed-child! storage (:id right-type))]
-          ;; A bare-name lookup would pick the wrong alias. The stored UUID
-          ;; unambiguously names right/event regardless of registry order.
-          (types/register-type-alias! :event {:kind :int})
-          (types/register-type-alias! :left/event {:kind :int})
-          (types/register-type-alias! :right/event {:kind :text})
-          (is (= {:input {:as :event :type :right/event}}
-                 (:args (tc/reconstruct-fn-def storage (:id child)))))
-          (is (nil? (tc/type-check-fn-after-mutation! storage (:id child))))
-          (is (= {:kind :text}
-                 (types/resolve-alias
-                   (get-in (registry/rich-type-of-id (:id child)) [:args :event])))))
-        (finally (sp/close storage))))))
-
-
-(deftest declared-return-type-retains-its-namespace
-  (binding [diag/*diagnostics-override* (atom {})
-            types/*type-aliases-override* (atom {})]
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [left (sp/create-entity storage :ns {:name "left"})
-              right (sp/create-entity storage :ns {:name "right"})
-              _ (sp/create-entity storage :fn
-                                  {:name "result" :namespace-id (:id left)
-                                   :constraint {:payload :int}})
-              right-type (sp/create-entity storage :fn
-                                           {:name "result" :namespace-id (:id right)
-                                            :constraint {:payload :text}})
-              base (setup/create-base-fn! storage "return-source" :any)
-              slot (setup/create-slot! storage "value" :any)
-              child (sp/create-entity storage :fn
-                                      {:name "declared-return" :parent-ids [(:id base)]
-                                       :return-type-fn-id (:id right-type)})]
-          (setup/attach-slot! storage (:id base) (:id slot) 0)
-          (setup/bind-value! storage (:id child) (:id slot) {:payload "ok"})
-          (registry/record-rich-types-raw! (:id base) :return-source
-                                           {:return 'a :args {:value 'a} :effects #{}})
-          (types/register-type-alias! :result {:payload :int})
-          (types/register-type-alias! :left/result {:payload :int})
-          (types/register-type-alias! :right/result {:payload :text})
-          (is (= :right/result (:return-type (tc/reconstruct-fn-def storage (:id child)))))
-          (is (nil? (tc/type-check-fn-after-mutation! storage (:id child))))
-          (is (= {:payload :text}
-                 (types/resolve-alias (:return (registry/rich-type-of-id (:id child)))))))
-        (finally (sp/close storage))))))
-
-
-(deftest materialized-type-namespace-keeps-the-registration-contract
+(defn- with-editor
+  [test-fn]
   (binding [diag/*diagnostics-override* (atom {})
             types/*type-aliases-override* (atom {})
             cr/*per-org-aliases-override* (atom {})]
     (let [storage (setup/create-test-storage)]
-      (try
-        (let [nsp (sp/create-entity storage :ns {:name "versioned@1-2-0"})
-              type-row (sp/create-entity storage :fn
-                                         {:name "result" :namespace-id (:id nsp)
-                                          :element-fn-id (get setup/primitive-fn-ids :int)})
-              base (setup/create-base-fn! storage "version-source" :any)
-              slot (setup/create-slot! storage "value" :any)
-              child (sp/create-entity storage :fn
-                                      {:name "version-child" :parent-ids [(:id base)]
-                                       :return-type-fn-id (:id type-row)})
-              view (sp/create-entity storage :slot
-                                     {:name "event" :source-slot-id (:id slot)
-                                      :type-fn-id (:id type-row)})]
-          (setup/attach-slot! storage (:id base) (:id slot) 0)
-          (setup/attach-slot! storage (:id child) (:id view) 0)
-          (sp/create-entity storage :binding {:fn-id (:id child) :slot-id (:id slot)})
-          (registry/record-rich-types-raw! (:id base) :version-source
-                                           {:return 'a :args {:value 'a} :effects #{}})
-          (cr/refresh-type-registries-from-storage! (exec/create-context {:storage storage}))
-          (testing "storage registration retains bare compatibility and the exact canonical alias"
-            (is (= [:list :int] (types/resolve-alias :result)))
-            (is (types/alias-registered? (keyword "versioned@1-2-0" "result"))))
-          (testing "both type references retain the registered namespace identity"
-            (is (= {:return-type (keyword "versioned@1-2-0" "result")
-                    :args {:value {:as :event :type (keyword "versioned@1-2-0" "result")}}}
-                   (select-keys (tc/reconstruct-fn-def storage (:id child))
-                                [:return-type :args]))))
-          (is (nil? (tc/type-check-fn-after-mutation! storage (:id child))))
-          (is (= [:list :int]
-                 (types/resolve-alias
-                   (get-in (registry/rich-type-of-id (:id child)) [:args :event])))))
-        (finally (sp/close storage))))))
+      (try (test-fn (setup/default-registry-ctx storage))
+           (finally (sp/close storage))))))
 
 
-(deftest anonymous-callable-rename-survives-source-wire-and-stored-recheck
-  (doseq [shape [[:fn {:x :int} :int]
-                 [:fn {} :int #{:db}]
-                 [:fn {} :int #{} #{}]
+(defn- record!
+  [storage data fields]
+  (let [row (sp/create-entity storage :fn data)]
+    (doseq [[position field] (map-indexed vector fields)]
+      (setup/attach-slot! storage (:id row) (:id field) position))
+    row))
+
+
+(defn- child!
+  [storage parent data]
+  (let [id (random-uuid)
+        input (or (:input-type-fn-id parent) (:id parent))]
+    (binding [access/*package-input-types* {id input}]
+      (sp/create-entity storage :fn (assoc data :id id :parent-ids [(:id parent)] :input-type-fn-id input)))))
+
+
+(defn- checked-signature
+  [{:keys [storage] :as ctx} owner]
+  (let [result (tc/type-check-fn-and-dependents! ctx storage (:id owner))]
+    (is (nil? result) (pr-str result))
+    (registry/rich-type-of-id (:id owner))))
+
+
+(defn- renamed-child!
+  [storage type-id]
+  (let [field (setup/create-slot! storage "input" type-id)
+        source (record! storage {:name "rename-source"} [field])
+        child (child! storage source {:name "renamed-child"})
+        row (setup/create-input! storage (:id child) [(:id field)] {:public-name "event"})]
+    {:child child :field field :row row :source source}))
+
+
+(deftest primitive-type-on-renamed-slot-survives-recheck
+  (with-editor
+    (fn [{:keys [storage] :as ctx}]
+      (let [{:keys [child field row]} (renamed-child! storage :any)
+            override (get setup/primitive-fn-ids :text)]
+        (setup/create-input! storage (:id child) [(:id field)] {:type-override-fn-id override})
+        (is (= {:event :text} (:args (checked-signature ctx child))))
+        (is (= [(:id field)] (:target-path (rows/normalize (sp/read-entity storage :input-binding (:id row))))))
+        (is (= "input" (:name (sp/read-entity storage :slot (:id field)))))
+        (setup/bind-value! storage (:id child) (:id field) "ready")
+        (is (= {} (:args (checked-signature ctx child))))))))
+
+
+(defn- namespaced-records!
+  [storage field-name type-name]
+  (mapv (fn [namespace-name type]
+          (let [nsp (sp/create-entity storage :ns {:name namespace-name})
+                field (setup/create-slot! storage field-name type)]
+            (record! storage {:name type-name :namespace-id (:id nsp)} [field])))
+        ["left" "right"] [:int :text]))
+
+
+(deftest namespaced-rename-type-keeps-its-identity
+  (with-editor
+    (fn [{:keys [storage] :as ctx}]
+      (let [[left right] (namespaced-records! storage "kind" "event")
+            {:keys [child field]} (renamed-child! storage (:id right))]
+        (is (not= (:id left) (:id right)))
+        (is (= (:id right) (:type-fn-id (sp/read-entity storage :slot (:id field)))))
+        (is (= {:event {:kind :text}} (:args (checked-signature ctx child))))))))
+
+
+(deftest declared-return-type-retains-its-namespace
+  (with-editor
+    (fn [{:keys [storage] :as ctx}]
+      (let [[left right] (namespaced-records! storage "payload" "result")
+            field (setup/create-slot! storage "payload" :text)
+            source (record! storage {:name "return-source"} [field])
+            child (child! storage source {:name "declared-return" :return-type-fn-id (:id right)})]
+        (setup/bind-value! storage (:id child) (:id field) "ok")
+        (is (not= (:id left) (:id right)))
+        (is (= (:id right) (:return-type-fn-id (sp/read-entity storage :fn (:id child)))))
+        (is (= {:payload :text} (:return (checked-signature ctx child))))))))
+
+
+(deftest materialized-type-namespace-keeps-the-registration-contract
+  (with-editor
+    (fn [{:keys [storage] :as ctx}]
+      (let [nsp (sp/create-entity storage :ns {:name "versioned@1-2-0"})
+            type-row (sp/create-entity storage :fn
+                                       {:name "result" :namespace-id (:id nsp)
+                                        :element-fn-id (get setup/primitive-fn-ids :int)})
+            {:keys [child field]} (renamed-child! storage (:id type-row))]
+        (cr/refresh-type-registries-from-storage! ctx)
+        (is (types/alias-registered? (keyword "versioned@1-2-0" "result")))
+        (is (= (:id type-row) (:type-fn-id field)))
+        (is (= {:event [:list :int]} (:args (checked-signature ctx child))))))))
+
+
+(deftest anonymous-callable-rename-survives-wire-and-stored-recheck
+  (doseq [shape [[:fn {:item :int} :int #{} #{:jvm-server}]
                  [:fn {} [:list [:map :text :int]] #{:db} #{:browser-main}]
-                 [:fn {} :int :any [:execution-var 'E]]
                  [:map :keyword [:fn {} :int #{} #{:browser-main}]]
-                 [:list [:map :keyword [:fn {} :int #{:db} [:execution-var 'E]]]]
-                 [:list [:map :keyword [:fn (array-map :z :int :a :text)
-                                        (array-map :z :int :a :text) #{:db :network}
-                                        #{:jvm-server :browser-main}]]]]]
-    (binding [diag/*diagnostics-override* (atom {})]
-      (let [storage (setup/create-test-storage)]
-        (try
-          (let [rows (parse/parse-module
-                       [{:name :wire-source :namespace "wire"
-                         :args {:callback {:type shape}} :return-type :int}])
-                source-type (first (filter #(= shape (:constraint %)) rows))
-                ;; Exercise the public wire decoder before persistence; its
-                ;; output must keep the source shape's anonymous row identity.
-                decoded (ta/json->type (json/parse-string (json/generate-string shape)))
-                stored-type (sp/create-entity storage :fn
-                                              (-> source-type (dissoc :kind)
-                                                  (assoc :constraint decoded)))
-                child (renamed-child! storage (:id stored-type))]
-            (is (= (:id source-type) (:id stored-type)))
-            (is (= {:input {:as :event :type shape}}
-                   (:args (tc/reconstruct-fn-def storage (:id child)))))
-            (is (nil? (tc/type-check-fn-after-mutation! storage (:id child))))
-            ;; The checker view canonicalizes legacy callable signatures;
-            ;; source/storage payloads and identity below stay historical.
-            (is (= (get {[:fn {:x :int} :int] [:fn {:x :int} :int :any :unknown]
-                         [:fn {} :int #{:db}] [:fn {} :int #{:db} :unknown]}
-                        shape shape)
-                   (get-in (registry/rich-type-of-id (:id child)) [:args :event])))
-            (is (= (:id source-type)
-                   (:id (sp/read-entity storage :fn (:id source-type)))))
-            (let [stored-shape (:constraint (sp/read-entity storage :fn (:id source-type)))
-                  read-rows (mapv #(cond-> % (= (:id source-type) (:id %)) (assoc :constraint stored-shape)) rows)
-                  reimported (parse/parse-module (export/records->fn-defs read-rows))]
-              (is (= shape stored-shape))
-              (is (= (set (map :id rows)) (set (map :id reimported))))))
-          (finally (sp/close storage)))))))
+                 [:list [:map :keyword [:fn {:input :text} :int #{:db :network} #{:jvm-server :browser-main}]]]]]
+    (with-editor
+      (fn [{:keys [storage] :as ctx}]
+        (let [decoded (ta/json->type (json/parse-string (json/generate-string shape)))
+              stored (sp/create-entity storage :fn {:constraint decoded})
+              {:keys [child field]} (renamed-child! storage (:id stored))]
+          (is (= shape decoded))
+          (is (= (:id stored) (:type-fn-id field)))
+          (is (= shape (:constraint (sp/read-entity storage :fn (:id stored)))))
+          (is (= {:event shape} (:args (checked-signature ctx child)))))))))
+
+
+(deftest inherited-name-can-be-overridden-at-one-leaf
+  (with-editor
+    (fn [{:keys [storage] :as ctx}]
+      (let [{:keys [child field]} (renamed-child! storage :text)
+            left (child! storage child {:name "left-use"})
+            right (child! storage child {:name "right-use"})]
+        (setup/create-input! storage (:id left) [(:id field)] {:public-name "message"})
+        (is (= {:message :text} (:args (checked-signature ctx left))))
+        (is (= {:event :text} (:args (checked-signature ctx right))))
+        (is (= {:event :text} (:args (checked-signature ctx child))))))))
+
+
+(deftest repeated-reference-names-are-local-to-their-occurrences
+  (with-editor
+    (fn [{:keys [storage] :as ctx}]
+      (let [field (setup/create-slot! storage "input" :text)
+            source (record! storage {:name "message"} [field])
+            producer (child! storage source {:name "producer" :return-type-fn-id (:id source)})
+            left (setup/create-slot! storage "left" (:id source))
+            right (setup/create-slot! storage "right" (:id source))
+            container (record! storage {:name "pair"} [left right])
+            consumer (child! storage container {:name "consumer"})]
+        (doseq [[target label] [[left "start"] [right "end"]]]
+          (let [edge (setup/bind-ref! storage (:id consumer) (:id target) (:id producer))]
+            (setup/create-input! storage (:id consumer) [(:id field)]
+                                 {:scope-path [(:id edge)] :public-name label})))
+        (is (= {:left {:start :text} :right {:end :text}}
+               (:args (checked-signature ctx consumer))))
+        (is (= {:input :text} (:args (checked-signature ctx producer))))))))

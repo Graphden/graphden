@@ -1,9 +1,5 @@
 (ns ^:serial graphden.crud.type-check-test
-  "Tests for `graphden.crud.type-check` — the save-time type guards
-   and type-row chain walkers behind the web/crud endpoints.
-
-   `rich-type-from-row` is pure (no fixture); the rest reconstruct
-   EDN-shape fn-defs from DB rows, so they use the shared container."
+  "Stored type resolution, structured input signatures and mutation diagnostics."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.crud.type-check :as tc]
@@ -13,6 +9,8 @@
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
     [graphden.input.access :as access]
+    [graphden.input.references :as refs]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.types.diagnostics :as diag]
@@ -187,354 +185,187 @@
         (finally (sp/close storage))))))
 
 
-;; reconstruct-fn-def
-;; ============================================================================
-
-(deftest reconstruct-fn-def-test
-  (testing "a base-fn (no parents) → nil — nothing to type-check"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [base (setup/create-base-fn! storage "rfd-base")]
-          (is (nil? (tc/reconstruct-fn-def storage (:id base)))))
-        (finally (sp/close storage)))))
-
-  (testing "single-parent composed fn with a value binding"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [base  (setup/create-base-fn! storage "rfd-add")
-              slot  (setup/create-slot! storage "a" :int)
-              _     (setup/attach-slot! storage (:id base) (:id slot) 0)
-              child (setup/create-composed-fn! storage "rfd-add-5" (:id base))
-              _     (setup/bind-value! storage (:id child) (:id slot) 5)
-              fd    (tc/reconstruct-fn-def storage (:id child))]
-          (is (= :rfd-add-5 (:name fd)))
-          (is (= :rfd-add (:parent fd)))
-          (is (= {:a {:value 5}} (:args fd))))
-        (finally (sp/close storage)))))
-
-  (testing "a type-only binding preserves its narrowing without a rename or value"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [base (setup/create-base-fn! storage "rfd-typed")
-              slot (setup/create-slot! storage "value" :text)
-              _ (setup/attach-slot! storage (:id base) (:id slot) 0)
-              target (setup/create-base-fn! storage "rfd-narrow")
-              child (setup/create-composed-fn! storage "rfd-typed-child" (:id base))]
-          (sp/create-entity storage :binding {:id (random-uuid) :fn-id (:id child)
-                                              :slot-id (:id slot)
-                                              :type-override-fn-id (:id target)})
-          (is (= {:value {:type (keyword "" "rfd-narrow")}}
-                 (:args (tc/reconstruct-fn-def storage (:id child))))))
-        (finally (sp/close storage)))))
-
-  (testing "an owned typed free argument survives reconstruction without a binding"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [base (setup/create-base-fn! storage "rfd-free-parent")
-              child (setup/create-composed-fn! storage "rfd-free-child" (:id base))
-              slot (setup/create-slot! storage "extra" :int)]
-          (setup/attach-slot! storage (:id child) (:id slot) 0)
-          (is (= {:extra {:type :int}}
-                 (:args (tc/reconstruct-fn-def storage (:id child))))))
-        (finally (sp/close storage)))))
-
-  (testing "an unbound inherited type view keeps its source and narrowed type"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [base (setup/create-base-fn! storage "rfd-view-parent")
-              source (setup/create-slot! storage "handlers" :any)
-              _ (setup/attach-slot! storage (:id base) (:id source) 0)
-              child (setup/create-composed-fn! storage "rfd-view-child" (:id base))
-              view (sp/create-entity storage :slot
-                                     {:name "handlers"
-                                      :source-slot-id (:id source)
-                                      :type-fn-id (ids/primitive-fn-id :int)})]
-          (setup/attach-slot! storage (:id child) (:id view) 0)
-          (is (= {:handlers {:as :handlers :type :int}}
-                 (:args (tc/reconstruct-fn-def storage (:id child))))))
-        (finally (sp/close storage)))))
-
-  (testing "a checked structured projection supplies the renamed membership as well as the binding"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [base (setup/create-base-fn! storage "rfd-structured-parent")
-              source (setup/create-slot! storage "handlers" :any)
-              _ (setup/attach-slot! storage (:id base) (:id source) 0)
-              descriptor (setup/create-base-fn! storage "rfd-structured-input")
-              id (random-uuid)
-              child (binding [access/*package-input-types* {id (:id descriptor)}]
-                      (sp/create-entity storage :fn {:id id :name "rfd-structured-child" :parent-ids [(:id base)]
-                                                     :input-type-fn-id (:id descriptor)}))
-              view (sp/create-entity storage :slot {:name "callbacks" :source-slot-id (:id source)
-                                                    :type-fn-id (ids/primitive-fn-id :int)})
-              member (setup/attach-slot! storage (:id descriptor) (:id view) 0)
-              projected {:fn-slots [(assoc member :fn-id (:id child))]
-                         :bindings [{:id (random-uuid) :fn-id (:id child) :slot-id (:id source) :value-present false}]}]
-          (is (= {:handlers {:as :callbacks :type :int}}
-                 (:args (#'tc/reconstruct-fn-def* storage (:id child) nil (constantly projected))))))
-        (finally (sp/close storage)))))
-
-  (testing "ref binding surfaces as the bound fn's name keyword"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [base   (setup/create-base-fn! storage "rfd-host")
-              slot   (setup/create-slot! storage "h" :int)
-              _      (setup/attach-slot! storage (:id base) (:id slot) 0)
-              target (setup/create-base-fn! storage "rfd-target")
-              child  (setup/create-composed-fn! storage "rfd-uses-ref" (:id base))
-              _      (setup/bind-ref! storage (:id child) (:id slot) (:id target))
-              fd     (tc/reconstruct-fn-def storage (:id child))]
-          (is (= {:h :rfd-target} (:args fd))))
-        (finally (sp/close storage)))))
-
-  (testing "list binding surfaces as a vector of item shapes"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [base  (setup/create-base-fn! storage "rfd-listhost")
-              slot  (setup/create-slot! storage "xs" :int)
-              _     (setup/attach-slot! storage (:id base) (:id slot) 0)
-              child (setup/create-composed-fn! storage "rfd-list" (:id base))
-              b     (sp/create-entity storage :binding
-                                      {:fn-id (:id child) :slot-id (:id slot)})
-              _     (sp/create-entity storage :binding-list-item
-                                      {:binding-id (:id b) :position 0 :value 1})
-              _     (sp/create-entity storage :binding-list-item
-                                      {:binding-id (:id b) :position 1 :value 2})
-              fd    (tc/reconstruct-fn-def storage (:id child))]
-          (is (= {:xs [{:value 1 :literal? false}
-                       {:value 2 :literal? false}]}
-                 (:args fd))))
-        (finally (sp/close storage)))))
-
-  (testing "multi-inheritance composed fn → :parents vector"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [p1    (setup/create-base-fn! storage "rfd-p1")
-              p2    (setup/create-base-fn! storage "rfd-p2")
-              child (sp/create-entity storage :fn
-                                      {:name "rfd-mi"
-                                       :parent-ids [(:id p1) (:id p2)]})
-              fd    (tc/reconstruct-fn-def storage (:id child))]
-          (is (= [:rfd-p1 :rfd-p2] (:parents fd)))
-          (is (nil? (:parent fd))))
-        (finally (sp/close storage))))))
+(defn- record!
+  "A record type is its own constructor and supplies its declared input fields."
+  [storage data fields]
+  (let [row (sp/create-entity storage :fn data)]
+    (doseq [[position field] (map-indexed vector fields)]
+      (setup/attach-slot! storage (:id row) (:id field) position))
+    row))
 
 
-;; A parent living in a depth-3 namespace. The ns rows the reconstruct
-;; batch-reads were only the fns' OWN namespaces, so a missing
-;; grandparent contributed just its `:name` and the walk stopped:
-;; `my.app.utils/helper` came out as `:app.utils/helper`, the registry
-;; (bare + FULL qualified keys only) missed it, and `check-fn-def!`
-;; skipped the fn silently — no diagnostic for an ill-typed binding.
-(defn- deep-ns-parent!
-  "`<prefix>-a.<prefix>-b.<prefix>-c` ns chain + a base fn `<prefix>-helper`
-   in the leaf, with an `:int` slot `a`, registered like the sync path
-   (qualified key from `:namespace`). Returns `{:base :slot :ns-path}`."
-  [storage prefix]
-  (let [a     (sp/create-entity storage :ns {:name (str prefix "-a")})
-        b     (sp/create-entity storage :ns {:name (str prefix "-b") :parent-id (:id a)})
-        c     (sp/create-entity storage :ns {:name (str prefix "-c") :parent-id (:id b)})
-        path  (str prefix "-a." prefix "-b." prefix "-c")
-        base  (sp/create-entity storage :fn
-                                {:name (str prefix "-helper")
-                                 :namespace-id (:id c)
-                                 :parent-ids nil
-                                 :return-type-fn-id (:id (setup/create-base-fn! storage (str prefix "-rt")))})
-        slot  (setup/create-slot! storage "a" :int)]
-    (setup/attach-slot! storage (:id base) (:id slot) 0)
-    {:base base :slot slot :ns-path path}))
+(defn- callable!
+  [storage input data]
+  (let [id (random-uuid)]
+    (binding [access/*package-input-types* {id (:id input)}]
+      (sp/create-entity storage :fn (assoc data :id id :input-type-fn-id (:id input))))))
 
 
-(deftest reconstruct-fn-def-deep-namespace-parent-test
+(defn- child!
+  [storage parent name]
+  (callable! storage {:id (or (:input-type-fn-id parent) (:id parent))}
+             {:name name :parent-ids [(:id parent)]}))
+
+
+(defn- replace-value!
+  [storage {:keys [fn-id id]} value]
+  (access/with-binding-write fn-id id
+                             #(sp/update-entity storage :input-binding id {:value value})))
+
+
+(defn- recheck
+  [ctx row]
+  (tc/type-check-fn-and-dependents! ctx (:storage ctx) (:id row)))
+
+
+(defn- signature
+  [row]
+  (registry/rich-type-of-id (:id row)))
+
+
+(deftest stored-input-signature-preserves-free-fields-and-literal-types
   (let [storage (setup/create-test-storage)]
     (try
-      (let [{:keys [base slot ns-path]} (deep-ns-parent! storage "rfdns")
-            child (setup/create-composed-fn! storage "rfdns-child" (:id base))
-            _     (setup/bind-value! storage (:id child) (:id slot) 5)]
-        (testing "the parent's full dotted path is emitted, not a suffix"
-          (is (= (keyword ns-path "rfdns-helper")
-                 (:parent (tc/reconstruct-fn-def storage (:id child)))))))
+      (let [ctx (setup/default-registry-ctx storage)
+            a (setup/create-slot! storage "a" :int)
+            value (setup/create-slot! storage "value" :any)
+            sequence-type (sp/create-entity storage :fn {:name "integers" :element-fn-id (ids/primitive-fn-id :int)})
+            xs (setup/create-slot! storage "xs" (:id sequence-type))
+            source (record! storage {:name "input-fields"} [a value xs])
+            child (child! storage source "typed-child")]
+        (is (nil? (recheck ctx source)))
+        (is (nil? (recheck ctx child)))
+        (is (= {:a :int :value :any :xs [:list :int]} (:args (signature child))))
+        (setup/create-input! storage (:id child) [(:id value)]
+                             {:type-override-fn-id (ids/primitive-fn-id :text)})
+        (setup/bind-value! storage (:id child) (:id a) 5)
+        (let [literal (setup/bind-value! storage (:id child) (:id xs) [1 2])]
+          (is (nil? (recheck ctx child)))
+          (is (= {:value :text} (:args (signature child))))
+          (is (= [1 2] (:value (sp/read-entity storage :input-binding (:id literal)))))))
       (finally (sp/close storage)))))
 
 
-(deftest type-check-deep-namespace-parent-test
-  (testing "an ill-typed binding on a child of a depth-3-ns fn is diagnosed"
-    (binding [diag/*diagnostics-override* (atom {})]
-      (let [storage (setup/create-test-storage)]
-        (try
-          (let [{:keys [base slot ns-path]} (deep-ns-parent! storage "tcdns")
-                _     (registry/record-rich-types-raw!
-                        (:id base) :tcdns-helper
-                        {:return :int :args {:a :int} :effects #{}
-                         :namespace ns-path})
-                ;; A same-named fn elsewhere owns the BARE key — the
-                ;; editor-world duplicate that makes only the qualified
-                ;; key precise.
-                _     (registry/record-rich-types-raw!
-                        (random-uuid) :tcdns-helper
-                        {:return :int :args {} :effects #{} :namespace "tcdns-other"})
-                child (setup/create-composed-fn! storage "tcdns-child" (:id base))
-                _     (setup/bind-value! storage (:id child) (:id slot) "hello")
-                rej   (tc/type-check-fn-after-mutation! storage (:id child))]
-            (is (= {:expected :int :actual :text :arg-name :a}
-                   (select-keys (:diagnostic rej) [:expected :actual :arg-name]))))
-          (finally (sp/close storage)))))))
+(deftest child-declaration-and-diamond-inheritance-share-a-single-field-identity
+  (let [storage (setup/create-test-storage)]
+    (try
+      (let [ctx (setup/default-registry-ctx storage)
+            shared (setup/create-slot! storage "shared" :text)
+            extra (setup/create-slot! storage "extra" :int)
+            source (record! storage {:name "diamond-root"} [shared])
+            left (child! storage source "diamond-left")
+            right (child! storage source "diamond-right")
+            local (record! storage {:name "local-fields"} [extra])
+            child (callable! storage local {:name "diamond" :parent-ids [(:id left) (:id right)]})]
+        (is (nil? (recheck ctx child)))
+        (is (= {:shared :text :extra :int} (:args (signature child))))
+        (setup/bind-value! storage (:id child) (:id shared) "ready")
+        (is (nil? (recheck ctx child)))
+        (is (= {:extra :int} (:args (signature child)))))
+      (finally (sp/close storage)))))
 
 
-;; The parent is itself EDITOR-created (never synced): its registry entry
-;; comes from its own post-write check, which must dual-key it under the
-;; qualified name too — else every child's qualified parent lookup misses
-;; and the child's check is skipped.
-(deftest type-check-editor-parent-in-namespace-test
-  (testing "a child of an editor-created fn in a namespace is still checked"
-    (binding [diag/*diagnostics-override* (atom {})]
-      (let [storage (setup/create-test-storage)]
-        (try
-          (let [{:keys [base slot ns-path]} (deep-ns-parent! storage "tcedp")
-                _      (registry/record-rich-types-raw!
-                         (:id base) :tcedp-helper
-                         {:return :int :args {:a :int} :effects #{}
-                          :namespace ns-path})
-                leaf   (:namespace-id base)
-                mid    (sp/create-entity storage :fn
-                                         {:name "tcedp-mid" :namespace-id leaf
-                                          :parent-ids [(:id base)]})
-                _      (is (nil? (tc/type-check-fn-after-mutation! storage (:id mid))))
-                child  (setup/create-composed-fn! storage "tcedp-child" (:id mid))
-                _      (setup/bind-value! storage (:id child) (:id slot) "hello")
-                rej    (tc/type-check-fn-after-mutation! storage (:id child))]
-            (is (= {:expected :int :actual :text :arg-name :a}
-                   (select-keys (:diagnostic rej) [:expected :actual :arg-name]))))
-          (finally (sp/close storage)))))))
-
-
-;; ============================================================================
-;; type-check-fn-after-mutation!
-;; ============================================================================
-
-(deftest type-check-fn-after-mutation-test
-  (testing "a base-fn short-circuits to nil (no parents → nothing to check)"
+(deftest qualified-editor-parent-keeps-its-identity-and-checks-descendants
+  (binding [diag/*diagnostics-override* (atom {})]
     (let [storage (setup/create-test-storage)]
       (try
-        (let [base (setup/create-base-fn! storage "tcfam-base-only")]
-          (is (nil? (tc/type-check-fn-after-mutation! storage (:id base)))))
-        (finally (sp/close storage)))))
-
-  (testing "a well-typed composed fn passes (returns nil)"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [base  (setup/create-base-fn! storage "tcfam-base")
-              slot  (setup/create-slot! storage "a" :int)
-              _     (setup/attach-slot! storage (:id base) (:id slot) 0)
-              _     (registry/record-rich-types-raw!
-                      :tcfam-base {:return :int :args {:a :int} :effects #{}})
-              child (setup/create-composed-fn! storage "tcfam-child" (:id base))
-              _     (setup/bind-value! storage (:id child) (:id slot) 5)]
-          (is (nil? (tc/type-check-fn-after-mutation! storage (:id child)))))
+        (let [ctx (setup/default-registry-ctx storage)
+              top (sp/create-entity storage :ns {:name "company"})
+              mid (sp/create-entity storage :ns {:name "app" :parent-id (:id top)})
+              leaf (sp/create-entity storage :ns {:name "utils" :parent-id (:id mid)})
+              field (setup/create-slot! storage "a" :int)
+              source (record! storage {:name "source"} [field])
+              parent (callable! storage source {:name "helper" :namespace-id (:id leaf) :parent-ids [(:id source)]})
+              child (child! storage parent "namespaced-child")]
+          (is (nil? (recheck ctx parent)))
+          (is (= (:id parent) (:fn-id (registry/rich-type-of :company.app.utils/helper))))
+          (registry/record-rich-types-raw! (random-uuid) :helper
+                                           {:args {:a :text} :return :text :namespace "other"})
+          (setup/bind-value! storage (:id child) (:id field) "wrong")
+          (is (= :types/check-failed (get-in (recheck ctx child) [:diagnostic :type])))
+          (is (= {:a :int} (:args (signature parent)))))
         (finally (sp/close storage))))))
 
 
-;; ============================================================================
-;; Phase 0+1 — structured diagnostics + the per-branch store
-;; ============================================================================
-
 (deftest structured-diagnostic-on-mutation-test
-  (testing "a broken mutation records a structured diagnostic; fixing clears it"
-    (binding [diag/*diagnostics-override* (atom {})]
-      (let [storage (setup/create-test-storage)]
-        (try
-          (let [base  (setup/create-base-fn! storage "diagfam-base")
-                slot  (setup/create-slot! storage "a" :int)
-                _     (setup/attach-slot! storage (:id base) (:id slot) 0)
-                _     (registry/record-rich-types-raw!
-                        :diagfam-base {:return :int :args {:a :int} :effects #{}})
-                child (setup/create-composed-fn! storage "diagfam-child" (:id base))
-                bind  (setup/bind-value! storage (:id child) (:id slot) "hello")
-                rej   (tc/type-check-fn-after-mutation! storage (:id child))]
-            ;; Phase 0 — the rejection map keeps :reason (message string)
-            ;; and adds the cleaned structured ex-data under :diagnostic.
-            (is (some? rej))
-            (is (string? (:reason rej)))
-            (is (= :int (get-in rej [:diagnostic :expected])))
-            (is (= :text (get-in rej [:diagnostic :actual])))
-            (is (= :a (get-in rej [:diagnostic :arg-name])))
-            (is (string? (get-in rej [:diagnostic :message])))
-            ;; Phase 1 — the same diagnostic landed in the store under
-            ;; the storage's branch (nil = unversioned/base storage).
-            (is (= [(:diagnostic rej)]
-                   (diag/errors-for-fn nil (:id child))))
-            (is (= 1 (diag/error-count nil)))
-            ;; Fix the binding → re-check passes → entry cleared.
-            (sp/update-entity storage :binding (:id bind) {:value 5})
-            (is (nil? (tc/type-check-fn-after-mutation! storage (:id child))))
-            (is (nil? (diag/errors-for-fn nil (:id child))))
-            (is (zero? (diag/error-count nil))))
-          (finally (sp/close storage)))))))
+  (binding [diag/*diagnostics-override* (atom {})]
+    (let [storage (setup/create-test-storage)]
+      (try
+        (let [ctx (setup/default-registry-ctx storage)
+              field (setup/create-slot! storage "a" :int)
+              source (record! storage {:name "check-source"} [field])
+              child (child! storage source "check-child")
+              row (setup/bind-value! storage (:id child) (:id field) "private literal")
+              {:keys [diagnostic reason]} (recheck ctx child)]
+          (is (= :types/check-failed (:type diagnostic)))
+          (is (string? reason))
+          (is (string? (:message diagnostic)))
+          (is (not (re-find #"private literal" (pr-str diagnostic))))
+          (is (= [diagnostic] (diag/errors-for-fn nil (:id child))))
+          (is (= 1 (diag/error-count nil)))
+          (replace-value! storage row 5)
+          (is (nil? (recheck ctx child)))
+          (is (= {} (:args (signature child))))
+          (is (nil? (diag/errors-for-fn nil (:id child))))
+          (is (zero? (diag/error-count nil))))
+        (finally (sp/close storage))))))
 
 
 (deftest diagnostics-branch-scoping-test
-  (testing "a versioned storage records under ITS branch, absent elsewhere"
-    (binding [diag/*diagnostics-override* (atom {})]
-      (let [vstorage (setup/create-versioned-test-storage)]
-        (try
-          (let [branch-a (vs/current-branch-id vstorage)
-                base  (setup/create-base-fn! vstorage "diagbr-base")
-                slot  (setup/create-slot! vstorage "n" :int)
-                _     (setup/attach-slot! vstorage (:id base) (:id slot) 0)
-                _     (registry/record-rich-types-raw!
-                        :diagbr-base {:return :int :args {:n :int} :effects #{}})
-                child (setup/create-composed-fn! vstorage "diagbr-child" (:id base))
-                _     (setup/bind-value! vstorage (:id child) (:id slot) "nope")
-                rej   (tc/type-check-fn-after-mutation! vstorage (:id child))]
-            (is (some? rej))
-            (is (some? branch-a))
-            ;; Recorded under branch A (the wrapper's branch)…
-            (is (= [(:diagnostic rej)]
-                   (diag/errors-for-fn branch-a (:id child))))
-            ;; …and invisible from any other branch (incl. the nil
-            ;; default) — per-branch validity is the point of the store.
-            (is (nil? (diag/errors-for-fn (random-uuid) (:id child))))
-            (is (nil? (diag/errors-for-fn nil (:id child)))))
-          (finally (sp/close (vs/unwrap vstorage))))))))
+  (binding [diag/*diagnostics-override* (atom {})]
+    (let [storage (setup/create-versioned-test-storage)]
+      (try
+        (sp/upsert-entities storage :fn (sp/query-entities (vs/unwrap storage) :fn {}))
+        (let [branch (vs/current-branch-id storage)
+              ctx (setup/default-registry-ctx storage)
+              field (setup/create-slot! storage "n" :int)
+              source (record! storage {:name "branch-source"} [field])
+              child (child! storage source "branch-child")
+              _ (setup/bind-value! storage (:id child) (:id field) "wrong")
+              rejection (recheck ctx child)]
+          (is (= :types/check-failed (get-in rejection [:diagnostic :type])))
+          (is (some? branch))
+          (is (= [(:diagnostic rejection)] (diag/errors-for-fn branch (:id child))))
+          (is (nil? (diag/errors-for-fn (random-uuid) (:id child))))
+          (is (nil? (diag/errors-for-fn nil (:id child)))))
+        (finally (sp/close (vs/unwrap storage)))))))
 
-
-;; ============================================================================
-;; Dependents — a write to a callee re-checks its callers
-;; ============================================================================
 
 (defn- callee+caller!
-  "A polymorphic-identity base (`:v a → a`) with a child pinning `:v`
-   to 5 (so it returns `:int`), and an `:int`-slot base with a child
-   binding that slot to the callee. Returns the rows the test drives."
+  "Install a trusted polymorphic identity with its physical input and use it
+   twice. A record constructor at the final use requires an integer."
   [storage]
-  (let [id-base (setup/create-base-fn! storage "tcdep-id")
-        v-slot (setup/create-slot! storage "v" :any)
-        _ (setup/attach-slot! storage (:id id-base) (:id v-slot) 0)
-        _ (registry/record-rich-types-raw!
-            :tcdep-id {:return 'a :args {:v 'a} :effects #{}})
-        callee (setup/create-composed-fn! storage "tcdep-callee" (:id id-base))
-        v-bind (setup/bind-value! storage (:id callee) (:id v-slot) 5)
-        middle (setup/create-composed-fn! storage "tcdep-middle" (:id id-base))
-        middle-bind (setup/bind-ref! storage (:id middle) (:id v-slot) (:id callee))
-        int-base (setup/create-base-fn! storage "tcdep-int")
-        a-slot (setup/create-slot! storage "a" :int)
-        _ (setup/attach-slot! storage (:id int-base) (:id a-slot) 0)
-        _ (registry/record-rich-types-raw!
-            :tcdep-int {:return :int :args {:a :int} :effects #{}})
-        caller (setup/create-composed-fn! storage "tcdep-caller" (:id int-base))
-        caller-bind (setup/bind-ref! storage (:id caller) (:id a-slot) (:id middle))]
-    {:callee callee :v-bind v-bind :caller caller
-     :middle middle
-     ;; Retain the fixture rows instead of cold-reading the graph again.
-     :graph {:fns [id-base callee middle int-base caller]
-             :slots [v-slot a-slot] :bindings [v-bind middle-bind caller-bind]}}))
+  (let [impl (fn [{:keys [v]} _] v)
+        definition {:name :tcdep-id :input {:v {:type 'a}} :return-type 'a :impl impl :effects #{}}
+        {:keys [native-signatures]} (registry/prepare-native-declarations!
+                                      {:tcdep-id definition} setup/primitive-fn-ids nil)
+        [id {:keys [physical-abi]}] (first native-signatures)
+        {:keys [field-id type-id required]} (get-in physical-abi [:arguments :v])
+        field (sp/create-entity storage :slot {:id field-id :name "v" :type-fn-id type-id :required required})
+        input (record! storage {:name "identity-input"} [field])
+        native (binding [access/*package-input-types* {id (:id input)}]
+                 (sp/create-entity storage :fn {:name "tcdep-id" :id id :input-type-fn-id (:id input)
+                                                :return-type-fn-id (:return-type-id physical-abi)}))
+        _ (owned/record-owned-impls! {id impl})
+        base-fns (with-meta {:tcdep-id impl} {::owned/native-signatures native-signatures})
+        ctx (exec-ctx/create-context {:storage storage :base-fns base-fns})
+        callee (child! storage native "tcdep-callee")
+        v-bind (setup/bind-value! storage (:id callee) field-id 5)
+        middle (child! storage native "tcdep-middle")
+        middle-bind (setup/bind-ref! storage (:id middle) field-id (:id callee))
+        arg (setup/create-slot! storage "a" :int)
+        host (record! storage {:name "tcdep-int"} [arg])
+        caller (child! storage host "tcdep-caller")
+        caller-bind (setup/bind-ref! storage (:id caller) (:id arg) (:id middle))]
+    {:callee callee :middle middle :caller caller :v-bind v-bind :ctx ctx
+     :graph {:fns [input native callee middle host caller] :slots [field arg]
+             :input-edges (refs/dependency-edges [middle-bind caller-bind])}}))
 
 
 (deftest direct-dependents-read-only-what-the-ctx-holds-test
   (let [storage (setup/create-test-storage)]
     (try
-      (let [{:keys [callee middle caller graph]} (callee+caller! storage)
-            ctx (setup/default-registry-ctx storage)]
+      (let [{:keys [callee middle caller graph ctx]} (callee+caller! storage)]
         (testing "a cold ctx (no index, no cache) knows no dependents — never a graph read"
           (is (= #{} (tc/direct-dependents ctx (:id callee)))))
         (testing "a primed graph cache is enough"
@@ -554,31 +385,29 @@
   (binding [diag/*diagnostics-override* (atom {})]
     (let [storage (setup/create-test-storage)]
       (try
-        (let [{:keys [callee v-bind middle caller graph]} (callee+caller! storage)
-              ctx (setup/default-registry-ctx storage)]
-          (is (nil? (tc/type-check-fn-after-mutation! storage (:id callee))))
-          (is (= :int (:return (registry/rich-type-of :tcdep-callee))))
-          (is (nil? (tc/type-check-fn-after-mutation! storage (:id middle))))
-          (is (= :int (:return (registry/rich-type-of :tcdep-middle))))
-          (is (nil? (tc/type-check-fn-after-mutation! storage (:id caller))))
+        (let [{:keys [callee v-bind middle caller graph ctx]} (callee+caller! storage)]
+          (is (nil? (recheck ctx callee)))
+          (is (= :int (:return (signature callee))))
+          (is (nil? (recheck ctx middle)))
+          (is (= :int (:return (signature middle))))
+          (is (nil? (recheck ctx caller)))
           (reset! (:compile-deps ctx) (deps/build-deps-state graph))
           (testing "the callee's return moves :int → :text through an untouched middle fn"
-            (sp/update-entity storage :binding (:id v-bind) {:value "hello"})
+            (replace-value! storage v-bind "hello")
             (is (= {:dependent-type-warning-count 1}
                    (tc/type-check-fn-and-dependents! ctx storage (:id callee)))
                 "the mutation reports a safe count for the newly invalid transitive caller")
-            (is (= :text (:return (registry/rich-type-of :tcdep-callee))))
-            (is (= :text (:return (registry/rich-type-of :tcdep-middle)))
+            (is (= :text (:return (signature callee))))
+            (is (= :text (:return (signature middle)))
                 "the immediate caller is re-checked before its dependent")
             (let [[d :as ds] (diag/errors-for-fn nil (:id caller))]
               (is (= 1 (count ds)))
-              (is (= :int (:expected d)))
-              (is (= :text (:actual d)))
-              (is (= :a (:arg-name d)))))
+              (is (= :types/check-failed (:type d)))
+              (is (string? (:message d)))))
           (testing "moving it back clears the caller's entry"
-            (sp/update-entity storage :binding (:id v-bind) {:value 7})
+            (replace-value! storage v-bind 7)
             (is (nil? (tc/type-check-fn-and-dependents! ctx storage (:id callee))))
-            (is (= :int (:return (registry/rich-type-of :tcdep-callee))))
+            (is (= :int (:return (signature callee))))
             (is (nil? (diag/errors-for-fn nil (:id caller))))))
         (finally (sp/close storage))))))
 
@@ -587,17 +416,16 @@
   (binding [diag/*diagnostics-override* (atom {})]
     (let [storage (setup/create-test-storage)]
       (try
-        (let [{:keys [callee v-bind middle caller]} (callee+caller! storage)
-              ctx (setup/default-registry-ctx storage)]
+        (let [{:keys [callee v-bind middle caller ctx]} (callee+caller! storage)]
           (is (nil? @(:compile-deps ctx)))
           (is (nil? @(:graph-cache ctx)))
           (doseq [id [(:id callee) (:id middle) (:id caller)]]
-            (is (nil? (tc/type-check-fn-after-mutation! storage id))))
-          (sp/update-entity storage :binding (:id v-bind) {:value "hello"})
+            (is (true? (tc/record-input-signature! ctx id nil))))
+          (replace-value! storage v-bind "hello")
           (is (= {:dependent-type-warning-count 1}
                  (tc/type-check-fn-and-dependents! ctx storage (:id callee)))
               "a cold editor context derives its reverse index from one privileged graph snapshot")
-          (is (= :text (:return (registry/rich-type-of :tcdep-middle))))
+          (is (= :text (:return (signature middle))))
           (is (= 1 (count (diag/errors-for-fn nil (:id caller))))))
         (finally (sp/close storage))))))
 
@@ -608,7 +436,7 @@
           ctx {:compile-deps
                (atom {:reverse-deps {:seed #{:a} :a #{:b} :b #{:a :c}}})}]
       (with-redefs [tc/type-check-fn-after-mutation!
-                    (fn [_ id] (swap! seen conj id) nil)]
+                    (fn [_ id _opts] (swap! seen conj id) nil)]
         (is (= #{:a :b :c} (tc/recheck-dependents! ctx nil :seed)))
         (is (= 3 (count @seen)))))
     (testing "a fan-out over the former 200-fn cap is fully checked"
@@ -616,32 +444,6 @@
             seen (atom #{})
             ctx {:compile-deps (atom {:reverse-deps {:seed ids}})}]
         (with-redefs [tc/type-check-fn-after-mutation!
-                      (fn [_ id] (swap! seen conj id) nil)]
+                      (fn [_ id _opts] (swap! seen conj id) nil)]
           (is (= ids (tc/recheck-dependents! ctx nil :seed)))
           (is (= ids @seen)))))))
-
-
-(deftest rename-reconstruction-preserves-scoped-identities-and-leaf-precedence
-  (let [slots {:root {:id :root}
-               :parent {:id :parent :source-slot-id :root}
-               :old {:id :old :source-slot-id :parent}
-               :new {:id :new :source-slot-id :old}
-               :reader-a {:id :reader-a :source-slot-id :root}
-               :reader-b {:id :reader-b :source-slot-id :root}
-               :capture-a {:id :capture-a :source-slot-id :reader-a}
-               :capture-b {:id :capture-b :source-slot-id :reader-b}}
-        index #'tc/renamed-views-by-source
-        owned #{:root :parent :old :new}]
-    (doseq [ids [[:old :new] [:new :old]]]
-      (let [result (index (mapv #(hash-map :slot-id %) ids) slots owned)]
-        (is (= :new (get-in result [:root :id])))
-        (is (= :new (get-in result [:parent :id])))
-        (is (= :new (get-in result [:old :id])))))
-    (let [result (index [{:slot-id :capture-a} {:slot-id :capture-b}] slots #{:root :capture-a :capture-b})]
-      (is (= :capture-a (get-in result [:reader-a :id])))
-      (is (= :capture-b (get-in result [:reader-b :id])))
-      (is (not (contains? result :root)) "captured readers do not leak into a shared primitive source"))
-    (is (thrown? clojure.lang.ExceptionInfo
-          (index [{:slot-id :reader-a} {:slot-id :reader-b}] slots #{:root :reader-a :reader-b}))))
-  (let [slots {:a {:id :a :source-slot-id :b} :b {:id :b :source-slot-id :a}}]
-    (is (= [:b] (#'tc/scoped-rename-sources (:a slots) slots #{:a :b})))))

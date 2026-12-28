@@ -82,7 +82,7 @@
             root (first (filter #(= "web-server" (:name %)) (:fns data)))]
         (is (some? root))
         (is (empty? (:parent-ids root)) "parent-ids blanked")
-        (is (not-any? #(= (:id root) (:fn-id %)) (:bindings data)) "no bindings of the hidden fn")
+        (is (not-any? #(= (:id root) (:fn-id %)) (:input-bindings data)) "no bindings of the hidden fn")
         (is (not-any? #(#{"http-server" "_app-error-bounded"} (:name %)) (:fns data))
             "the closure is walked AFTER concealment — no helper rows")))))
 
@@ -97,7 +97,7 @@
 
 
 (deftest describe-fn-hides-unread-bindings-of-a-hidden-fn
-  (with-filter* (constantly {:fns [] :bindings []})
+  (with-filter* (constantly {:fns [] :input-bindings []})
     (fn []
       (let [data (json/parse-string (tool! "describe-fn" {:name "web-server"}) true)]
         (is (= "web-server" (:name data)) "the contract is still answered")
@@ -113,7 +113,8 @@
     (binding [access/*offline?* true]
       (let [input (:id (sp/create-entity storage :fn {:name "mcp-structured-input"}))
             user-type (:id (sp/create-entity storage :fn {:name "mcp-structured-user"}))
-            root (:id (sp/create-entity storage :fn {:name fn-name :input-type-fn-id input :return-type-fn-id text-id}))
+            own-input (:id (sp/create-entity storage :fn {:parent-ids []}))
+            root (:id (sp/create-entity storage :fn {:name fn-name :parent-ids [input] :input-type-fn-id own-input}))
             user-id (:id (sp/create-entity storage :slot {:name "user" :type-fn-id user-type}))
             name-id (:id (sp/create-entity storage :slot {:name "name" :type-fn-id text-id}))
             email-id (:id (sp/create-entity storage :slot {:name "email" :type-fn-id text-id :required true}))]

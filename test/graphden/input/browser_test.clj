@@ -21,6 +21,7 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.browser-plan :refer [run-browser]]
     [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.check :as check]
     [graphden.types.core :as types]))
@@ -71,15 +72,6 @@
   (try (browser/export-closed analysis options)
        nil
        (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))
-
-
-(defn- run-browser
-  [plan inputs]
-  (let [cases (mapv (fn [input] {:entry "root" :inputs (update-vals input wire/encode-value)}) inputs)
-        result (sh/sh "node" "tools/runtime-test/browser-plan-runner.js"
-                      :in (json/generate-string {:plan plan :cases cases}))]
-    (is (zero? (:exit result)) (:err result))
-    (json/parse-string (:out result) true)))
 
 
 (defn- agrees-with-browser

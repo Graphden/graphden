@@ -3,16 +3,36 @@
     [clojure.test :refer [deftest is]]
     [graphden.executor.registry.core :as registry]
     [graphden.input.compile :as compiled]
-    [graphden.input.module :as module]
     [graphden.input.optional-get :as optional-get]
     [graphden.input.rows :as rows]
-    [graphden.input.source-context :as source-context]
-    [graphden.input.source-package-fixtures :as fixtures]
     [graphden.packages.native-abi :as native]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]
     [graphden.test-infra.input-rows :as stored-rows]
+    [graphden.test-infra.native-packages :as fixtures]
     [graphden.types.core :as types]))
+
+
+(def ^:private core (delay (:base-fn-defs (fixtures/load-native ["core"]))))
+
+
+(defn- base-source
+  []
+  (let [module (fixtures/module-source "core" "collections")
+        declaration (first (filter #(= :get (:name %)) (:fns module)))]
+    {:module (assoc (select-keys module [:namespace :input-format]) :fns [declaration])
+     :input (-> (update-vals (:input declaration) #(merge {:required true} %))
+                (assoc-in [:coll :type] '[:union :null [:list :any] [:map a :any] [:set :any]]))}))
+
+
+(defn- forward-seed
+  [data owner type]
+  (let [seed (ids/slot-id owner :seed)
+        raw (ids/slot-id owner :raw)]
+    (conj (stored-rows/add-field data owner :seed type false)
+          (rows/normalize {:kind :input-binding :id (ids/binding-id owner raw)
+                           :fn-id owner :scope-path [] :target-path [raw]
+                           :expression-kind "projection" :value-present false
+                           :projection-scope-path [] :projection-path [seed]}))))
 
 
 (defn- fixture
@@ -22,32 +42,25 @@
              types/*type-aliases-override* (atom {})]
      (let [n "optional-get-probe"
            carrier (if forwarded? :any type)
-           forms (into (vec (fixtures/declarations "packages/core/collections/fns.edn" #{:get}))
-                       [{:namespace n :name :reader :parent :get :args (cond-> {:coll {} :key nil :default {:as :raw :type carrier}} forwarded? (assoc :seed {:type type :required false}))}])
-           native (:get @fixtures/web-base-definitions)
-           _ (registry/record-rich-types! (ids/fn-id "core.collections" :get) :get native)
-           prepared (parse/prepare-module forms {} {})
-           originals (parse/parse-prepared-module prepared)
+           get-id (ids/fn-id "core.collections" :get)
+           native (:get @core)
+           _ (registry/record-rich-types! get-id :get native)
+           {:keys [module input]} (base-source)
+           originals (stored-rows/parse-module module)
            signatures (native/with-physical-abis (:by-id @registry/*rich-types-override*) originals)
-           environment (source-context/environment prepared)
-           source {:input-format 2 :namespace n
-                   :fns [{:name :reader :parent :get :input (cond-> {:raw {:type carrier :required false}} forwarded? (assoc :seed {:type type :required false})) :configure (if forwarded? {} {[:default] {:type carrier}})
-                          :bind {:coll [:value {}] :key [:value nil] :default [:project [:raw]]}}]}
-           ctxfn (fn [definition]
-                   (let [[normalized rows] (source-context/lower-declarations environment definition)]
-                     (assoc (source-context/declaration-context environment normalized rows (filterv #(= :binding (:kind %)) originals)) :binding-id (fn [_ path] (ids/binding-id (ids/fn-id (:namespace definition) (:name definition)) (first path))))))
-           parsed (module/parse-module-v2 source {:context-for ctxfn})
-           base-parsed (module/parse-module-v2 {:input-format 2 :namespace "core.collections" :fns [(let [base (first forms)] (-> base (dissoc :args :namespace :source-file) (assoc :input (:args base))))]} {:context-for ctxfn})
-           all-rows (cond-> (vec (concat (:records parsed) (:records base-parsed)))
-                      forwarded? (conj (rows/normalize {:kind :input-binding :id (ids/binding-id (ids/fn-id n :reader) (ids/slot-id (ids/fn-id n :reader) :raw))
-                                                        :fn-id (ids/fn-id n :reader) :scope-path [] :target-path [(ids/slot-id (ids/fn-id n :reader) :raw)]
-                                                        :expression-kind "projection" :value-present false
-                                                        :projection-scope-path [] :projection-path [(ids/slot-id (ids/fn-id n :reader) :seed)]})))
            root (ids/fn-id n :reader)
+           input (assoc input :raw {:type carrier :description nil :required false})
+           source {:input-format 2 :namespace n
+                   :fns [{:name :reader :parent :get :input input
+                          :configure (if (= carrier :any) {} {[:default] {:type carrier}})
+                          :bind {:coll [:value {}] :key [:value nil] :default [:project [:raw]]}}]}
+           reader (stored-rows/parse-module originals {:get get-id} source)
+           all-rows (cond-> (into (vec originals) reader)
+                      forwarded? (forward-seed root type))
            cold (stored-rows/collect all-rows root (constantly nil))
            trusted (update-vals signatures (fn [s] {:signature s :impl (:impl native)}))
            program (compiled/compile-stored cold root trusted)]
-       {:program program :rows all-rows :root root :context cold :signatures signatures}))))
+       {:program program :rows all-rows :root root :context cold :trusted trusted}))))
 
 
 (deftest a-fixed-missing-lookup-preserves-optional-rich-values-in-cold-storage

@@ -6,7 +6,6 @@
     [graphden.input.mapped-sequence :as mapped]
     [graphden.input.metadata :as metadata]
     [graphden.input.module :as module]
-    [graphden.input.source-context :as source-context]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
     [graphden.schema.graph.schema :as schema]
@@ -48,7 +47,7 @@
                                            :contract contract :name->id names
                                            :binding-id (fn [_ [field]] (ids/binding-id owner field))
                                            :declaration-records declarations
-                                           :resolve-config-type (partial #'source-context/checked-config-type names "record-policy" declarations)})}
+                                           :resolve-config-type #(hash-map :type % :type-override-fn-id (records/resolve-type-ref % names))})}
         source {:input-format 2 :namespace "record-policy"
                 :fns [{:name :child :parent :native :bind {:items [:project [:provided]]}
                        :configure {[:items] {:type type}}}]}

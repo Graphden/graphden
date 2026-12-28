@@ -5,13 +5,16 @@
     [graphden.executor.browser-plan :as wire]
     [graphden.input.analysis :as analysis]
     [graphden.input.browser :as browser]
-    [graphden.input.browser-test :as browser-test]
     [graphden.input.compile :as compiled]
     [graphden.input.compiler-fixture :as fixture]
     [graphden.input.ir :as ir]
-    [graphden.input.source-package-fixtures :as packages]
     [graphden.packages.records.ids :as ids]
+    [graphden.test-infra.browser-plan :refer [run-browser]]
+    [graphden.test-infra.native-packages :as packages]
     [graphden.types.check :as check]))
+
+
+(def ^:private core-definitions (delay (:base-fn-defs (packages/load-native ["core"]))))
 
 
 (defn- program
@@ -37,7 +40,7 @@
                     (assoc-in [:bindings result-id] {:id result-id :fn-id (fixture/id :child) :scope-path [] :target-path (field :default)
                                                      :expression-kind "projection" :projection-scope-path [] :projection-path (field :mark)}))
         checked (analysis/analyze-effective-input context (fixture/id :root) {:check-expression check/check-input-binding})
-        natives @packages/web-base-definitions
+        natives @core-definitions
         observed (atom [])
         functions {:root (get-in natives [:map :impl]) :child (get-in natives [:get :impl])
                    :source (fn [args ctx] (let [v ((get-in natives [:const :impl]) args ctx)] (swap! observed conj v) v))}
@@ -56,7 +59,7 @@
                 {:coll [true false] :func {:mark false}} {:coll [true false] :func {:mark true}}
                 {:coll [] :func {:mark "unused invalid input"}}]
         expected [[true false nil] [nil nil] [false false] [true true] []]
-        outputs (#'browser-test/run-browser plan inputs)]
+        outputs (run-browser plan inputs)]
     (is (= 1 (count (get-in ir [:frame-layouts (:root-scope ir) :local-default-inputs]))))
     (doseq [[input expected output] (map vector inputs expected outputs)]
       (reset! observed [])
@@ -65,7 +68,7 @@
       (is (= (if (contains? (:func input) :mark) [] (:coll input)) @observed)))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"required type" (vec (invoke {:coll [false] :func {:mark "wrong"}} {}))))
     (is (= "Value does not match the required graph input type"
-           (:error (first (#'browser-test/run-browser plan [{:coll [false] :func {:mark "wrong"}}])))))))
+           (:error (first (run-browser plan [{:coll [false] :func {:mark "wrong"}}])))))))
 
 
 (deftest callback-defaults-retain-local-source-and-value-checks
@@ -73,10 +76,10 @@
         invalid {:coll ["wrong parameter"]}]
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"required type" (vec (invoke invalid {}))))
     (is (= "Value does not match the required graph input type"
-           (:error (first (#'browser-test/run-browser plan [invalid])))))
+           (:error (first (run-browser plan [invalid])))))
     (doseq [source [(get-in plan [:entries "root"]) "missing-default-source" nil]]
       (let [changed (walk/postwalk (fn [value]
                                      (if (and (map? value) (= "supplied-reference-default" (:kind value)))
                                        (assoc value :source source) value)) plan)
-            [result] (#'browser-test/run-browser changed [{:coll [false]}])]
+            [result] (run-browser changed [{:coll [false]}])]
         (is (= "Unsupported browser expression" (:error result)))))))

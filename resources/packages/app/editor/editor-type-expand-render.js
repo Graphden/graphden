@@ -630,6 +630,7 @@ function appendStructuredInputAction(row, target, action, verb, field) {
   button.type = 'button';
   button.className = 'arg-type-chip';
   button.textContent = verb;
+  button.dataset.inputAction = JSON.stringify([action, field.path]);
   button.setAttribute('aria-label', verb + ' ' + field.path.join('.'));
   if (action === 'type') {
     button.setAttribute('aria-haspopup', 'dialog');

@@ -402,6 +402,8 @@ function luminance(color) {
     const panel = page.locator('[data-inspector-inputs="structured"]');
     const active = panel.getByRole('button', {name: 'Edit profile.active', exact: true});
     await active.press('Enter');
+    // A changed accessible caption must not change the identity of the action.
+    await active.evaluate(button => button.setAttribute('aria-label', 'Editing profile.active'));
     const editing = page.getByRole('dialog', {name: 'Edit profile.active', exact: true});
     await editing.getByRole('combobox').selectOption('true');
     await editing.getByRole('button', {name: 'Save', exact: true}).press('Enter');

@@ -391,6 +391,8 @@ async function main() {
       activeTag: document.activeElement?.tagName,
       focusedInput: !!document.activeElement?.closest('[data-inspector-inputs]'),
       editingProfile: document.activeElement?.getAttribute('aria-label') === 'Edit profile',
+      inputControls: [...document.querySelectorAll('[data-inspector-inputs] button[data-input-action]')]
+        .map(button => [button.dataset.inputAction, button.disabled, button.getClientRects().length]),
       dialogOpen: !!document.querySelector('.arg-value-edit-buttons'),
       refreshRequired: [...document.querySelectorAll('.arg-value-edit-error.visible')]
         .some(node => node.textContent.includes('Refresh the selected function')),

@@ -51,6 +51,7 @@
    :_reconcile-services-apply "Ignores request content; returns generated started/stopped instance IDs."
    :debug-catch-disarm! "Ignores request content; returns the disarmed status."
    :debug-catch-status "Ignores request content; returns the current org-scoped trap state."
+   :sole-parent-tagged? "Reads only parent identity and cardinality from the row. The result is a tag membership flag from installed declarations."
    :future "Starts the body asynchronously; returns a cancellation callback, not the body value."
    :http-server "Starts the handler as a network service; returns a stop handle."
    :invalidate-after-write "Invalidates executor caches; returns nil."

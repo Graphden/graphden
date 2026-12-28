@@ -68,7 +68,9 @@
 (deftest direct-layout-calls-cannot-supply-their-own-visibility
   (let [root (random-uuid)
         row {:id root :name "local-root" :input-type-fn-id (random-uuid)}
-        graph {:fns [row] :args []}
+        snapshot {:fns [row] :args []}
+        graph (with-redefs [types-api/cached-or-load-graph (constantly snapshot)]
+                ((impls/impl-of :_load-graph-cached) {} {:storage :fixture}))
         reads (atom [])
         build (fn [viewer]
                 (with-redefs [types-api/cached-or-load-graph (constantly viewer)
@@ -80,5 +82,5 @@
     (build {:fns [(assoc row :org-id (random-uuid))]})
     (build {:fns [row {:id (random-uuid)}]})
     (is (empty? @reads))
-    (build graph)
+    (build snapshot)
     (is (= [root] @reads))))

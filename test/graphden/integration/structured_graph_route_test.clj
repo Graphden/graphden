@@ -12,6 +12,7 @@
     [graphden.packages.sync :as sync]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as br]
+    [graphden.system.init.exec]
     [graphden.versioning.storage.core :as vs]
     [integrant.core :as ig]))
 

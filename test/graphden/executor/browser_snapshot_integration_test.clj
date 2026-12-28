@@ -7,7 +7,6 @@
     [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.auth.provider :as auth]
-    [graphden.crud.entities :as entities]
     [graphden.crud.structured-input-change :as change]
     [graphden.crud.structured-run :as structured]
     [graphden.crud.type-check :as type-check]
@@ -18,9 +17,9 @@
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.browser-source :as source]
     [graphden.executor.context :as context]
-    [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
-    [graphden.input.access :as access]
+    [graphden.executor.test-setup :as setup]
+    [graphden.input.authoring-principal :as principal]
     [graphden.input.read-view :as view]
     [graphden.input.route-mounts :as mounts]
     [graphden.packages.owned :as owned]
@@ -44,32 +43,38 @@
 (use-fixtures :once (ga/fixture (ns-name *ns*)) editor-inputs/fixture)
 
 
+(defn- install!
+  [{:keys [storage] :as ctx} definitions]
+  (setup/sync-and-invalidate! ctx storage definitions)
+  (recheck/record-imported-fn-types! ctx (vs/current-branch-id storage)
+                                     (mapv #(ids/fn-id (:namespace %) (:name %)) definitions)))
+
+
 (defn- setup-copy!
   [ns-path]
   (let [ctx (assoc (:ctx ga/*bootstrap*)
                    :rich-types-atom (registry/fork-rich-types-atom (registry/active-rich-types-atom))
                    :per-org-rich-atom (registry/fork-per-org-rich-atom (registry/active-per-org-rich-atom)))
         id (records/fn-id ns-path :leaf)]
-    (editor-inputs/install! ctx [{:name :leaf :namespace ns-path :parent :const
-                                  :args {:value {:value "before"}}}])
+    (install! ctx [{:name :leaf :namespace ns-path :parent :const
+                    :bind {:value [:value "before"]}}])
     {:ctx ctx :id id
-     :binding (first (sp/query-entities (:storage ctx) (if (:stock-source ctx) :input-binding :binding) {:fn-id id}))}))
+     :binding (first (sp/query-entities (:storage ctx) :input-binding {:fn-id id}))}))
 
 
 (defn- edit-value!
   [{:keys [ctx binding id]} value]
-  (recheck/call-with-ctx-slices
-    ctx
+  (principal/with-standalone-request
+    {:auth-provider (auth/single-token-provider "snapshot-fixture")}
+    {:headers {"authorization" "Bearer snapshot-fixture"}}
     (fn []
-      (if (:stock-source ctx)
-        (clojure.core/binding [access/*offline?* true]
+      (recheck/call-with-ctx-slices
+        ctx
+        (fn []
           (let [command {:fn-id id :binding-id (:id binding) :value value}
                 preview (change/preview ctx :edit command)
                 response (change/apply! ctx :edit (merge command (select-keys preview [:expected-version :expected-state])))]
-            {:updated (:binding-id response)}))
-        (entities/apply-update-core
-          {:entity-type :binding :type-str "binding" :id-uuid (:id binding)
-           :form-data {} :entity-data {:value value}} ctx)))))
+            {:updated (:binding-id response)}))))))
 
 
 (defn- exported-value
@@ -142,9 +147,7 @@
   (binding [br/*active-router-override* (atom nil)]
     (let [ctx (:ctx ga/*bootstrap*)]
       (epoch/seed-watermark! (:storage ctx))
-      (is (fn? (if (:stock-source ctx)
-                 (mounts/prepare-stock-application ctx (ids/fn-id "app.server" :_app-ring-response))
-                 (exec/execute ctx (ids/fn-id "app.server" :_router) {}))))
+      (is (fn? (mounts/prepare-stock-application ctx (ids/fn-id "app.server" :_app-ring-response))))
       (let [response (ga/exec-handler :_editor-root-plan-handler
                                       {:request-method :get :uri "/api/ui/root/plan"})
             result (json/parse-string (:body response) true)]
@@ -282,11 +285,12 @@
           slot (ids/slot-id (ids/fn-id "app.editor" :client-handler) :root)
           binding (editor-inputs/edge storage slot)
           root (ids/fn-id "snapshot.root" :alternate)]
-      (editor-inputs/install! ctx [{:name :_root-bootstrap-body :namespace "snapshot.root" :parent :const :lambda-params []
-                                    :args {:value {:value {:legacy true}}}}
-                                   {:name :alternate :namespace "snapshot.root" :parent :call
-                                    :args {:func {:ref :snapshot.root/_root-bootstrap-body}
-                                           :arg {:as :request :type :keyword-map}}}])
+      (install! ctx [{:name :_root-bootstrap-body :namespace "snapshot.root" :parent :const :lambda-params [:value]
+                      :bind {}}
+                     {:name :alternate :namespace "snapshot.root" :parent :call
+                      :input {:request {:type [:map :keyword :any] :required false :description nil}}
+                      :bind {:func [:ref :snapshot.root/_root-bootstrap-body] :arg [:project [:request]]}
+                      :configure {[:arg] {:type :core.refinements/keyword-map}}}])
       (try
         (editor-inputs/update-edge! storage binding {:ref-fn-id root})
         (let [result (export-editor-root ctx)]
@@ -309,11 +313,12 @@
           root (ids/fn-id home-name :editor-root)]
       (tenancy/install-personal-namespace-fn!
         (constantly {:namespace-path home-name :source :fixture :isolated? false}))
-      (editor-inputs/install! ctx [{:name :_body :namespace home-name :parent :const :lambda-params []
-                                    :args {:value {:value {:legacy true}}}}
-                                   {:name :editor-root :namespace home-name :parent :call
-                                    :args {:func {:ref (keyword home-name "_body")}
-                                           :arg {:as :request :type :keyword-map}}}])
+      (install! ctx [{:name :_body :namespace home-name :parent :const :lambda-params [:value]
+                      :bind {}}
+                     {:name :editor-root :namespace home-name :parent :call
+                      :input {:request {:type [:map :keyword :any] :required false :description nil}}
+                      :bind {:func [:ref (keyword home-name "_body")] :arg [:project [:request]]}
+                      :configure {[:arg] {:type :core.refinements/keyword-map}}}])
       (epoch/seed-watermark! storage)
       (let [result (export-editor-root ctx)]
         (is (:ok result) (pr-str result))
@@ -364,7 +369,7 @@
           (is (= "before" (exported-value result id))
               "the read transaction and its frozen original policy describe the old graph")
           (is (= (:id binding) (:updated @writer)))
-          (is (= "after" (:value (sp/read-entity (:storage ctx) (if (:stock-source ctx) :input-binding :binding) (:id binding)))))
+          (is (= "after" (:value (sp/read-entity (:storage ctx) :input-binding (:id binding)))))
           (is (= "after" (exported-value (preview/export-current ctx {:view id}) id))
               "the following export sees the committed edit and its new checked source"))
         (finally
@@ -398,18 +403,11 @@
 
 (defn- import-account-menu!
   [ctx]
-  (if (:stock-source ctx)
-    (let [preview (creation/preview ctx {:owner "anonymous" :namespace-id nil :component "account-menu"})
-          result (if (:ok preview) (creation/apply! ctx (:request preview)) preview)]
-      (when-not (:committed result)
-        (throw (ex-info "Account menu copy failed" result)))
-      (some #(when (= "menu" (:name %)) (:path %)) (get-in result [:manifest :namespaces])))
-    (let [graph-ns "snapshot.account-menu"
-          definitions (:fns (edn/read-string (slurp "resources/packages/app/ui-account-menu/fns.edn")))]
-      ((get (:base-fns ctx) :sync-fn-defs-branch!)
-       {:branch-id (vs/current-branch-id (:storage ctx))
-        :fn-defs (mapv #(assoc % :namespace graph-ns) definitions)} ctx)
-      graph-ns)))
+  (let [preview (creation/preview ctx {:owner "anonymous" :namespace-id nil :component "account-menu"})
+        result (if (:ok preview) (creation/apply! ctx (:request preview)) preview)]
+    (when-not (:committed result)
+      (throw (ex-info "Account menu copy failed" result)))
+    (some #(when (= "menu" (:name %)) (:path %)) (get-in result [:manifest :namespaces]))))
 
 
 (defn- menu-arguments
@@ -423,31 +421,29 @@
 
 (defn- menu-executions
   [ctx graph-ns]
-  (let [cases (account-menu/cases)]
-    (if-not (:stock-source ctx)
-      (map #(assoc % :namespace graph-ns) cases)
-      (let [shapes (source/with-context-snapshot
-                     ctx (:storage ctx)
-                     (fn [storage authorize!]
-                       (into {} (for [entry (distinct (map :entry cases))
-                                      :let [id (records/fn-id graph-ns entry)
-                                            frozen (view/collect storage id authorize!)
-                                            input (structured/editor-input ctx frozen id)]]
-                                  (do (is (some? (:runnable input)) entry)
-                                      [entry (get-in input [:analysis :public-input :root :type])])))))]
-        ;; A personal copy reads colors from its own theme. Also exercise the
-        ;; installed graph with explicit theme inputs and the same value cases.
-        (concat (map #(assoc % :namespace "app.ui-account-menu") cases)
-                (for [{:keys [entry inputs expected]} cases]
-                  {:entry entry :namespace graph-ns
-                   :inputs (menu-arguments (shapes entry) inputs)
-                   :expected (if (= :account-menu-view entry)
-                               (-> expected
-                                   (assoc :theme-tokens {"--gd-flow" "#2563eb" "--bg" "#f8fafc"}
-                                          :menu-tokens {"--gd-account-menu-hover" "#f8fafc"})
-                                   (assoc-in [:styles 2 :declarations "background-color"] "#f8fafc")
-                                   (assoc-in [:styles 3 :declarations "background-color"] "#f8fafc"))
-                               expected)}))))))
+  (let [cases (account-menu/cases)
+        shapes (source/with-context-snapshot
+                 ctx (:storage ctx)
+                 (fn [storage authorize!]
+                   (into {} (for [entry (distinct (map :entry cases))
+                                  :let [id (records/fn-id graph-ns entry)
+                                        frozen (view/collect storage id authorize!)
+                                        input (structured/editor-input ctx frozen id)]]
+                              (do (is (some? (:runnable input)) entry)
+                                  [entry (get-in input [:analysis :public-input :root :type])])))))]
+    ;; A personal copy reads colors from its own theme. Also exercise the
+    ;; installed graph with explicit theme inputs and the same value cases.
+    (concat (map #(assoc % :namespace "app.ui-account-menu") cases)
+            (for [{:keys [entry inputs expected]} cases]
+              {:entry entry :namespace graph-ns
+               :inputs (menu-arguments (shapes entry) inputs)
+               :expected (if (= :account-menu-view entry)
+                           (-> expected
+                               (assoc :theme-tokens {"--gd-flow" "#2563eb" "--bg" "#f8fafc"}
+                                      :menu-tokens {"--gd-account-menu-hover" "#f8fafc"})
+                               (assoc-in [:styles 2 :declarations "background-color"] "#f8fafc")
+                               (assoc-in [:styles 3 :declarations "background-color"] "#f8fafc"))
+                           expected)}))))
 
 
 (deftest ordinary-account-menu-import-exports-through-the-http-handler-immediately
@@ -455,13 +451,10 @@
             diag/*diagnostics-override* (atom {})]
     (let [ctx (:ctx ga/*bootstrap*)
           token (str (random-uuid))
-          application (when (:stock-source ctx)
-                        (mounts/prepare-stock-application (assoc ctx :auth-provider (auth/single-token-provider token))
-                                                          (ids/fn-id "app.server" :_app-ring-response)))
-          invoke (fn [handler request]
-                   (if application
-                     (application (update request :headers assoc "authorization" (str "Bearer " token)))
-                     (ga/exec-handler handler request)))
+          application (mounts/prepare-stock-application (assoc ctx :auth-provider (auth/single-token-provider token))
+                                                        (ids/fn-id "app.server" :_app-ring-response))
+          invoke (fn [request]
+                   (application (update request :headers assoc "authorization" (str "Bearer " token))))
           graph-ns (import-account-menu! ctx)
           entries (into {} (map (fn [[entry n]] [entry (records/fn-id graph-ns n)]))
                         {:initial :account-menu-initial :update :account-menu-update :view :account-menu-view})
@@ -469,8 +462,7 @@
       ;; No initial graph execution or manual type warmup occurs before this
       ;; ordinary handler. Its query-param/parse-uuid graphs must pass values,
       ;; never identities of the parsing functions, to the export boundary.
-      (let [response (invoke :_ui-preview-plan-handler
-                             {:request-method :get :uri "/ui-preview/plan" :query-string query})
+      (let [response (invoke {:request-method :get :uri "/ui-preview/plan" :query-string query})
             exported (json/parse-string (:body response) true)]
         (is (= 200 (:status response)) exported)
         (is (= (update-vals entries str) (:entries exported)))
@@ -478,7 +470,6 @@
                (set (map :op (:primitives exported))))))
       (doseq [{:keys [entry inputs expected] graph :namespace} (menu-executions ctx graph-ns)]
         (let [response (invoke
-                         :execute-handler
                          {:request-method :post :uri "/api/execute"
                           :headers {"content-type" "application/json"}
                           :body (json/generate-string
@@ -489,8 +480,7 @@
           (is (= "succeeded" (:status body)) body)
           (is (= (json/parse-string (json/generate-string expected) true)
                  (:result body)) (str entry " " inputs))))
-      (let [response (invoke :_ui-preview-plan-handler
-                             {:request-method :get :uri "/ui-preview/plan"
+      (let [response (invoke {:request-method :get :uri "/ui-preview/plan"
                               :query-string "initial=not-a-uuid"})
             body (json/parse-string (:body response) true)]
         (is (= 422 (:status response)))
@@ -502,7 +492,7 @@
         declaration (first (filter #(= :assoc-fn (:name %))
                                    (:fns (edn/read-string (slurp "resources/packages/core/collections/fns.edn")))))
         expected (first (filter #(= :fn (:kind %))
-                                (record-types/inline-fn-type-rows-from-form (get-in declaration (if (:bind declaration) [:configure [:value] :type] [:args :value :type])))))
+                                (record-types/inline-fn-type-rows-from-form (get-in declaration [:configure [:value] :type]))))
         stored (sp/read-entity storage :fn (:id expected))
         captured {:graph {:fns [stored] :slots [] :fn-slots [] :bindings [] :list-items []}
                   :namespaces []}

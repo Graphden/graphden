@@ -17,6 +17,8 @@
     [graphden.input.rows :as rows]
     [graphden.input.stored-implementations :as implementations]
     [graphden.input.wire-values :as wire-values]
+    [graphden.storage.tx :as tx]
+    [graphden.tenancy.context :as tenancy]
     [graphden.types.check.provenance :as provenance]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator]))
@@ -126,6 +128,26 @@
   [ctx frozen root]
   (assoc-in (authorize-input ctx (compile/compile-boot-stored (:base-fns ctx) frozen root))
             [:analysis :compiled-input?] true))
+
+
+(defn prepare-handler
+  "Authorize and compile a JVM handler against one live branch snapshot.
+   The transport supplies the request directly, without JSON conversion."
+  [ctx root]
+  (let [storage (request/require-storage ctx)
+        prepare (fn [snapshot authorize!]
+                  (let [current (assoc ctx :storage snapshot)
+                        _ (authorize-dependencies! current [root])
+                        frozen (view/collect snapshot root authorize!)
+                        {:keys [invoke analysis]} (checked-input current frozen root)]
+                    {:invoke invoke
+                     :args (into {} (map (juxt :name :type)) (get-in analysis [:public-input :root :fields]))
+                     :return (get-in analysis [:scopes [] :signature :return])}))]
+    ;; Publication already holds the branch writer. A second connection
+    ;; would miss its writes and could observe a different graph.
+    (if (tx/external-transaction? storage)
+      (prepare storage (tenancy/browser-source-policy storage))
+      (source/with-context-snapshot ctx storage prepare))))
 
 
 (defn execute-presentation

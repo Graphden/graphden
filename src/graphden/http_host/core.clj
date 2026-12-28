@@ -16,7 +16,6 @@
     [graphden.crud.structured-run :as structured-run]
     [graphden.crud.type-check :as type-check]
     [graphden.executor.compile-runtime :as cr]
-    [graphden.executor.registry.core :as registry]
     [graphden.http-host.lease :as lease]
     [graphden.http-host.policy :as policy]
     [graphden.packages.records.ids :as ids]
@@ -139,15 +138,13 @@
    remains the caller’s responsibility."
   [ctx fn-id]
   (authorize-handler! ctx fn-id)
-  (when (type-check/type-check-fn-after-mutation! (:storage ctx) fn-id)
-    (throw (ex-info "Resolve the handler's type errors first" {:type :http-host/invalid})))
-  (let [free-args (set (keys (structured-run/public-free-slots ctx fn-id)))
-        info (registry/rich-type-of-id fn-id)
+  (let [info (structured-run/prepare-handler ctx fn-id)
+        free-args (keys (:args info))
         response-row (sp/read-entity (:storage ctx) :fn (ids/fn-id "core.system" :ring-response-shape))
         expected (when response-row (type-check/type-fn->rich-type (:storage ctx) response-row))
         request-row (sp/read-entity (:storage ctx) :fn (ids/fn-id "web.ring-adapter" :ring-request-shape))
         request-type (when request-row (type-check/type-fn->rich-type (:storage ctx) request-row))
-        accepts-request? (or (not (contains? free-args :request))
+        accepts-request? (or (not (contains? (:args info) :request))
                              (and request-type (get-in info [:args :request])
                                   (types/subtype? request-type (get-in info [:args :request]))))]
     (when-not (and (every? #{:request} free-args) expected (:return info)
@@ -247,9 +244,11 @@
                                  (throw (InterruptedException. "HTTP handler cancelled")))]
     (tc/with-org (:org grant)
                  (authorize-handler! ctx (:fn-id grant))
-                 (cr/execute (assoc ctx :execute-guard nil
-                                    :allowed-effects (disj (cr/cloud-allowed-effects-for (:org grant)) :process))
-                             (:fn-id grant) {:request request}))))
+                 (let [id (:fn-id grant)
+                       {:keys [args invoke]} (structured-run/prepare-handler ctx id)]
+                   (cr/execute (assoc ctx :execute-guard nil ::cr/named-root [id invoke]
+                                      :allowed-effects (disj (cr/cloud-allowed-effects-for (:org grant)) :process))
+                               id (if (contains? args :request) {:request request} {}))))))
 
 
 (defn- run-handler

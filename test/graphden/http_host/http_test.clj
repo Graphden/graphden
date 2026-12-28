@@ -9,14 +9,17 @@
     [graphden.accounts.init :as accounts-init]
     [graphden.accounts.provider :as accounts-provider]
     [graphden.auth.provider :as auth]
-    [graphden.crud.entities :as entities]
     [graphden.crud.fn-execution.persist :as persist]
+    [graphden.crud.structured-input-change :as change]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.context :as context]
     [graphden.executor.defbase :refer [defbase]]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.http-host.core :as host]
+    [graphden.input.authoring-principal :as principal]
+    [graphden.input.descriptor :as descriptor]
+    [graphden.input.read-view :as view]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as br]
@@ -34,7 +37,11 @@
       TimeUnit)))
 
 
-(use-fixtures :once (golden/fixture (ns-name *ns*) ["core" "web"]))
+(use-fixtures :each
+  (fn [run]
+    ((golden/fixture (symbol (str "http-host-" (random-uuid))) ["core" "web"]) run)))
+
+
 (def ^:dynamic *calls* nil)
 
 
@@ -48,18 +55,31 @@
 
 (defn- prepared
   []
-  (exec/register-base-fn! :temporary-http-probe probe)
   (let [base (:storage golden/*bootstrap*)
         _ (sp/initialize (vs/unwrap base) (ig/init-key :db/schema {}))
         branch (vs/create-branch! base (str "temporary-http-" (random-uuid)))
         storage (vs/switch-branch base (:id branch))
-        ctx (assoc (context/create-context {:storage storage :base-fns (exec/get-default-registry)})
+        probe-id (ids/fn-id nil :temporary-http-probe)
+        rich (fn [ns-path label]
+               (let [id (ids/fn-id ns-path label)
+                     frozen (view/collect storage id (tc/browser-source-policy storage))]
+                 (:type (descriptor/resolve-descriptor frozen id))))
+        signature {:fn-id probe-id :name :temporary-http-probe :effects #{:state} :execution #{:jvm-server}
+                   :args {:prefix :text :request (rich "web.ring-adapter" :ring-request-shape)}
+                   :return (rich "core.system" :ring-response-shape)}
+        natives (-> (get-in golden/*bootstrap* [:ctx :base-fns])
+                    (assoc :temporary-http-probe probe)
+                    (vary-meta assoc-in [::owned/native-signatures probe-id] signature))
+        ctx (assoc (context/create-context {:storage storage :base-fns natives})
                    :auth-provider (auth/single-token-provider "fixture-host-owner"))
         defs [{:name :temporary-http-probe
-               :args {:prefix {:type :text} :request {:type :ring-request-shape}}
-               :return-type :ring-response-shape :effects #{:state}}
-              {:name :temporary-http-answer :parent :temporary-http-probe :args {:prefix "first"}}]]
-    (setup/sync-and-invalidate! ctx storage defs)
+               :input {:prefix {:type :text :required true :description nil}
+                       :request {:type :web.ring-adapter/ring-request-shape :required true :description nil}}
+               :return-type :core.system/ring-response-shape :effects #{:state}}
+              {:name :temporary-http-answer :parent :temporary-http-probe :bind {:prefix [:value "first"]}}]]
+    (owned/record-owned-impls! {probe-id probe})
+    (doseq [definition defs]
+      (setup/sync-and-invalidate! ctx storage [definition]))
     {:base base :storage storage :ctx ctx :branch branch
      :fn-id (ids/fn-id nil :temporary-http-answer)
      :router (br/create-router ctx "temporary-http-answer")}))
@@ -102,8 +122,13 @@
                   (is (= 200 (:status posted)))
                   (is (= :post (:request-method (last @*calls*))))
                   (is (= "ordinary POST body" (:body (last @*calls*)))))
-                (let [binding-row (first (sp/query-entities storage :binding {:fn-id fn-id}))]
-                  (entities/update-entity :binding (:id binding-row) {:value "second"} ctx))
+                (principal/with-standalone-request
+                  ctx {:headers {"authorization" "Bearer fixture-host-owner"}}
+                  (fn []
+                    (let [row (first (sp/query-entities storage :input-binding {:fn-id fn-id}))
+                          command {:fn-id fn-id :binding-id (:id row) :value "second"}
+                          preview (change/preview ctx :edit command)]
+                      (change/apply! ctx :edit (merge command (select-keys preview [:expected-state :expected-version]))))))
                 (is (= "second/hello" (:body @(client/get (str url "/hello")))))
                 (is (= 409 (:status (publish id))) "create-id never turns into update")
                 (is (= 200 (:status @(client/delete (str origin host/api-prefix "/" id)

@@ -33,8 +33,7 @@
     [graphden.layout.core :as layout]
     [graphden.layout.data :as data]
     [graphden.layout.graph :as lgraph]
-    [graphden.layout.strip-facts :as strip-facts]
-    [graphden.packages.owned :as owned]))
+    [graphden.layout.strip-facts :as strip-facts]))
 
 
 (defonce ^:private origin-cache (atom nil))
@@ -45,7 +44,7 @@
    viewer's graph and the installed declarations remain unchanged."
   [ctx graph]
   (let [installed (:fns (or (:stock-source ctx) (:stock-application-source ctx)))
-        generated (::owned/private-fn-ids (meta (:base-fns ctx)))
+        generated (:graphden.packages.owned/private-fn-ids (meta (:base-fns ctx)))
         [prior catalog hidden result] @origin-cache]
     (if (and (identical? graph prior) (identical? catalog installed) (identical? generated hidden))
       result

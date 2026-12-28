@@ -128,7 +128,8 @@
   [ctx root storage authorize!]
   (let [frozen (view/collect storage root authorize!)
         {:keys [invoke analysis]} (compiled/compile-boot-stored (:base-fns ctx) frozen root)]
-    (assoc ctx ::runtime/named-root [root invoke] ::routes (get-in analysis [:public-input :routes]))))
+    (assoc ctx ::runtime/named-root [root invoke] ::routes (get-in analysis [:public-input :routes])
+           ::signature (get-in analysis [:scopes [] :signature]))))
 
 
 (defn prepare

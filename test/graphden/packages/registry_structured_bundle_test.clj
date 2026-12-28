@@ -53,7 +53,11 @@
     (is (= [lesson/root] (:parent-ids (sp/read-entity storage :fn id))))
     (is (= {:id "1" :name "Ada" :email "a@example.org"}
            (invoke {:profile {:id "1" :email "a@example.org"}} ctx)))
-    (is (empty? (sp/query-entities storage :binding {:fn-id id})))))
+    (let [[row :as rows] (sp/query-entities storage :input-binding {:fn-id id})]
+      (is (= 1 (count rows)))
+      (is (= [[] 2 "value" true "Ada"]
+             [(:scope-path row) (count (:target-path row)) (:expression-kind row)
+              (:value-present row) (:value row)])))))
 
 
 (deftest registry-persisted-structured-bundle

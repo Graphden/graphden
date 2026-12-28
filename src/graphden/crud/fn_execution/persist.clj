@@ -248,7 +248,7 @@
                      (merge {:fn-version-id fn-version-id
                              :started-at (java.time.Instant/now)
                              :status :pending
-                             :declared-effects declared-effects
+                             :declared-effects (when (seq declared-effects) (mapv name declared-effects))
                              :user-id user-id
                              :branch-id branch-id}
                             extra))))

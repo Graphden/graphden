@@ -16,6 +16,8 @@
 (defn- dependencies
   [storage definitions names]
   (let [roots (into #{} (comp (mapcat #(concat (:parents %) [(:parent %)]
+                                               (filter qualified-keyword?
+                                                       (tree-seq coll? seq (select-keys % [:input :return-type :configure])))
                                                (keep (fn [form]
                                                        (when (and (vector? form) (= :ref (first form)))
                                                          (second form)))

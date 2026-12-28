@@ -1746,7 +1746,7 @@
         row (some->> (:execution-id result) parse-uuid (sp/read-entity storage :fn-execution))]
     (is (= :succeeded (:status result)))
     (is (some? (:execution-id result)))
-    (is (= #{:env} (:declared-effects row)))))
+    (is (= ["env"] (:declared-effects row)))))
 
 
 (deftest apply-persists-structured-list-arguments-as-literals

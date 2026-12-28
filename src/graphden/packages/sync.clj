@@ -3,8 +3,6 @@
    structured graph modules and independent type declarations transactionally."
   (:require
     [clojure.tools.logging :as log]
-    [graphden.crud.secret-shape :as secret-shape]
-    [graphden.crud.validation :as validation]
     [graphden.executor.composition.core :as fn-core]
     [graphden.executor.composition.interface :as fn-composition]
     [graphden.executor.interface :as exec]
@@ -24,7 +22,6 @@
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.config :as sp-config]
     [graphden.storage.protocol.core :as sp]
-    [graphden.tenancy.context :as tctx]
     [graphden.types.core :as types]
     [graphden.util.ns-path :as ns-path]
     [graphden.versioning.identity-repair :as idrepair]
@@ -405,119 +402,14 @@
    (publish-base-fns! storage packages extra-base-fns true)))
 
 
-(defn- ancestor-parents
-  "fn-id → parent-ids over the ancestor closure of `fn-ids` — the bundle's
-   own fn rows (`fns`) win over storage; the rest is read one batched
-   `read-entities` per inheritance level."
-  [storage fns fn-ids]
-  (loop [acc (update-vals fns :parent-ids)
-         frontier (set fn-ids)
-         seen #{}]
-    (if (empty? frontier)
-      acc
-      (let [missing (vec (remove #(contains? acc %) frontier))
-            acc' (cond-> acc
-                   (seq missing)
-                   (merge (into (zipmap missing (repeat nil))
-                                (map (fn [[id r]] [id (:parent-ids r)]))
-                                (sp/read-entities storage :fn missing))))
-            seen' (into seen frontier)]
-        (recur acc'
-               (into #{} (comp (mapcat acc') (remove nil?) (remove seen')) frontier)
-               seen')))))
-
-
-(defn records-seal-rej
-  "The seal refusal a parsed bundle would earn — `{:type :reason :fn-id
-   :slot-id}` for the first `:binding` / `:binding-list-item` record that
-   breaks an ancestor's seal (`validation/ancestor-seal-rej`), else nil.
-   The view is storage overlaid with the bundle's own rows: parents and
-   bindings the bundle carries win over what storage holds (the rows are
-   about to replace it), so a bundle sealing a parent and binding the
-   child in one upsert is caught too.
-
-   The view is PRE-BATCHED: the item hosts, the ancestor closure of every
-   checked binding and the ancestors' bindings on the checked slots are
-   read up front (one query per level / table), not per ancestor step per
-   binding."
-  [storage records]
-  (let [by-kind (group-by :kind records)
-        fns (into {} (map (juxt :id identity)) (:fn by-kind))
-        bundle-bindings (:binding by-kind)
-        by-id (into {} (map (juxt :id identity)) bundle-bindings)
-        items (:binding-list-item by-kind)
-        foreign-host-ids (into [] (comp (map :binding-id) (remove by-id) (distinct)) items)
-        hosts (merge (when (seq foreign-host-ids)
-                       (sp/read-entities storage :binding foreign-host-ids))
-                     by-id)
-        checked (concat bundle-bindings (keep #(get hosts (:binding-id %)) items))
-        parents (ancestor-parents storage fns (map :fn-id checked))
-        ancestor-ids (into [] (comp (mapcat val) (remove nil?) (distinct)) parents)
-        slot-ids (into [] (comp (map :slot-id) (distinct)) checked)
-        bindings (merge (when (and (seq ancestor-ids) (seq slot-ids))
-                          (into {}
-                                (map (juxt (juxt :fn-id :slot-id) identity))
-                                (sp/query-entities storage :binding
-                                                   {:fn-id ancestor-ids :slot-id slot-ids})))
-                        (into {} (map (juxt (juxt :fn-id :slot-id) identity)) bundle-bindings))
-        view {:parents-of parents
-              :binding-of (fn [fid sid] (get bindings [fid sid]))}]
-    (or (some (fn [b]
-                (some-> (validation/ancestor-seal-rej view (:fn-id b) (:slot-id b)
-                                                      {:list-write? (true? (:list-append b))})
-                        (assoc :fn-id (:fn-id b) :slot-id (:slot-id b))))
-              bundle-bindings)
-        (some (fn [item]
-                (when-let [b (get hosts (:binding-id item))]
-                  (some-> (validation/ancestor-seal-rej view (:fn-id b) (:slot-id b) {:list-write? true})
-                          (assoc :fn-id (:fn-id b) :slot-id (:slot-id b)))))
-              items))))
-
-
-(defn- reaches-any?
-  "Does the ancestor walk from `fn-id` over `parents-of` (fn-id →
-   parent-ids) reach a member of `targets`?"
-  [parents-of targets fn-id]
-  (loop [frontier [fn-id] seen #{}]
-    (when-let [cur (first frontier)]
-      (condp contains? cur
-        targets true
-        seen (recur (rest frontier) seen)
-        (recur (concat (rest frontier) (parents-of cur)) (conj seen cur))))))
-
-
-(defn records-vault-path-rej
-  "The secret-path refusal a parsed bundle would earn in a TENANT context —
-   `{:type :reason :fn-id :slot-id}` for the first `:binding` record whose
-   resolver is (or inherits from) a vault base-fn and whose `:value` is not
-   a normal-form path under the tenant's own `org/<org-id>/` prefix
-   (`validation/vault-path-rej`, the entity write path's twin) — else nil.
-   A bundle is an AI's `upsert-fn-defs` or a registry install / fork /
-   import: without this, `{:secret-path \"org/<victim>/x\"}` would land a
-   row naming another org's secret. Nil on the platform tier."
-  [storage records]
-  (when-not (tctx/current-platform-tier?)
-    (let [by-kind (group-by :kind records)
-          checked (filterv :resolver-fn-id (:binding by-kind))
-          vault-ids (when (seq checked)
-                      (secret-shape/find-vault-path-base-fn-ids storage))]
-      (when (seq vault-ids)
-        (let [fns (into {} (map (juxt :id identity)) (:fn by-kind))
-              parents (ancestor-parents storage fns (map :resolver-fn-id checked))
-              vault-resolver? #(reaches-any? parents vault-ids %)]
-          (some (fn [b]
-                  (some-> (validation/vault-path-rej vault-resolver? b)
-                          (assoc :fn-id (:fn-id b) :slot-id (:slot-id b))))
-                checked))))))
-
-
-(defn- refuse-bundle-rej!
-  "The `*before-write*` guard of a bundle sync: throw the first seal or
-   secret-path refusal the records would earn."
-  [storage records]
-  (when-let [rej (or (records-seal-rej storage records)
-                     (records-vault-path-rej storage records))]
-    (throw (ex-info (:reason rej) rej))))
+(defn- assert-type-records!
+  "Reject executable rows in a standalone type bundle, including synthetic rows."
+  [_storage records]
+  (doseq [{:keys [kind parent-ids input-type-fn-id resolver-fn-id ref-fn-id]} records]
+    (when (or (not (#{:fn :fn-slot :slot} kind))
+              (seq parent-ids) input-type-fn-id resolver-fn-id ref-fn-id)
+      (throw (ex-info "Expected standalone data type records"
+                      {:type :package-error/input-format :code :invalid-type-declaration})))))
 
 
 (defn- assert-type-owners!
@@ -550,9 +442,10 @@
                            ;; Assert before namespace writes: a refused stale bundle is a no-op.
                            (when prepared
                              (fn-core/assert-prepared-current! storage prepared)
+                             (assert-type-records! storage (:records prepared))
                              (assert-type-owners! prepared))
                            (let [ns-id-map (pkg/sync-namespaces! storage (into #{} (keep :namespace) fn-defs))
-                                 name->id (binding [fn-core/*before-write* refuse-bundle-rej!]
+                                 name->id (binding [fn-core/*before-write* assert-type-records!]
                                             (if prepared
                                               (fn-core/write-records! storage (:records prepared) ns-id-map)
                                               (fn-composition/sync-fns-to-storage! storage fn-defs ns-id-map)))]
@@ -599,12 +492,10 @@
   (let [{:keys [records] :as prepared} (fn-core/prepare-sync storage data-types)
         guard (fn [storage rows]
                 (assert-type-owners! (assoc prepared :records rows))
-                (when (some (fn [{:keys [kind id parent-ids ref-fn-id resolver-fn-id]}]
-                              (or (and (= kind :fn) (protected id)) (some protected parent-ids)
-                                  (protected ref-fn-id) (protected resolver-fn-id))) rows)
+                (assert-type-records! storage rows)
+                (when (some #(and (= :fn (:kind %)) (protected (:id %))) rows)
                   (throw (ex-info "Type records cannot replace a structured graph declaration"
-                                  {:type :package-error/input-format :code :mixed-owner-reference})))
-                (refuse-bundle-rej! storage rows))]
+                                  {:type :package-error/input-format :code :mixed-owner-reference}))))]
     (guard storage records)
     (fn [namespaces]
       (binding [fn-core/*before-write* guard]

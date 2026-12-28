@@ -158,12 +158,9 @@
 
 
 (def ^:dynamic *before-write*
-  "Optional guard `(fn [storage records])` run by `write-records!` on the
-   parsed records BEFORE the first upsert — throw to refuse the whole
-   bundle. nil (the default, the boot package sync) writes unguarded;
-   `packages.sync/sync-bundle!` binds the seal check here so an MCP or
-   registry bundle meets the same refusals a binding written through
-   the API does (value-override / terminal-seal / list-closed)."
+  "Optional guard (storage, records) for the final declaration rows after
+   identity resolution and before the first upsert. Type imports validate
+   ownership here as well as during preparation."
   nil)
 
 

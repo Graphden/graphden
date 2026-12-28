@@ -128,7 +128,7 @@
   "Native call passes a scalar regardless of the projected callable's parameter
    name. Its declared result guard can also cover a broader inferred return."
   [graph [scope path :as address] narrow broad]
-  (when (and (host/host-contract? narrow) (host/host-contract? broad)
+  (when (and (types/fn-type? narrow) (host/host-contract? broad)
              (= 1 (count (types/fn-args narrow)))
              (= [:arg] (keys (types/fn-args broad)))
              (= (vals (types/fn-args narrow)) (vals (types/fn-args broad))))
@@ -141,7 +141,11 @@
            (= :projection (:mode reference))
            (= narrow (:expected-type binding) (:actual-type reference))
            (check-implies? (types/fn-ret narrow) (types/fn-ret broad))
-           (host/read-type narrow)))))
+           (or (host/read-type narrow)
+               ;; Keep the declared effect guard. An unconstrained positional
+               ;; call cannot widen the set of effects of a supplied function.
+               (and (set? (types/fn-effects narrow))
+                    (reference/same-unary-contract? (types/make-fn-type (types/fn-args narrow) (types/fn-ret narrow)) broad)))))))
 
 
 (defn- named-argument-source?

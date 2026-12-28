@@ -1856,11 +1856,28 @@
             [:union :bool :null]))))))
 
 
+(defn- returned-closure
+  "Follow an exact identity application to a compiled closure. A function
+   annotation on an arbitrary host result is insufficient evidence."
+  [analysis expressions scopes closures address]
+  (let [{:keys [op source]} (expressions address)
+        producer (if (= :read op) source address)
+        {:keys [op scope type]} (expressions producer)]
+    (when (= :invoke op)
+      (when-let [path (list-domain/identity-path analysis scopes scope)]
+        (let [closure (get closures [scope path])]
+          (when (and closure (= type (:type closure)
+                                (types/callable-signature (get-in analysis [:scopes (second scope) :signature :return]))))
+            closure))))))
+
+
 (defn- read-validator
   [analysis expressions scopes closures {:keys [address kind trigger expected-type additional-types]}]
   (let [op (get-in expressions [address :op])
         details {:address address :kind kind :trigger trigger}
-        closure (compiled-closure-origin expressions closures address)
+        closure (or (compiled-closure-origin expressions closures address)
+                    (when (empty? additional-types)
+                      (returned-closure analysis expressions scopes closures address)))
         recursive (when (= [:value-type :field-read] [kind trigger])
                     (recursion/read-type analysis expressions scopes closures address expected-type))
         check (when (and op (= :value-type kind) (= :field-read trigger))
@@ -4406,16 +4423,36 @@
                                                        (and (false? (:required field)) (= :supplied (:op entry))
                                                             (not-any? #(contains? entry %) [:default :default-source]))))
                                                    external))
+                         factory? (and detached-closures? (not recursive?) (empty? captures)
+                                       (empty? retained) (= owner (:root-scope analysis))
+                                       (= (second address) (list-domain/identity-path analysis scopes owner))
+                                       (not (contains? (:dependent lifetimes) scope))
+                                       (= type (types/callable-signature (get-in analysis [:scopes [] :signature :return])))
+                                       (set? (types/fn-effects type)) (set? (types/fn-execution type)))
                          detachable? (and detachable-frame?
                                           (or (empty? external-captures)
                                               (and (or original-unary? (nullary-callback? analysis scope parameters call-sites)
                                                        record-parameter?)
                                                    (every? #(optional-list-tail? analysis expressions (:target %)) external-captures))
+                                              (and factory? (= (set external) (set (map :target external-captures)))
+                                                   (every? (fn [[at :as target]]
+                                                             (let [{:keys [op type default-source]} (expressions target)]
+                                                               (and (= at scope) (= :supplied op) (nil? default-source)
+                                                                    (validatable-type? (if (types/marker-type? type)
+                                                                                         (types/marker-inner type)
+                                                                                         type)))))
+                                                           external))
                                               lookup-default?
                                               returned-method?))
                          worker (when (and detached-closures? (not recursive?) (empty? parameters)
                                            (empty? captures) (empty? external-captures))
                                   (worker-inputs analysis expressions scopes address scope))
+                         ;; A closed callable returned directly by a pure identity
+                         ;; can re-create its lexical initializers on each invocation.
+                         ;; No projected cells may escape the original invocation.
+                         worker (or worker (when (and factory? (empty? external-captures)
+                                                      (contains? root-dependent scope))
+                                             #{}))
                          literals (when (or detachable? absent-only?) (get-in lifetimes [:literal-addresses scope]))
                          opaque-arguments (opaque-walk-arguments analysis scopes address callable-type parameters call-sites)]
                      (doseq [[at path :as target] omitted]

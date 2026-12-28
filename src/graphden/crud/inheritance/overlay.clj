@@ -23,13 +23,10 @@
 (defn- dependencies
   [storage id]
   (let [row (sp/read-entity storage :fn id)
-        bindings (sp/query-entities storage :binding {:fn-id id})
-        items (when (seq bindings)
-                (sp/query-entities storage :binding-list-item {:binding-id (mapv :id bindings)}))]
+        bindings (sp/query-entities storage :input-binding {:fn-id id})]
     (into (set (:parent-ids row))
-          (keep identity)
-          (concat (mapcat (juxt :ref-fn-id :type-override-fn-id :resolver-fn-id) bindings)
-                  (map :ref-fn-id items)))))
+          (comp (mapcat (juxt :ref-fn-id :type-override-fn-id :resolver-fn-id)) (keep identity))
+          bindings)))
 
 
 (defrecord ProjectedStorage

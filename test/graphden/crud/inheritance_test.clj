@@ -2,22 +2,37 @@
   (:require
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.crud.inheritance :as inheritance]
-    [graphden.crud.validation :as validation]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.access :as access]
+    [graphden.input.authority :as authority]
+    [graphden.input.rows :as rows]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
+    [graphden.tenancy.context :as tenancy]
     [graphden.versioning.storage.core :as vs]
     [graphden.versioning.storage.decorated-stack-test :as decorated]
+    [graphden.versioning.storage.input :as input-store]
+    [graphden.versioning.storage.resolution :as resolution]
     [next.jdbc :as jdbc]))
 
 
 (use-fixtures :once (setup/create-container-fixture))
 
 
+(use-fixtures :each (fn [test-fn]
+                      (binding [tenancy/*current-principal* {:authenticated? true :user-id (random-uuid)}]
+                        (test-fn))))
+
+
 ;; This real JDBC decorator's installed authorization seam mirrors its actual
 ;; write guard. The callback injects a refusal after earlier real SQL writes.
 (extend-type graphden.versioning.storage.decorated_stack_test.GuardedStorage
+  sp/StorageBoundedQuery
+  (query-identity-candidates [store entity where source maximum]
+    (sp/query-identity-candidates (:base store) entity where source maximum))
+  (query-bounded-entities [store entity where maximum]
+    (sp/query-bounded-entities (:base store) entity where maximum))
   writer/GraphWriterScope
   (writer-scope [_] nil)
   writer/GraphWriteAuthorization
@@ -35,12 +50,24 @@
   ([guard]
    (let [versioned (new-storage)]
      (assoc versioned :base-storage
-            (decorated/->GuardedStorage (vs/unwrap versioned) (atom {}) guard)))))
+            (assoc (decorated/->GuardedStorage (vs/unwrap versioned) (atom {}) guard)
+                   ::authority/operations
+                   {:source-bindings (fn [base branch owners maximum]
+                                       (resolution/resolve-bounded-entities base :input-binding branch
+                                                                            {:fn-id (vec owners)} maximum))
+                    :version-ids (fn [base branch owners]
+                                   (resolution/resolve-version-ids base :input-binding (vec (keys owners)) branch))
+                    :validate-candidates! input-store/validate-candidates!})))))
 
 
 (defn- row!
   [storage name parents]
-  (sp/create-entity storage :fn {:name name :parent-ids parents}))
+  (let [input (sp/create-entity storage :fn {:name (str name "-input-type")})
+        id (random-uuid)]
+    (binding [access/*package-input-types* {id (:id input)}]
+      (sp/create-entity storage :fn {:id id :name name :parent-ids parents
+                                     :return-type-fn-id (get setup/primitive-fn-ids :text)
+                                     :input-type-fn-id (:id input)}))))
 
 
 (defn- variation-command
@@ -57,9 +84,20 @@
 
 (defn- attach!
   [storage fn-id name position]
-  (let [slot (sp/create-entity storage :slot {:name name :type-fn-id (get setup/primitive-fn-ids :int)})]
-    (sp/create-entity storage :fn-slot {:fn-id fn-id :slot-id (:id slot) :position position})
+  (let [input (:input-type-fn-id (sp/read-entity storage :fn fn-id))
+        slot (sp/create-entity storage :slot {:name name :type-fn-id (get setup/primitive-fn-ids :text)})]
+    (sp/create-entity storage :fn-slot {:fn-id input :slot-id (:id slot) :position position})
     (:id slot)))
+
+
+(defn- expression!
+  [storage owner field data]
+  (let [id (random-uuid)
+        row (cond-> (merge {:id id :fn-id owner :scope-path [] :target-path [field] :value-present false} data)
+              (contains? data :value) (assoc :expression-kind "value" :value-present true)
+              (:ref-fn-id data) (assoc :expression-kind "ref"))]
+    (access/with-binding-write owner id
+                               #(sp/create-entity storage :input-binding row))))
 
 
 (deftest batch-command-bounds-and-requires-distinct-explicit-targets
@@ -80,21 +118,18 @@
         q (row! s "new" [(:id root)]) f (row! s "target" [(:id p)])
         inherited (attach! s (:id p) "old-input" 0)
         own (attach! s (:id f) "own-input" 0)
-        orphan (sp/create-entity s :binding {:fn-id (:id f) :slot-id inherited})
-        item (sp/create-entity s :binding-list-item {:binding-id (:id orphan) :position 0 :value "old"})
-        retained (sp/create-entity s :binding {:fn-id (:id f) :slot-id own :value "keep"})
+        orphan (expression! s (:id f) inherited {:value "old"})
+        retained (expression! s (:id f) own {:value "keep"})
         preview (inheritance/preview {:storage s} {:action "reparent" :kind "parent-edge"
                                                    :target-fn-id (:id f) :parent-ids [(:id q)]})
         seen (atom []) ctx {:storage s :notify-emitter #(swap! seen conj %)}]
     (is (:allowed preview) (pr-str preview))
     (is (= [(:id orphan)] (:orphan-binding-ids preview)))
-    (is (= [(:id item)] (:orphan-item-ids preview)))
     (is (:ok (inheritance/apply! ctx (accepted preview))))
     (is (= [(:id q)] (:parent-ids (sp/read-entity s :fn (:id f)))))
-    (is (= "keep" (:value (sp/read-entity s :binding (:id retained)))))
-    (is (nil? (sp/read-entity s :binding (:id orphan))))
-    (is (nil? (sp/read-entity s :binding-list-item (:id item))))
-    (is (some :deleted-at (sp/query-entities (vs/unwrap s) :binding-version {:binding-id (:id orphan)})))
+    (is (= "keep" (:value (sp/read-entity s :input-binding (:id retained)))))
+    (is (nil? (sp/read-entity s :input-binding (:id orphan))))
+    (is (some :deleted-at (sp/query-entities (vs/unwrap s) :input-binding-version {:input-binding-id (:id orphan)})))
     (is (seq @seen))))
 
 
@@ -106,8 +141,7 @@
         root (row! s "rollback-root" []) p (row! s "rollback-p" [(:id root)])
         q (row! s "rollback-q" [(:id root)]) f (row! s "rollback-f" [(:id p)])
         slot (attach! s (:id p) "orphan" 0)
-        b (sp/create-entity s :binding {:fn-id (:id f) :slot-id slot :value "before"})
-        item (sp/create-entity s :binding-list-item {:binding-id (:id b) :position 0 :value "item"})
+        b (expression! s (:id f) slot {:value "before"})
         preview (inheritance/preview {:storage s} {:action "reparent" :kind "parent-edge"
                                                    :target-fn-id (:id f) :parent-ids [(:id q)]})
         emitted (atom [])]
@@ -116,8 +150,7 @@
     (is (= :authz/forbidden (:type (inheritance/apply! {:storage s :notify-emitter #(swap! emitted conj %)}
                                                        (accepted preview)))))
     (is (= [(:id p)] (:parent-ids (sp/read-entity s :fn (:id f)))))
-    (is (= "before" (:value (sp/read-entity s :binding (:id b)))))
-    (is (= "item" (:value (sp/read-entity s :binding-list-item (:id item)))))
+    (is (= "before" (:value (sp/read-entity s :input-binding (:id b)))))
     (is (empty? @emitted))))
 
 
@@ -125,14 +158,14 @@
   (let [s (new-storage) root (row! s "stale-root" []) p (row! s "stale-p" [(:id root)])
         q (row! s "stale-q" [(:id root)]) f (row! s "stale-f" [(:id p)])
         sid (attach! s (:id p) "input" 0)
-        b (sp/create-entity s :binding {:fn-id (:id f) :slot-id sid :value "old"})
+        b (expression! s (:id f) sid {:value "old"})
         command {:action "reparent" :kind "parent-edge" :target-fn-id (:id f) :parent-ids [(:id q)]}
         preview (inheritance/preview {:storage s} command)]
     (is (= :inheritance/orphans-not-accepted
            (:type (inheritance/apply! {:storage s} (assoc (accepted preview) :accepted-orphan-binding-ids [])))))
-    (sp/update-entity s :binding (:id b) {:value "new"})
+    (access/with-binding-write (:id f) (:id b) #(sp/update-entity s :input-binding (:id b) {:value "new"}))
     (is (= :inheritance/stale-preview (:type (inheritance/apply! {:storage s} (accepted preview)))))
-    (is (= "new" (:value (sp/read-entity s :binding (:id b)))))
+    (is (= "new" (:value (sp/read-entity s :input-binding (:id b)))))
     (is (= [(:id p)] (:parent-ids (sp/read-entity s :fn (:id f)))))))
 
 
@@ -144,10 +177,8 @@
         left (row! s "batch-left" [(:id old)])
         right (row! s "batch-right" [(:id old)])
         slot-id (attach! s (:id old) "old-input" 0)
-        left-binding (sp/create-entity s :binding {:fn-id (:id left) :slot-id slot-id :value "left"})
-        right-binding (sp/create-entity s :binding {:fn-id (:id right) :slot-id slot-id :value "right"})
-        left-item (sp/create-entity s :binding-list-item {:binding-id (:id left-binding)
-                                                          :position 0 :value "item"})
+        left-binding (expression! s (:id left) slot-id {:value "left"})
+        right-binding (expression! s (:id right) slot-id {:value "right"})
         command (inheritance/parse-command
                   {:action "batch" :commands [{:action "reparent" :target-fn-id (:id left)
                                                :parent-ids [(:id fresh)]}
@@ -164,14 +195,12 @@
                 [(:id root) (:id old) (:id fresh) (:id left) (:id right)]))
     (is (= #{(:id left-binding) (:id right-binding)}
            (set (:orphan-binding-ids preview))))
-    (is (= [(:id left-item)] (:orphan-item-ids preview)))
     (is (:ok result) (pr-str result))
     (is (:committed result))
     (is (= [(:id fresh)] (:parent-ids (sp/read-entity s :fn (:id left)))))
     (is (= [(:id fresh)] (:parent-ids (sp/read-entity s :fn (:id right)))))
-    (is (nil? (sp/read-entity s :binding (:id left-binding))))
-    (is (nil? (sp/read-entity s :binding (:id right-binding))))
-    (is (nil? (sp/read-entity s :binding-list-item (:id left-item))))
+    (is (nil? (sp/read-entity s :input-binding (:id left-binding))))
+    (is (nil? (sp/read-entity s :input-binding (:id right-binding))))
     (is (seq @events))))
 
 
@@ -241,7 +270,7 @@
         right (row! s "batch-variation-right" [(:id source)])
         untouched (row! s "batch-variation-untouched" [(:id source)])
         command (inheritance/parse-command
-                  {:action "batch" :commands [(variation-command left source)
+                  {:action "batch" :commands [(assoc (variation-command left source) :proposed-name "Custom")
                                               (variation-command right source)]})
         preview (inheritance/preview {:storage s} command)
         proposed (mapv #(get-in % [:proposed :id]) (:targets preview))
@@ -253,6 +282,7 @@
            (set (get-in preview [:write-set :fn]))))
     (is (:ok result) (pr-str result))
     (is (= proposed (mapv :created-fn-id (:targets result))))
+    (is (= "Custom" (:name (sp/read-entity s :fn (first proposed)))))
     (is (= [(first proposed)] (:parent-ids (sp/read-entity s :fn (:id left)))))
     (is (= [(second proposed)] (:parent-ids (sp/read-entity s :fn (:id right)))))
     (is (= [(:id source)] (:parent-ids (sp/read-entity s :fn (:id untouched)))))
@@ -280,19 +310,20 @@
 
 (deftest parent-edge-variation-copies-semantic-data-and-preserves-target-composition
   (let [s (new-storage) root (row! s "copy-root" []) p (row! s "copy-source" [(:id root)])
-        _ (sp/update-entity s :fn (:id p) {:branch-local? true :lambda-params ["request"]
-                                           :expects-effects ["db"]})
+        _ (binding [access/*package-input-types* {(:id p) (:input-type-fn-id p)}]
+            (sp/update-entity s :fn (:id p) {:branch-local? true :lambda-params ["request"]
+                                             :expects-effects ["db"]}))
         f (row! s "copy-target" [(:id p)]) second-child (row! s "other-child" [(:id p)])
         sid (attach! s (:id p) "source-input" 0)
         own-sid (attach! s (:id f) "target-input" 0)
-        source-binding (sp/create-entity s :binding {:fn-id (:id p) :slot-id sid :value "fixed"
-                                                     :terminal true :list-closed true})
-        target-binding (sp/create-entity s :binding {:fn-id (:id f) :slot-id own-sid :value "target"})
+        source-binding (expression! s (:id p) sid {:value "fixed"
+                                                   :terminal true})
+        target-binding (expression! s (:id f) own-sid {:value "target"})
         preview (inheritance/preview {:storage s} (variation-command f p))
         result (inheritance/apply! {:storage s} (accepted preview))
         clone-id (:created-fn-id result)
         clone (sp/read-entity s :fn clone-id)
-        copied (first (sp/query-entities s :binding {:fn-id clone-id}))]
+        copied (first (sp/query-entities s :input-binding {:fn-id clone-id}))]
     (is (:allowed preview) (pr-str preview))
     (is (:ok result) (pr-str result))
     (is (not= (:id p) clone-id))
@@ -300,12 +331,13 @@
     (is (true? (:branch-local? clone)))
     (is (= ["request"] (:lambda-params clone)))
     (is (= ["db"] (:expects-effects clone)))
-    (is (= [sid] (mapv :slot-id (sp/query-entities s :fn-slot {:fn-id clone-id}))))
+    (is (= (:input-type-fn-id p) (:input-type-fn-id clone)))
+    (is (= [sid] (mapv :slot-id (sp/query-entities s :fn-slot {:fn-id (:input-type-fn-id clone)}))))
     (is (not= (:id source-binding) (:id copied)))
-    (is (= (select-keys source-binding [:slot-id :value :terminal :list-closed])
-           (select-keys copied [:slot-id :value :terminal :list-closed])))
+    (is (= (select-keys (rows/normalize source-binding) [:target-path :value :terminal])
+           (select-keys (rows/normalize copied) [:target-path :value :terminal])))
     (is (= [clone-id] (:parent-ids (sp/read-entity s :fn (:id f)))))
-    (is (= "target" (:value (sp/read-entity s :binding (:id target-binding)))))
+    (is (= "target" (:value (sp/read-entity s :input-binding (:id target-binding)))))
     (is (= [(:id p)] (:parent-ids (sp/read-entity s :fn (:id second-child)))))))
 
 
@@ -381,7 +413,8 @@
         s (new-storage (fn [op entity]
                          (when (and @armed (= op :update) (= entity :fn))
                            (throw (ex-info "Refuse target write" {:type :authz/forbidden})))))
-        source (row! s "rollback-path-source" [])
+        root (row! s "rollback-path-root" [])
+        source (row! s "rollback-path-source" [(:id root)])
         middle (row! s "rollback-path-middle" [(:id source)])
         target (row! s "rollback-path-target" [(:id middle)])
         command (assoc (variation-command target source)
@@ -442,23 +475,20 @@
     (is (= [(:id left) (:id right)] (:via-parent-ids slot)))))
 
 
-(deftest mi-preview-marks-competing-parent-overlays-without-exposing-values
+(deftest mi-preview-refuses-competing-values-at-the-same-address
   (let [s (new-storage)
         root (row! s "overlay-root" [])
         slot-id (attach! s (:id root) "shared-value" 0)
         left (row! s "overlay-left" [(:id root)])
         right (row! s "overlay-right" [(:id root)])
         target (row! s "overlay-target" [(:id left)])
-        _ (sp/create-entity s :binding {:fn-id (:id left) :slot-id slot-id :value 11})
-        _ (sp/create-entity s :binding {:fn-id (:id right) :slot-id slot-id :value 22})
+        _ (expression! s (:id left) slot-id {:value "first private literal"})
+        _ (expression! s (:id right) slot-id {:value "second private literal"})
         command (inheritance/parse-command {:action "reparent" :target-fn-id (:id target)
                                             :parent-ids [(:id left) (:id right)]})
-        preview (inheritance/preview {:storage s} command)
-        slot (some #(when (= slot-id (:slot-id %)) %) (:effective-slots preview))]
-    (is (:allowed preview) (pr-str preview))
-    (is (true? (:competing-overlay? slot)))
-    (is (= [(:id left) (:id right)] (:overlay-source-fn-ids slot)))
-    (is (every? #(not (contains? % :value)) (:effective-slots preview)))))
+        preview (inheritance/preview {:storage s} command)]
+    (is (false? (:allowed preview)))
+    (is (not (re-find #"private literal" (pr-str preview))))))
 
 
 (deftest preview-keeps-renamed-slot-canonical-identity
@@ -466,9 +496,7 @@
         root (row! s "rename-root" [])
         source-id (attach! s (:id root) "original" 0)
         rename (row! s "rename-view" [(:id root)])
-        view (sp/create-entity s :slot {:name "renamed" :source-slot-id source-id
-                                        :type-fn-id (get setup/primitive-fn-ids :int)})
-        _ (sp/create-entity s :fn-slot {:fn-id (:id rename) :slot-id (:id view) :position 0})
+        _ (expression! s (:id rename) source-id {:public-name "renamed"})
         target (row! s "rename-target" [(:id root)])
         preview (inheritance/preview
                   {:storage s}
@@ -477,7 +505,8 @@
         slot (some #(when (= source-id (:slot-id %)) %) (:effective-slots preview))]
     (is (:allowed preview) (pr-str preview))
     (is (= :renamed (:name slot)))
-    (is (= #{(:id root) (:id rename)} (set (:declared-by-fn-ids slot))))
+    (is (= [(:id root)] (:declared-by-fn-ids slot)))
+    (is (= [(:id rename)] (:overlay-source-fn-ids slot)))
     (is (= [(:id rename)] (:via-parent-ids slot)))
     (is (= [source-id] (get-in preview [:slot-impact :renamed-slot-ids])))
     (is (empty? (get-in preview [:slot-impact :added-slot-ids])))
@@ -488,7 +517,7 @@
   (let [s (new-storage)
         root (row! s "sealed-mi-root" [])
         slot-id (attach! s (:id root) "sealed-input" 0)
-        _ (sp/create-entity s :binding {:fn-id (:id root) :slot-id slot-id :terminal true})
+        _ (expression! s (:id root) slot-id {:terminal true})
         left (row! s "sealed-mi-left" [(:id root)])
         right (row! s "sealed-mi-right" [(:id root)])
         target (row! s "sealed-mi-target" [(:id left) (:id right)])
@@ -501,9 +530,14 @@
     (is (= [(:created-fn-id result) (:id right)]
            (:parent-ids (sp/read-entity s :fn (:id target)))))
     (is (= [(:created-fn-id result) (:id right)] (:via-parent-ids slot)))
-    (is (some? (validation/write-rej s :binding
-                                     {:fn-id (:id target) :slot-id slot-id :value 1})))
-    (is (true? (:terminal (first (sp/query-entities s :binding {:fn-id (:id root)})))))))
+    (let [new-parent (row! s "unsealed" [])
+          child (row! s "unsealed-child" [(:id new-parent)])
+          _ (sp/create-entity s :fn-slot {:fn-id (:input-type-fn-id new-parent) :slot-id slot-id :position 0})
+          _ (expression! s (:id child) slot-id {:value "blocked"})
+          refused (inheritance/preview {:storage s} {:action "reparent" :kind "parent-edge"
+                                                     :target-fn-id (:id child) :parent-ids [(:id target)]})]
+      (is (false? (:allowed refused))))
+    (is (true? (:terminal (first (sp/query-entities s :input-binding {:fn-id (:id root)})))))))
 
 
 (deftest variation-final-refusal-removes-the-new-sibling-in-the-same-rollback
@@ -514,7 +548,7 @@
         root (row! s "clone-rollback-root" []) p (row! s "clone-rollback-source" [(:id root)])
         f (row! s "clone-rollback-target" [(:id p)])
         sid (attach! s (:id p) "owned" 0)
-        _ (sp/create-entity s :binding {:fn-id (:id p) :slot-id sid :value "copy"})
+        _ (expression! s (:id p) sid {:value "copy"})
         preview (inheritance/preview {:storage s} (variation-command f p))
         clone-id (get-in preview [:proposed :id])]
     (is (:allowed preview) (pr-str preview))
@@ -522,23 +556,83 @@
     (is (false? (:ok (inheritance/apply! {:storage s} (accepted preview)))))
     (is (nil? (sp/read-entity s :fn clone-id)))
     (is (empty? (sp/query-entities s :fn-slot {:fn-id clone-id})))
-    (is (empty? (sp/query-entities s :binding {:fn-id clone-id})))
+    (is (empty? (sp/query-entities s :input-binding {:fn-id clone-id})))
     (is (= [(:id p)] (:parent-ids (sp/read-entity s :fn (:id f)))))))
 
 
 (deftest own-ref-variation-replaces-only-the-exact-own-reference
   (let [s (new-storage) root (row! s "ref-root" []) source (row! s "ref-source" [(:id root)])
         owner (row! s "ref-owner" []) sid (attach! s (:id owner) "reference" 0)
-        binding (sp/create-entity s :binding {:fn-id (:id owner) :slot-id sid :ref-fn-id (:id source)})
+        binding (expression! s (:id owner) sid {:ref-fn-id (:id source)})
         command {:action "variation" :kind "own-ref" :owner-fn-id (:id owner) :source-fn-id (:id source)
                  :binding-id (:id binding) :slot-id sid :expected-old-ref-id (:id source)}
         preview (inheritance/preview {:storage s} command)
         result (inheritance/apply! {:storage s} (accepted preview))]
     (is (:allowed preview) (pr-str preview))
     (is (:ok result) (pr-str result))
-    (is (= (:created-fn-id result) (:ref-fn-id (sp/read-entity s :binding (:id binding)))))
+    (is (= (:created-fn-id result) (:ref-fn-id (sp/read-entity s :input-binding (:id binding)))))
     (is (= [] (:parent-ids (sp/read-entity s :fn (:id owner)))))
     (is (false? (:allowed (inheritance/preview {:storage s} command))))))
+
+
+(deftest parent-variation-copies-scoped-expressions-at-new-occurrences
+  (let [s (new-storage)
+        root (row! s "copy-scope-root" [])
+        callee (row! s "copy-scope-callee" [])
+        callee-field (attach! s (:id callee) "message" 0)
+        source (row! s "copy-scope-source" [(:id root)])
+        target (row! s "copy-scope-target" [(:id source)])
+        field (attach! s (:id source) "result" 0)
+        original (expression! s (:id source) field {:ref-fn-id (:id callee)})
+        scoped (expression! s (:id source) callee-field {:scope-path [(:id original)] :value "private"})
+        preview (inheritance/preview {:storage s} (variation-command target source))
+        result (inheritance/apply! {:storage s} (accepted preview))
+        clone (:created-fn-id result)
+        copied (when clone (map rows/normalize (sp/query-entities s :input-binding {:fn-id clone})))
+        edge (first (filter :ref-fn-id copied))
+        literal (first (filter :value-present copied))]
+    (is (:allowed preview) (pr-str preview))
+    (is (:ok result) (pr-str result))
+    (is (= 2 (count copied)))
+    (is (not= (:id original) (:id edge)))
+    (is (= [(:id edge)] (:scope-path literal)))
+    (is (= [callee-field] (:target-path literal)))
+    (is (= [(:id original)] (:scope-path (rows/normalize (sp/read-entity s :input-binding (:id scoped))))))))
+
+
+(deftest reparent-requires-consent-for-every-scoped-orphan
+  (let [s (new-storage)
+        root (row! s "remove-scope-root" [])
+        callee (row! s "remove-scope-callee" [])
+        callee-field (attach! s (:id callee) "message" 0)
+        source (row! s "remove-scope-source" [(:id root)])
+        target (row! s "remove-scope-target" [(:id source)])
+        field (attach! s (:id source) "result" 0)
+        ref-row (expression! s (:id target) field {:ref-fn-id (:id callee)})
+        scoped (expression! s (:id target) callee-field {:scope-path [(:id ref-row)] :value "private"})
+        preview (inheritance/preview {:storage s} {:action "reparent" :kind "parent-edge"
+                                                   :target-fn-id (:id target) :parent-ids [(:id root)]})
+        partial-command (assoc (accepted preview) :accepted-orphan-binding-ids [(:id ref-row)])]
+    (is (:allowed preview) (pr-str preview))
+    (is (= #{(:id ref-row) (:id scoped)} (set (:orphan-binding-ids preview))))
+    (is (= :inheritance/orphans-not-accepted (:type (inheritance/apply! {:storage s} partial-command))))
+    (is (= 2 (count (sp/query-entities s :input-binding {:fn-id (:id target)}))))
+    (is (:ok (inheritance/apply! {:storage s} (accepted preview))))
+    (is (empty? (sp/query-entities s :input-binding {:fn-id (:id target)})))))
+
+
+(deftest anonymous-preview-cannot-authorize-a-parent-write
+  (let [s (new-storage)
+        root (row! s "auth-root" [])
+        source (row! s "auth-source" [(:id root)])
+        target (row! s "auth-target" [(:id source)])
+        command (variation-command target source)
+        preview (inheritance/preview {:storage s} command)]
+    (is (:allowed preview))
+    (binding [tenancy/*current-principal* nil]
+      (is (= :authz/forbidden (:type (inheritance/preview {:storage s} command))))
+      (is (= :authz/forbidden (:type (inheritance/apply! {:storage s} (accepted preview))))))
+    (is (= [(:id source)] (:parent-ids (sp/read-entity s :fn (:id target)))))))
 
 
 (deftest readable-refusals-keep-source-navigation-and-cross-branch-guard
@@ -589,6 +683,18 @@
 
 (defrecord NoopTargetStorage
   [base target-id]
+
+  sp/StorageBoundedQuery
+
+  (query-identity-candidates
+    [store entity where source maximum]
+    (sp/query-identity-candidates (:base store) entity where source maximum))
+
+
+  (query-bounded-entities
+    [store entity where maximum]
+    (sp/query-bounded-entities (:base store) entity where maximum))
+
 
   writer/GraphWriteAuthorization
 
@@ -699,12 +805,12 @@
   (let [s (new-storage) root (row! s "concurrent-root" []) source (row! s "concurrent-source" [(:id root)])
         parent (row! s "concurrent-parent" [(:id root)]) target (row! s "concurrent-target" [(:id source)])
         sid (attach! s (:id source) "input" 0)
-        binding (sp/create-entity s :binding {:fn-id (:id target) :slot-id sid :value "before"})
+        binding (expression! s (:id target) sid {:value "before"})
         preview (inheritance/preview {:storage s} {:action "reparent" :kind "parent-edge"
                                                    :target-fn-id (:id target) :parent-ids [(:id parent)]})
         held (promise) release (promise)
         holder (future (writer/with-write [s :graph]
-                                          (sp/update-entity s :binding (:id binding) {:value "concurrent"})
+                                          (access/with-binding-write (:id target) (:id binding) #(sp/update-entity s :input-binding (:id binding) {:value "concurrent"}))
                                           (deliver held true)
                                           (deref release 10000 false)))
         _ (is (true? (deref held 10000 false)))
@@ -715,7 +821,7 @@
       (finally (deliver release true)))
     (is (true? (deref holder 10000 false)))
     (is (= :inheritance/stale-preview (:type (deref applying 10000 {}))))
-    (is (= "concurrent" (:value (sp/read-entity s :binding (:id binding)))))
+    (is (= "concurrent" (:value (sp/read-entity s :input-binding (:id binding)))))
     (is (= [(:id source)] (:parent-ids (sp/read-entity s :fn (:id target)))))))
 
 
@@ -739,3 +845,47 @@
     (is (every? #(nil? (:context %)) @observations))
     (is (every? #(= [(get-in preview [:proposed :id])] (:parents %)) @observations))
     (is (every? :clone @observations))))
+
+
+(deftest apply-rechecks-new-descendant-bindings-before-reparent
+  (let [s (new-storage)
+        old (row! s "dependent-old" [])
+        field (attach! s (:id old) "message" 0)
+        fresh (row! s "dependent-new" [])
+        target (row! s "dependent-target" [(:id old)])
+        middle (row! s "dependent-middle" [(:id target)])
+        leaf (row! s "dependent-leaf" [(:id middle)])
+        command {:action "reparent" :kind "parent-edge"
+                 :target-fn-id (:id target) :parent-ids [(:id fresh)]}
+        preview (inheritance/preview {:storage s} command)
+        nested (expression! s (:id leaf) field {:value "private descendant value"})
+        refused (inheritance/preview {:storage s} command)
+        result (inheritance/apply! {:storage s} (accepted preview))]
+    (is (:allowed preview) (pr-str preview))
+    (is (false? (:allowed refused)))
+    (is (= :inheritance/dependent-input (:type refused) (:type result)))
+    (is (not (re-find #"private descendant value" (pr-str refused))))
+    (is (= [(:id old)] (:parent-ids (sp/read-entity s :fn (:id target)))))
+    (is (= "private descendant value" (:value (sp/read-entity s :input-binding (:id nested)))))))
+
+
+(deftest batch-checks-the-combined-input-of-a-shared-descendant
+  (let [s (new-storage)
+        root (row! s "combined-root" [])
+        field (attach! s (:id root) "message" 0)
+        p (row! s "combined-p" [(:id root)])
+        q (row! s "combined-q" [(:id root)])
+        _ (expression! s (:id p) field {:value "one"})
+        _ (expression! s (:id q) field {:value "two"})
+        left (row! s "combined-left" [(:id root)])
+        right (row! s "combined-right" [(:id root)])
+        _ (row! s "combined-leaf" [(:id left) (:id right)])
+        commands (mapv (fn [target parent]
+                         {:action "reparent" :kind "parent-edge"
+                          :target-fn-id (:id target) :parent-ids [(:id parent)]})
+                       [left right] [p q])
+        batch (inheritance/preview {:storage s} {:action "batch" :commands commands})]
+    (is (every? #(:allowed (inheritance/preview {:storage s} %)) commands))
+    (is (false? (:allowed batch)))
+    (is (= :inheritance/dependent-input (:type batch)))
+    (is (nil? (:expected-state batch)))))

@@ -1,7 +1,12 @@
 (ns graphden.crud.inheritance.snapshot
   (:require
     [graphden.accounts.crypto :as crypto]
+    [graphden.input.authoring-principal :as principal]
+    [graphden.input.read-view :as view]
+    [graphden.input.rows :as rows]
+    [graphden.input.storage :as inputs]
     [graphden.storage.protocol.core :as sp]
+    [graphden.tenancy.context :as tenancy]
     [graphden.util.ns-path :as ns-path]
     [graphden.versioning.storage.core :as vs]
     [graphden.versioning.storage.resolution :as res]))
@@ -26,28 +31,22 @@
             (recur all (into #{} (comp (mapcat :parent-ids) (remove #(contains? all %))) (vals rows))))))))
 
 
+(defn collect
+  "Read all old and proposed sources under one bounded, authorized view."
+  [storage roots]
+  (-> (view/collect-roots storage roots (tenancy/browser-source-policy storage))
+      (update :bindings update-vals rows/normalize)))
+
+
 (defn graph-rows
-  [storage fn-rows]
-  (let [ids (vec (keys fn-rows))
-        fn-slots (if (seq ids) (vec (sp/query-entities storage :fn-slot {:fn-id ids})) [])
-        bindings (if (seq ids) (vec (sp/query-entities storage :binding {:fn-id ids})) [])
-        slot-ids (vec (distinct (concat (keep :slot-id fn-slots) (keep :slot-id bindings))))
-        slots (if (seq slot-ids) (sp/read-entities storage :slot slot-ids) {})
-        items (if (seq bindings)
-                (vec (sp/query-entities storage :binding-list-item {:binding-id (mapv :id bindings)})) [])]
-    (when-not (= (set slot-ids) (set (keys slots)))
-      (throw (ex-info "An own slot identity is unavailable" {:type :inheritance/incomplete-source})))
-    {:fn (vals fn-rows) :fn-slot fn-slots :binding bindings :slot (vals slots)
-     :binding-list-item items}))
+  [{:keys [fns fields members bindings]}]
+  {:fn (vals fns) :slot (vals fields) :fn-slot (mapcat val members)
+   :input-binding (vals bindings)})
 
 
-(defn own-rows
-  [rows id]
-  (let [bindings (filterv #(= id (:fn-id %)) (:binding rows))
-        bids (set (map :id bindings))]
-    {:fn-slot (filterv #(= id (:fn-id %)) (:fn-slot rows))
-     :binding bindings
-     :binding-list-item (filterv #(contains? bids (:binding-id %)) (:binding-list-item rows))}))
+(defn own-bindings
+  [frozen owner]
+  (->> (:bindings frozen) vals (filter #(= owner (:fn-id %))) (sort-by :id) vec))
 
 
 (defn descriptors
@@ -71,8 +70,8 @@
 
 
 (defn fingerprint
-  "Rows and latest versions in all branches; a foreign version can alter the
-   cross-branch guard even when the current resolved graph is unchanged."
+  "Fingerprint approved expressions and their winning versions. Include foreign
+   function versions because branch sharing restricts parent replacement."
   [storage command rows]
   (let [base (vs/unwrap storage)
         versions (into {}
@@ -82,11 +81,43 @@
                                   (sp/query-latest-per-group base version-entity
                                                              {version-id-field (vec ids)}
                                                              [version-id-field :branch-id])])))
-                       res/entity-config)
+                       (dissoc res/entity-config :input-binding))
+        owners (into {} (map (juxt :id :fn-id)) (:input-binding rows))
+        winners (when (seq owners) (inputs/binding-versions storage owners))
         branch-ids (into #{(:branch-id storage)} (keep :branch-id) (mapcat val versions))
         branches (sp/read-entities base :branch (vec (remove nil? branch-ids)))
         shape {:command (dissoc command :expected-state :accepted-orphan-binding-ids)
-               :branch-id (:branch-id storage) :rows (update-vals rows #(sort-by (comp str :id) %))
+               :org (tenancy/current-org) :user (:user-id (principal/current))
+               :input-versions winners :branch-id (:branch-id storage) :rows (update-vals rows #(sort-by (comp str :id) %))
                :versions (update-vals versions #(sort-by (comp str :id) %)) :branches branches
                :namespaces (sort-by (comp str :id) (sp/query-entities storage :ns {}))}]
     (crypto/sha256-hex (pr-str (canonical shape)))))
+
+
+(defn- visit-group!
+  [storage ids visit!]
+  ;; Independent siblings may jointly exceed the budget for a single source
+  ;; view. Split that read only, retaining the per-root execution limits.
+  (let [frozen (try (collect storage ids)
+                    (catch clojure.lang.ExceptionInfo error
+                      (let [{:keys [code type]} (ex-data error)]
+                        (when-not (and (next ids)
+                                       (or (= :stored-input-function-limit code)
+                                           (= :storage-error/candidate-limit type)))
+                          (throw error)))))]
+    (if frozen (visit! frozen ids)
+        (doseq [part (split-at (quot (count ids) 2) ids)]
+          (visit-group! storage part visit!)))))
+
+
+(defn visit-descendants!
+  "Follow the branch's live parent junctions once per reachable identity.
+   Share bounded source reads among siblings, also deduplicating diamonds."
+  [storage roots visit!]
+  (loop [seen (set roots) frontier roots]
+    (when (seq frontier)
+      (let [children (into #{} (comp (mapcat #(sp/query-ref-many-owners storage :fn :parent-ids %))
+                                     (remove seen)) frontier)]
+        (doseq [group (partition-all 32 children)]
+          (visit-group! storage group visit!))
+        (recur (into seen children) children)))))

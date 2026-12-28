@@ -9,9 +9,10 @@
     [graphden.crud.request :as request]
     [graphden.crud.type-check :as tc]
     [graphden.crud.validation :as validation]
+    [graphden.input.access :as access]
+    [graphden.input.storage :as inputs]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
-    [graphden.storage.tx :as tx]
     [graphden.util.abort-shield :as shield]
     [graphden.versioning.branch-local :as bl]
     [graphden.versioning.storage.core :as vs]
@@ -22,9 +23,14 @@
 (def parse-command command/parse-command)
 
 
+(defn- prepare-plan
+  [ctx storage command]
+  (res/call-with-fresh-memos #(plan/build (assoc ctx :storage storage) storage command)))
+
+
 (defn- fresh-plan
-  [storage command]
-  (res/call-with-fresh-memos #(plan/build storage command)))
+  [ctx storage command]
+  (plan/checked-descendants ctx storage (prepare-plan ctx storage command)))
 
 
 (defn- ancestor-order
@@ -41,7 +47,7 @@
 
 
 (defn- candidates
-  [storage command]
+  [ctx storage command]
   (let [target (snap/required-fn storage (:target-fn-id command))
         edge-index (plan/selected-parent-index! target command)
         source (snap/required-fn storage (:source-fn-id command))
@@ -51,9 +57,9 @@
      :candidates
      (mapv (fn [id]
              (merge (get descriptors id) {:current? (= id (:id source))}
-                    (:model (fresh-plan storage {:action "reparent" :kind "parent-edge"
-                                                 :target-fn-id (:target-fn-id command)
-                                                 :parent-ids (assoc (vec (:parent-ids target)) edge-index id)}))))
+                    (:model (fresh-plan ctx storage {:action "reparent" :kind "parent-edge"
+                                                     :target-fn-id (:target-fn-id command)
+                                                     :parent-ids (assoc (vec (:parent-ids target)) edge-index id)}))))
            (ancestor-order ancestor-rows (:id source)))}))
 
 
@@ -92,16 +98,13 @@
 (defn- batch-write-set
   [plans]
   {:fn (row-ids (concat (map :target plans) (mapcat #(get-in % [:clones :fn]) plans)))
-   :fn-slot (row-ids (mapcat #(get-in % [:clones :fn-slot]) plans))
-   :binding (row-ids (concat (mapcat :orphans plans)
-                             (mapcat #(get-in % [:clones :binding]) plans)))
-   :binding-list-item (row-ids (concat (mapcat :orphan-items plans)
-                                       (mapcat #(get-in % [:clones :binding-list-item]) plans)))})
+   :input-binding (row-ids (concat (mapcat :orphans plans)
+                                   (mapcat #(get-in % [:clones :input-binding]) plans)))})
 
 
-(defn- batch-plan
-  [storage command]
-  (let [plans (mapv #(fresh-plan storage %) (:commands command))
+(defn- prepare-batch
+  [ctx storage command]
+  (let [plans (mapv #(prepare-plan ctx storage %) (:commands command))
         targets (mapv :model plans)
         refusal (some #(when-not (:allowed %) %) targets)
         related? (and (not refusal) (dependent-batch-targets? plans))
@@ -121,32 +124,34 @@
                   write-set (batch-write-set plans)
                   read-ids (:fn read-set)
                   write-ids (:fn write-set)
-                  orphan-ids (vec (mapcat #(get-in % [:model :orphan-binding-ids]) plans))
-                  orphan-item-ids (vec (mapcat #(get-in % [:model :orphan-item-ids]) plans))]
+                  orphan-ids (vec (mapcat #(get-in % [:model :orphan-binding-ids]) plans))]
               {:plans plans :rows rows
                :model {:ok true :action "batch" :allowed true :request normalized
                        :targets targets :read-set read-set :write-set write-set
                        :read-fn-ids read-ids :write-fn-ids write-ids
                        :orphan-binding-ids orphan-ids
-                       :orphan-item-ids orphan-item-ids
                        :expected-state (snap/fingerprint storage normalized rows)}}))))
 
 
-(defn- mutation-ids
-  [command]
-  (if (= "batch" (:action command))
-    (mapv :target-fn-id (:commands command))
-    [(or (:target-fn-id command) (:owner-fn-id command))]))
+(defn- batch-plan
+  [ctx storage command]
+  (plan/checked-descendants ctx storage (prepare-batch ctx storage command)))
+
+
+(defn- with-writer
+  [ctx operation]
+  (binding [vs/*enforce-require-merge?* true]
+    (inputs/with-binding-transaction! (request/require-storage ctx) operation)))
 
 
 (defn preview
   [ctx command]
-  (let [storage (request/require-storage ctx)]
-    (writer/with-write [storage {:entity :fn :ids (mutation-ids command)}]
-                       (case (:action command)
-                         "candidates" (candidates storage command)
-                         "batch" (:model (batch-plan storage command))
-                         (:model (fresh-plan storage command))))))
+  (with-writer ctx
+    (fn [storage]
+      (case (:action command)
+        "candidates" (candidates ctx storage command)
+        "batch" (:model (batch-plan ctx storage command))
+        (:model (fresh-plan ctx storage command))))))
 
 
 (defn- checked-result
@@ -154,13 +159,36 @@
   (or result (plan/reject! :inheritance/write-refused "The decorated storage refused this write")))
 
 
+(defn- write-expression!
+  [storage action {:keys [fn-id id] :as row}]
+  (let [version (when-not (= :bind action)
+                  (or (get (inputs/binding-versions storage {id fn-id}) id)
+                      (plan/reject! :inheritance/stale-preview "An input expression has changed")))
+        proof (inputs/binding-proof storage action row version)]
+    (inputs/binding-call storage :write fn-id id proof
+                         #(access/with-binding-write fn-id id
+                                                     (fn []
+                                                       (checked-result
+                                                         (case action
+                                                           :bind (sp/create-entity storage :input-binding row)
+                                                           :edit (sp/update-entity storage :input-binding id (select-keys row [:ref-fn-id]))
+                                                           :remove (binding [vs/*tombstone-delete?* true]
+                                                                     (sp/delete-entity storage :input-binding id)))))))))
+
+
 (defn- create-clone!
   [storage clones]
-  (doseq [entity [:fn :fn-slot :binding :binding-list-item]
-          row (get clones entity)]
-    (when-let [rejection (validation/write-rej storage entity row)]
+  (doseq [{:keys [id input-type-fn-id] :as row} (:fn clones)]
+    (when-let [rejection (validation/write-rej storage :fn row)]
       (plan/reject! (:type rejection) (:reason rejection)))
-    (checked-result (sp/create-entity storage entity row))))
+    (binding [access/*package-input-types* {id input-type-fn-id}]
+      (inputs/authorized-call storage {:operation :extend :phase :write :child row}
+                              #(do (writer/assert-creation-authorized! storage row (:branch-id storage))
+                                   (checked-result (sp/create-entity storage :fn row))))))
+  (doseq [row (:input-binding clones)]
+    (when-let [rejection (validation/write-rej storage :input-binding row)]
+      (plan/reject! (:type rejection) (:reason rejection)))
+    (write-expression! storage :bind row)))
 
 
 (defn- verify-preview!
@@ -180,17 +208,14 @@
   [storage plan command]
   (verify-preview! plan command)
   (create-clone! storage (:clones plan))
-  (binding [vs/*tombstone-delete?* true]
-    (doseq [row (:orphan-items plan)]
-      (checked-result (sp/delete-entity storage :binding-list-item (:id row))))
-    (doseq [row (:orphans plan)]
-      (checked-result (sp/delete-entity storage :binding (:id row)))))
-  (if-let [binding (:binding plan)]
-    (let [id (:id binding)
-          ref-id (:proposed-fn-id (:command plan))]
-      (checked-result (sp/update-entity storage :binding id {:ref-fn-id ref-id}))
-      (when-not (= ref-id (:ref-fn-id (sp/read-entity storage :binding id)))
-        (plan/reject! :inheritance/write-refused "The own reference replacement did not land")))
+  (doseq [row (sort-by (juxt #(= "ref" (:expression-kind %)) (comp - count :scope-path))
+                       (:orphans plan))]
+    (write-expression! storage :remove row))
+  (if-let [row (:replacement plan)]
+    (do (write-expression! storage :edit row)
+        (let [frozen (snap/collect storage [(:fn-id row)])]
+          (when-not (= (:ref-fn-id row) (get-in frozen [:bindings (:id row) :ref-fn-id]))
+            (plan/reject! :inheritance/write-refused "The own reference replacement did not land"))))
     (let [id (:id (:target plan))
           parents (:parent-ids (get-in plan [:changes :fn id]))]
       (checked-result (sp/update-entity storage :fn id {:parent-ids parents}))
@@ -203,7 +228,7 @@
     {:response (cond-> {:ok true :action (:action command) :kind (:kind command)
                         :fn-id (or clone-id target-id) :target-fn-id target-id}
                  clone-id (assoc :created-fn-id clone-id)
-                 (:binding plan) (assoc :binding-id (:id (:binding plan))))
+                 (:selected plan) (assoc :binding-id (:id (:selected plan))))
      :publication-rows (mapv #(snap/required-fn storage %) publication-ids)}))
 
 
@@ -279,13 +304,13 @@
 
 
 (defn- transact!
-  [storage command]
+  [ctx command]
   (try
-    (tx/assert-owns-commit! storage)
-    (writer/with-write [storage {:entity :fn :ids (mutation-ids command)}]
-                       (if (= "batch" (:action command))
-                         (apply-batch! storage (batch-plan storage command) command)
-                         (apply-plan! storage (fresh-plan storage command) command)))
+    (with-writer ctx
+      (fn [storage]
+        (if (= "batch" (:action command))
+          (apply-batch! storage (batch-plan ctx storage command) command)
+          (apply-plan! storage (fresh-plan ctx storage command) command))))
     (catch clojure.lang.ExceptionInfo e
       (let [reason (or (:reason (ex-data e)) (ex-message e))]
         {:response {:ok false :committed false :type (:type (ex-data e))
@@ -299,7 +324,7 @@
   (shield/run!
     (fn []
       (let [storage (request/require-storage ctx)
-            result (transact! storage command)]
+            result (transact! ctx command)]
         (if (get-in result [:response :ok])
           (publish! ctx storage result)
           (:response result))))))

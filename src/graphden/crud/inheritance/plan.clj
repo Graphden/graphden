@@ -1,19 +1,21 @@
 (ns graphden.crud.inheritance.plan
   "Transient inheritance intent: exact use-site, projected rows and guards."
   (:require
-    [clojure.string :as str]
     [graphden.crud.inheritance.check :as check]
     [graphden.crud.inheritance.overlay :as overlay]
     [graphden.crud.inheritance.snapshot :as snap]
     [graphden.crud.package-guard :as pkg]
     [graphden.crud.secret-shape :as secret-shape]
-    [graphden.crud.type-check :as tc]
+    [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.validation :as validation]
-    [graphden.executor.compile.lookups :as lookups]
+    [graphden.input.context :as context]
+    [graphden.input.storage :as inputs]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
-    [graphden.versioning.storage.core :as vs]))
+    [graphden.versioning.storage.core :as vs]
+    [graphden.versioning.storage.resolution :as res]))
 
 
 (defn reject!
@@ -22,15 +24,14 @@
 
 
 (defn- own-ref!
-  [storage command]
-  (let [binding (sp/read-entity storage :binding (:binding-id command))]
-    (when-not (and binding (= (:owner-fn-id command) (:fn-id binding))
-                   (= (:slot-id command) (:slot-id binding))
-                   (= (:source-fn-id command) (:expected-old-ref-id command) (:ref-fn-id binding))
-                   (not (:value-present? binding)) (not (:value-present binding))
-                   (empty? (sp/query-entities storage :binding-list-item {:binding-id (:id binding)})))
+  [frozen command]
+  (let [row (get-in frozen [:bindings (:binding-id command)])]
+    (when-not (and (= "ref" (:expression-kind row))
+                   (= (:owner-fn-id command) (:fn-id row))
+                   (= (:slot-id command) (peek (:target-path row)))
+                   (= (:source-fn-id command) (:expected-old-ref-id command) (:ref-fn-id row)))
       (reject! :inheritance/use-site-changed "The own reference binding no longer matches this source"))
-    binding))
+    row))
 
 
 (defn selected-parent-index!
@@ -61,103 +62,6 @@
     command))
 
 
-(defn- copied-row
-  [storage command entity source]
-  (-> (select-keys source (keys (sp/current-fields storage entity)))
-      (dissoc :org-id :anonymous-hash)
-      (assoc :id (ids/uuid-v5 (:proposed-fn-id command) (str (name entity) "/" (:id source)))
-             :fn-id (:proposed-fn-id command))))
-
-
-(defn- clone-rows
-  [storage command source rows]
-  (let [own (snap/own-rows rows (:id source))
-        bindings (mapv #(copied-row storage command :binding %) (:binding own))
-        by-source (zipmap (map :id (:binding own)) (map :id bindings))
-        fn-row (-> (select-keys source (keys (sp/current-fields storage :fn)))
-                   (dissoc :anonymous-hash :org-id)
-                   (assoc :id (:proposed-fn-id command) :name (:proposed-name command)
-                          :namespace-id (:namespace-id command)))]
-    {:fn [fn-row]
-     :fn-slot (mapv #(copied-row storage command :fn-slot %) (:fn-slot own))
-     :binding bindings
-     :binding-list-item
-     (mapv (fn [row]
-             (-> (select-keys row (keys (sp/current-fields storage :binding-list-item)))
-                 (dissoc :org-id)
-                 (assoc :id (ids/uuid-v5 (:proposed-fn-id command) (str "item/" (:id row)))
-                        :binding-id (get by-source (:binding-id row))))) (:binding-list-item own))}))
-
-
-(defn- graph-view
-  [rows]
-  {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows)
-   :bindings (:binding rows) :list-items (:binding-list-item rows)})
-
-
-(defn- slot-surface
-  [storage fn-id]
-  (let [rows (snap/graph-rows storage (snap/closure storage [fn-id]))
-        view (lookups/build-lookups (graph-view rows))
-        names (validation/visible-slot-names fn-id view)
-        by-name (group-by val names)]
-    (when-let [[nm pairs] (some #(when (> (count (val %)) 1) %) by-name)]
-      (reject! :constraint-violation/mi-collision
-               (str "Different immutable slots use the same argument name " nm ": " (mapv key pairs))))
-    ;; Source slots of renamed views remain usable binding identities.
-    (loop [visible (set (keep :slot-id (:fn-slot rows))) frontier (set (keep :slot-id (:fn-slot rows)))]
-      (if (empty? frontier) visible
-          (let [sources (into #{} (keep :source-slot-id) (vals (sp/read-entities storage :slot (vec frontier))))
-                unseen (reduce disj sources visible)]
-            (recur (into visible unseen) unseen))))))
-
-
-(defn- effective-slots
-  [rows target-id]
-  (let [lookups (lookups/build-lookups (graph-view rows))
-        visible (validation/visible-slot-names target-id lookups)
-        target (get (:fn-map lookups) target-id)
-        canon #(validation/canonical-slot-id % (:slot-map lookups))
-        own (reduce (fn [result {:keys [fn-id slot-id]}]
-                      (update result (canon slot-id)
-                              (fnil conj #{}) fn-id)) {} (:fn-slot rows))
-        parent-slots (mapv (fn [id] [id (set (keys (validation/visible-slot-names id lookups)))])
-                           (:parent-ids target))
-        binding-by-owner-slot (into {}
-                                    (map (fn [binding]
-                                           [[(:fn-id binding) (canon (:slot-id binding))] binding]))
-                                    (:binding rows))
-        items-by-binding (group-by :binding-id (:binding-list-item rows))
-        overlay-signature (fn [binding]
-                            (vector
-                              (select-keys binding [:value :value-present :ref-fn-id
-                                                    :type-override-fn-id :resolver-fn-id
-                                                    :terminal :required :list-append :list-closed])
-                              (mapv #(select-keys % [:position :value :value-present :ref-fn-id])
-                                    (sort-by :position (get items-by-binding (:id binding))))))]
-    (->> visible
-         (map (fn [[slot-id slot-name]]
-                (let [owners (->> (get own slot-id) (sort-by str) vec)
-                      overlays (->> (:parent-ids target)
-                                    (keep (fn [parent-id]
-                                            (some #(get binding-by-owner-slot [% slot-id])
-                                                  (lookups/inheritance-chain* parent-id lookups))))
-                                    vec)
-                      own-overlay (get binding-by-owner-slot [target-id slot-id])]
-                  {:slot-id slot-id :name slot-name
-                   :declared-by-fn-ids owners
-                   :declared-by-names (mapv #(or (some-> (get (:fn-map lookups) %) :name name)
-                                                 (str %)) owners)
-                   :competing-overlay? (and (nil? own-overlay)
-                                            (> (count (set (map overlay-signature overlays))) 1))
-                   :overlay-source-fn-ids (->> overlays (map :fn-id) distinct vec)
-                   :via-parent-ids (->> parent-slots
-                                        (keep (fn [[id slots]] (when (contains? slots slot-id) id)))
-                                        vec)})))
-         (sort-by (juxt (comp str :name) (comp str :slot-id)))
-         vec)))
-
-
 (defn- slot-impact
   [before after]
   (let [old (into {} (map (juxt :slot-id identity)) before)
@@ -181,24 +85,14 @@
     (reject! :capability/secret-leaf-restricted "Admin-only secret sources require the Secrets flow")))
 
 
-(defn- check-readable-refs!
-  [storage rows]
-  (let [refs (into #{} (keep identity)
-                   (concat (mapcat (juxt :ref-fn-id :type-override-fn-id :resolver-fn-id) (:binding rows))
-                           (keep :ref-fn-id (:binding-list-item rows))
-                           (mapcat (juxt :type-fn-id :element-fn-id) (:slot rows))))]
-    (when-not (= refs (set (keys (sp/read-entities storage :fn (vec refs)))))
-      (reject! :inheritance/incomplete-source "The source contains an unavailable reference"))))
-
-
 (defn- source-eligible!
   [storage command source]
   (when (= "variation" (:action command))
-    (when-not (and (nil? (:base-fn-id source)) (nil? (:constraint source)))
+    (when-not (and (:input-type-fn-id source) (seq (:parent-ids source))
+                   (nil? (:base-fn-id source)) (nil? (:constraint source)))
       (reject! :inheritance/unsupported-source "Local variation requires a composed source"))
-    (when-not (str/starts-with? (:proposed-name command) "_")
-      (reject! :inheritance/private-name-required "A local variation name must start with _"))
-    (when (sp/read-entity (vs/unwrap storage) :fn (:proposed-fn-id command))
+    (when (or (owned/owned-fn-id? (:proposed-fn-id command))
+              (sp/read-entity (vs/unwrap storage) :fn (:proposed-fn-id command)))
       (reject! :inheritance/identity-exists "The proposed local identity already exists"))))
 
 
@@ -224,121 +118,162 @@
     path))
 
 
+(defn- copied-bindings
+  "Remap occurrence paths. Field paths still address the shared input type.
+   Values may contain UUIDs and must never be rewritten."
+  [frozen clone-ids]
+  (let [source (filter #(contains? clone-ids (:fn-id %)) (vals (:bindings frozen)))
+        ids (into {} (map (fn [{:keys [fn-id id]}]
+                            [id (ids/uuid-v5 (clone-ids fn-id) (str "input-binding/" id))])) source)
+        remap (fn [path] (mapv #(get ids % %) path))
+        fields (get-in res/entity-config [:input-binding :version-data-fields])]
+    (mapv (fn [{:keys [id fn-id projection-scope-path] :as row}]
+            (cond-> (-> (select-keys row fields)
+                        (assoc :id (ids id) :fn-id (clone-ids fn-id))
+                        (update :scope-path remap))
+              projection-scope-path (update :projection-scope-path remap)))
+          ;; Each creation validates the complete snapshot. Install reference
+          ;; occurrences before their nested expressions and projections.
+          (sort-by (juxt #(not= "ref" (:expression-kind %)) (comp count :scope-path) :id) source))))
+
+
 (defn- variation-clones
-  [storage command path fn-rows rows]
-  (let [clone-ids (into {(:source-fn-id command) (:proposed-fn-id command)}
-                        (map (fn [id]
-                               [id (ids/uuid-v5 (:proposed-fn-id command) (str "path/" id))]))
-                        (rest (butlast path)))]
-    (reduce (fn [result id]
-              (let [source (get fn-rows id)
-                    clone-id (get clone-ids id)
-                    clone-command (assoc command :proposed-fn-id clone-id
-                                         :proposed-name (str "_variation-" (subs (str clone-id) 0 12)))
-                    ;; The requested name belongs to the selected source only.
-                    clone-command (if (= id (:source-fn-id command))
-                                    (assoc clone-command :proposed-name (:proposed-name command))
-                                    clone-command)
-                    cloned (clone-rows storage clone-command source rows)
-                    next-id (get (zipmap path (rest path)) id)
-                    cloned (if next-id
-                             (update cloned :fn
-                                     (fn [fn-rows]
-                                       (mapv (fn [row]
-                                               (let [edge (selected-parent-index!
-                                                            source {:source-fn-id next-id
-                                                                    :expected-parent-id next-id
-                                                                    :parent-edge-index
-                                                                    (first (keep-indexed
-                                                                             #(when (= %2 next-id) %1)
-                                                                             (:parent-ids source)))})]
-                                                 (update row :parent-ids
-                                                         #(assoc (vec %) edge (get clone-ids next-id)))))
-                                             fn-rows)))
-                             cloned)]
-                (source-eligible! storage clone-command source)
-                (merge-with into result cloned)))
-            {} (reverse (rest path)))))
+  [storage command path frozen]
+  (let [source-id (:source-fn-id command)
+        proposed (:proposed-fn-id command)
+        clone-ids (into {source-id proposed}
+                        (map (fn [id] [id (ids/uuid-v5 proposed (str "path/" id))]))
+                        (butlast path))
+        edges (zipmap path (rest path))
+        clone (fn [id]
+                (let [source (get-in frozen [:fns id])
+                      clone-id (clone-ids id)
+                      clone-name (if (= id source-id) (:proposed-name command)
+                                     (str "_variation-" (subs (str clone-id) 0 12)))
+                      next-id (edges id)]
+                  (source-eligible! storage (assoc command :proposed-fn-id clone-id :proposed-name clone-name) source)
+                  (when (seq (get-in frozen [:members id]))
+                    (reject! :inheritance/unsupported-source "A type declaration cannot be cloned as a function"))
+                  (cond-> (-> (select-keys source (keys (sp/current-fields storage :fn)))
+                              (dissoc :anonymous-hash :org-id)
+                              (assoc :id clone-id :name clone-name :namespace-id (:namespace-id command)))
+                    next-id (update :parent-ids #(replace {next-id (clone-ids next-id)} (vec %))))))]
+    {:fn (mapv clone (reverse path))
+     :input-binding (copied-bindings frozen clone-ids)}))
+
+
+(defn- index-rows
+  [rows]
+  (into {} (map (juxt :id identity)) rows))
 
 
 (defn- projected-plan
   [storage command target source]
   (let [variation? (= "variation" (:action command))
         target-id (:id target)
-        binding (when (and variation? (= "own-ref" (:kind command))) (own-ref! storage command))
-        fn-rows (snap/closure storage (concat [target-id (:id source)] (:parent-ids command)))
-        rows (snap/graph-rows storage fn-rows)
-        _ (check-readable-refs! storage rows)
-        path (when (and variation? (= "parent-edge" (:kind command)))
-               (variation-path command target source fn-rows))
-        clones (if variation?
-                 (if path (variation-clones storage command path fn-rows rows)
-                     (clone-rows storage command source rows)) {})
-        fn-change (when-not binding
-                    (assoc target :parent-ids
-                           (if variation?
-                             (assoc (vec (:parent-ids target))
-                                    (selected-parent-index!
-                                      target (if (> (count path) 2)
-                                               (assoc command :source-fn-id (second path))
-                                               command))
-                                    (if (> (count path) 2)
-                                      (ids/uuid-v5 (:proposed-fn-id command)
-                                                   (str "path/" (second path)))
-                                      (:proposed-fn-id command)))
-                             (:parent-ids command))))
-        changes (cond-> (into {} (map (fn [[entity rows]] [entity (into {} (map (juxt :id identity)) rows)])) clones)
+        frozen (snap/collect storage (cond-> (conj (vec (:parent-ids command)) target-id) source (conj (:id source))))
+        _ (when-not (authoring/editable-input? storage frozen target-id)
+            (reject! :authz/forbidden "The target is not editable"))
+        selected (when (and variation? (= "own-ref" (:kind command))) (own-ref! frozen command))
+        path (when variation?
+               (if selected [(:id source)] (rest (variation-path command target source (:fns frozen)))))
+        clones (when variation? (variation-clones storage command path frozen))
+        parents (if variation?
+                  (when-not selected
+                    (assoc (vec (:parent-ids target))
+                           (selected-parent-index! target (assoc command :source-fn-id (first path)))
+                           (:id (peek (:fn clones)))))
+                  (:parent-ids command))
+        fn-change (when-not selected (assoc target :parent-ids parents))
+        replacement (when selected (assoc selected :ref-fn-id (:proposed-fn-id command)))
+        changes (cond-> (update-vals clones index-rows)
                   fn-change (update :fn assoc target-id fn-change)
-                  binding (update :binding assoc (:id binding) (assoc binding :ref-fn-id (:proposed-fn-id command))))
-        projected (overlay/project storage changes {})
-        slots (slot-surface projected target-id)
-        own (snap/own-rows rows target-id)
-        orphans (if binding [] (filterv #(not (contains? slots (:slot-id %))) (:binding own)))
-        orphan-ids (set (map :id orphans))
-        orphan-items (filterv #(contains? orphan-ids (:binding-id %)) (:binding-list-item own))
-        removed {:binding orphan-ids :binding-list-item (set (map :id orphan-items))}]
-    {:command command :target target :source source :binding binding :rows rows :own own
-     :fn-change fn-change :changes changes :clones clones :orphans orphans :orphan-items orphan-items
-     :projected (overlay/project storage changes removed)}))
+                  selected (update :input-binding assoc (:id selected) replacement))
+        projected (-> frozen
+                      (update :fns merge (:fn changes))
+                      (update :bindings merge (:input-binding changes)))
+        own (snap/own-bindings projected target-id)
+        orphans (check/orphans projected target-id own)
+        _ (when (and variation? (seq orphans))
+            (reject! :inheritance/use-site-changed "The variation would disconnect a scoped expression"))
+        removed (set (map :id orphans))
+        after (-> projected
+                  (update :bindings #(reduce dissoc % removed))
+                  (dissoc :snapshot-id)
+                  context/build-context)]
+    {:command command :target target :source source :selected selected :replacement replacement
+     :rows (snap/graph-rows frozen) :before frozen :after after
+     :fn-change fn-change :changes changes :clones clones :orphans orphans
+     :projected (overlay/project storage changes {:input-binding removed})}))
 
 
 (defn- authorize-plan!
-  [storage {:keys [command target binding fn-change clones orphans orphan-items]}]
+  [storage {:keys [target selected fn-change clones orphans]}]
   (when-let [reason (pkg/write-rejection storage :fn {:id (:id target)})]
     (reject! :inheritance/package-owned reason))
-  (if binding
-    (writer/assert-write-authorized! storage :binding {:ref-fn-id (:proposed-fn-id command)} (:id binding))
-    (do (writer/assert-write-authorized! storage :fn {:parent-ids (:parent-ids fn-change)} (:id target))
-        ;; Compare the REAL old parent identity, never the projected new row.
-        (when-let [rejection (validation/reparent-cross-branch-rej storage :fn fn-change)]
-          (reject! :constraint-violation/reparent-cross-branch (:reason rejection)))))
-  (when (= "variation" (:action command))
-    (doseq [row (:fn clones)]
-      (writer/assert-creation-authorized! storage row (:branch-id storage))))
-  (doseq [row orphans] (writer/assert-write-authorized! storage :binding {} (:id row)))
-  (doseq [row orphan-items] (writer/assert-write-authorized! storage :binding-list-item {} (:id row))))
+  (writer/assert-write-authorized! storage :fn (select-keys fn-change [:parent-ids]) (:id target))
+  (when fn-change
+    ;; Compare the real current identity, never the projected new row.
+    (when-let [rejection (validation/reparent-cross-branch-rej storage :fn fn-change)]
+      (reject! :constraint-violation/reparent-cross-branch (:reason rejection))))
+  (doseq [row (:fn clones)]
+    (inputs/authorized-call storage {:operation :extend :phase :check :child row}
+                            #(writer/assert-creation-authorized! storage row (:branch-id storage))))
+  (doseq [{:keys [fn-id id]} (cond-> orphans selected (conj selected))]
+    (inputs/binding-call storage :check fn-id id
+                         #(writer/assert-write-authorized! storage :input-binding {} id))))
 
 
 (defn- validate-plan!
-  [{:keys [projected clones own changes orphans fn-change target]}]
-  (let [orphan-ids (set (map :id orphans))]
-    (when fn-change (check-row! projected :fn fn-change))
-    (doseq [[entity new-rows] clones row new-rows] (check-row! projected entity row))
-    (doseq [row (:binding own) :when (not (contains? orphan-ids (:id row)))]
-      (check-row! projected :binding (or (get-in changes [:binding (:id row)]) row)))
-    (doseq [row (:binding-list-item own) :when (not (contains? orphan-ids (:binding-id row)))]
-      (check-row! projected :binding-list-item row))
-    (let [diagnostics (check/projected-diagnostics projected
-                                                   (into (mapv :id (:fn clones)) [(:id target)]))]
-      (when-let [secret (some #(when (tc/secret-diagnostic? (:diagnostic %)) %) diagnostics)]
-        (reject! :type-check/secret-flow (:reason secret)))
-      diagnostics)))
+  [ctx {:keys [projected clones replacement fn-change target before after]}]
+  (when fn-change (check-row! projected :fn fn-change))
+  (doseq [[entity new-rows] clones row new-rows] (check-row! projected entity row))
+  (when replacement (check-row! projected :input-binding replacement))
+  (doseq [row (:fn clones)]
+    (check/checked! ctx before after (:id row)))
+  (check/checked! ctx before after (:id target)))
+
+
+(defn- project-descendants
+  [current plans]
+  (context/build-context
+    (reduce (fn [view {:keys [target after orphans]}]
+              (if (contains? (:fns current) (:id target))
+                (-> (merge-with merge view (select-keys after [:fns :fields :members :bindings]))
+                    (update :bindings #(reduce dissoc % (map :id orphans))))
+                view))
+            (dissoc current :snapshot-id) plans)))
+
+
+(defn checked-descendants
+  "Check the combined result, including diamonds shared by independent batch
+   targets. A command never edits or drops a descendant's own expressions."
+  [ctx storage {:keys [model plans] :as plan}]
+  (if-not (:allowed model)
+    plan
+    (let [items (or plans [plan])
+          roots (mapv (comp :id :target) items)]
+      (try
+        (snap/visit-descendants! storage roots
+                                 (fn [current group]
+                                   (let [projected (project-descendants current items)]
+                                     (doseq [owner group]
+                                       (check/checked! (assoc ctx :storage storage) current projected owner)))))
+        plan
+        (catch clojure.lang.ExceptionInfo error
+          (let [type (:type (ex-data error))]
+            (if (contains? #{:input/unresolved-contract :input/invalid-binding :input/invalid-row
+                             :types/check-failed :input/compile-rejected :inheritance/invalid-input} type)
+              {:model (-> model (dissoc :expected-state)
+                          (assoc :allowed false :type :inheritance/dependent-input
+                                 :reason "This change would invalidate a descendant's input"))}
+              (throw error))))))))
 
 
 (defn build
   "Build a transient plan from current decorated reads. Readable source/target
    descriptors survive writable and unsupported-source refusals."
-  [storage requested]
+  [ctx storage requested]
   (let [target (snap/required-fn storage (or (:target-fn-id requested) (:owner-fn-id requested)))
         source-id (or (:source-fn-id requested) (first (:parent-ids target)))
         source (when source-id (snap/required-fn storage source-id))
@@ -355,20 +290,15 @@
       (when (and (= "variation" (:action command)) (contains? requested :namespace-id)
                  (not= (:namespace-id requested) (:namespace-id target)))
         (reject! :inheritance/namespace-changed "Local variation uses the writable target's namespace"))
-      (source-eligible! storage command source)
       (let [plan (projected-plan storage command target source)
             _ (authorize-plan! storage plan)
-            diagnostics (validate-plan! plan)
-            projected-rows (snap/graph-rows (:projected plan)
-                                            (snap/closure (:projected plan) [(:id target)]))
-            before-slots (effective-slots (:rows plan) (:id target))
-            after-slots (effective-slots projected-rows (:id target))]
-        (assoc plan :diagnostics diagnostics
-               :model (assoc model :allowed true :expected-state (snap/fingerprint storage command (:rows plan))
-                             :effective-slots after-slots
-                             :slot-impact (slot-impact before-slots after-slots)
-                             :orphan-binding-ids (mapv :id (:orphans plan))
-                             :orphan-item-ids (mapv :id (:orphan-items plan)))))
+            _ (validate-plan! ctx plan)
+            before-slots (check/effective-slots (:before plan) (:id target))
+            after-slots (check/effective-slots (:after plan) (:id target))]
+        (assoc plan :model (assoc model :allowed true :expected-state (snap/fingerprint storage command (:rows plan))
+                                  :effective-slots after-slots
+                                  :slot-impact (slot-impact before-slots after-slots)
+                                  :orphan-binding-ids (mapv :id (:orphans plan)))))
       (catch clojure.lang.ExceptionInfo e
         {:model (assoc model :allowed false :type (:type (ex-data e))
                        :reason (or (:reason (ex-data e)) (ex-message e)))}))))

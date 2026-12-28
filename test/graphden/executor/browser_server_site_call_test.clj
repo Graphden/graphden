@@ -14,7 +14,6 @@
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.revision-manifest :as manifest]
-    [graphden.storage.remote.core :as remote]
     [graphden.system.branch-router.recheck :as recheck]
     [graphden.tenancy.context :as tenancy]))
 
@@ -40,9 +39,7 @@
 
 (defn- storage-for
   [graph branch]
-  (assoc (remote/from-bundle {:fn (:fns graph) :slot (:slots graph) :fn-slot (:fn-slots graph)
-                              :binding (:bindings graph) :binding-list-item (:list-items graph)})
-         :branch-id branch))
+  (assoc (source/projected-storage graph []) :branch-id branch))
 
 
 (defn- with-site-call

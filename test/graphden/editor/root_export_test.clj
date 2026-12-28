@@ -16,7 +16,6 @@
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.compile.bindings :as bindings]
-    [graphden.storage.remote.core :as remote]
     [graphden.system.branch-router.recheck :as recheck]
     [graphden.tenancy.context :as tenancy]))
 
@@ -28,7 +27,7 @@
         root-row {:id root}
         target-row {:id target}
         graph {:fns [root-row target-row]}
-        storage (assoc (remote/from-bundle {:fn [root-row target-row]}) :branch-id (random-uuid))
+        storage (assoc (source/projected-storage graph []) :branch-id (random-uuid))
         ctx {:storage storage :invalidation-count (atom 0)}
         counts (atom {})
         selected (atom root)

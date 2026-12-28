@@ -120,7 +120,7 @@
 
 (deftest stored-field-defaults-require-the-declared-optional-type
   (let [[owner input slot] (repeatedly 3 random-uuid)
-        nullable (ids/fn-id "core.refinements" :nullable-text)
+        nullable (random-uuid)
         ctx (context/build-context {:fns {owner {:input-type-fn-id input}
                                           nullable {:constraint [:union :null :text]}}
                                     :fields {slot {:id slot :name "label" :required false :type-fn-id nullable}}
@@ -133,7 +133,7 @@
     (doseq [changed [(assoc-in ctx [:fields slot :required] true)
                      (assoc-in ctx [:members input 0 :input-default] {})
                      (assoc-in ctx [:members input 0 :input-default :value] false)
-                     (assoc-in ctx [:fns nullable :constraint] [:union :null :int])]]
+                     (assoc-in ctx [:fns nullable :constraint] [:union :text :int])]]
       (is (= :invalid-field-default
              (try (read-field changed) nil (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))
 
@@ -172,4 +172,14 @@
                             [field :text 1] [(assoc field :required true) positive 1]]]
       (is (= :invalid-field-default
              (try (read-value spec t value) nil
+                  (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))
+
+
+(deftest optional-defaults-use-the-resolved-type-of-an-independent-declaration
+  (let [field {:id (random-uuid) :type-fn-id (random-uuid) :required false}
+        read-value #(field-default/read-envelope field % {:value "example"})]
+    (is (= "example" (read-value [:union :null :text])))
+    (doseq [type [:any [:union :null :int] [:secret [:union :null :text]]]]
+      (is (= :invalid-field-default
+             (try (read-value type) nil
                   (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))

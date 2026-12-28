@@ -2,7 +2,6 @@
   "Carry concrete mapped result types through native sequence readers."
   (:require
     [graphden.input.descriptor :as descriptor]
-    [graphden.input.field-default :as defaults]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.packages.records.ids :as ids]
@@ -262,7 +261,7 @@
   (let [node (descriptor/find-node (get-in analysis [:scopes (second scope) :configured-contract]) path)
         expr (get expressions address)]
     (and (= :supplied (:op expr)) (= (:id node) (first path)) (= 1 (count path))
-         (= defaults/nullable-text-id (:type-id node)) (= nullable-text (:type node) (:type expr))
+         (uuid? (:type-id node)) (= nullable-text (:type node) (:type expr))
          (false? (:required node)) (contains? node :default) (nil? (:default node))
          (contains? expr :default) (nil? (:default expr)))))
 

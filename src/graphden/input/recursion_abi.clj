@@ -18,11 +18,15 @@
 (defn step?
   "The native fix supplies the state and the unary re-entry function."
   [native [[_ scope] path] graph]
-  (let [source (get-in graph [:scopes scope :signature-source])]
-    (and (= native (:root-entry source))
-         (domain/control-op? source :recursive-step)
-         (= path (get-in source [:argument-paths :step]))
-         (some? (some #{(:fn-id native)} (get-in graph [:scopes scope :declaration-order]))))))
+  ;; Capture classification runs before inferred signature sources exist.
+  ;; Require the trusted implementation and both physical callback ports.
+  (let [id (:fn-id native)]
+    (and (uuid? id) (= :recursive-step (:control-op native))
+         (some? (some #{id} (get-in graph [:scopes scope :declaration-order])))
+         (= path [(ids/slot-id id :step)])
+         (domain/control-op? {:base-fn-id id :root-entry native
+                              :argument-paths {:step path :input [(ids/slot-id id :input)]}}
+                             :recursive-step))))
 
 
 (defn- reads-parameter?

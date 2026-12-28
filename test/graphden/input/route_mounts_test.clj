@@ -238,45 +238,25 @@
     (is (nil? (check (assoc-in scopes [[edge] :bindings (field :envelope) :expression :path] [(random-uuid)]))))))
 
 
-(deftest optional-router-must-have-one-writer-on-the-declared-parent
-  (let [handler (ids/fn-id "app.mcp" :_mcp-ring-response)
-        current (ids/fn-id "web.ring-adapter" :router-result-or-nil)
-        result (ids/fn-id "web.ring-adapter" :router-result)
-        port #(ids/slot-id % :func)
-        select (fn [parent writers]
-                 (#'mounts/application-port handler (port current)
-                                            {:fns {handler {:parent-ids [parent]}}
-                                             :detached-bindings (into {} (for [writer writers] [(ids/binding-id handler (port writer)) {}]))}))]
-    (doseq [parent [current result]]
-      (is (= (port parent) (select parent [parent])))
-      (is (thrown? clojure.lang.ExceptionInfo (select parent [current result])))
-      (is (thrown? clojure.lang.ExceptionInfo (select parent []))))
-    (is (thrown? clojure.lang.ExceptionInfo (select current [result])))
-    (is (thrown? clojure.lang.ExceptionInfo (select result [current])))))
-
-
-(deftest scoped-request-must-belong-to-the-mounted-handler
+(deftest a-mounted-request-is-a-whole-public-input-of-the-handler
   (let [handler (random-uuid)
-        field (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request)
-        port (ids/slot-id (ids/fn-id "web.ring-adapter" :router-result) :func)
-        row {:kind :input-field :whole-bindable? true :address [[handler [(random-uuid)]] [field]]}
-        read-path #(#'mounts/application-request-path {:public-input {:routes {[:request] %}}} handler port)]
+        field (random-uuid)
+        row {:kind :input-field :whole-bindable? true :origin-field-id field :address [[handler []] [field]]}
+        read-path #(#'mounts/application-request-path {:public-input {:routes {[:request] %}}} handler)]
     (is (= [:request] (read-path row)))
     (doseq [bad [(assoc row :whole-bindable? false) (assoc-in row [:address 0 0] (random-uuid))
-                 (assoc-in row [:address 1] [(random-uuid)]) (assoc-in row [:address 0 1] [])]]
+                 (assoc-in row [:address 1] [(random-uuid)]) (assoc-in row [:address 0 1] [(random-uuid)])]]
       (is (thrown? clojure.lang.ExceptionInfo (read-path bad))))))
 
 
-(deftest original-router-only-falls-through-for-nil
-  (let [port (ids/slot-id (ids/fn-id "web.ring-adapter" :router-result) :func)
-        run (fn [{:keys [func request]}] (func request))
-        call (fn [ring] ((#'mounts/mounted-transport port ring [:func] run) {:request :test}))
-        missing {:status 404 :headers {} :body nil}]
-    (is (nil? (call (constantly nil))))
-    (is (identical? missing (call (constantly missing))))
-    (is (false? (call (constantly false))))
-    (is (= {:body :test} (call (fn [request] {:body request}))))
-    (is (thrown? IllegalStateException (call (fn [_] (throw (IllegalStateException.))))))))
+(deftest only-registered-list-constructors-can-assemble-mounts
+  (let [id (random-uuid)
+        signature {:fn-id id :collection-op :build-list :constructor-kind :lists :forwards-arg :items}
+        constructors #(#'mounts/list-constructors (with-meta {} {::owned/native-signatures {id %}}))]
+    (is (= #{id} (constructors signature)))
+    (doseq [bad [(assoc signature :fn-id (random-uuid)) (dissoc signature :collection-op)
+                 (assoc signature :forwards-arg :other) (dissoc signature :constructor-kind)]]
+      (is (empty? (constructors bad))))))
 
 
 (deftest extending-the-registry-preserves-only-authorized-unchanged-factories
@@ -301,10 +281,9 @@
 
 (deftest ring-mounts-follow-checked-ports-on-arbitrary-owners
   (let [[handler router backend root] (repeatedly 4 random-uuid)
-        parent (ids/fn-id "web.ring-adapter" :router-result-or-nil)
-        router-field (ids/slot-id parent :func)
-        routes-field (ids/slot-id (ids/fn-id "web.reitit" :ring-router) :routes)
-        storage-field (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query)
+        [router-field routes-field storage-field other] (repeatedly 4 random-uuid)
+        labels {router-field {:name "func"} routes-field {:name "routes"}
+                storage-field {:name "storage-query"} other {:name "func"}}
         wire (fn [id port target]
                {:id (ids/binding-id id port) :fn-id id :target-path [port] :scope-path []
                 :expression-kind "ref" :ref-fn-id target})
@@ -312,22 +291,23 @@
         route (wire handler router-field router)
         query (wire handler storage-field backend)
         options (fn [edges]
-                  (with-redefs [view/authorized-functions (fn [_ ids _] (select-keys {handler {:parent-ids [parent]}} ids))
+                  (with-redefs [view/authorized-fields (fn [_ _ _] labels)
                                 view/owner-bindings (fn [_ owner _] (get {handler edges router [mount]} owner))]
                     (#'mounts/application-options nil nil handler)))]
-    (is (= {:router router :router-port router-field :backend backend :mount-root root :mount-binding (:id mount)}
+    (is (= {:router router :router-port router-field :storage-port storage-field :backend backend :mount-root root :mount-binding (:id mount)}
            (options [route query])))
     (is (nil? (:backend (options [route]))))
     (is (nil? (options [query])))
-    (doseq [edges [[route route] [(assoc route :fn-id root)] [(assoc query :id (random-uuid)) route]
+    (is (nil? (options [(assoc route :expression-kind "project" :ref-fn-id nil)])))
+    (doseq [edges [[route route] [route (wire handler other router)] [(assoc route :fn-id root)] [(assoc query :id (random-uuid)) route]
                    [(assoc route :resolver-fn-id (random-uuid))]]]
       (is (thrown? clojure.lang.ExceptionInfo (options edges))))))
 
 
 (deftest route-lists-follow-parent-chains-without-treating-method-maps-as-groups
   (let [[leaf wrapper method loop-id] (repeatedly 4 random-uuid)
-        list-id (ids/fn-id "core.collections" :list)
+        list-id (random-uuid)
         rows {leaf {:parent-ids [wrapper]} wrapper {:parent-ids [list-id]} list-id {}
               method {:parent-ids []} loop-id {:parent-ids [loop-id]}}]
     (with-redefs [view/authorized-functions (fn [_ ids _] (select-keys rows ids))]
-      (is (= #{leaf} (#'mounts/list-descendants nil nil #{leaf method loop-id}))))))
+      (is (= #{leaf} (#'mounts/list-descendants nil nil #{leaf method loop-id} #{list-id}))))))

@@ -36,10 +36,7 @@
   (when-not (and (map? envelope) (= #{:value} (set (keys envelope)))
                  (uuid? (:type-fn-id field))
                  (or (empty-filter? field type (:value envelope))
-                     (and (if (= nullable-text-id (:type-fn-id field))
-                            (= nullable-text type)
-                            (or (nil? (:value envelope)) (integer? (:value envelope))))
-                          (supported? (:required field) type (:value envelope)))))
+                     (supported? (:required field) type (:value envelope))))
     (context/reject! :invalid-field-default {:field-id (:id field)}))
   (:value envelope))
 

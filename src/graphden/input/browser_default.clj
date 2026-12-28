@@ -24,8 +24,8 @@
   (and (string? (:name child)) (= leaf (:id child))
        (= record (:fn-id member)) (= leaf (ids/slot-id record (:name child)))
        (= (:id member) (ids/fn-slot-id record leaf)) (nil? (:input-default member))
-       (false? (:required child)) (= field-default/nullable-text-id (:type-fn-id child))
-       (= field-default/nullable-text (get-in context [:fns field-default/nullable-text-id :constraint]))))
+       (false? (:required child)) (uuid? (:type-fn-id child))
+       (= field-default/nullable-text (get-in context [:fns (:type-fn-id child) :constraint]))))
 
 
 (defn- owns-occurrence?
@@ -62,6 +62,7 @@
                     allowed-field? (fn [{:keys [id type]}]
                                      (or (public-scalar? type)
                                          (and (= field-default/nullable-text type)
+                                              (visible? (get-in context [:fields id :type-fn-id]))
                                               (shared-member? context record id (get-in context [:fields id]) (member-at record id)))))]
                 (when (and (= snapshot-id (:snapshot-id context)) (loaded? fn-id)
                            (= outer (:id field)) (string? field-name)
@@ -70,7 +71,7 @@
                           (let [input (get-in context [:fns owner :input-type-fn-id])
                                 occurrence (member-at input outer)]
                             (when (and (owns-occurrence? owner input outer field-name occurrence)
-                                       (every? visible? [owner input record field-default/nullable-text-id])
+                                       (every? visible? [owner input record])
                                        (same-public-record? (contract owner) configured-contract outer allowed-field?))
                               (field-default/member-values (:input-default occurrence)))))
                         declaration-order))))]

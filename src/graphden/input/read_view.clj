@@ -321,6 +321,15 @@
     fns))
 
 
+(defn authorized-fields
+  "Read only the physical fields targeted by the authorized owner bindings."
+  [storage bindings authorize!]
+  (let [ids (into #{} (comp (filter #(empty? (:scope-path %))) (keep (comp first :target-path))) bindings)
+        fields (exact-rows storage :slot ids)]
+    (verify-rows! authorize! :slot ids (vals fields))
+    fields))
+
+
 (defn owner-bindings
   "Read one checked owner's V2 rows without opening its reference targets."
   [storage owner authorize!]

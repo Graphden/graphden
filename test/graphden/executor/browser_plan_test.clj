@@ -1231,7 +1231,7 @@
        {:entry :_usages-show-filter :inputs {:inputs inputs} :expected false}
        {:entry :_usages-show-filter :inputs {:inputs (assoc-in inputs [:usages :rows] (vec (take 30 many)))} :expected false}
        {:entry :_usages-show-filter :inputs {:inputs (assoc-in inputs [:usages :rows] (vec (take 31 many)))} :expected true}
-       {:entry :_usage-group-visible :inputs grouped :expected [(row "a" "alpha") (row "a" "alpha") (row "b" "Beta") (row "z" "_a")]}
+       {:entry :_usage-group-visible :inputs grouped :expected [(row "z" "_a") (row "a" "alpha") (row "a" "alpha") (row "b" "Beta")]}
        {:entry :_usage-tail-text :inputs grouped :expected "… 2 anonymous"}
        {:entry :_usage-group-visible :inputs (assoc grouped :groups {"ref-of" many}) :expected (vec (take 20 many))}
        {:entry :_usage-tail-text :inputs (assoc grouped :groups {"ref-of" many}) :expected "… and 15 more"}

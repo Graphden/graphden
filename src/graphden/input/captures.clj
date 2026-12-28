@@ -184,7 +184,8 @@
 (defn- recursive-readers
   [ctx graph from direct nested]
   (when (and (not-any? direct recursion/parameters)
-             (recursion/step? (get-in ctx [:signatures (get-in graph [:scopes (second (first from)) :signature-source :base-fn-id])]) from graph))
+             (some #(recursion/step? (get-in ctx [:signatures %]) from graph)
+                   (get-in graph [:scopes (second (first from)) :declaration-order])))
     (let [readers (select-keys @nested recursion/parameters)]
       (when (every? (fn [parameter]
                       (let [fields (get readers parameter)]

@@ -19,15 +19,14 @@
 
 
 (deftest configured-pure-dictionary-run-keeps-the-result-wire-boundary
-  (let [root (random-uuid)
-        nested [(random-uuid)]
+  (let [nested [(random-uuid)]
         type [:map :any :any]
         signature {:execution #{:jvm-server} :effects #{} :return type}
         analysis {:public-input {:root {:type {}}}
                   :scopes {[] {:signature signature :configured-contract {:type {}}}
                            nested {:signature signature :configured-contract {:type {:form-data type}}}}}
         prepare (fn [analysis result]
-                  (#'run/prepare-run {} {} root {:analysis analysis :invoke (constantly result)}))
+                  (#'run/prepare-run {} {:analysis analysis :invoke (constantly result)}))
         rejection (fn [action]
                     (try (action) (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))))
         result {:name "configured"}
@@ -50,13 +49,12 @@
 
 
 (deftest pure-record-run-checks-both-wire-boundaries
-  (let [root (random-uuid)
-        signature {:execution #{:jvm-server} :effects #{} :return {:items [:list [:union :null :text :int :float :bool [:list :any] :hiccup-raw-string]]
+  (let [signature {:execution #{:jvm-server} :effects #{} :return {:items [:list [:union :null :text :int :float :bool [:list :any] :hiccup-raw-string]]
                                                                    :active :int}}
         analysis {:public-input {:root {:type {:state {:active :int}}}}
                   :scopes {[] {:signature signature :configured-contract {:type {:selector :any}}}}}
         prepare (fn [analysis result]
-                  (#'run/prepare-run {} {} root {:analysis analysis :invoke (constantly result)}))
+                  (#'run/prepare-run {} {:analysis analysis :invoke (constantly result)}))
         result {:items [1 "label" [:div {:value true}]] :active 2}
         invoke (fn [result] ((:invoke (prepare analysis result)) {} {}))]
     (is (= result (invoke (assoc result :private "omit"))))
@@ -72,12 +70,11 @@
 
 
 (deftest typed-list-run-validates-the-public-surface-and-every-result
-  (let [root (random-uuid)
-        signature {:execution #{:jvm-server} :effects #{} :return [:list :int]}
+  (let [signature {:execution #{:jvm-server} :effects #{} :return [:list :int]}
         analysis {:public-input {:root {:type {:left {:value :int} :right {:value :int}}}}
                   :scopes {[] {:signature signature :configured-contract {:type {:items [:list :any]}}}}}
         prepare (fn [model result]
-                  (#'run/prepare-run {} {} root {:analysis model :invoke (constantly result)}))
+                  (#'run/prepare-run {} {:analysis model :invoke (constantly result)}))
         invoke (fn [result] ((:invoke (prepare analysis result)) {} {}))]
     (is (= [7 9] (invoke [7 9])))
     (is (thrown? clojure.lang.ExceptionInfo (invoke [7 "9"])))
@@ -90,14 +87,13 @@
 
 
 (deftest closed-hiccup-run-preserves-effects-and-rejects-opaque-output
-  (let [root (random-uuid)
-        signature {:execution #{:jvm-server} :effects #{:env}
+  (let [signature {:execution #{:jvm-server} :effects #{:env}
                    :return [:union :null :text :int :float :bool [:list :any] :hiccup-raw-string]}
         analysis {:public-input {:root {:type {}}}
                   :scopes {[] {:signature signature
                                :configured-contract {:type {:content :any}}}}}
         prepare (fn [a value]
-                  (#'run/prepare-run {} {} root {:analysis a :invoke (constantly value)}))
+                  (#'run/prepare-run {} {:analysis a :invoke (constantly value)}))
         result [:div {} "env-dependent"]
         prepared (prepare analysis result)]
     (is (= #{:env} (:declared-effects prepared)))

@@ -9,6 +9,7 @@
     [graphden.editor.config-templates :as templates]
     [graphden.editor.template-compiler :as compiler]
     [graphden.editor.template-source :as source]
+    [graphden.executor.browser-source :as browser-source]
     [graphden.executor.composition.core :as composition]
     [graphden.executor.source-contract :as source-contract]
     [graphden.executor.structural-contracts :as contracts]
@@ -184,13 +185,19 @@
     (is (not (source-contract/matches? source (update source :fns #(remove (fn [row] (= id (:id row))) %)) owners)))))
 
 
+(defn- installed-resolvers
+  [declared]
+  {:browser-inputs (update-vals (source-contract/fingerprints declared) #(hash-map :resolver-fingerprint %))})
+
+
 (deftest packaged-resolver-requires-closed-public-package-source-before-discovery
   (let [package-path "app.ui-config"
         app-id (random-uuid)
         config-id (random-uuid)
         namespaces [{:id app-id :name "app" :parent-id nil}
                     {:id config-id :name "ui-config" :parent-id app-id}]
-        source (update (resolver-graph) :fns
+        authored (resolver-graph)
+        source (update authored :fns
                        #(mapv (fn [row]
                                 (if (= package-path (:namespace-id row)) (assoc row :namespace-id config-id) row)) %))
         snapshot {:graph source :namespaces namespaces}
@@ -199,23 +206,28 @@
         capability (metadata/function-lookup (remote/from-bundle {}) (fn [& _]) scope)
         owners (set (map #(ids/fn-id package-path %) [:editor-resolver :_editor-discovery :_editor-defaults-id]))]
     (with-redefs [owned/owned-fn-id? owners]
-      (is (= config-resolution/defaults-id (:id (config-resolution/resolve-identity snapshot scope capability))))
-      (is (thrown? clojure.lang.ExceptionInfo
-            (config-resolution/resolve-identity
-              (assoc snapshot :namespaces [(assoc (first namespaces) :parent-id config-id) (second namespaces)])
-              scope capability)))
-      (is (thrown? clojure.lang.ExceptionInfo
-            (config-resolution/resolve-identity
-              (assoc snapshot :namespaces [(assoc (first namespaces) :org-id "foreign") (second namespaces)])
-              scope capability)))
-      (is (thrown? clojure.lang.ExceptionInfo
-            (config-resolution/resolve-identity
-              (update-in snapshot [:graph :bindings] conj
-                         {:id (random-uuid) :fn-id config-resolution/resolver-id :slot-id (random-uuid) :value "poison"})
-              scope capability))))
-    (with-redefs [owned/owned-fn-id? (constantly false)]
-      (is (thrown? clojure.lang.ExceptionInfo
-            (config-resolution/resolve-identity snapshot scope capability))))))
+      (binding [browser-source/*installed-inputs* nil]
+        (is (thrown? clojure.lang.ExceptionInfo
+              (config-resolution/resolve-identity snapshot scope capability)))))
+    (binding [browser-source/*installed-inputs* (installed-resolvers authored)]
+      (with-redefs [owned/owned-fn-id? owners]
+        (is (= config-resolution/defaults-id (:id (config-resolution/resolve-identity snapshot scope capability))))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (config-resolution/resolve-identity
+                (assoc snapshot :namespaces [(assoc (first namespaces) :parent-id config-id) (second namespaces)])
+                scope capability)))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (config-resolution/resolve-identity
+                (assoc snapshot :namespaces [(assoc (first namespaces) :org-id "foreign") (second namespaces)])
+                scope capability)))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (config-resolution/resolve-identity
+                (update-in snapshot [:graph :bindings] conj
+                           {:id (random-uuid) :fn-id config-resolution/resolver-id :slot-id (random-uuid) :value "poison"})
+                scope capability))))
+      (with-redefs [owned/owned-fn-id? (constantly false)]
+        (is (thrown? clojure.lang.ExceptionInfo
+              (config-resolution/resolve-identity snapshot scope capability)))))))
 
 
 (deftest graph-bound-root-resolver-has-a-closed-public-source
@@ -224,7 +236,8 @@
         config-id (random-uuid)
         namespaces [{:id app-id :name "app" :parent-id nil}
                     {:id config-id :name "ui-config" :parent-id app-id}]
-        source (update (resolver-graph) :fns
+        authored (resolver-graph)
+        source (update authored :fns
                        #(mapv (fn [row]
                                 (if (= package-path (:namespace-id row)) (assoc row :namespace-id config-id) row)) %))
         snapshot {:graph source :namespaces namespaces}
@@ -234,14 +247,19 @@
         owners (set (map #(ids/fn-id package-path %)
                          [:editor-root-resolver :_editor-root-discovery :_editor-root-default-id]))]
     (with-redefs [owned/owned-fn-id? owners]
-      (is (= config-resolution/default-root-id
-             (:id (config-resolution/resolve-root-identity snapshot scope capability))))
-      (is (thrown? clojure.lang.ExceptionInfo
-            (config-resolution/resolve-root-identity
-              (update-in snapshot [:graph :bindings] conj
-                         {:id (random-uuid) :fn-id config-resolution/root-resolver-id
-                          :slot-id (random-uuid) :value "poison"})
-              scope capability))))))
+      (binding [browser-source/*installed-inputs* nil]
+        (is (thrown? clojure.lang.ExceptionInfo
+              (config-resolution/resolve-root-identity snapshot scope capability)))))
+    (binding [browser-source/*installed-inputs* (installed-resolvers authored)]
+      (with-redefs [owned/owned-fn-id? owners]
+        (is (= config-resolution/default-root-id
+               (:id (config-resolution/resolve-root-identity snapshot scope capability))))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (config-resolution/resolve-root-identity
+                (update-in snapshot [:graph :bindings] conj
+                           {:id (random-uuid) :fn-id config-resolution/root-resolver-id
+                            :slot-id (random-uuid) :value "poison"})
+                scope capability)))))))
 
 
 (deftest callback-frames-retain-each-descriptors-identity-test

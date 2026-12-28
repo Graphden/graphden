@@ -49,22 +49,11 @@
   (:id (first (sp/query-entities storage :fn {:name nm}))))
 
 
-(defn- slot-id
-  [storage fn-id slot-name]
-  (let [slot-ids (map :slot-id (sp/query-entities storage :fn-slot {:fn-id fn-id}))
-        slots (sp/read-entities storage :slot (vec slot-ids))]
-    (some (fn [[id s]] (when (= slot-name (:name s)) id)) slots)))
-
-
 (defn- bind-field!
-  [ctx storage parent fid field expression]
-  (if (:stock-source ctx)
-    (let [command (merge {:fn-id fid :path [field]} expression)
-          preview (bind/preview ctx command)]
-      (bind/bind! ctx (assoc command :expected-state (:expected-state preview))))
-    (entities/create-entity "binding"
-                            (merge {:fn-id fid :slot-id (slot-id storage parent field)}
-                                   (when (contains? expression :value) {:value-present true}) expression) ctx)))
+  [ctx fid field expression]
+  (let [command (merge {:fn-id fid :path [field]} expression)
+        preview (bind/preview ctx command)]
+    (bind/bind! ctx (assoc command :expected-state (:expected-state preview)))))
 
 
 (defn- make-probe!
@@ -74,20 +63,16 @@
   (let [parent (fn-id-by-name storage "str-replace")
         fid (:id (entities/create-entity "fn" {:name nm :parent-ids [parent]} ctx))]
     (doseq [[field value] [["string" "sample"] ["match" pattern] ["replacement" "x"]]]
-      (bind-field! ctx storage parent fid field {:value value}))
+      (bind-field! ctx fid field {:value value}))
     fid))
 
 
 (defn- change-pattern!
   [ctx storage fid]
-  (if (:stock-source ctx)
-    (let [row (first (filter #(= "row" (:value %)) (sp/query-entities storage :input-binding {:fn-id fid})))
-          command {:fn-id fid :binding-id (:id row) :value "row-b-apart"}
-          preview (change/preview ctx :edit command)]
-      (change/apply! ctx :edit (merge command (select-keys preview [:expected-state :expected-version]))))
-    (let [parent (fn-id-by-name storage "str-replace")
-          row (first (sp/query-entities storage :binding {:fn-id fid :slot-id (slot-id storage parent "match")}))]
-      (entities/update-entity "binding" (:id row) {:value "row-b-apart" :value-present true} ctx))))
+  (let [row (first (filter #(= "row" (:value %)) (sp/query-entities storage :input-binding {:fn-id fid})))
+        command {:fn-id fid :binding-id (:id row) :value "row-b-apart"}
+        preview (change/preview ctx :edit command)]
+    (change/apply! ctx :edit (merge command (select-keys preview [:expected-state :expected-version])))))
 
 
 (defn- findings-naming
@@ -139,7 +124,7 @@
     (testing "referencing it from another fn clears the finding"
       (let [parent (fn-id-by-name storage "str-replace")
             user (:id (entities/create-entity "fn" {:name "lint-probe-user" :parent-ids [parent]} ctx))]
-        (bind-field! ctx storage parent user "string" {:ref-fn-id dead})
+        (bind-field! ctx user "string" {:ref-fn-id dead})
         (is (empty? (filterv #(= :unreferenced-private (:rule %)) (findings-naming ctx dead #{}))))))))
 
 

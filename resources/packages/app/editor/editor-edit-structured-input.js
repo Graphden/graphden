@@ -2,6 +2,59 @@
 let pendingInputWrites = 0;
 globalThis.gdInputWritePending = () => pendingInputWrites > 0;
 
+async function structuredInputRequest(endpoint, body) {
+  const response = await authFetch(endpoint, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body),
+  });
+  if (response.status === 401) throw new Error(await responseError(response));
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result?.ok) {
+    throw new Error(result?.error || 'Structured input request failed (HTTP ' + response.status + ').');
+  }
+  return result;
+}
+
+async function applyStructuredInput(proposal) {
+  pendingInputWrites++;
+  try {
+    return await structuredInputRequest(API.api_structured_input_apply, proposal);
+  } finally {
+    pendingInputWrites--;
+  }
+}
+
+function recordStructuredUndo(command, result, field, label) {
+  const version = result['version-id'];
+  if (!version || !result.committed || typeof gdUndoRecord !== 'function') return;
+  const inverse = {'fn-id': command['fn-id'], 'binding-id': result['binding-id']};
+  if (command.action === 'bind') {
+    inverse.action = 'remove';
+  } else if (command.action === 'edit') {
+    inverse.action = 'edit';
+    if (field.editRef?.id) inverse['ref-fn-id'] = field.editRef.id;
+    else if (Object.hasOwn(field, 'editValue')) {
+      inverse.value = field.editValue;
+      if (field.editValueFormat) inverse['value-format'] = field.editValueFormat;
+    } else return;
+  } else return;
+
+  gdUndoRecord({
+    label: (command.action === 'bind' ? 'Bound ' : 'Edited ') + label,
+    async undo() {
+      const preview = await structuredInputRequest(API.api_structured_input_preview, inverse);
+      if (preview['expected-version'] !== version || !preview['expected-state']) {
+        return {ok: false, error: 'This input has changed since your edit.'};
+      }
+      const restored = await applyStructuredInput({...inverse, 'expected-version': version,
+        'expected-state': preview['expected-state']});
+      await loadGraphData();
+      return restored;
+    },
+  });
+}
+
 function structuredKeyword(raw) {
   const text = raw.startsWith(':') ? raw.slice(1) : raw;
   const slash = text.indexOf('/');
@@ -244,19 +297,6 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
       openStructuredInputPopover(anchorEl, target, action, field, nextDraft);
     }
   };
-  const request = async (endpoint, body) => {
-    const response = await authFetch(endpoint, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(body),
-    });
-    if (response.status === 401) throw new Error(await responseError(response));
-    const result = await response.json().catch(() => null);
-    if (!response.ok || !result?.ok) {
-      throw new Error(result?.error || 'Structured input request failed (HTTP ' + response.status + ').');
-    }
-    return result;
-  };
   openInlineEditPopover({
     anchorEl,
     ariaLabel: verb + ' ' + label,
@@ -391,7 +431,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
       if (control) control.readOnly = true;
       for (const button of modeButtons) button.disabled = true;
       try {
-        const preview = await request(previewEndpoint, command);
+        const preview = await structuredInputRequest(previewEndpoint, command);
         if (!dialog.isConnected || !isCurrent()) return targetError;
         const basis = preview['expected-state'];
         if (!basis) return {ok: false, error: 'The input preview could not be verified.'};
@@ -400,12 +440,9 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         }
         const proposal = {...command, 'expected-state': basis};
         if (bindingId) proposal['expected-version'] = versionId;
-        pendingInputWrites++;
-        try {
-          return await request(applyEndpoint, proposal);
-        } finally {
-          pendingInputWrites--;
-        }
+        const result = await applyStructuredInput(proposal);
+        recordStructuredUndo(command, result, field, label);
+        return result;
       } finally {
         for (const button of modeButtons) button.disabled = false;
         if (nullOption) setStructuredNull(control, nullOption.checked);

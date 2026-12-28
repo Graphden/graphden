@@ -52,6 +52,9 @@ async function run() {
   let picker;
   let popover;
   let previewError = false;
+  let undo;
+  let currentVersion = 'version';
+  let reloads = 0;
   const element = tag => ({
     tag,
     children: [],
@@ -68,13 +71,18 @@ async function run() {
     closeInlineEdit() {},
     openFnPicker: config => { picker = config; },
     openInlineEditPopover: config => { popover = config; },
+    gdUndoRecord(spec) { undo = spec.undo; },
+    async loadGraphData() { reloads++; },
     authFetch: async (url, {body}) => {
       assert.equal(ctx.gdInputWritePending(), url === '/apply');
       requests.push([url, JSON.parse(body)]);
       if (url === '/preview' && previewError) {
         return {ok: false, json: async () => ({ok: false, error: 'Reference is incompatible'})};
       }
-      return {ok: true, json: async () => ({ok: true, 'expected-state': 'preview', 'expected-version': 'version'})};
+      if (url === '/apply') return {ok: true, json: async () => ({
+        ok: true, committed: true, 'version-id': 'written', 'binding-id': 'binding',
+      })};
+      return {ok: true, json: async () => ({ok: true, 'expected-state': 'preview', 'expected-version': currentVersion})};
     },
   });
   for (const asset of ['web/runtime/graphden-forms.js', 'app/editor/editor-execute-inputs.js']) {
@@ -118,6 +126,14 @@ async function run() {
   assert.equal(ctx.gdInputWritePending(), false);
   assert.deepEqual(requests, [['/preview', bind], ['/apply', {...bind, 'expected-state': 'preview'}]]);
   requests.length = 0;
+  assert.equal((await undo()).ok, false);
+  assert.deepEqual(requests.splice(0), [['/preview', remove]]);
+  currentVersion = 'written';
+  assert.equal((await undo()).ok, true);
+  assert.deepEqual(requests.splice(0), [['/preview', remove],
+    ['/apply', {...remove, 'expected-state': 'preview', 'expected-version': 'written'}]]);
+  assert.equal(reloads, 1);
+  currentVersion = 'version';
   const dialog = {isConnected: true};
   const {createDocument} = require('./mini-dom');
   const doc = createDocument();
@@ -140,6 +156,10 @@ async function run() {
   restored.value = ':a/changed';
   await popover.doSave(restored, dialog);
   assert.deepEqual(requests.splice(0)[1][1].value, ['keyword', 'a', 'changed']);
+  currentVersion = 'written';
+  assert.equal((await undo()).ok, true);
+  assert.deepEqual(requests.splice(0).map(([, body]) => body.value), [literal, literal]);
+  currentVersion = 'version';
   const multiline = scalar('first\nsecond');
   assert.equal(multiline.tagName, 'TEXTAREA');
   await popover.doSave(multiline, dialog);

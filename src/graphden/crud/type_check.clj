@@ -23,6 +23,10 @@
     [graphden.executor.compile.deps :as deps]
     [graphden.executor.compile.lookups :as compile-lookups]
     [graphden.executor.context :as exec-ctx]
+    [graphden.executor.registry.core :as registry-core]
+    [graphden.input.compile :as input-compile]
+    [graphden.input.read-view :as input-view]
+    [graphden.input.stored-implementations :as implementations]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
@@ -68,7 +72,7 @@
 
 (defn prefetch-reconstruction-owners!
   "Within the current import snapshot, load only the fn owners scheduled for
-   recheck and their list items. Empty owners are complete negative hits.
+   recheck and their fields. Empty owners are complete negative hits.
    Install the index only after every bounded query succeeds; an unrelated
    owner or a different storage/org still takes its normal read path."
   [storage fn-ids]
@@ -76,34 +80,19 @@
     (when (and (identical? storage (:storage scope))
                (= (tc/current-org) (:org scope)))
       (let [owners (vec (distinct (seq fn-ids)))
-            bindings (query-owner-batches storage :binding :fn-id owners)
-            fn-slots (query-owner-batches storage :fn-slot :fn-id owners)
-            binding-ids (vec (distinct (map :id bindings)))
-            items (query-owner-batches storage :binding-list-item :binding-id binding-ids)]
+            fn-slots (query-owner-batches storage :fn-slot :fn-id owners)]
         (reset! (:owners scope)
                 {:fn-ids (set owners)
-                 :bindings (group-by :fn-id bindings)
-                 :fn-slots (group-by :fn-id fn-slots)
-                 :binding-ids (set binding-ids)
-                 :items (group-by :binding-id items)})))))
+                 :fn-slots (group-by :fn-id fn-slots)})))))
 
 
 (defn- prefetched-owner-query
   [index entity argument]
   (when (and index (map? argument))
     (case entity
-      :binding (when (and (= [:fn-id] (vec (keys argument)))
-                          (contains? (:fn-ids index) (:fn-id argument)))
-                 (get (:bindings index) (:fn-id argument) []))
       :fn-slot (when (and (= [:fn-id] (vec (keys argument)))
                           (contains? (:fn-ids index) (:fn-id argument)))
                  (get (:fn-slots index) (:fn-id argument) []))
-      :binding-list-item
-      (let [ids (:binding-id argument)]
-        (when (and (= [:binding-id] (vec (keys argument)))
-                   (sequential? ids)
-                   (every? (:binding-ids index) ids))
-          (into [] (mapcat #(get (:items index) % [])) ids)))
       nil)))
 
 
@@ -322,15 +311,6 @@
   (rich-type-from-row tfn (chain-fns-by-id storage tfn)))
 
 
-(defn list-items-for-binding
-  "Load `:binding-list-item` rows for a binding-id, ordered by position.
-   Returns `[{:value … :ref-fn-id … :literal …} …]` — the raw rows."
-  [storage binding-id]
-  (->> (reconstruction-read storage :query :binding-list-item {:binding-id binding-id})
-       (sort-by :position)
-       vec))
-
-
 (defn- row->kw
   [row]
   (when-let [n (:name row)]
@@ -403,24 +383,6 @@
                                       row->type-kw))}
       override-id {:type override-type}
       :else nil)))
-
-
-(defn binding-shape-for-edn
-  "Convert one DB binding row + its list-items into the EDN-shape value
-   `check-fn-def!` expects:
-
-     literal value      → `{:value V}` (or bare V via classify-literal
-                          downstream — `:value` map is always safe)
-     ref-binding        → keyword (the bound fn's name)
-     rename-only        → `{:as :renamed}` (no value/ref)
-     list with items    → `[item …]` vector
-
-   Falls back to nil for incomplete bindings (no value, no ref, no
-   rename) — those don't contribute to the type-check input."
-  [storage fn-by-id _slot-by-id renamed-view-by-source b]
-  (binding-shape* fn-by-id renamed-view-by-source b
-                  (when (or (true? (:list-append b)) (some? (:id b)))
-                    (not-empty (list-items-for-binding storage (:id b))))))
 
 
 (defn- declared-free-args
@@ -501,6 +463,18 @@
             {} views)))
 
 
+(defn projected-inputs
+  "Index a checked compiler graph by owner without reading persistence tables."
+  [{:keys [fns bindings fn-slots list-items]}]
+  (let [operations (group-by :fn-id bindings)
+        members (group-by :fn-id fn-slots)
+        items (group-by :binding-id list-items)]
+    (into {} (for [{:keys [id]} fns
+                   :let [own (operations id)]]
+               [id {:bindings own :fn-slots (members id)
+                    :list-items (mapcat (comp items :id) own)}]))))
+
+
 (defn- reconstruct-fn-def*
   "Reconstruct against optional snapshot-local namespace metadata."
   [storage fn-id namespace-paths input-source]
@@ -524,14 +498,8 @@
                            (delay (ns-path/path-map (reconstruction-read storage :query :ns {}))))
               fn-by-id (annotate-rows ns-paths fn-by-id)
               parent-name (fn [pid] (row->kw (get fn-by-id pid)))
-              projected (when (and input-source (:input-type-fn-id own)) (input-source own))
-              own-bindings (if projected (:bindings projected)
-                               (reconstruction-read storage :query :binding {:fn-id fn-id}))
-              ;; Phase 6c — own fn-slot rows of `fn-id` carry the
-              ;; renamed-view slots (the FK link replacing the legacy
-              ;; `binding.rename_to` text). Pull them so
-              ;; `binding-shape-for-edn` can reconstruct
-              ;; `{:as :renamed :type T}` shapes from the slot side.
+              projected (when input-source (input-source own))
+              own-bindings (:bindings projected)
               own-fn-slots (if projected (:fn-slots projected)
                                (reconstruction-read storage :query :fn-slot {:fn-id fn-id}))
               ;; Batch the parent fn-slot fetch: the vector-valued
@@ -626,10 +594,7 @@
               ;; the ref's return type (wrong diagnostic, and a
               ;; secret-returning item ref escaped the secret
               ;; carve-out's detection).
-              item-rows (if projected (:list-items projected)
-                            (when (seq own-bindings)
-                              (reconstruction-read storage :query :binding-list-item
-                                                   {:binding-id (mapv :id own-bindings)})))
+              item-rows (:list-items projected)
               items-by-binding (group-by :binding-id item-rows)
               ref-ids (->> (concat (keep :ref-fn-id own-bindings)
                                    (keep :ref-fn-id item-rows)
@@ -690,7 +655,32 @@
   ([storage fn-id]
    (reconstruct-fn-def* storage fn-id nil nil))
   ([storage fn-id namespace-paths]
-   (reconstruct-fn-def* storage fn-id namespace-paths nil)))
+   (reconstruct-fn-def* storage fn-id namespace-paths nil))
+  ([storage fn-id namespace-paths input-source]
+   (reconstruct-fn-def* storage fn-id namespace-paths input-source)))
+
+
+(defn record-input-signature!
+  "Recover an authored function from the same authorized input graph as Run.
+   An open template can have a checked signature before it is runnable."
+  [{snapshot :storage :keys [base-fns]} id namespace-paths]
+  (let [{:keys [name parent-ids input-type-fn-id]} (sp/read-entity snapshot :fn id)]
+    (when (and name input-type-fn-id (seq parent-ids))
+      (let [frozen (input-view/collect snapshot id (tc/browser-source-policy snapshot))
+            owner (get-in frozen [:fns id])
+            trusted (implementations/boot-native-roots base-fns frozen)
+            {:keys [analysis]} (input-compile/analyze-stored frozen id trusted)
+            {:keys [return effects]} (get-in analysis [:scopes [] :signature])
+            fields (get-in analysis [:public-input :root :fields])
+            paths (or namespace-paths (delay (ns-path/path-map (sp/query-entities snapshot :ns {}))))]
+        (when-not (and (= :checked (:status analysis)) return (set? effects) (vector? fields))
+          (throw (ex-info "Incomplete structured signature" {:type :types/check-failed})))
+        (registry-core/record-rich-types-raw!
+          id (keyword name)
+          (cond-> {:args (into {} (map (juxt :name :type)) fields) :return return :effects effects}
+            (:namespace-id owner) (assoc :namespace (get @paths (:namespace-id owner)))
+            (:branch-local? owner) (assoc :branch-local? true)))
+        true))))
 
 
 (defn secret-diagnostic?
@@ -855,7 +845,7 @@
     (let [warning-count
           (reduce (fn [n id]
                     (try
-                      (if (type-check-fn-after-mutation! storage id)
+                      (if (type-check-fn-after-mutation! storage id {:record-structured! #(record-input-signature! (assoc ctx :storage storage) % nil)})
                         (inc n)
                         n)
                       (catch Exception e
@@ -893,7 +883,8 @@
   ([ctx storage fn-id]
    (type-check-fn-and-dependents! ctx storage fn-id nil))
   ([ctx storage fn-id {:keys [reject-secret?] :as opts}]
-   (let [rej (type-check-fn-after-mutation! storage fn-id opts)]
+   (let [options (merge {:record-structured! #(record-input-signature! (assoc ctx :storage storage) % nil)} opts)
+         rej (type-check-fn-after-mutation! storage fn-id options)]
      (if (and reject-secret? (:secret? rej))
        rej
        (let [{:keys [warning-count]} (recheck-dependent-summary! ctx storage [fn-id])]

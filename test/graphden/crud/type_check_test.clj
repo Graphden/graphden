@@ -187,29 +187,6 @@
         (finally (sp/close storage))))))
 
 
-;; ============================================================================
-;; list-items-for-binding
-;; ============================================================================
-
-(deftest list-items-for-binding-test
-  (testing "items come back ordered by position"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [f    (setup/create-base-fn! storage "lifb-fn")
-              slot (setup/create-slot! storage "items" :int)
-              b    (sp/create-entity storage :binding
-                                     {:fn-id (:id f) :slot-id (:id slot)})]
-          (sp/create-entity storage :binding-list-item
-                            {:binding-id (:id b) :position 1 :value 20})
-          (sp/create-entity storage :binding-list-item
-                            {:binding-id (:id b) :position 0 :value 10})
-          (let [items (tc/list-items-for-binding storage (:id b))]
-            (is (= [0 1] (mapv :position items)))
-            (is (= [10 20] (mapv :value items)))))
-        (finally (sp/close storage))))))
-
-
-;; ============================================================================
 ;; reconstruct-fn-def
 ;; ============================================================================
 

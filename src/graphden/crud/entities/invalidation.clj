@@ -24,7 +24,7 @@
 ;; === Affected-fn-id derivation for delta invalidation =======================
 ;;
 ;; Every CRUD mutation either lands ON a fn-row (e.g. `:fn` create), TOUCHES a
-;; specific fn-row's closure (e.g. binding / fn-slot / binding-list-item under
+;; specific fn-row’s closure (an input expression or field declaration under
 ;; some owner fn), OR cuts across many fns (e.g. `:slot` rename — slots are
 ;; shared; `:ns` rename — namespaces don't affect closures at all). For the
 ;; first two cases we can name the affected seed and let
@@ -32,8 +32,7 @@
 ;; just the blast radius. For the cross-cutting cases we hand back nil and the
 ;; 1-arity `invalidate-graph-cache!` falls through to a full rebuild.
 ;;
-;; The seed is just the directly-mutated fn-id (or, for binding-list-item, the
-;; fn that OWNS the parent binding). Descendants are picked up by the
+;; The seed is the directly mutated owner. Descendants are picked up by the
 ;; reverse-deps walk in `delta-recompile!` — no need to expand them here.
 
 (defn affected-fn-ids
@@ -63,19 +62,11 @@
       (set (:ids entity-data))
       (when-let [id (:id entity-data)] #{id}))
 
-    (:fn-slot :binding)
+    (:fn-slot :input-binding)
     ;; Compound writers may also materialize anonymous type rows. Their
     ;; server-produced receipt includes those identities; HTTP parsers do
     ;; not accept this field from binding input.
     (when-let [fid (:fn-id entity-data)] (into #{fid} (:ids entity-data)))
-
-    :binding-list-item
-    ;; Items live under a binding; the binding's fn-id is the owner.
-    ;; On delete we pre-read the item before the row is gone so
-    ;; `entity-data` carries `:binding-id`; on create the caller
-    ;; supplies it directly.
-    (when-let [bid (:binding-id entity-data)]
-      (some-> (sp/read-entity storage :binding bid) :fn-id hash-set))
 
     ;; A namespace is a label. No compiled closure reaches one, and the graph
     ;; cache does not hold one either.
@@ -130,8 +121,7 @@
 (defn invalidate!
   "Convenience wrapper: derive the affected fn-id seeds and call
    `invalidate-graph-cache!` with the right arity. Pass `entity-data`
-   that already includes `:id` (so :fn deletes pre-read the row,
-   binding-list-item deletes pre-read the item).
+   with the identity and owner captured before deletion.
 
    Then sweeps sibling branch ctxs via
    `branch-router/invalidate-affected-ctxs!`: a branch that inherits
@@ -220,7 +210,7 @@
   "Entity types whose mutations invalidate compiled fn-graphs on
    every pod. `:ns` is OUT — namespace renames don't touch fn
    closures (the editor only displays them differently)."
-  #{:fn :slot :fn-slot :binding :binding-list-item})
+  #{:fn :slot :fn-slot :input-binding})
 
 
 (defn notify-after-write!

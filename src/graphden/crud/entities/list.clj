@@ -428,30 +428,15 @@
 
 
 (defn- reverse-ref-index
-  "Reverse-reference tallies over the ENTIRE graph, so a caller holding
-   only a slice can still answer \"how many fns depend on X\":
-
-   - `:as-parent` — fn-id → #fns listing it in their `parent-ids`.
-   - `:as-ref`    — fn-id → #bindings + #list-items whose `ref-fn-id`
-     points at it.
-
-   These are exactly the dependency kinds the delete guard blocks on
-   (`web/crud` `:_delete-fn-*`), so the editor's up-front gate matches the
-   server's 409 instead of drifting from it. `resolver-fn-id` counts as a
-   ref: the resolver runs at the owner's arg-resolution time, so deleting
-   an in-use resolver breaks EXECUTION (fn-not-found at first force), not
-   just typing. `type-override-fn-id` / `slot.type-fn-id` are intentionally
-   NOT counted — typing degrades gracefully and the delete guard doesn't
-   block on them either."
+  "Count visible owners once per execution dependency, including resolvers."
   [graph]
-  {:as-parent (reduce (fn [m f] (reduce (fn [m pid] (update m pid (fnil inc 0))) m (:parent-ids f)))
-                      {} (:fns graph))
-   :as-ref (as-> {} m
-                 (reduce (fn [m b]
-                           (let [m (if-let [r (:ref-fn-id b)] (update m r (fnil inc 0)) m)]
-                             (if-let [rz (:resolver-fn-id b)] (update m rz (fnil inc 0)) m)))
-                         m (:bindings graph))
-                 (reduce (fn [m it] (if-let [r (:ref-fn-id it)] (update m r (fnil inc 0)) m)) m (:list-items graph)))})
+  (reduce (fn [index {:keys [target-id kind]}]
+            (case kind
+              :parent-of (update-in index [:as-parent target-id] (fnil inc 0))
+              (:ref-of :resolver-of) (update-in index [:as-ref target-id] (fnil inc 0))
+              index))
+          {:as-parent {} :as-ref {}}
+          (types-api/usage-edges graph)))
 
 
 (defn- with-ref-counts
@@ -498,6 +483,7 @@
    whole-graph derivations."
   [ctx storage]
   (let [base (types-api/cached-or-load-graph ctx)
+        usage (delay (types-api/usage-graph ctx apply-view-impl-filter (tctx/apply-graph-read-filter base)))
         fn-slots-by-fn (group-by :fn-id (:fn-slots base))
         rich-snapshot (delay (registry/rich-types-snapshot))
         ;; Per-fn diagnostic counts for the CURRENT branch (error-
@@ -529,7 +515,8 @@
      :roled-fns (delay (mapv role-of (:fns base)))
      ;; Whole-graph reverse-ref tallies — realised only for the scopes
      ;; that project fn rows (`:namespace` / `:search` / `:subtree`).
-     :rev-index (delay (reverse-ref-index base))
+     :usage usage
+     :rev-index (delay (reverse-ref-index @usage))
      :diag-counts diag-counts
      :namespaces (delay (vec (sp/query-entities storage :ns {})))}))
 
@@ -802,6 +789,11 @@
         {:keys [input links]} (when (:input-type-fn-id root)
                                 (structured-input/read-subtree-input (:storage ctx) root-id ctx (impl-visible? root)))
         {:keys [graph labels]} (with-visible-links (:base e) root-id links)
+        ;; Traversal uses only authorized identities. Never send the backing
+        ;; expressions, resolver arguments or hidden implementation rows.
+        usage @(:usage e)
+        dependencies (some-> (::types-api/input-links usage) deref)
+        graph (cond-> graph (seq dependencies) (update :input-bindings into dependencies))
         subtree (dissoc (list-scope-subtree (assoc e :base graph) root-id) :input-bindings)]
     (if (and input (some #(and (= root-id (:id %)) (:input-type-fn-id %)) (:fns subtree)))
       (let [view (cond-> input

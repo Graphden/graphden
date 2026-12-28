@@ -435,7 +435,7 @@
     (let [own-id (:id entity-data)
           parent-ids (filter some? (:parent-ids entity-data))
           fk-refs (keep entity-data
-                        [:base-fn-id :element-fn-id :return-type-fn-id])
+                        [:base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id])
           ;; Constraint-vector type-refs — keyword type names buried
           ;; inside `[:union …]` / `[:variant …]` / `[:fn …]` shapes.
           ;; The FK-only walker misses these because they're stored
@@ -629,8 +629,8 @@
                                                  {:fn-id fn-id}
                                                  [id-field :branch-id])))
               foreign (into (foreign-branch-ids :fn-version :fn-id)
-                            (concat (foreign-branch-ids :binding-version
-                                                        :binding-id)
+                            (concat (foreign-branch-ids :input-binding-version
+                                                        :input-binding-id)
                                     (foreign-branch-ids :fn-slot-version
                                                         :fn-slot-id)))]
           (when (seq foreign)

@@ -231,6 +231,12 @@
       (fn [_ {:keys [basis]}] {:ok true :fn-id fn-id :path path :expected-state basis}))))
 
 
+(defn committed-version
+  "Read the winning version inside the write transaction for a guarded editor undo."
+  [storage owner-id binding-id]
+  (get (input-storage/binding-versions storage {binding-id owner-id}) binding-id))
+
+
 (defn bind!
   "Revalidate the proposed binding and its preview basis under the writer lock, then
    insert a binding version. The caller supplies the same command as preview."
@@ -239,12 +245,14 @@
     (fn []
       (let [storage (request/require-storage ctx)
             command (normalize-command request)
-            {:keys [binding owner]} (with-plan ctx storage command true
-                                      (fn [snapshot {:keys [row owner proof]}]
-                                        {:binding (or (input-storage/binding-call
-                                                        snapshot :write (:id owner) (:id row) proof
-                                                        #(access/with-binding-write (:id owner) (:id row) (fn [] (sp/create-entity snapshot :input-binding row))))
-                                                      (reject! :input/write-refused "The input binding was not written"))
-                                         :owner owner}))
-            result {:ok true :committed true :fn-id (:id owner) :binding-id (:id binding)}]
+            {:keys [binding owner version]} (with-plan ctx storage command true
+                                              (fn [snapshot {:keys [row owner proof]}]
+                                                (let [binding (or (input-storage/binding-call
+                                                                    snapshot :write (:id owner) (:id row) proof
+                                                                    #(access/with-binding-write (:id owner) (:id row) (fn [] (sp/create-entity snapshot :input-binding row))))
+                                                                  (reject! :input/write-refused "The input binding was not written"))]
+                                                  {:binding binding
+                                                   :version (committed-version snapshot (:id owner) (:id row))
+                                                   :owner owner})))
+            result {:ok true :committed true :fn-id (:id owner) :binding-id (:id binding) :version-id version}]
         (publish! ctx storage owner result)))))

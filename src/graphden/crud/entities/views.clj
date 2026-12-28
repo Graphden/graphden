@@ -1,15 +1,17 @@
 (ns graphden.crud.entities.views
   "Explorer filter evaluation and decoding views stored as ordinary fn-defs."
   (:require
+    [clojure.edn :as edn]
+    [clojure.java.io :as io]
     [clojure.string :as str]
     [graphden.crud.entities.list :as entity-list]
     [graphden.crud.fn-execution.errors :as execution-errors]
     [graphden.crud.inspector-lint-values :as lint-values]
     [graphden.crud.secret-shape :as secret-shape]
     [graphden.crud.types-api :as types-api]
-    [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.registry.core :as registry]
+    [graphden.input.read-view :as input-view]
     [graphden.lint.graph :as lint]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
@@ -181,106 +183,50 @@
 ;; projection over the cached graph, like every other scope here.
 ;; ---------------------------------------------------------------------------
 
-(def explorer-view-base-name
-  "Historical public root name; retained for legacy base installations."
-  "explorer-view")
+(def ^:private template-id
+  (delay
+    (let [template (:template (edn/read-string (slurp (io/resource "packages/app/views/template.edn"))))]
+      (ids/fn-id (namespace template) (keyword (name template))))))
 
 
-(def ^:private explorer-view-id (ids/fn-id "app.views" :explorer-view))
+(defn view-index
+  "Resolve the package-declared template and read clauses only for visible descendants."
+  [ctx graph]
+  (let [indices (lookups/build-lookups graph)
+        root (get (:fn-map indices) (or (:view-template-id ctx) @template-id))
+        input (:input-type-fn-id root)
+        members (get (:fn-slots-by-fn indices) input)
+        axes (into {} (keep (fn [{:keys [slot-id]}]
+                              (when-let [field (get-in indices [:slot-map slot-id :name])]
+                                [slot-id (keyword field)]))) members)
+        read-inputs (memoize (fn [id]
+                               (let [row (get (:fn-map indices) id)]
+                                 (when (and row (entity-list/impl-visible? row))
+                                   (input-view/owner-bindings (:storage ctx) id (tenancy/browser-source-policy (:storage ctx)))))))]
+    (assoc indices :template root :axes axes :read-inputs read-inputs)))
 
 
-(defn explorer-view-root
-  "The installed public view identity, independent of its implementation parents.
-   Legacy base installations remain readable; a same-named
-   arbitrary composition cannot impersonate the shipped root."
-  [fns]
-  (or (some #(when (= explorer-view-id (:id %)) %) fns)
-      (some #(when (and (= explorer-view-base-name (:name %))
-                        (empty? (:parent-ids %))) %) fns)))
-
-
-(defn view-axis-slots
-  "The stable public axes owned by the installed view root. Its internal
-   evaluation parent's slots are not editable filter clauses."
-  [{:keys [fn-map fn-slots-by-fn slot-map]}]
-  (when-let [root (or (get fn-map explorer-view-id)
-                      (explorer-view-root (vals fn-map)))]
-    (into [] (keep #(get slot-map (:slot-id %)))
-          (get fn-slots-by-fn (:id root)))))
-
-
-(defn view-axis-aliases
-  "Public view axes and the source identities an ordinary binding write can
-   target. Stop at the captured-reader boundary, as the generic write path
-   does; following every source would conflate independent graph inputs."
-  [indices fn-id]
-  (let [owned (lookups/fn-owned-slot-ids fn-id indices)
-        slot-map (:slot-map indices)]
-    (into {}
-          (map (fn [slot]
-                 [(keyword (:name slot))
-                  (vec (cons (:id slot)
-                             (lookups/scoped-source-slot-ids slot slot-map owned)))]))
-          (view-axis-slots indices))))
-
-
-(defn- project-axis-bindings
-  "Classify public and canonical source bindings as one axis per owner.
-   Preserve binding IDs so inherited list append still reads its original
-   items. Duplicate aliases on one owner are ambiguous, never last-wins."
-  [indices fn-id aliases]
-  (let [chain (lookups/inheritance-chain* fn-id indices)
-        original (:binding-by-fn-slot indices)]
-    (reduce-kv
-      (fn [{:keys [projected ambiguous] :as result} axis ids]
-        (let [public-id (first ids)
-              rows (mapcat (fn [fid]
-                             (let [found (keep #(get original [fid %]) ids)]
-                               (map (fn [row] [fid row]) found))) chain)
-              duplicates (->> rows (group-by first) vals (filter next) seq)]
-          (if duplicates
-            (assoc result :ambiguous (conj ambiguous axis))
-            (assoc result :projected
-                   (reduce (fn [acc [fid row]]
-                             (assoc acc [fid public-id] (assoc row :slot-id public-id)))
-                           projected rows)))))
-      {:projected original :ambiguous #{}}
-      aliases)))
-
-
-(declare static-binding-value)
-
-
-(defn constant-value
-  "Decode an ordinary const composition without executing a target or any
-   user-defined code. Other computations remain runnable, but cannot be
-   projected into editable filter chips without losing their meaning."
-  [indices fn-id seen]
-  (if (contains? seen fn-id)
-    ::unsupported
-    (let [root (lookups/root-fn fn-id (:fn-map indices) indices)]
-      (if (= "const" (:name root))
-        (if-let [value (some #(when (= :value (:base-name %)) %)
-                             (bindings/collect-bindings fn-id indices))]
-          (static-binding-value indices value (conj seen fn-id))
-          ::unsupported)
-        ::unsupported))))
-
-
-(defn- static-binding-value
-  [indices binding seen]
-  (case (:kind binding)
-    :value (:value binding)
-    :fn-ref (:ref-id binding)
-    :free nil
-    :ref (constant-value indices (:ref-id binding) seen)
-    :seq (let [values (mapv (fn [item]
-                              (if-let [ref (:ref-fn-id item)]
-                                (constant-value indices ref seen)
-                                (:value item)))
-                            (:items binding))]
-           (if (some #{::unsupported} values) ::unsupported values))
-    ::unsupported))
+(defn- clauses
+  [{:keys [fn-map template axes read-inputs]} id]
+  (loop [current id seen #{} values {}]
+    (cond
+      (= current (:id template)) values
+      (or (nil? current) (seen current)) (assoc values :composition ::unsupported)
+      :else
+      (let [parents (:parent-ids (fn-map current))
+            inputs (read-inputs current)
+            value (fn [{:keys [expression-kind scope-path target-path value resolver-fn-id ref-fn-id]}]
+                    (let [axis (when (and (empty? scope-path) (= 1 (count target-path))) (axes (first target-path)))]
+                      [(or axis :composition)
+                       (cond
+                         (or resolver-fn-id (not axis)) ::unsupported
+                         (= "value" expression-kind) value
+                         (and (= "ref" expression-kind) (#{:uses :also} axis)) ref-fn-id
+                         :else ::unsupported)]))]
+        (if (and (= 1 (count parents)) (some? inputs))
+          (recur (first parents) (conj seen current)
+                 (merge (into {} (map value) inputs) values))
+          (assoc values :composition ::unsupported))))))
 
 
 (defn- identity-value
@@ -304,22 +250,11 @@
 
 
 (defn decode-view
-  "Project the effective slots of one graph view into the listing wire shape.
-   Uses compiler binding classification for inheritance/list append/renames.
-   Unknown computations are explicit unsupported axes, never dropped filters."
+  "Read direct values along the inheritance chain without evaluating arbitrary references."
   [indices fn-id]
-  (let [slots (view-axis-slots indices)
-        {:keys [projected ambiguous]} (project-axis-bindings indices fn-id
-                                                             (view-axis-aliases indices fn-id))
-        classified (if slots
-                     (bindings/collect-slot-bindings fn-id slots
-                                                     (assoc indices :binding-by-fn-slot projected))
-                     (bindings/collect-bindings fn-id indices))
-        values (into {} (map (fn [binding]
-                               [(:base-name binding)
-                                (static-binding-value indices binding #{fn-id})])) classified)
-        unsupported (into (vec ambiguous) (keep (fn [[axis value]]
-                                                  (when-not (supported-axis-value? axis value) axis))) values)
+  (let [values (clauses indices fn-id)
+        unsupported (into [] (keep (fn [[axis value]]
+                                     (when-not (supported-axis-value? axis value) axis))) values)
         values (apply dissoc values unsupported)
         refs (fn [scalar multiple]
                (into [] (comp (map identity-value) (distinct))
@@ -340,9 +275,10 @@
 (defn- decoded-view-facts
   "`list-explorer-views` over an already-built list env (the base graph
    it holds) — what `view-members*` reads for the `:views` axis."
-  [{:keys [base]}]
+  [ctx {:keys [base]}]
   (let [fns (:fns base)
-        base-id (:id (explorer-view-root fns))]
+        indices (view-index ctx base)
+        base-id (get-in indices [:template :id])]
     (if-not base-id
       []
       (let [children-of (reduce (fn [m f] (reduce #(update %1 %2 (fnil conj []) (:id f)) m (:parent-ids f)))
@@ -353,8 +289,7 @@
                          (if (seen id)
                            (recur (subvec queue 1) seen)
                            (recur (into (subvec queue 1) (get children-of id)) (conj seen id)))
-                         seen))
-            indices (lookups/build-lookups base)]
+                         seen))]
         (->> view-ids
              (keep by-id)
              (mapv (fn [f]
@@ -362,18 +297,12 @@
                             (decode-view indices (:id f))))))))))
 
 
-(defn- explorer-views-decoded
-  "Native compatibility projection for the internal stored-view evaluator."
-  [env]
-  (->> (decoded-view-facts env) (filter :name) (sort-by :name) vec))
-
-
 (defn explorer-view-facts
   "Safe decoded descendant facts. Static binding decoding, identity closure
    and concealment remain one boundary; listing selection/order are external."
   [ctx]
-  (decoded-view-facts
-    {:base (entity-list/apply-view-impl-filter (types-api/cached-or-load-graph ctx))}))
+  (decoded-view-facts ctx
+                      {:base (entity-list/apply-view-impl-filter (types-api/cached-or-load-graph ctx))}))
 
 
 (defn list-explorer-views
@@ -436,7 +365,7 @@
         env (entity-list/filter-env ctx)
         base (:base env)
         by-view (into {} (comp (filter :name) (map (juxt :id identity)))
-                      (decoded-view-facts env))
+                      (decoded-view-facts ctx env))
         expanded (view-clause-cohort by-view normalized-filters)
         filters (:filters expanded)
         rows @(:roled-fns env)
@@ -500,7 +429,7 @@
   (let [storage (:storage ctx)
         env (entity-list/filter-env ctx)
         env (assoc env :problem-members (problem-members ctx))
-        by-id (into {} (map (juxt :id identity)) (explorer-views-decoded env))
+        by-id (into {} (comp (filter :name) (map (juxt :id identity))) (decoded-view-facts ctx env))
         {:keys [filters missing-views unsupported-views empty-view?]} (expand-view-filters by-id filters)
         preds (into [] (mapcat #(view-filter-preds env storage %)) filters)
         rows @(:roled-fns env)

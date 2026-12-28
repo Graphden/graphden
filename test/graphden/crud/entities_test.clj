@@ -19,21 +19,20 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.crud.entities :as entities]
     [graphden.crud.entities.list :as entity-list]
-    [graphden.crud.entities.views :as views]
-    [graphden.crud.type-check :as tc]
     [graphden.crud.types-api :as types-api]
     [graphden.crud.validation :as validation]
     [graphden.executor.context :as ctx]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.access :as access]
+    [graphden.input.rows :as rows]
     [graphden.packages.records :as records]
     [graphden.packages.records.types :as record-types]
     [graphden.packages.sync :as packages]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.types.diagnostics :as diag]
-    [graphden.util.counters :as counters]
     [graphden.versioning.storage.core :as vs]))
 
 
@@ -60,20 +59,10 @@
           (is (= #{id} (entities/affected-fn-ids storage :fn {:id id})))
           (is (nil? (entities/affected-fn-ids storage :fn {})))))
 
-      (testing ":fn-slot / :binding seed on :fn-id"
+      (testing ":fn-slot / :input-binding seed on :fn-id"
         (let [fid (random-uuid)]
           (is (= #{fid} (entities/affected-fn-ids storage :fn-slot {:fn-id fid})))
-          (is (= #{fid} (entities/affected-fn-ids storage :binding {:fn-id fid})))))
-
-      (testing ":binding-list-item resolves the owner fn through its binding"
-        (let [f    (setup/create-base-fn! storage "afi-fn")
-              slot (setup/create-slot! storage "s" :int)
-              b    (sp/create-entity storage :binding
-                                     {:fn-id (:id f) :slot-id (:id slot)
-                                      :value 1})]
-          (is (= #{(:id f)}
-                 (entities/affected-fn-ids storage :binding-list-item
-                                           {:binding-id (:id b)})))))
+          (is (= #{fid} (entities/affected-fn-ids storage :input-binding {:fn-id fid})))))
 
       ;; These two used to answer `nil` — "I don't know" — and `nil` makes the
       ;; caller drop the whole compiled registry, so the next request rebuilt
@@ -136,25 +125,14 @@
             emit-ctx {:notify-emitter (fn [ev] (swap! events conj ev))}
             clear! (fn [] (reset! events []))]
 
-        (testing ":binding delete with a snapshot carrying :fn-id emits ONE delta seed"
+        (testing ":input-binding delete with a snapshot carrying :fn-id emits ONE delta seed"
           (clear!)
           (let [fid (random-uuid)]
-            (entities/notify-after-write! emit-ctx storage :binding :delete
+            (entities/notify-after-write! emit-ctx storage :input-binding :delete
                                           {:fn-id fid :id (random-uuid)})
             (is (= [{:kind :fn :op :invalidate :id (str fid)}] @events)
                 "delta seed = owner fn-id, not empty full-clear")))
 
-        (testing ":binding-list-item delete resolves the owner fn through its binding"
-          (clear!)
-          (let [f    (setup/create-base-fn! storage "naw-fn")
-                slot (setup/create-slot! storage "s" :int)
-                b    (sp/create-entity storage :binding
-                                       {:fn-id (:id f) :slot-id (:id slot)
-                                        :value 1})]
-            (entities/notify-after-write! emit-ctx storage :binding-list-item :delete
-                                          {:binding-id (:id b) :id (random-uuid)})
-            (is (= [{:kind :fn :op :invalidate :id (str (:id f))}] @events)
-                "owner fn-id derived from the pre-read binding")))
 
         ;; A pod receives its OWN notify, and an empty-id event means "full clear"
         ;; to the listener — so emitting one here undid the local delta and
@@ -185,7 +163,7 @@
 
         (testing "an un-versioned storage has no branch → the key is OMITTED, not nil"
           (clear!)
-          (entities/notify-after-write! emit-ctx storage :binding :delete
+          (entities/notify-after-write! emit-ctx storage :input-binding :delete
                                         {:fn-id (random-uuid) :id (random-uuid)})
           (is (not (contains? (first @events) :branch-id)))
           (is (not (contains? (first @events) :org-id))
@@ -194,7 +172,7 @@
         (testing "a scoped row's :org-id rides along for SSE fan-out"
           (clear!)
           (let [fid (random-uuid)]
-            (entities/notify-after-write! emit-ctx storage :binding :delete
+            (entities/notify-after-write! emit-ctx storage :input-binding :delete
                                           {:fn-id fid :id (random-uuid) :org-id "acme"})
             (is (= "acme" (:org-id (first @events)))
                 "the writing org is read straight off the (stamped) row")))
@@ -209,7 +187,7 @@
                                           :created-at (java.time.Instant/now)})
                 versioned (vs/->VersionedStorage storage (:id branch))
                 fid (random-uuid)]
-            (entities/notify-after-write! emit-ctx versioned :binding :delete
+            (entities/notify-after-write! emit-ctx versioned :input-binding :delete
                                           {:fn-id fid :id (random-uuid)})
             (is (= [{:kind :fn :op :invalidate
                      :id (str fid) :branch-id (str (:id branch))}]
@@ -217,7 +195,7 @@
 
         (testing "no :notify-emitter on the ctx → no-op (tests / single-pod)"
           (clear!)
-          (entities/notify-after-write! {} storage :binding :delete
+          (entities/notify-after-write! {} storage :input-binding :delete
                                         {:fn-id (random-uuid) :id (random-uuid)})
           (is (empty? @events))))
       (finally (sp/close storage)))))
@@ -270,56 +248,12 @@
           (is (= :constraint-violation/constraint-shape (:type (ex-data ex))))
           (is (= (:id created) (:id (ex-data ex))))))
 
-      (testing "update-entity on a binding runs the cycle check with the STORED owner"
-        ;; The editor re-points a ref with `PUT {ref-fn-id}` alone. The
-        ;; cycle check keyed the owner off the payload, found none, and
-        ;; passed — so a re-point that closed a→b→c→a landed. The
-        ;; identity pair is immutable; it is filled from the stored row.
-        (let [base   (setup/create-base-fn! storage "upd-cyc-base")
-              slot-x (setup/create-slot! storage "x" (:id base))
-              _      (setup/attach-slot! storage (:id base) (:id slot-x) 0)
-              a      (setup/create-composed-fn! storage "upd-cyc-a" (:id base))
-              b      (setup/create-composed-fn! storage "upd-cyc-b" (:id base))
-              c2     (setup/create-composed-fn! storage "upd-cyc-c" (:id base))
-              other  (setup/create-base-fn! storage "upd-cyc-other")
-              _      (setup/bind-ref! storage (:id b) (:id slot-x) (:id c2))
-              _      (setup/bind-ref! storage (:id c2) (:id slot-x) (:id a))
-              a-bind (setup/bind-ref! storage (:id a) (:id slot-x) (:id other))
-              ex (try (entities/update-entity "binding" (:id a-bind)
-                                              {:ref-fn-id (:id b)} c)
-                      (catch clojure.lang.ExceptionInfo e e))]
-          (is (instance? clojure.lang.ExceptionInfo ex))
-          (is (= :constraint-violation/dependency-cycle (:type (ex-data ex))))
-          (is (= (:id other)
-                 (:ref-fn-id (sp/read-entity storage :binding (:id a-bind))))
-              "the re-point did not land")))
-
-      (testing "update-entity on a list item runs the cycle check with the STORED owner"
-        ;; Same hole one level down: `PUT {ref-fn-id}` on a
-        ;; `:binding-list-item` carried no `binding-id`, so the owner
-        ;; could not be resolved and the re-point passed unchecked.
-        (let [base   (setup/create-base-fn! storage "upd-icyc-base")
-              slot-x (setup/create-slot! storage "x" (:id base))
-              slot-l (setup/create-slot! storage "l" :sequence)
-              _      (setup/attach-slot! storage (:id base) (:id slot-x) 0)
-              _      (setup/attach-slot! storage (:id base) (:id slot-l) 1)
-              a      (setup/create-composed-fn! storage "upd-icyc-a" (:id base))
-              b      (setup/create-composed-fn! storage "upd-icyc-b" (:id base))
-              c2     (setup/create-composed-fn! storage "upd-icyc-c" (:id base))
-              other  (setup/create-base-fn! storage "upd-icyc-other")
-              _      (setup/bind-ref! storage (:id b) (:id slot-x) (:id c2))
-              _      (setup/bind-ref! storage (:id c2) (:id slot-x) (:id a))
-              lb     (sp/create-entity storage :binding
-                                       {:fn-id (:id a) :slot-id (:id slot-l) :list-append true})
-              item   (sp/create-entity storage :binding-list-item
-                                       {:binding-id (:id lb) :position 0 :ref-fn-id (:id other)})
-              ex (try (entities/update-entity "binding-list-item" (:id item)
-                                              {:ref-fn-id (:id b)} c)
-                      (catch clojure.lang.ExceptionInfo e e))]
-          (is (instance? clojure.lang.ExceptionInfo ex))
-          (is (= :constraint-violation/dependency-cycle (:type (ex-data ex))))
-          (is (= (:id other)
-                 (:ref-fn-id (sp/read-entity storage :binding-list-item (:id item)))))))
+      (testing "generic CRUD cannot rewrite an input owned by the structured writer"
+        (let [owner (setup/create-base-fn! storage "protected-owner")
+              slot (setup/create-slot! storage "protected-field" :int)
+              input (setup/create-input! storage (:id owner) [(:id slot)] {:expression-kind "value" :value 4 :value-present true})]
+          (is (thrown? clojure.lang.ExceptionInfo (entities/update-entity "input-binding" (:id input) {:value 3} c)))
+          (is (= 4 (:value (sp/read-entity storage :input-binding (:id input)))))))
 
       (testing "delete-entity :fn pre-reads to capture name for rich-type unregister"
         ;; The `:fn` arm of delete-entity now pre-reads the row so we
@@ -418,14 +352,14 @@
     ;; A root-bucket child that DEPENDS on ns-a's fns — parents a1, and a
     ;; ref binding pointing at a2 — so the reverse-ref counts on a1/a2 are
     ;; non-zero. Kept in the root bucket so ns-a / ns-b counts stay clean.
-    (sp/create-entity storage :fn {:id child :name "child-of-a1" :parent-ids [a1]})
+    (binding [access/*package-input-types* {child a1}]
+      (sp/create-entity storage :fn {:id child :name "child-of-a1" :input-type-fn-id a1 :parent-ids [a1]}))
     ;; A named COMPOSED fn in ns-b — the one row here the types lens must
     ;; NOT count (`:type-count` below): non-empty parent-ids → :composed.
     (sp/create-entity storage :fn {:id bcomp :name "beta-composed" :namespace-id ns-b :parent-ids [b1]})
     (let [slot (setup/create-slot! storage "sfi-ref-slot" :int)]
-      (sp/create-entity storage :binding
-                        {:fn-id child :slot-id (:id slot)
-                         :ref-fn-id a2}))
+      (setup/attach-slot! storage a1 (:id slot) 0)
+      (setup/create-input! storage child [(:id slot)] {:expression-kind "ref" :ref-fn-id a2}))
     ;; sp/create-entity bypasses the graph-cache invalidation the real
     ;; write path runs — drop the cache so the loader sees these writes.
     (ctx/invalidate-graph-cache! c)
@@ -522,31 +456,33 @@
         target (java.util.UUID/randomUUID)]
     (sp/create-entity storage :ns {:id ns-a :name "alpha"})
     (sp/create-entity storage :fn {:id target :name "the-target" :namespace-id ns-a :parent-ids []})
-    (let [base (setup/create-base-fn! storage views/explorer-view-base-name)
+    (let [input (sp/create-entity storage :fn {:name "filter-fields"})
+          template-id (random-uuid)
+          base (binding [access/*package-input-types* {template-id (:id input)}]
+                 (sp/create-entity storage :fn {:id template-id :input-type-fn-id (:id input) :name "my-filters"}))
+          c (assoc c :view-template-id template-id)
           s-name (setup/create-slot! storage "name" :text)
           s-uses (setup/create-slot! storage "uses" :fn-ref)
           s-ns (setup/create-slot! storage "namespaces" :sequence)
           s-unused (setup/create-slot! storage "unused" :bool)
           s-also (setup/create-slot! storage "also" :fn-ref)
-          _ (setup/attach-slot! storage (:id base) (:id s-name) 0)
-          _ (setup/attach-slot! storage (:id base) (:id s-uses) 1)
-          _ (setup/attach-slot! storage (:id base) (:id s-ns) 2)
-          _ (setup/attach-slot! storage (:id base) (:id s-unused) 3)
-          _ (setup/attach-slot! storage (:id base) (:id s-also) 4)
+          _ (setup/attach-slot! storage (:id input) (:id s-name) 0)
+          _ (setup/attach-slot! storage (:id input) (:id s-uses) 1)
+          _ (setup/attach-slot! storage (:id input) (:id s-ns) 2)
+          _ (setup/attach-slot! storage (:id input) (:id s-unused) 3)
+          _ (setup/attach-slot! storage (:id input) (:id s-also) 4)
           parent-view (setup/create-composed-fn! storage "alpha-only" (:id base))
           child-view (setup/create-composed-fn! storage "alpha-on-target" (:id parent-view))
           ;; A third view: `also` the parent view (intersection), plus its
           ;; own name axis — the composition the evaluator must resolve.
           also-view (setup/create-composed-fn! storage "targets-in-alpha" (:id base))
-          anon-view (sp/create-entity storage :fn {:name nil :parent-ids [(:id base)]})
-          ns-bind (sp/create-entity storage :binding {:fn-id (:id parent-view) :slot-id (:id s-ns) :list-append true})]
-      (sp/create-entity storage :binding {:fn-id (:id also-view) :slot-id (:id s-also) :ref-fn-id (:id parent-view)})
-      (sp/create-entity storage :binding {:fn-id (:id also-view) :slot-id (:id s-name) :value "target"})
-      (sp/create-entity storage :binding-list-item {:binding-id (:id ns-bind) :position 0 :value "alpha"})
-      (sp/create-entity storage :binding {:fn-id (:id child-view) :slot-id (:id s-uses) :ref-fn-id target})
-      (sp/create-entity storage :binding {:fn-id (:id child-view) :slot-id (:id s-unused) :value true})
-      ;; The editor's binding form writes a list slot as ONE :value vector.
-      (sp/create-entity storage :binding {:fn-id (:id child-view) :slot-id (:id s-ns) :value ["alpha" "beta"]})
+          anon-view (sp/create-entity storage :fn {:name nil :parent-ids [(:id base)]})]
+      (setup/create-input! storage (:id parent-view) [(:id s-ns)] {:expression-kind "value" :value ["alpha"] :value-present true})
+      (setup/create-input! storage (:id also-view) [(:id s-also)] {:expression-kind "ref" :ref-fn-id (:id parent-view)})
+      (setup/create-input! storage (:id also-view) [(:id s-name)] {:expression-kind "value" :value "target" :value-present true})
+      (setup/create-input! storage (:id child-view) [(:id s-uses)] {:expression-kind "ref" :ref-fn-id target})
+      (setup/create-input! storage (:id child-view) [(:id s-unused)] {:expression-kind "value" :value true :value-present true})
+      (setup/create-input! storage (:id child-view) [(:id s-ns)] {:expression-kind "value" :value ["alpha" "beta"] :value-present true})
       (ctx/invalidate-graph-cache! c)
       (try
         (let [views (entities/list-explorer-views c)
@@ -630,66 +566,6 @@
       (finally (sp/close storage)))))
 
 
-;; ============================================================================
-;; ensure-rename-slot!
-;; ============================================================================
-
-(deftest ensure-rename-slot-test
-  (let [storage (setup/create-test-storage)]
-    (try
-      (testing "a composed fn gets a renamed-view slot linked to the source slot"
-        (let [parent   (setup/create-base-fn! storage "ers-parent")
-              src-slot (setup/create-slot! storage "orig" :int)
-              _        (setup/attach-slot! storage (:id parent) (:id src-slot) 0)
-              child    (setup/create-composed-fn! storage "ers-child" (:id parent))]
-          (entities/ensure-rename-slot! storage (:id child) (:id src-slot) "renamed")
-          (let [renamed (->> (sp/query-entities storage :slot {})
-                             (filter #(= "renamed" (:name %)))
-                             first)]
-            (is (some? renamed))
-            (is (= (:id src-slot) (:source-slot-id renamed))))
-          ;; Idempotent — a second identical call must not throw.
-          (is (nil? (entities/ensure-rename-slot!
-                      storage (:id child) (:id src-slot) "renamed")))))
-
-      (testing "blank rename-to / base-fn owner → no-op"
-        (let [base (setup/create-base-fn! storage "ers-base")
-              s    (setup/create-slot! storage "x" :int)]
-          (is (nil? (entities/ensure-rename-slot! storage (:id base) (:id s) "")))
-          (is (nil? (entities/ensure-rename-slot! storage (:id base) (:id s) "nope")))
-          (is (empty? (->> (sp/query-entities storage :slot {})
-                           (filter #(= "nope" (:name %))))))))
-      (finally (sp/close storage)))))
-
-
-(deftest binding-create-handler-forwards-rename-to-a-view-slot
-  ;; Regression: the edge-label arg rename works end-to-end. The rename
-  ;; side-effect reads `:rename-to` from the RAW form-data — NOT the binding
-  ;; parser (which correctly omits the retired `:rename-to` column) — so
-  ;; `apply-create-core` must forward it to `ensure-rename-slot!`, minting a
-  ;; rename-view `:slot` with `:source-slot-id`. (A prior audit flagged this as
-  ;; broken by tracing only the parser path; this pins the real handler chain.)
-  (let [storage (setup/create-test-storage)
-        c (test-ctx storage)]
-    (try
-      (let [parent   (setup/create-base-fn! storage "brh-parent")
-            src-slot (setup/create-slot! storage "orig" :int)
-            _        (setup/attach-slot! storage (:id parent) (:id src-slot) 0)
-            child    (setup/create-composed-fn! storage "brh-child" (:id parent))
-            res      (entities/apply-create-core
-                       {:entity-type :binding :type-str "binding"
-                        :form-data {:rename-to "renamed"}
-                        :entity-data {:fn-id (:id child) :slot-id (:id src-slot)}}
-                       c)]
-        (testing "the binding is created and the rename-view slot is forwarded"
-          (is (some? (:created res)))
-          (let [renamed (->> (sp/query-entities storage :slot {})
-                             (filter #(= "renamed" (:name %))) first)]
-            (is (some? renamed) "a rename-view slot was created through the handler")
-            (is (= (:id src-slot) (:source-slot-id renamed))))))
-      (finally (sp/close storage)))))
-
-
 (deftest create-entity-vault-put-capability-gate-test
   ;; Followup-A6: any direct attempt to create a fn-def with
   ;; `parent-ids` touching one of the admin-only WRITE vault
@@ -740,12 +616,11 @@
         (is (some? (entities/create-entity
                      :fn {:name "_via-meta-get" :parent-ids [(:id vmg)]} c))))
 
-      (testing "admin marker bypasses all gated parents (parity with secret-create path)"
-        (is (some? (entities/create-entity
-                     :fn {:name "_admin-put-call"
-                          :parent-ids [(:id vp)]
-                          :_admin-secret-create true}
-                     c))))
+      (testing "a marker alone cannot authorize an unverified vault write"
+        (is (thrown? clojure.lang.ExceptionInfo
+              (entities/create-entity :fn {:name "_admin-put-call" :parent-ids [(:id vp)]
+                                           :_admin-secret-create true} c)))
+        (is (empty? (sp/query-entities storage :fn {:name "_admin-put-call"}))))
       (finally (sp/close storage)))))
 
 
@@ -776,18 +651,11 @@
                 {:name "_blocked" :parent-ids [(:id sl)]}
                 c))))
 
-      (testing "admin marker → succeeds AND :_admin-secret-create is stripped"
-        (let [row (entities/create-entity
-                    :fn
-                    {:name "_allowed"
-                     :parent-ids [(:id sl)]
-                     :_admin-secret-create true}
-                    c)
-              persisted (sp/read-entity storage :fn (:id row))]
-          (is (some? persisted))
-          (is (= "_allowed" (:name persisted)))
-          (is (not (contains? persisted :_admin-secret-create))
-              ":_admin-secret-create must never persist to storage")))
+      (testing "admin requests still require a checked structured parent and principal"
+        (is (thrown? clojure.lang.ExceptionInfo
+              (entities/create-entity :fn {:name "_allowed" :parent-ids [(:id sl)]
+                                           :_admin-secret-create true} c)))
+        (is (empty? (sp/query-entities storage :fn {:name "_allowed"}))))
 
       (testing "non-secret-leaf fn-defs are unaffected"
         (let [other (setup/create-base-fn! storage "other-base" :text)]
@@ -845,13 +713,12 @@
         _      (sp/create-entity storage :fn-slot
                                  {:fn-id (:id base-fn)
                                   :slot-id (:id slot) :position 0})
-        comp-fn (sp/create-entity storage :fn
-                                  {:name (str "th-f-" suffix)
-                                   :parent-ids [(:id base-fn)]})
-        bnd (sp/create-entity storage :binding
-                              {:fn-id (:id comp-fn)
-                               :slot-id (:id slot)
-                               :value nil})]
+        id (random-uuid)
+        comp-fn (binding [access/*package-input-types* {id (:id base-fn)}]
+                  (sp/create-entity storage :fn
+                                    {:id id :name (str "th-f-" suffix) :input-type-fn-id (:id base-fn)
+                                     :parent-ids [(:id base-fn)]}))
+        bnd (setup/create-input! storage (:id comp-fn) [(:id slot)] {})]
     [(:id bnd) (:id comp-fn) (:id base-fn)]))
 
 
@@ -874,9 +741,7 @@
             slot    (setup/create-slot! storage "x" :int)
             _       (setup/attach-slot! storage (:id base) (:id slot) 0)
             comp-fn (setup/create-composed-fn! storage "tnf-f" (:id base))
-            bnd     (sp/create-entity storage :binding
-                                      {:fn-id (:id comp-fn) :slot-id (:id slot)
-                                       :value 1})
+            bnd (setup/create-input! storage (:id comp-fn) [(:id slot)] {:expression-kind "value" :value 1 :value-present true})
             r (entities/tighten-fn-type-impl! storage (:id bnd)
                                               {:effects ["io"]})]
         (is (= 400 (:status r)))
@@ -967,14 +832,14 @@
                                          storage "rb" [:fn {} :any #{:io :db}])
               nslot (setup/create-slot! storage "n" :int)
               _ (setup/attach-slot! storage base-id (:id nslot) 1)
-              _ (setup/bind-value! storage comp-fn-id (:id nslot) "not-an-int")
+              _ (setup/create-input! storage comp-fn-id [(:id nslot)] {:expression-kind "value" :value "not-an-int" :value-present true})
               _ (registry/record-rich-types-raw!
                   base-id :th-base-rb
                   {:return :any
                    :args {:cb [:fn {} :any #{:io :db}] :n :int}
                    :effects #{}})
               r (entities/tighten-fn-type-impl! storage bid {:effects ["io"]})
-              after (sp/read-entity storage :binding bid)]
+              after (sp/read-entity storage :input-binding bid)]
           (is (= 200 (:status r)))
           (is (some? (get-in r [:result :type-override-fn-id])))
           (is (= (get-in r [:result :type-override-fn-id])
@@ -1000,8 +865,8 @@
             ref-fn (sp/create-entity storage :fn
                                      {:name "esc-effectful"
                                       :parent-ids []})
-            _ (sp/update-entity storage :binding bid
-                                {:ref-fn-id (:id ref-fn)})
+            _ (access/with-binding-write (:fn-id (sp/read-entity storage :input-binding bid)) bid
+                                         #(sp/update-entity storage :input-binding bid {:expression-kind "ref" :ref-fn-id (:id ref-fn)}))
             ;; The tighten path reads the registry by the ref-row's ID
             ;; (`rich-type-of-id`) — register under that identity for
             ;; real (3-arity threads the row id; thread-isolated).
@@ -1019,429 +884,34 @@
       (finally (sp/close storage)))))
 
 
-;; ============================================================================
-;; error-tolerance Phase 2 — a type-breaking USER write is KEPT + warns
-;;
-;; The core behaviour flip: `apply-create-core` / `apply-update-core`
-;; no longer roll back (or reject) a binding write that fails the
-;; owning fn's aggregate type-check. The row lands, the failure is
-;; recorded in the per-branch diagnostics store, and the success
-;; envelope carries `:type-warnings` additively. Structural gates
-;; (cycle / MI / terminal / list-closed) are untouched and still
-;; hard-reject.
-;; ============================================================================
-
-(deftest create-type-breaking-binding-kept-with-warnings-test
-  (binding [diag/*diagnostics-override* (atom {})]
-    (let [storage (setup/create-test-storage)
-          c (test-ctx storage)]
-      (try
-        (let [base  (setup/create-base-fn! storage "etp2-base")
-              slot  (setup/create-slot! storage "a" :int)
-              _     (setup/attach-slot! storage (:id base) (:id slot) 0)
-              _     (registry/record-rich-types-raw!
-                      :etp2-base {:return :int :args {:a :int} :effects #{}})
-              child (setup/create-composed-fn! storage "etp2-child" (:id base))
-              r     (entities/apply-create-core
-                      {:entity-type :binding
-                       :type-str "binding"
-                       :form-data {}
-                       ;; `:value-present true` mirrors the form
-                       ;; parser's value-presence normalisation.
-                       :entity-data {:fn-id (:id child) :slot-id (:id slot)
-                                     :value "not-an-int"
-                                     :value-present true}}
-                      c)]
-          (testing "the write SUCCEEDS — row present, no rollback, no :error"
-            (is (some? (:created r)))
-            (is (nil? (:error r)))
-            (is (some? (sp/read-entity storage :binding (:created r)))
-                "the type-breaking binding row survived"))
-          (testing "the success envelope surfaces the failure additively"
-            (is (vector? (:type-warnings r)))
-            (is (= :int (get-in r [:type-warnings 0 :expected])))
-            (is (= :text (get-in r [:type-warnings 0 :actual]))))
-          (testing "the per-branch diagnostics store recorded the same entry"
-            (is (= (:type-warnings r)
-                   (diag/errors-for-fn nil (:id child)))))
-          (testing "fixing the binding via the update core clears everything"
-            (let [r2 (entities/apply-update-core
-                       {:entity-type :binding
-                        :type-str "binding"
-                        :id-uuid (:created r)
-                        :form-data {}
-                        :entity-data {:value 5}}
-                       c)]
-              (is (= (:created r) (:updated r2)))
-              (is (nil? (:type-warnings r2)))
-              (is (nil? (diag/errors-for-fn nil (:id child)))))))
-        (finally (sp/close storage))))))
-
-
-(deftest update-type-breaking-binding-kept-with-warnings-test
-  ;; The update path had NO post-mutation check before Phase 2 (only
-  ;; the now-removed pre-write guard) — this covers the added
-  ;; record-after-write: a valid binding updated to a type-breaking
-  ;; value still updates, warns, and records.
-  (binding [diag/*diagnostics-override* (atom {})]
-    (let [storage (setup/create-test-storage)
-          c (test-ctx storage)]
-      (try
-        (let [base  (setup/create-base-fn! storage "etp2u-base")
-              slot  (setup/create-slot! storage "a" :int)
-              _     (setup/attach-slot! storage (:id base) (:id slot) 0)
-              _     (registry/record-rich-types-raw!
-                      :etp2u-base {:return :int :args {:a :int} :effects #{}})
-              child (setup/create-composed-fn! storage "etp2u-child" (:id base))
-              bind  (setup/bind-value! storage (:id child) (:id slot) 5)
-              ;; entity-data deliberately omits :fn-id — the check must
-              ;; recover the owner from the row (partial form payload).
-              r     (entities/apply-update-core
-                      {:entity-type :binding
-                       :type-str "binding"
-                       :id-uuid (:id bind)
-                       :form-data {}
-                       :entity-data {:value "nope"}}
-                      c)]
-          (is (= (:id bind) (:updated r)))
-          (is (vector? (:type-warnings r)))
-          (is (= (:type-warnings r)
-                 (diag/errors-for-fn nil (:id child)))
-              "recorded under the owning fn recovered from the binding row"))
-        (finally (sp/close storage))))))
-
-
-(deftest seq-append-type-breaking-item-warns-and-update-fix-clears-test
-  ;; Phase 3, Gap A — the sequence-op cores run the same post-write
-  ;; aggregate check the binding cores got in Phase 2: a type-breaking
-  ;; appended item is KEPT, warned about, and recorded; fixing it via
-  ;; the sequence-update core clears the stored diagnostic.
-  (binding [diag/*diagnostics-override* (atom {})]
-    (let [storage (setup/create-test-storage)
-          c (test-ctx storage)]
-      (try
-        (let [base  (setup/create-base-fn! storage "etp3s-base")
-              slot  (setup/create-slot! storage "nums" :any)
-              _     (setup/attach-slot! storage (:id base) (:id slot) 0)
-              _     (registry/record-rich-types-raw!
-                      :etp3s-base {:return :int :args {:nums [:list :int]} :effects #{}})
-              child (setup/create-composed-fn! storage "etp3s-child" (:id base))
-              r     (entities/apply-seq-append-core
-                      {:fn-id (:id child) :body {:value "not-an-int"}}
-                      {:fn-id (:id child) :slot-id (:id slot) :synthetic true}
-                      c)]
-          (testing "the append SUCCEEDS — item present, no rollback, no :error"
-            (is (some? (:created r)))
-            (is (nil? (:error r)))
-            (is (some? (sp/read-entity storage :binding-list-item (:created r)))
-                "the type-breaking item row survived"))
-          (testing "the result carries :binding-id — the append success path uses it to
-                    route through invalidate! (:invalidate-after-write), which restarts
-                    cron/loop services holding the pre-append closure (like update/move)"
-            (is (some? (:binding-id r)))
-            (is (= (:binding-id r)
-                   (:binding-id (sp/read-entity storage :binding-list-item (:created r))))
-                "it is the owning binding of the appended item"))
-          (testing "the success shape surfaces the failure additively"
-            (is (vector? (:type-warnings r))))
-          (testing "the per-branch diagnostics store recorded the same entry"
-            (is (= (:type-warnings r)
-                   (diag/errors-for-fn nil (:id child)))))
-          (testing "fixing the item via the sequence-update core clears everything"
-            (let [r2 (entities/apply-seq-update-core
-                       {:item-id (:created r) :body {:value 5}}
-                       (sp/read-entity storage :binding-list-item (:created r))
-                       c)]
-              (is (= (:created r) (:updated r2)))
-              (is (nil? (:type-warnings r2)))
-              (is (nil? (diag/errors-for-fn nil (:id child))))))
-          (testing "re-break, then DELETE the item — Gap B clears via the list-item path"
-            (let [r3 (entities/apply-seq-update-core
-                       {:item-id (:created r) :body {:value "broken-again"}}
-                       (sp/read-entity storage :binding-list-item (:created r))
-                       c)]
-              (is (vector? (:type-warnings r3)))
-              (entities/delete-entity "binding-list-item" (:created r) c)
-              (is (nil? (diag/errors-for-fn nil (:id child)))
-                  "item delete re-ran the owner's check through its binding"))))
-        (finally (sp/close storage))))))
-
-
-(deftest seq-insert-at-position-and-move-test
-  ;; The optional `:position` body field turns append into INSERT
-  ;; (later items shift +1); the move core swaps an item with its
-  ;; up/down neighbour through a free temp position. Order is read
-  ;; back positionally after every step.
-  (binding [diag/*diagnostics-override* (atom {})]
-    (let [storage (setup/create-test-storage)
-          c (test-ctx storage)]
-      (try
-        (let [base  (setup/create-base-fn! storage "seqmv-base")
-              slot  (setup/create-slot! storage "items" :any)
-              _     (setup/attach-slot! storage (:id base) (:id slot) 0)
-              child (setup/create-composed-fn! storage "seqmv-child" (:id base))
-              synth {:fn-id (:id child) :slot-id (:id slot) :synthetic true}
-              ;; The slot is `:any`-typed (not the `:sequence` type-fn),
-              ;; so `find-sequence-binding` doesn't apply — resolve the
-              ;; materialised binding row directly.
-              seq-binding (fn []
-                            (or (first (sp/query-entities storage :binding
-                                                          {:fn-id (:id child)}))
-                                synth))
-              append! (fn [body]
-                        (entities/apply-seq-append-core
-                          {:fn-id (:id child) :body body}
-                          (seq-binding)
-                          c))
-              order (fn []
-                      (->> (sp/query-entities storage :binding-list-item
-                                              {:binding-id (:id (seq-binding))})
-                           (sort-by :position)
-                           (mapv :value)))
-              _  (append! {:value "a"})
-              rb (append! {:value "b"})
-              _  (append! {:value "c"})]
-          (testing "baseline appends land in order"
-            (is (= ["a" "b" "c"] (order))))
-
-          (testing "insert at b's position shifts b and c right"
-            (let [r (append! {:value "x" :position 1})]
-              (is (nil? (:error r)))
-              (is (= 1 (:position r)))
-              (is (= ["a" "x" "b" "c"] (order)))))
-
-          (testing "a position past the end clamps to a plain append"
-            (let [r (append! {:value "z" :position 99})]
-              (is (= 4 (:position r)))
-              (is (= ["a" "x" "b" "c" "z"] (order)))))
-
-          (testing "a malformed position is rejected before any write"
-            (is (some? (:error (append! {:value "w" :position -1}))))
-            (is (some? (:error (append! {:value "w" :position 1.5}))))
-            (is (= ["a" "x" "b" "c" "z"] (order))))
-
-          (let [b-id (:created rb)
-                b-item #(sp/read-entity storage :binding-list-item b-id)
-                move! (fn [dir]
-                        (entities/apply-seq-move-core
-                          {:item-id b-id :body {:direction dir}}
-                          (b-item) c))]
-            (testing "move up swaps with the left neighbour"
-              (let [r (move! "up")]
-                (is (nil? (:error r)))
-                (is (= ["a" "b" "x" "c" "z"] (order)))))
-            (testing "move down swaps back"
-              (move! "down")
-              (is (= ["a" "x" "b" "c" "z"] (order))))
-            (testing "a move at the edge is a no-op success"
-              (move! "up")
-              (move! "up")
-              (let [r (move! "up")]
-                (is (nil? (:error r)))
-                (is (= ["b" "a" "x" "c" "z"] (order))
-                    "two ups reached the head; the third changed nothing")))
-            (testing "a malformed direction is rejected"
-              (is (some? (:error (move! "sideways")))))))
-        (finally (sp/close storage))))))
-
-
-(deftest delete-binding-clears-stored-diagnostic-test
-  ;; Phase 3, Gap B — deleting the offending binding row re-runs the
-  ;; owner's aggregate check, which clears the stored diagnostic (the
-  ;; fn is clean again once the bad binding is gone). Also: deleting
-  ;; the fn itself drops its entry outright.
-  (binding [diag/*diagnostics-override* (atom {})]
-    (let [storage (setup/create-test-storage)
-          c (test-ctx storage)]
-      (try
-        (let [base  (setup/create-base-fn! storage "etp3d-base")
-              slot  (setup/create-slot! storage "a" :int)
-              _     (setup/attach-slot! storage (:id base) (:id slot) 0)
-              _     (registry/record-rich-types-raw!
-                      :etp3d-base {:return :int :args {:a :int} :effects #{}})
-              child (setup/create-composed-fn! storage "etp3d-child" (:id base))
-              r     (entities/apply-create-core
-                      {:entity-type :binding
-                       :type-str "binding"
-                       :form-data {}
-                       :entity-data {:fn-id (:id child) :slot-id (:id slot)
-                                     :value "not-an-int"
-                                     :value-present true}}
-                      c)]
-          (is (vector? (:type-warnings r)) "precondition: diagnostic recorded")
-          (is (some? (diag/errors-for-fn nil (:id child))))
-          (testing "deleting the offending binding clears the stored entry"
-            (entities/delete-entity "binding" (:created r) c)
-            (is (nil? (diag/errors-for-fn nil (:id child)))))
-          (testing "a re-broken fn's entry dies with the fn row itself"
-            (let [r2 (entities/apply-create-core
-                       {:entity-type :binding
-                        :type-str "binding"
-                        :form-data {}
-                        :entity-data {:fn-id (:id child) :slot-id (:id slot)
-                                      :value "still-not-an-int"
-                                      :value-present true}}
-                       c)]
-              (is (vector? (:type-warnings r2)))
-              (entities/delete-entity "fn" (:id child) c)
-              (is (nil? (diag/errors-for-fn nil (:id child)))))))
-        (finally (sp/close storage))))))
-
-
-(deftest structural-gates-still-reject-test
-  ;; Phase 2 flipped ONLY the type check. The structural write-rej
-  ;; family (dependency cycles here; MI / terminal / list-closed
-  ;; covered in `crud/validation_test.clj`) must keep hard-rejecting.
-  (let [storage (setup/create-test-storage)]
+(deftest structured-inputs-require-their-own-writer
+  (let [storage (setup/create-test-storage)
+        c (test-ctx storage)]
     (try
-      (let [a    (setup/create-base-fn! storage "sg-a")
-            b    (setup/create-base-fn! storage "sg-b")
-            slot (setup/create-slot! storage "s" :any)
-            _    (sp/create-entity storage :binding
-                                   {:fn-id (:id a) :slot-id (:id slot)
-                                    :ref-fn-id (:id b)})
-            rej  (validation/write-rej storage :binding
-                                       {:fn-id (:id b) :slot-id (:id slot)
-                                        :ref-fn-id (:id a)})]
-        (is (some? rej) "closing a ref cycle is still a hard rejection")
-        (is (re-find #"[Dd]ependency cycle" (:reason rej))))
+      (let [owner (setup/create-base-fn! storage "commands-only")
+            field (setup/create-slot! storage "protected" :int)
+            row (setup/create-input! storage (:id owner) [(:id field)] {:expression-kind "value" :value-present true :value 1})
+            id (:id row)]
+        (doseq [entity [:input-binding :input-binding-version]
+                action [#(entities/create-entity entity row c)
+                        #(entities/update-entity entity id {:value "bad"} c)
+                        #(entities/update-entity entity id {:resolver-fn-id (:id owner)} c)
+                        #(entities/delete-entity entity id c)]]
+          (is (= :authz/forbidden (try (action) nil (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))
+        (is (= row (sp/read-entity storage :input-binding id)))
+        (is (= [row] (sp/query-entities storage :input-binding {:fn-id (:id owner)}))))
       (finally (sp/close storage)))))
 
 
-;; ============================================================================
-;; error-tolerance SECURITY CARVE-OUT — secret-flow violations stay HARD
-;;
-;; Phase 2 made type failures warn-and-persist; the compensating gate
-;; (execute refusal) reads the DERIVED diagnostics store — too thin
-;; for a security class. A diagnostic whose types carry the `:secret`
-;; marker (laundering a `[:secret …]` flow into a plain slot) must
-;; keep the pre-Phase-2 behaviour: write rolled back, `{:error …}`
-;; (400 on the wire), NO store record. See docs/SECRETS.md § Flow
-;; protection vs Error Tolerance.
-;; ============================================================================
-
-(deftest create-secret-laundering-binding-hard-rejected-test
-  (binding [diag/*diagnostics-override* (atom {})]
-    (let [storage (setup/create-test-storage)
-          c (test-ctx storage)]
-      (try
-        (let [base  (setup/create-base-fn! storage "etsec-base")
-              slot  (setup/create-slot! storage "s" :text)
-              _     (setup/attach-slot! storage (:id base) (:id slot) 0)
-              _     (registry/record-rich-types-raw!
-                      :etsec-base {:return :int :args {:s :text} :effects #{}})
-              ;; A secret-returning ref — same deterministic-id contract
-              ;; as the other stubs, so the name-keyed registry entry
-              ;; and the row agree on identity.
-              leaf  (setup/create-base-fn! storage "etsec-leaf" :text)
-              _     (registry/record-rich-types-raw!
-                      :etsec-leaf {:return [:secret :text] :args {} :effects #{}})
-              child (setup/create-composed-fn! storage "etsec-child" (:id base))
-              r     (entities/apply-create-core
-                      {:entity-type :binding
-                       :type-str "binding"
-                       :form-data {}
-                       :entity-data {:fn-id (:id child) :slot-id (:id slot)
-                                     :ref-fn-id (:id leaf)}}
-                      c)]
-          (testing "the laundering write is HARD-rejected — {:error}, no :created"
-            (is (nil? (:created r)))
-            (is (nil? (:type-warnings r)))
-            (is (string? (:error r)))
-            (is (re-find #"(?i)type-check failed" (:error r))
-                "the error message IS the diagnostic message"))
-          (testing "the row does not exist (rolled back)"
-            (is (empty? (sp/query-entities storage :binding {:fn-id (:id child)}))))
-          (testing "NO store diagnostic recorded for the rejected write"
-            (is (nil? (diag/errors-for-fn nil (:id child)))))
-          (testing "regression pair: an ORDINARY type violation still warns+persists"
-            (let [child2 (setup/create-composed-fn! storage "etsec-child2" (:id base))
-                  r2 (entities/apply-create-core
-                       {:entity-type :binding
-                        :type-str "binding"
-                        :form-data {}
-                        :entity-data {:fn-id (:id child2) :slot-id (:id slot)
-                                      :value 42
-                                      :value-present true}}
-                       c)]
-              (is (some? (:created r2)))
-              (is (nil? (:error r2)))
-              (is (vector? (:type-warnings r2)))
-              (is (some? (sp/read-entity storage :binding (:created r2)))
-                  "the ordinary type-breaking row survived")
-              (is (= (:type-warnings r2)
-                     (diag/errors-for-fn nil (:id child2)))
-                  "and its diagnostic IS recorded"))))
-        (finally (sp/close storage))))))
-
-
-(deftest update-secret-laundering-binding-hard-rejected-restores-test
-  ;; The update core has no row to delete — the carve-out restores the
-  ;; touched fields from the pre-update image instead.
-  (binding [diag/*diagnostics-override* (atom {})]
-    (let [storage (setup/create-test-storage)
-          c (test-ctx storage)]
-      (try
-        (let [base  (setup/create-base-fn! storage "etsecu-base")
-              slot  (setup/create-slot! storage "s" :text)
-              _     (setup/attach-slot! storage (:id base) (:id slot) 0)
-              _     (registry/record-rich-types-raw!
-                      :etsecu-base {:return :int :args {:s :text} :effects #{}})
-              leaf  (setup/create-base-fn! storage "etsecu-leaf" :text)
-              _     (registry/record-rich-types-raw!
-                      :etsecu-leaf {:return [:secret :text] :args {} :effects #{}})
-              child (setup/create-composed-fn! storage "etsecu-child" (:id base))
-              bind  (setup/bind-value! storage (:id child) (:id slot) "hello")
-              r     (entities/apply-update-core
-                      {:entity-type :binding
-                       :type-str "binding"
-                       :id-uuid (:id bind)
-                       :form-data {}
-                       :entity-data {:ref-fn-id (:id leaf)}}
-                      c)]
-          (testing "the laundering update is HARD-rejected"
-            (is (nil? (:updated r)))
-            (is (string? (:error r)))
-            (is (re-find #"(?i)type-check failed" (:error r))))
-          (testing "the touched field was restored from the pre-image"
-            (let [row (sp/read-entity storage :binding (:id bind))]
-              (is (nil? (:ref-fn-id row)) "ref-fn-id back to nil")
-              (is (= "hello" (:value row)) "original value untouched")))
-          (testing "NO store diagnostic recorded"
-            (is (nil? (diag/errors-for-fn nil (:id child))))))
-        (finally (sp/close storage))))))
-
-
-(deftest seq-append-secret-laundering-item-hard-rejected-test
-  ;; The sequence-append core rolls back BOTH the item and the
-  ;; synthetic host binding it materialised for it.
-  (binding [diag/*diagnostics-override* (atom {})]
-    (let [storage (setup/create-test-storage)
-          c (test-ctx storage)]
-      (try
-        (let [base  (setup/create-base-fn! storage "etsecs-base")
-              slot  (setup/create-slot! storage "nums" :any)
-              _     (setup/attach-slot! storage (:id base) (:id slot) 0)
-              _     (registry/record-rich-types-raw!
-                      :etsecs-base {:return :int :args {:nums [:list :text]}
-                                    :effects #{}})
-              leaf  (setup/create-base-fn! storage "etsecs-leaf" :text)
-              _     (registry/record-rich-types-raw!
-                      :etsecs-leaf {:return [:secret :text] :args {} :effects #{}})
-              child (setup/create-composed-fn! storage "etsecs-child" (:id base))
-              r     (entities/apply-seq-append-core
-                      {:fn-id (:id child) :body {:ref (str (:id leaf))}}
-                      {:fn-id (:id child) :slot-id (:id slot) :synthetic true}
-                      c)]
-          (testing "the laundering append is HARD-rejected"
-            (is (nil? (:created r)))
-            (is (string? (:error r)))
-            (is (re-find #"(?i)type-check failed" (:error r))))
-          (testing "item AND synthetic host binding rolled back"
-            (is (empty? (sp/query-entities storage :binding {:fn-id (:id child)}))))
-          (testing "NO store diagnostic recorded"
-            (is (nil? (diag/errors-for-fn nil (:id child))))))
-        (finally (sp/close storage))))))
+(deftest structural-gates-still-reject-test
+  (let [storage (setup/create-test-storage)]
+    (try
+      (let [a (setup/create-base-fn! storage "sg-a")
+            b (setup/create-composed-fn! storage "sg-b" (:id a))
+            rej (validation/write-rej storage :fn {:id (:id a) :parent-ids [(:id b)]})]
+        (is (= :constraint-violation/dependency-cycle (:type rej)))
+        (is (re-find #"[Dd]ependency cycle" (:reason rej))))
+      (finally (sp/close storage)))))
 
 
 ;; Security-critical: strip-impl-of hides a fn's composition (parent-ids +
@@ -1483,18 +953,20 @@
   (let [storage (setup/create-test-storage)
         c (test-ctx storage)
         [root resolver dependency unrelated] (repeatedly 4 random-uuid)
+        contract (:id (sp/create-entity storage :fn {:name "resolver-fields"}))
         subtree (fn [] (entities/graph-subtree c root))
-        ids (fn [g] (set (map :id (:fns g))))
+        ids (fn [g] (set (filter #{root resolver dependency unrelated} (map :id (:fns g)))))
         previous @entity-list/view-impl-filter]
     (try
       (doseq [[id name] [[root "resolver-root"] [resolver "resolver-reader"]
                          [dependency "resolver-dependency"] [unrelated "resolver-unrelated"]]]
-        (sp/create-entity storage :fn {:id id :name name :parent-ids []}))
+        (binding [access/*package-input-types* {id contract}]
+          (sp/create-entity storage :fn (cond-> {:id id :name name :parent-ids []}
+                                          (#{resolver root} id) (assoc :input-type-fn-id contract)))))
       (let [slot (setup/create-slot! storage "resolver-input" :int)]
-        (sp/create-entity storage :binding
-                          {:fn-id root :slot-id (:id slot) :resolver-fn-id resolver})
-        (sp/create-entity storage :binding
-                          {:fn-id resolver :slot-id (:id slot) :ref-fn-id dependency}))
+        (setup/attach-slot! storage contract (:id slot) 0)
+        (setup/create-input! storage root [(:id slot)] {:expression-kind "value" :value-present true :value "private" :resolver-fn-id resolver})
+        (setup/create-input! storage resolver [(:id slot)] {:expression-kind "ref" :ref-fn-id dependency}))
       (reset! entity-list/view-impl-filter nil)
       (is (= #{root resolver dependency} (ids (subtree)))
           "resolver-only wiring reaches its dependencies, excluding unrelated fns")
@@ -1503,48 +975,11 @@
       (let [visible (subtree)]
         (is (= #{root resolver} (ids visible))
             "re-walk removes the concealed resolver's dependency")
-        (is (= [root] (mapv :fn-id (:bindings visible)))
+        (is (and (empty? (:bindings visible)) (not (str/includes? (pr-str visible) "private")))
             "the concealed resolver's wiring stays private"))
       (finally
         (reset! entity-list/view-impl-filter previous)
         (sp/close storage)))))
-
-
-(deftest canonical-callable-list-supports-crud-append-update-and-remove
-  (binding [diag/*diagnostics-override* (atom {})]
-    (let [storage (setup/create-test-storage)
-          c (test-ctx storage)]
-      (try
-        (let [callback [:fn {} :int #{} #{:browser-main}]
-              collection [:list callback]
-              type-row (first (filter #(= collection (:constraint %))
-                                      (record-types/inline-fn-type-rows-from-form collection)))
-              _ (sp/create-entity storage :fn (dissoc type-row :kind))
-              base (setup/create-base-fn! storage "contract-list-source" :sequence)
-              slot (sp/create-entity storage :slot {:name "handlers" :type-fn-id (:id type-row)})
-              _ (setup/attach-slot! storage (:id base) (:id slot) 0)
-              child (setup/create-composed-fn! storage "contract-list-child" (:id base))
-              producer (setup/create-base-fn! storage "contract-callable-value" :any)
-              _ (registry/record-rich-types-raw! (:id base) :contract-list-source
-                                                 {:args {:handlers collection} :return collection})
-              _ (registry/record-rich-types-raw! (:id producer) :contract-callable-value
-                                                 {:args {} :return callback})
-              binding (entities/find-sequence-binding c (:id child))
-              appended (entities/apply-seq-append-core
-                         {:fn-id (:id child) :body {:ref (str (:id producer))}} binding c)
-              item (sp/read-entity storage :binding-list-item (:created appended))]
-          (is (= {:fn-id (:id child) :slot-id (:id slot) :synthetic true} binding))
-          (is (= (:id producer) (:ref-fn-id item)))
-          (is (nil? (:error appended)))
-          (is (nil? (:type-warnings appended)))
-          (let [updated (entities/apply-seq-update-core
-                          {:item-id (:id item) :body {:ref (str (:id producer))}} item c)]
-            (is (= (:id item) (:updated updated)))
-            (is (nil? (:error updated))))
-          (entities/delete-entity "binding-list-item" (:id item) c)
-          (is (nil? (sp/read-entity storage :binding-list-item (:id item))))
-          (is (= (:id type-row) (:type-fn-id (sp/read-entity storage :slot (:id slot))))))
-        (finally (sp/close storage))))))
 
 
 (deftest nested-callable-tightening-is-local-and-uses-canonical-identities
@@ -1556,10 +991,10 @@
         (let [original (wrap [:fn (array-map :z :int :a :text) :int #{:db :io} [:execution-var 'E]])
               proposal (wrap [:fn (array-map :a :text :z :int) :int #{:io :db} #{:browser-main}])
               [bid owner parent] (make-binding-on-fn-typed-slot! storage suffix original)
-              binding (sp/read-entity storage :binding bid)
-              slot (sp/read-entity storage :slot (:slot-id binding))
+              binding (sp/read-entity storage :input-binding bid)
+              slot (sp/read-entity storage :slot (peek (rows/uuid-path (:target-path binding))))
               sibling (setup/create-composed-fn! storage (str "sibling-" suffix) parent)
-              sibling-binding (sp/create-entity storage :binding {:fn-id (:id sibling) :slot-id (:id slot)})
+              sibling-binding (setup/create-input! storage (:id sibling) [(:id slot)] {})
               before (sp/read-entity storage :fn (:type-fn-id slot))
               response (entities/tighten-fn-type-impl! storage bid {:type proposal})
               rows (record-types/inline-fn-type-rows-from-form proposal)
@@ -1569,7 +1004,7 @@
           (is (= proposal (:constraint (sp/read-entity storage :fn (:id root)))))
           (is (= before (sp/read-entity storage :fn (:type-fn-id slot))))
           (is (= slot (sp/read-entity storage :slot (:id slot))))
-          (is (= sibling-binding (sp/read-entity storage :binding (:id sibling-binding))))
+          (is (= sibling-binding (sp/read-entity storage :input-binding (:id sibling-binding))))
           (doseq [row rows]
             (is (= (:constraint row) (:constraint (sp/read-entity storage :fn (:id row))))))
           (is (= owner (get-in response [:result :fn-id])))))
@@ -1581,13 +1016,13 @@
     (try
       (let [current [:map :keyword [:fn {} :int #{} #{:browser-main}]]
             [bid] (make-binding-on-fn-typed-slot! storage "nested-refusal" current)
-            before (sp/read-entity storage :binding bid)]
+            before (sp/read-entity storage :input-binding bid)]
         (doseq [delta [{:type [:map :keyword [:fn {} :int #{} :unknown]]}
                        {:type [:map :keyword [:fn {} :int #{} #{:jvm-server}]]}
                        {:type current :effects []}
                        {:type [:map :keyword [:fn {} :int #{} ["execution-var" 42]]]}]]
           (is (= 400 (:status (entities/tighten-fn-type-impl! storage bid delta))))
-          (is (= before (sp/read-entity storage :binding bid)))))
+          (is (= before (sp/read-entity storage :input-binding bid)))))
       (finally (sp/close storage)))))
 
 
@@ -1657,121 +1092,6 @@
       (finally (sp/close storage)))))
 
 
-(deftest inherited-rename-preserves-local-map-contract-and-canonical-binding
-  (let [storage (setup/create-test-storage)
-        c (test-ctx storage)]
-    (try
-      (let [shape [:map :keyword [:fn {:item :text} :int #{} [:execution-var 'E]]]
-            browser [:map :keyword [:fn {:item :text} :int #{} #{:browser-main}]]
-            rows (record-types/inline-fn-type-rows-from-form shape)
-            _ (doseq [row rows] (sp/create-entity storage :fn (dissoc row :kind)))
-            type-id (:id (first (filter #(= shape (:constraint %)) rows)))
-            base (setup/create-base-fn! storage "rename-map-base")
-            original (setup/create-slot! storage "map" :any)
-            _ (setup/attach-slot! storage (:id base) (:id original) 0)
-            wrapper (setup/create-composed-fn! storage "rename-map-wrapper" (:id base))
-            handlers (sp/create-entity storage :slot {:name "handlers" :type-fn-id type-id
-                                                      :source-slot-id (:id original)})
-            _ (setup/attach-slot! storage (:id wrapper) (:id handlers) 0)
-            _ (sp/create-entity storage :binding {:fn-id (:id wrapper) :slot-id (:id original)})
-            sibling (setup/create-composed-fn! storage "rename-map-sibling" (:id wrapper))
-            children (into {} (for [tighten-first? [false true]]
-                                [tighten-first? (setup/create-composed-fn!
-                                                  storage (str "rename-map-child-" tighten-first?) (:id wrapper))]))
-            ;; Opening the editor loads this branch context's real graph cache.
-            ;; Subsequent HTTP writes reuse it through BranchRouter.entry-for.
-            _ (is (nil? (ctx/cached-graph c)))
-            opened (entity-list/graph-subtree c (:id (get children false)))
-            _ (is (some #(= (:id (get children false)) (:id %)) (:fns opened)))
-            _ (is (some? (ctx/cached-graph c)))
-            before-writes (counters/snapshot)
-            publish-rename! (fn [response]
-                              ;; The route publishes only successful creates/
-                              ;; updates; rejected historical names write nothing.
-                              (when-not (:error response)
-                                (let [binding-id (or (:created response) (:updated response))
-                                      row (when binding-id (sp/read-entity storage :binding binding-id))]
-                                  (is (uuid? binding-id) "a successful rename returns its binding identity")
-                                  (is (some? row) "a successful rename has a persisted binding to publish")
-                                  (when row (entities/invalidate! c storage :binding row))))
-                              response)
-            tighten! (fn [binding-id]
-                       (let [response (entities/tighten-fn-type-impl! c storage binding-id {:type browser})]
-                         (is (= 200 (:status response)))
-                         ;; Match _tighten-apply-success: publish the receipt
-                         ;; into the same context before the next request.
-                         (entities/invalidate! c storage :binding (:result response))))]
-        (doseq [tighten-first? [false true]]
-          (let [child (get children tighten-first?)
-                initial (when tighten-first?
-                          (sp/create-entity storage :binding {:fn-id (:id child) :slot-id (:id original)}))
-                _ (when initial
-                    (tighten! (:id initial)))
-                response (if initial
-                           (publish-rename! (entities/apply-update-core
-                                              {:entity-type :binding :type-str "binding" :id-uuid (:id initial)
-                                               :form-data {:rename-to "events"} :entity-data {}} c))
-                           (publish-rename! (entities/apply-create-core
-                                              {:entity-type :binding :type-str "binding" :form-data {:rename-to "events"}
-                                               :entity-data {:fn-id (:id child) :slot-id (:id handlers)}} c)))
-                binding-id (or (:id initial) (:created response))
-                binding (sp/read-entity storage :binding binding-id)
-                view (sp/read-entity storage :slot (records/slot-id (:id child) "events"))]
-            (is (nil? (:error response)))
-            (is (= (:id original) (:slot-id binding)) "binding identity remains canonical")
-            (is (= (:id handlers) (:source-slot-id view)) "view retains inherited source identity")
-            (is (= type-id (:type-fn-id view)))
-            (is (= {:as :events :type (if tighten-first? browser shape)}
-                   (get-in (tc/reconstruct-fn-def storage (:id child)) [:args :handlers])))
-            (when-not tighten-first?
-              (tighten! binding-id))
-            (is (= {:as :events :type browser}
-                   (get-in (tc/reconstruct-fn-def storage (:id child)) [:args :handlers])))
-            (let [again (publish-rename! (entities/apply-update-core
-                                           {:entity-type :binding :type-str "binding" :id-uuid binding-id
-                                            :form-data {:rename-to "renamed-again"} :entity-data {}} c))
-                  next-view (sp/read-entity storage :slot (records/slot-id (:id child) "renamed-again"))]
-              (is (nil? (:error again)))
-              (is (= (:id view) (:source-slot-id next-view)))
-              (is (= (:id original) (:slot-id (sp/read-entity storage :binding binding-id))))
-              (is (= {:as :renamed-again :type browser}
-                     (get-in (tc/reconstruct-fn-def storage (:id child)) [:args :handlers])))
-              (let [snapshot (fn []
-                               {:binding (sp/read-entity storage :binding binding-id)
-                                :old (sp/read-entity storage :slot (:id view))
-                                :latest (sp/read-entity storage :slot (:id next-view))
-                                :junctions (set (sp/query-entities storage :fn-slot {:fn-id (:id child)}))})
-                    before (snapshot)
-                    refused (publish-rename! (entities/apply-update-core
-                                               {:entity-type :binding :type-str "binding" :id-uuid binding-id
-                                                :form-data {:rename-to "events"} :entity-data {}} c))
-                    refused-create (publish-rename! (entities/apply-create-core
-                                                      {:entity-type :binding :type-str "binding" :form-data {:rename-to "events"}
-                                                       :entity-data {:fn-id (:id child) :slot-id (:id handlers)}} c))]
-                (doseq [response [refused refused-create]]
-                  (is (= 409 (get-in response [:write-rejection :status])))
-                  (is (re-find #"earlier rename" (:error response))))
-                (is (= before (snapshot)) "historical-name conflict changes no binding, slot or junction")
-                (let [idempotent (publish-rename! (entities/apply-update-core
-                                                    {:entity-type :binding :type-str "binding" :id-uuid binding-id
-                                                     :form-data {:rename-to "renamed-again"} :entity-data {}} c))]
-                  (is (nil? (:error idempotent)))
-                  (is (= before (snapshot))))
-                (is (= {:as :renamed-again :type browser}
-                       (get-in (tc/reconstruct-fn-def storage (:id child)) [:args :handlers]))))
-              (let [grandchild (setup/create-composed-fn! storage (str "rename-map-grandchild-" tighten-first?) (:id child))]
-                (sp/create-entity storage :binding {:fn-id (:id grandchild) :slot-id (:id original)
-                                                    :value {} :value-present true})
-                (is (= {:value {}}
-                       (get-in (tc/reconstruct-fn-def storage (:id grandchild)) [:args :renamed-again])))))
-            (is (= handlers (sp/read-entity storage :slot (:id handlers))))
-            (is (empty? (sp/query-entities storage :binding {:fn-id (:id sibling)})))
-            (is (empty? (:args (tc/reconstruct-fn-def storage (:id sibling)))))))
-        (is (zero? (get (counters/delta-since before-writes) :registry/delta-read-graph 0))
-            "rename, tightening, conflict and idempotent writes reuse the editor's warm graph cache"))
-      (finally (sp/close storage)))))
-
-
 (deftest bundle-type-writes-publish-exact-identities-to-warm-graph-cache
   (let [storage (setup/create-test-storage)
         c (test-ctx storage)
@@ -1794,15 +1114,17 @@
                 hidden (sp/create-entity storage :fn {:name "hidden-constraint" :namespace-id (:id private-ns)
                                                       :base-fn-id (graphden.packages.records/primitive-fn-id :text)
                                                       :constraint [:= "private-value"]})
-                slot (first (sp/query-entities storage :fn-slot {:fn-id owner}))]
-            (sp/create-entity storage :binding {:fn-id owner :slot-id (:slot-id slot)
-                                                :type-override-fn-id (:id hidden)})
-            (ctx/invalidate-graph-cache! c #{owner (:id hidden)})
-            (is (some #(= (:id hidden) (:id %)) (:fns (entity-list/graph-subtree c owner))))
+                slot (first (sp/query-entities storage :fn-slot {:fn-id owner}))
+                id (random-uuid)]
+            (binding [access/*package-input-types* {id owner}]
+              (sp/create-entity storage :fn {:id id :name "record-consumer" :input-type-fn-id owner :parent-ids [owner]}))
+            (setup/create-input! storage id [(:slot-id slot)] {:type-override-fn-id (:id hidden)})
+            (ctx/invalidate-graph-cache! c #{id (:id hidden)})
+            (is (some #(= (:id hidden) (:id %)) (:fns (entity-list/graph-subtree c id))))
             (binding [tenancy/*seams-override*
                       (atom {:graph-read-filter-fn
                              #(update % :fns (fn [rows] (filterv (fn [row] (not= (:id private-ns) (:namespace-id row))) rows)))})]
-              (let [visible (tenancy/apply-graph-read-filter (entity-list/graph-subtree c owner))]
+              (let [visible (tenancy/apply-graph-read-filter (entity-list/graph-subtree c id))]
                 (is (not-any? #(= (:id hidden) (:id %)) (:fns visible)))
                 (is (not (str/includes? (pr-str visible) "private-value")))
                 (is (every? #(not (contains? % :type-override)) (:bindings visible))))))))
@@ -1819,7 +1141,7 @@
         (reset! (:graph-cache c) (types-api/load-graph-entities-uncached storage))
         (let [result (entities/tighten-fn-type-impl! storage bid {:type shape})
               expected (into #{} (map :id) (record-types/inline-fn-type-rows-from-form shape))
-              seeds (entities/affected-fn-ids storage :binding (:result result))]
+              seeds (entities/affected-fn-ids storage :input-binding (:result result))]
           (is (= 200 (:status result)))
           (is (every? seeds expected))
           (is (contains? seeds owner))

@@ -10,6 +10,9 @@
     [graphden.crud.type-check :as tc]
     [graphden.crud.types-api :as types-api]
     [graphden.executor.registry.core :as registry]
+    [graphden.input.access :as access]
+    [graphden.input.rows :as rows]
+    [graphden.input.storage :as input-storage]
     [graphden.packages.records.types :as record-types]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
@@ -45,14 +48,20 @@
     {:id root-id :created (mapv :id missing) :ids (mapv :id rows)}))
 
 
+(defn- set-override!
+  [storage owner id type-id]
+  (input-storage/binding-call storage :write owner id
+                              #(access/with-binding-write owner id
+                                                          (fn [] (sp/update-entity storage :input-binding id {:type-override-fn-id type-id})))))
+
+
 (defn commit-tighten!
   "Write a binding-local contract with canonical nested identities. A secret
    rejection restores the binding and removes only this call's new type rows."
   [ctx storage binding-id b new-c _effects-vec]
   (let [{new-id :id created :created type-ids :ids} (materialize-constraint! storage new-c)
         pre-override (:type-override-fn-id b)]
-    (sp/update-entity storage :binding binding-id
-                      {:type-override-fn-id new-id})
+    (set-override! storage (:fn-id b) binding-id new-id)
     ;; Aggregate type-check on the owning fn. The bound-callable
     ;; effect check above is the primary guard; this catches
     ;; whatever else `check-fn-def!` evaluates (return-type
@@ -71,8 +80,7 @@
     (let [post-rej (tc/type-check-fn-and-dependents! ctx storage (:fn-id b)
                                                      {:reject-secret? true})]
       (if (:secret? post-rej)
-        (do (sp/update-entity storage :binding binding-id
-                              {:type-override-fn-id pre-override})
+        (do (set-override! storage (:fn-id b) binding-id pre-override)
             (doseq [id created]
               (sp/delete-entity storage :fn id))
             {:status 400
@@ -134,8 +142,8 @@
    remain supported; a complete :type handles nested map/list callable pins.
    All checks and writes run inside the caller's serialized write unit."
   [ctx storage binding-id delta]
-  (if-let [b (sp/read-entity storage :binding binding-id)]
-    (let [slot (sp/read-entity storage :slot (:slot-id b))
+  (if-let [b (sp/read-entity storage :input-binding binding-id)]
+    (let [slot (when-let [id (peek (rows/uuid-path (:target-path b)))] (sp/read-entity storage :slot id))
           type-id (or (:type-override-fn-id b) (:type-fn-id slot))
           row (when type-id (sp/read-entity storage :fn type-id))
           current (record-types/stored-type-ref
@@ -159,12 +167,12 @@
      (when pooled? (tx/assert-owns-commit! storage))
      (let [result (try
                     (writer/call-with-write
-                      storage {:entity :binding :ids [binding-id]}
+                      storage {:entity :input-binding :ids [binding-id]}
                       (fn [bound]
                         (resolution/call-with-fresh-memos
                           (fn []
-                            (let [binding-row (sp/read-entity bound :binding binding-id)
-                                  result (if-let [reason (pkg-guard/write-rejection bound :binding binding-row)]
+                            (let [binding-row (sp/read-entity bound :input-binding binding-id)
+                                  result (if-let [reason (pkg-guard/write-rejection bound :input-binding binding-row)]
                                            {:status :rejected :reason reason}
                                            (tighten-fn-type! (when ctx (assoc ctx :storage bound))
                                                              bound binding-id delta))]

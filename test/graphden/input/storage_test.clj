@@ -6,6 +6,7 @@
     [graphden.byo :as byo]
     [graphden.crud.entities.list :as entity-list]
     [graphden.crud.structured-input-bind :as bind-command]
+    [graphden.crud.structured-input-change :as change]
     [graphden.crud.structured-run :as structured-run]
     [graphden.executor.context :as exec-context]
     [graphden.executor.runtime :as runtime]
@@ -656,3 +657,36 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"already exists"
             (vs/revive-inputs! v ids)))
       (is (empty? (sp/read-entities v :fn ids))))))
+
+
+(deftest ordered-list-edits-use-one-checked-expression
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          {:keys [owner input]} (seed! storage)
+          ctx (exec-context/create-context {:storage storage :base-fns {}})
+          text (:text (record-ids/primitive-fn-ids))
+          list-type (sp/create-entity storage :fn {:element-fn-id text})
+          field (sp/create-entity storage :slot {:name "labels" :type-fn-id (:id list-type)})
+          _ (sp/create-entity storage :fn-slot {:fn-id input :slot-id (:id field) :position 1})
+          request {:fn-id owner :path [:labels] :value ["a" "c"]}
+          preview (bind-command/preview ctx request)
+          result (bind-command/bind! ctx (assoc request :expected-state (:expected-state preview)))
+          id (:binding-id result)
+          target {:fn-id owner :binding-id id}
+          read-value #(get (sp/read-entity storage :input-binding id) :value)
+          command (fn [action data]
+                    (merge data (select-keys (change/preview ctx action data) [:expected-version :expected-state])))]
+      (is (= ["a" "c"] (read-value)))
+      (is (= :input/unproven-bind (attempt #(change/preview ctx :edit (assoc target :value ["a" 1])))))
+      (is (= ["a" "c"] (read-value)))
+      (is (= (:version-id result) (binding-version storage id)))
+      (let [stale (command :remove target)]
+        (doseq [value [["a" "b" "c"] ["c" "a" "b"] ["c" "b"] []]]
+          (let [updated (change/apply! ctx :edit (command :edit (assoc target :value value)))]
+            (is (:committed updated))
+            (is (= (:version-id updated) (binding-version storage id))))
+          (is (= value (read-value))))
+        (is (= :input/stale-version (attempt #(change/apply! ctx :remove stale))))
+        (is (= [] (read-value))))
+      (is (:committed (change/apply! ctx :remove (command :remove target))))
+      (is (nil? (sp/read-entity storage :input-binding id))))))

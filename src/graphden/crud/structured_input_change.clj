@@ -169,8 +169,11 @@
     (fn []
       (let [storage (request/require-storage ctx)
             {:keys [fn-id binding-id] :as command} (normalize-command action :apply request)
-            owner (bind/with-input-write storage
-                                         (fn [snapshot]
-                                           (apply-plan! ctx snapshot action command)))]
+            [owner version] (bind/with-input-write storage
+                                                   (fn [snapshot]
+                                                     [(apply-plan! ctx snapshot action command)
+                                                      (when (= :edit action)
+                                                        (bind/committed-version snapshot fn-id binding-id))]))]
         (bind/publish! ctx storage owner
-                       {:ok true :committed true :action action :fn-id fn-id :binding-id binding-id})))))
+                       (cond-> {:ok true :committed true :action action :fn-id fn-id :binding-id binding-id}
+                         version (assoc :version-id version)))))))

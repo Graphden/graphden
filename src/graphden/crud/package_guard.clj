@@ -40,9 +40,8 @@
 
 
 (defn- owner-fn-ids
-  "Owner fn-ids of a binding-family row: `:binding` / `:fn-slot` carry
-   `:fn-id` directly, `:binding-list-item` resolves through its
-   binding, `:slot` through EVERY fn-slot junction that declares it (the
+  "Input expressions and field declarations carry their owner directly.
+   A slot belongs to every function declaring it through a junction (the
    slot's `:required` / `:description` are its declarers' to change — a
    base-fn's slot re-declared optional through the API would surface in
    every fn that inherits it and be reverted by the next sync). A slot is
@@ -51,10 +50,7 @@
    entity-types (no guard applies)."
   [storage entity-type row]
   (case entity-type
-    (:binding :fn-slot) (keep identity [(:fn-id row)])
-    :binding-list-item (keep identity [(some->> (:binding-id row)
-                                                (sp/read-entity storage :binding)
-                                                :fn-id)])
+    (:input-binding :fn-slot) (keep identity [(:fn-id row)])
     :slot (if-let [slot-id (:id row)]
             (keep :fn-id (sp/query-entities storage :fn-slot {:slot-id slot-id}))
             [])
@@ -95,7 +91,7 @@
   (case entity-type
     :fn (when (and (:id row) (package-owned-fn? storage (:id row)))
           (rejection-reason storage (:id row) "deleting it"))
-    (:binding :fn-slot :binding-list-item :slot)
+    (:input-binding :fn-slot :slot)
     (when-let [fid (package-owner storage entity-type row)]
       (rejection-reason storage fid "deleting its bindings"))
     nil))

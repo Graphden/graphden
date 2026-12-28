@@ -236,10 +236,24 @@
     (registry/record-rich-types-raw! id (:name signature) signature)))
 
 
+(defn- snapshot-dependencies
+  "The browser receives lowered operations and only the type declarations
+   they need. A stored input descriptor outside the snapshot is a server
+   dependency. Keep the original declarations intact for source checking."
+  [{:keys [fns] :as graph}]
+  (let [included (into #{} (map :id) fns)]
+    (deps/build-deps-state
+      (assoc graph :fns
+             (mapv (fn [row]
+                     (if (contains? included (:input-type-fn-id row))
+                       row
+                       (dissoc row :input-type-fn-id))) fns)))))
+
+
 (defn- prepare-check-input
   [snapshot entries]
   (let [graph (:graph snapshot)
-        {:keys [forward-deps reverse-deps]} (deps/build-deps-state graph)
+        {:keys [forward-deps reverse-deps]} (snapshot-dependencies graph)
         reachable (set/difference (deps/forward-closure forward-deps (vals entries))
                                   (:identity-target-ids graph #{}))
         fns (reconstruction-fns graph)]
@@ -257,12 +271,13 @@
         {:keys [ordered cyclic]} @ordering]
     (when (> (count reachable) 2048) (reject! :type-closure-limit {}))
     (when (seq cyclic) (reject! :type-cycle {:fn-id (first cyclic)}))
-    {:storage storage :fingerprints source-fingerprints :ordered ordered}))
+    {:storage storage :fingerprints source-fingerprints :ordered ordered
+     :input-source (comp (type-check/projected-inputs graph) :id)}))
 
 
 (defn- prepare-checked-definition
-  [{:keys [storage fingerprints]} original-rich recovery id]
-  (when-let [definition (type-check/reconstruct-fn-def storage id)]
+  [{:keys [storage fingerprints input-source]} original-rich recovery id]
+  (when-let [definition (type-check/reconstruct-fn-def storage id nil input-source)]
     (when-not (let [signature (get-in original-rich [:by-id id])
                     installed source/*installed-inputs*
                     approved (get-in installed [:browser-inputs id :fingerprint])]
@@ -465,7 +480,7 @@
   [snapshot root policy]
   (checked-source snapshot {:manifest root} policy true
                   (fn [{:keys [allow-fn?]}]
-                    (let [forward (:forward-deps (deps/build-deps-state (:graph snapshot)))
+                    (let [forward (:forward-deps (snapshot-dependencies (:graph snapshot)))
                           reachable (set/difference (deps/forward-closure forward [root])
                                                     (get-in snapshot [:graph :identity-target-ids] #{}))
                           rows (into {} (map (juxt :id identity)) (get-in snapshot [:graph :fns]))]

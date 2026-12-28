@@ -26,9 +26,6 @@
     [graphden.executor.compile-runtime :as compile-runtime]
     [graphden.executor.compile.deps :as deps]
     [graphden.executor.registry.core :as registry-core]
-    [graphden.input.compile :as input-compile]
-    [graphden.input.read-view :as input-view]
-    [graphden.input.stored-implementations :as implementations]
     [graphden.packages.owned :as owned]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
@@ -139,17 +136,6 @@
                          error (assoc :exception-class (Class/.getName (class error))))))))))
 
 
-(defn- projected-inputs
-  [{:keys [fns bindings fn-slots list-items]}]
-  (let [operations (group-by :fn-id bindings)
-        members (group-by :fn-id fn-slots)
-        items (group-by :binding-id list-items)]
-    (into {} (for [{:keys [id]} fns
-                   :let [own (operations id)]]
-               [id {:bindings own :fn-slots (members id)
-                    :list-items (mapcat (comp items :id) own)}]))))
-
-
 (defn- input-reader
   [{:keys [storage] :as ctx} snapshot-ids]
   (when-let [stock-source (source/installed-catalog ctx)]
@@ -163,7 +149,7 @@
           batches (for [ids (partition-all 128 (remove stock? snapshot-ids))]
                     (try (capture ids)
                          (catch clojure.lang.ExceptionInfo _ nil)))
-          projected (into {} (mapcat projected-inputs) batches)]
+          projected (into {} (mapcat type-check/projected-inputs) batches)]
       {:reverse-deps (when (and (seq batches) (every? some? batches))
                        (reduce (partial merge-with into) {} (map deps/build-reverse-deps batches)))
        :read (fn [{:keys [id]}]
@@ -184,33 +170,6 @@
       (f storage))))
 
 
-(defn- record-structured!
-  "Recover an authored function from the same authorized input graph as Run.
-   An open template can have a checked signature before it is runnable."
-  [{:keys [storage base-fns] :as ctx} id namespace-paths]
-  (when-not (contains? (:fns (source/installed-catalog ctx)) id)
-    (call-with-read-snapshot
-      storage
-      (fn [snapshot]
-        (let [{:keys [name parent-ids input-type-fn-id]} (sp/read-entity snapshot :fn id)]
-          (when (and name input-type-fn-id (seq parent-ids))
-            (let [frozen (input-view/collect snapshot id (tenancy/browser-source-policy snapshot))
-                  owner (get-in frozen [:fns id])
-                  trusted (implementations/boot-native-roots base-fns frozen)
-                  {:keys [analysis]} (input-compile/analyze-stored frozen id trusted)
-                  {:keys [return effects]} (get-in analysis [:scopes [] :signature])
-                  fields (get-in analysis [:public-input :root :fields])
-                  paths (or namespace-paths (delay (ns-path/path-map (sp/query-entities snapshot :ns {}))))]
-              (when-not (and (= :checked (:status analysis)) return (set? effects) (vector? fields))
-                (throw (ex-info "Incomplete structured signature" {:type :types/check-failed})))
-              (registry-core/record-rich-types-raw!
-                id (keyword name)
-                (cond-> {:args (into {} (map (juxt :name :type)) fields) :return return :effects effects}
-                  (:namespace-id owner) (assoc :namespace (get @paths (:namespace-id owner)))
-                  (:branch-local? owner) (assoc :branch-local? true)))
-              true)))))))
-
-
 (defn- record-fn-types!
   "Re-run exactly these IDs synchronously under the caller's slices.
    Best-effort per fn. Existing callers return nil; targeted rechecks may
@@ -222,7 +181,11 @@
      (let [{reader :read imported-deps :reverse-deps} (input-reader branch-ctx (when (::import-snapshot? options) fn-ids))
            options (cond-> options
                      reader (assoc :input-source reader
-                                   :record-structured! #(record-structured! branch-ctx % (:namespace-paths options))))
+                                   :record-structured! #(when-not (contains? (:fns (source/installed-catalog branch-ctx)) %)
+                                                          (call-with-read-snapshot
+                                                            (:storage branch-ctx)
+                                                            (fn [snapshot]
+                                                              (type-check/record-input-signature! (assoc branch-ctx :storage snapshot) % (:namespace-paths options)))))))
            summary (when (:collect-outcomes? options)
                      (atom {:checked-count 0 :diagnostic-count 0 :exception-count 0 :issues []}))
            {:keys [ordered cyclic]}

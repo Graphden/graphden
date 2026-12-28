@@ -196,7 +196,7 @@
 
    For :ref-many fields: replaces junction rows (delete + insert)."
   [ds entity-name id data fields]
-  (let [data (sp/standard-crud-normalize-data entity-name data)
+  (let [data (sp/standard-crud-normalize-data entity-name (assoc data :id id))
         table-name (keyword (util/kw->snake-case entity-name))
         existing (read-entity ds entity-name id fields)]
     (when-not existing

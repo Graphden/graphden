@@ -111,7 +111,6 @@ are explicit and remain unevaluated. The expected field type is retained for
 later value/HOF dispatch. The caller supplies binding origins and a resolved
 namespace context. A global bare-name index is insufficient.
 
-
 ## Version 2 module reader
 
 `graphden.input.module/parse-module-v2` accepts a module map and

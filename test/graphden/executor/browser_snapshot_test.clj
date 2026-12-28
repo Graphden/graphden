@@ -78,7 +78,7 @@
        (doseq [{:keys [name] :as primitive} primitives]
          (registry/record-rich-types! (get names name) name primitive))
        (doseq [{:keys [name parent]} definitions :when parent]
-         (check/check-fn-def! (type-check/reconstruct-fn-def storage (get names name))))
+         (check/check-fn-def! (type-check/reconstruct-fn-def storage (get names name) nil (comp (type-check/projected-inputs (:graph captured)) :id))))
        (reset! captured-types {:aliases (types/aliases-snapshot) :markers (shapes/markers-snapshot)}))
      (merge {:snapshot captured :rich @rich :id (:leaf names) :ids names} @captured-types))))
 
@@ -648,7 +648,7 @@
                       (binding [registry/*rich-types-override* (atom rich)
                                 registry/*per-org-rich-override* (atom {})
                                 types/*type-aliases-override* (atom (:aliases f))]
-                        (mapv #(type-check/reconstruct-fn-def storage %) ids)))
+                        (mapv #(type-check/reconstruct-fn-def storage % nil (comp (type-check/projected-inputs graph) :id)) ids)))
         empty-rich (reconstruct {:by-id {} :by-name {}})
         checked-rich (reconstruct (:rich f))]
     (is (every? map? empty-rich))
@@ -854,3 +854,13 @@
     (is (contracts/matches? contract encoded [] [] []))
     (is (not (contracts/matches? contract
                                  (assoc-in encoded [:constraint 1 :item 1] (str (random-uuid))) [] [] [])))))
+
+
+(deftest browser-checker-counts-only-materialized-input-types
+  (let [owner (random-uuid)
+        descriptor (random-uuid)
+        parent (random-uuid)
+        original {:id owner :input-type-fn-id descriptor :parent-ids [parent]}
+        deps-of (fn [rows] (get-in (#'snapshot/snapshot-dependencies {:fns rows}) [:forward-deps owner]))]
+    (is (= #{parent} (deps-of [original])))
+    (is (= #{parent descriptor} (deps-of [original {:id descriptor}])))))

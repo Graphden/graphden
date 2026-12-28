@@ -1,18 +1,14 @@
 (ns graphden.crud.fn-execution.lookup
   "Read-only helpers for the /api/execute pipeline — resolve fn-id /
-   fn-version-id from the request shape, look up the free-arg slot
-   map for a fn. No DB writes happen here."
+   fn-version-id and graph content from the request."
   (:require
     [graphden.crud.fn-execution.free-arg-cache :as fac]
     [graphden.crud.request :as request]
-    [graphden.executor.compile.lookups :as l]
-    [graphden.executor.compile.surface :as surface]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.util.ns-path :as ns-path]
     [graphden.versioning.storage.core :as vs]
-    [graphden.versioning.storage.resolution :as res]
-    [graphden.versioning.storage.small-graph :as small-graph]))
+    [graphden.versioning.storage.resolution :as res]))
 
 
 (defn resolve-fn-version-id
@@ -121,165 +117,6 @@
     :else nil))
 
 
-(defn- executor-lookups
-  "Canonical execution lookups for the free-argument surface. A small known
-   dependency closure selects fresh bounded version resolution; large or cold
-   contexts use the storage's ordinary graph resolver. Context data never
-   supplies the bounded graph's function, binding or membership values.
-
-   The ordinary resolver includes all slots. Type rows outside its reachable
-   functions retain the existing graph-cache top-up; missing entries are read
-   from storage. Bounded acquisition reads reachable slots and rename sources."
-  [ctx storage root-fn-id]
-  (let [g (try
-            (or (when (vs/versioned-storage? storage)
-                  (when-let [hints (small-graph/hinted-ids
-                                     (:forward-deps (some-> (:compile-deps ctx) deref)) root-fn-id)]
-                    (small-graph/resolve-hinted (vs/unwrap storage)
-                                                (vs/current-branch-id storage) root-fn-id hints)))
-                (sp/resolve-execution-graph storage root-fn-id))
-            (catch clojure.lang.ExceptionInfo e
-              (when-not (= :not-found (:type (ex-data e))) (throw e))))
-        fns-by-id (or (:fns g) {})
-        type-fn-ids (into #{}
-                          (comp (keep :type-fn-id) (remove fns-by-id))
-                          (:slots g))
-        cached-fns (some-> (:graph-cache ctx) deref :fns)
-        cached-by-id (cond
-                       (empty? type-fn-ids) {}
-                       (map? cached-fns) (select-keys cached-fns type-fn-ids)
-                       :else (into {}
-                                   (comp (filter (comp type-fn-ids :id))
-                                         (map (juxt :id identity)))
-                                   cached-fns))
-        missing-ids (remove cached-by-id type-fn-ids)
-        type-fn-rows (if (empty? missing-ids)
-                       cached-by-id
-                       (merge cached-by-id
-                              (sp/read-entities storage :fn (vec missing-ids))))]
-    (l/build-lookups {:fns (vec (vals (merge fns-by-id type-fn-rows)))
-                      :slots (vec (:slots g))
-                      :fn-slots (vec (:fn-slots g))
-                      :input-bindings (vec (:input-bindings g))})))
-
-
-(defn- entries->slot-map
-  "`{arg-name → slot-id}` from public entries."
-  [entries]
-  (into {} (map (juxt :ext-name :slot-id)) entries))
-
-
-(defn free-arg-facts
-  "Canonical public holes and the names of their capture targets, from one
-   executor lookup snapshot. Slot membership, inherited renames, requiredness
-   and capture algebra remain surface/public-free-entries' responsibility.
-   Only these safe columns cross into the free-arg-entries display graph."
-  [ctx fn-id]
-  (if-not fn-id
-    {:entries [] :via-names {}}
-    (let [storage (request/require-storage ctx)
-          lookups (executor-lookups ctx storage fn-id)
-          entries (surface/public-free-entries fn-id lookups)
-          via-ids (into #{} (keep :via) entries)]
-      {:entries (mapv (fn [{:keys [ext-name slot-id optional? captured? via]}]
-                        {:ext-name ext-name :slot-id slot-id :optional? optional?
-                         :captured? captured? :via via}) entries)
-       :via-names (into {} (map (fn [id] [id (:name (get (:fn-map lookups) id))])) via-ids)})))
-
-
-(defn free-arg-slot-map
-  "Return `{arg-name → slot-id}` for `fn-id`'s free args.
-
-   Includes:
-   1. Slots in the inheritance chain that have no value/ref/list
-      binding at any chain level (direct free args, existing semantics).
-   2. Transitive free args of fn-graphs reachable via ref-fn-id
-      bindings — both slot-bound refs and binding-list-item refs. The
-      referenced fn-graph's still-unbound free-args surface as
-      captured-args of the outer fn-def. NEW (closure-capture
-      commit 2/6).
-
-   A slot whose id appears in any chain-level binding is removed from
-   the combined map — that's how `:my-cron :args {:cron …}` makes
-   `:cron` disappear from `:my-cron`'s free-arg map despite `:cron`
-   being a captured arg inherited from `:schedule`.
-
-   See `docs/CLOSURE_CAPTURE.md` § Implementation Contract for the
-   semantics. Subsequent commits layer wrap-time capture in
-   `hof-wrap` (3) and type-checker propagation (4) on top.
-
-   This function is PURE — it re-reads the graph every call (a handful
-   of round trips through the storage's graph resolver — see
-   `executor-lookups`) and reads the executor's own public surface
-   (`surface/public-free-entries`: the name walker's membership and names,
-   plus HOF closure captures minus what any enclosing scope supplies —
-   lambda params by alpha-equivalence, env-bindings). Callers on the hot
-   `/api/execute` path
-   use `free-arg-slot-map-cached` instead; direct callers (tests, the
-   `:free-arg-slot-map` base-fn) keep the exact, always-fresh
-   behaviour."
-  [ctx fn-id]
-  (let [storage (request/require-storage ctx)]
-    (entries->slot-map
-      (surface/public-free-entries fn-id (executor-lookups ctx storage fn-id)))))
-
-
-(defn service-blocking-free-args
-  "Like `free-arg-slot-map`, but the SERVICE-ABILITY projection: `{arg-name
-   → slot-id}` for only the free args that would prevent the fn from being
-   STARTED as a service (the reconciler runs it with empty args).
-
-   Drops the fn's own top-level CALLBACK-slot subtrees — an `:http-server`
-   handler or a `:schedule` body is invoked by the deferred invoker (per
-   request / per tick), so its free args are per-invocation and irrelevant
-   to starting the listener/loop. Keeps direct free args and args lifted
-   through DATA slots (a genuinely unstartable fn — `increment` with no
-   operand, a cron missing its `:cron` schedule, a helper with a required
-   data input — still surfaces here).
-
-   This is the check the `:service` create-guard wants; `/api/execute`
-   keeps `free-arg-slot-map` (its arg form needs the FULL surface)."
-  [ctx fn-id]
-  (let [storage (request/require-storage ctx)]
-    (entries->slot-map
-      (surface/public-free-entries fn-id (executor-lookups ctx storage fn-id)
-                                   {:skip-root-hofs? true}))))
-
-
-(defn free-arg-slot-map-cached
-  "Memoized `free-arg-slot-map` for the `/api/execute` hot path, where
-   this call was measured at ~1.3–1.9 s and runs once per request.
-
-   The result is a pure function of the graph state for a given
-   `[storage branch fn]`, so it's cached in `free-arg-cache` and dropped
-   wholesale by `context/invalidate-graph-cache!` on every mutation —
-   the choke point every CRUD write already goes through. Keyed on the
-   BASE storage's identity (via `vs/unwrap`) as well as branch + fn, so
-   two distinct graphs never collide even without an intervening clear
-   (e.g. across tests that share the process-wide cache). Org needn't be
-   in the key: a fn's reachable closure is confined to own-org∪public
-   (`reject-cross-org-refs!`), so the free-arg map is invariant across
-   requesters who can see the fn.
-
-   ONLY safe where every graph mutation before the call routes through
-   `invalidate-graph-cache!`. That holds for `/api/execute` (it runs
-   after CRUD writes, never during one). Callers that mutate storage
-   directly without invalidating must use the pure `free-arg-slot-map`."
-  [ctx fn-id]
-  (let [storage (request/require-storage ctx)
-        base (if (vs/versioned-storage? storage) (vs/unwrap storage) storage)
-        branch-id (when (vs/versioned-storage? storage)
-                    (vs/current-branch-id storage))
-        k [(System/identityHashCode base) branch-id fn-id]]
-    (fac/get-or-compute
-      k
-      (fn [] (free-arg-slot-map ctx fn-id)))))
-
-
-;; =============================================================================
-;; Graph hash — the run's content anchor
-;; =============================================================================
-
 (def ^:private volatile-row-keys
   "What a resolved row may carry that is not WHAT RUNS: bookkeeping
    that says when / where it was written (so the same content on two
@@ -291,7 +128,7 @@
 
 (defn graph-hash
   "SHA-256 over the RESOLVED execution graph of `fn-id` on the ctx's
-   branch — every fn, slot, fn-slot, binding and list item the run can
+   branch — every fn, slot, fn-slot, structured input the run can
    reach, as the branch sees them now. Two runs with the same hash ran
    the same code; a binding edit anywhere below the root changes it
    (the root's `:fn-version-id` alone does not). Pure function of the
@@ -309,8 +146,7 @@
 
 
 (defn graph-hash-cached
-  "`graph-hash` memoised the way `free-arg-slot-map-cached` is — same
-   key, same cache, same wholesale drop on every graph mutation — so
+  "Memoize the content hash until the next graph mutation so
    the resolve is paid once per (branch, fn) per graph epoch, not once
    per run."
   [ctx fn-id]

@@ -17,11 +17,11 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.crud.type-check :as typecheck]
     [graphden.executor.compile-runtime :as cr]
-    [graphden.executor.compile.bindings]
-    [graphden.executor.compile.lookups]
+    [graphden.executor.compile.test-support :as support]
     [graphden.executor.context :as ectx]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.compiler-fixture :as fixture]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tc]
     [graphden.types.core :as types]))
@@ -201,19 +201,16 @@
 ;; ============================================================================
 
 (deftest registry-auto-builds-on-first-access
-  (testing "a fresh context has nil registry; accessing builds it on demand"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (exec/register-base-fn! :add (setup/fn-impl [a b] (+ a b)))
-        (setup/setup-add-function! storage)
-        (let [ctx (exec/create-context {:storage storage})]
-          (is (nil? @(:compiled-registry ctx)) "fresh — nothing compiled yet")
-          (let [reg (cr/registry ctx)]
-            (is (map? reg))
-            (is (pos? (count reg)) "registry contains compiled fns"))
-          (is (some? @(:compiled-registry ctx)) "cached after first access"))
-        (finally
-          (sp/close storage))))))
+  (let [storage (setup/create-test-storage)]
+    (try
+      (let [{:keys [base-fn composed-fn]} (setup/setup-add-function! storage)
+            ctx (exec/create-context {:storage storage})
+            root (:id composed-fn)]
+        (is (nil? @(:compiled-registry ctx)))
+        (is (= {} (cr/registry ctx) @(:compiled-registry ctx)))
+        (is (contains? (get-in @(:compile-deps ctx) [:forward-deps root]) (:id base-fn)))
+        (is (contains? (get-in @(:compile-deps ctx) [:reverse-deps (:id base-fn)]) root)))
+      (finally (sp/close storage)))))
 
 
 (deftest registry-nil-without-atom
@@ -225,9 +222,7 @@
   (let [storage (setup/create-test-storage)]
     (try
       (let [root (:id (:composed-fn (setup/setup-add-function! storage)))
-            source (exec/create-context {:storage storage})
-            old (cr/rebuild! source)]
-        (is (contains? old root))
+            stale {root (fn [_ _] (throw (AssertionError. "Executed an unprepared closure")))}]
         (doseq [marker [:stock-source :stock-application-source]]
           (let [ctx (assoc (exec/create-context {:storage storage}) marker :installed)
                 holder (:compiled-registry ctx)]
@@ -239,7 +234,7 @@
             (is (= {} (cr/delta-recompile! ctx [root])))
             (is (contains? (cr/load-cell! ctx root) root))
             (is (= {} @holder))
-            (reset! holder old)
+            (reset! holder stale)
             (is (= :execution-error/missing-input-surface
                    (try (cr/execute ctx root {:a 1 :b 2})
                         (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))
@@ -248,30 +243,17 @@
 
 
 (deftest rebuild-replaces-current-registry
-  (testing "manual `rebuild!` re-reads storage and installs into ctx"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (exec/register-base-fn! :add (setup/fn-impl [a b] (+ a b)))
-        (setup/setup-add-function! storage)
-        (let [ctx (exec/create-context {:storage storage})
-              reg-1 (cr/registry ctx)
-              reg-2 (cr/rebuild! ctx)]
-          (is (= (set (keys reg-1)) (set (keys reg-2)))
-              "same fns in both builds")
-          ;; compile-eager closures are ctx-INDEPENDENT and cached
-          ;; by graph-shape (compile-all LRU), so an unchanged graph
-          ;; produces the SAME closure map across rebuilds —
-          ;; identity-equality is the cache hit signal, not a bug.
-          (is (= reg-2 @(:compiled-registry ctx))
-              "rebuild's return value matches what landed in the atom"))
-        (finally
-          (sp/close storage))))))
+  (let [storage (setup/create-test-storage)]
+    (try
+      (let [ctx (exec/create-context {:storage storage})
+            base (setup/create-base-fn! storage "base" :int)
+            _ (cr/registry ctx)
+            child (setup/create-composed-fn! storage "child" (:id base))]
+        (is (not (contains? (:forward-deps @(:compile-deps ctx)) (:id child))))
+        (is (= {} (cr/rebuild! ctx) @(:compiled-registry ctx)))
+        (is (contains? (get-in @(:compile-deps ctx) [:forward-deps (:id child)]) (:id base))))
+      (finally (sp/close storage)))))
 
-
-;; ============================================================================
-;; Availability: request-path full clear is stale-while-revalidate, not a
-;; nil-then-block-behind-the-cold-compile (the pod-wide-hang fix).
-;; ============================================================================
 
 (deftest full-clear-keeps-serving-stale-and-flags-revalidate
   (testing "a full clear (nil seeds) on a WARM ctx keeps the registry and flags it"
@@ -314,23 +296,8 @@
           (sp/close storage))))))
 
 
-(deftest cold-ctx-still-compiles-on-first-access
-  (testing "a never-compiled ctx (nothing to serve stale) still builds on demand"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (exec/register-base-fn! :add (setup/fn-impl [a b] (+ a b)))
-        (setup/setup-add-function! storage)
-        (let [ctx (exec/create-context {:storage storage})]
-          (is (nil? @(:compiled-registry ctx)) "cold")
-          (is (map? (cr/registry ctx)) "cold gate compiles once")
-          (is (some? @(:compiled-registry ctx)) "now warm"))
-        (finally
-          (sp/close storage))))))
+;; Callable function identities are passed directly by higher-order functions.
 
-
-;; ============================================================================
-;; `execute` — fn? branch (callable fn-id)
-;; ============================================================================
 
 (deftest execute-with-callable-fn-id
   (testing "callable fn-id with single-entry named-args: unwrap value, invoke"
@@ -371,15 +338,14 @@
 ;; ============================================================================
 
 (deftest execute-by-name-finds-by-string
-  (testing "string fn-name matches a storage entry"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (exec/register-base-fn! :const-val (fn [_ _] 77))
-        (setup/create-base-fn! storage "const-val" :int)
-        (let [ctx (exec/create-context {:storage storage})]
-          (is (= 77 (cr/execute-by-name ctx "const-val" nil))))
-        (finally
-          (sp/close storage))))))
+  (let [storage (setup/create-test-storage)]
+    (try
+      (let [_ (setup/create-derived! storage {:id (fixture/id :root) :name "const-val"
+                                              :return-type-fn-id (:int setup/primitive-fn-ids)})
+            prepared (support/prepare {:root {:input {} :return :int}} {:root (fn [_ _] 77)})
+            ctx (assoc prepared :storage storage)]
+        (is (= 77 (cr/execute-by-name ctx "const-val" nil))))
+      (finally (sp/close storage)))))
 
 
 (deftest execute-by-name-missing-fn-throws
@@ -417,311 +383,74 @@
 
 
 (deftest single-arg-callable-one-free-arg
-  (testing "single-free-arg target: callable routes item under that arg name"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (exec/register-base-fn! :double (setup/fn-impl [x] (* 2 x)))
-        (let [base-fn (setup/create-base-fn! storage "double" :int)
-              _ (setup/create-arg! storage (:id base-fn)
-                                   {:name "x" :type :int :required true})
-              composed (setup/create-composed-fn! storage "my-double" (:id base-fn))
-              ctx (exec/create-context {:storage storage})
-              call (cr/make-single-arg-callable ctx (:id composed))]
-          (is (= 10 (call 5))))
-        (finally
-          (sp/close storage))))))
+  (let [definitions {:root {:input {:value :int} :return :int}}
+        label (support/binding-row (fixture/address :root [] :root [:value]) {:public-name "item"})
+        ctx (support/prepare definitions {:root support/echo} label)
+        call (cr/make-single-arg-callable ctx (fixture/id :root))]
+    (is (= 5 (call 5)))))
 
 
 (deftest single-arg-callable-zero-free-args-variadic
-  (testing "0-free-arg target: callable accepts and ignores input"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (exec/register-base-fn! :const-zero (fn [_ _] 0))
-        (let [base-fn (setup/create-base-fn! storage "const-zero" :int)
-              composed (setup/create-composed-fn! storage "z" (:id base-fn))
-              ctx (exec/create-context {:storage storage})
-              call (cr/make-single-arg-callable ctx (:id composed))]
-          (is (zero? (call :whatever)))
-          (is (zero? (call :something-else-entirely))))
-        (finally
-          (sp/close storage))))))
+  (let [ctx (support/prepare {:root {:input {:value :int} :return :int :bindings {[:value] {:value 0}}}}
+                             {:root support/echo})
+        call (cr/make-single-arg-callable ctx (fixture/id :root))]
+    (is (zero? (call :whatever)))
+    (is (zero? (call :something-else-entirely)))))
 
-
-;; ============================================================================
-;; binding-level :required narrowing — descendant flips inherited optional
-;; to required, verified via the executor's lookups
-;; ============================================================================
 
 (deftest binding-required-narrowing-flows-into-effective-required
-  (testing "child's `:required true` binding narrows parent's optional slot"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (exec/register-base-fn! :id-fn (setup/fn-impl [x] x))
-        (let [base-fn (setup/create-base-fn! storage "id-fn" :int)
-              ;; Slot defaults to :required false on the base-fn.
-              slot (sp/create-entity storage :slot
-                                     {:name "x"
-                                      :type-fn-id (get setup/primitive-fn-ids :int)
-                                      :required false})
-              _ (setup/attach-slot! storage (:id base-fn) (:id slot) 0)
-              ;; Plain composed — inherits the optional slot, no
-              ;; narrowing. classify-slot should report required=false.
-              composed (setup/create-composed-fn! storage "passthrough" (:id base-fn))
-              ;; Narrowing composed — :required true binding lifts it.
-              narrowed (setup/create-composed-fn! storage "must-have-x" (:id base-fn))
-              _ (sp/create-entity storage :binding
-                                  {:fn-id (:id narrowed)
-                                   :slot-id (:id slot)
-                                   :required true})
-              ctx (exec/create-context {:storage storage})
-              storage' (:storage ctx)
-              graph (#'graphden.executor.compile-runtime/read-graph storage')
-              lookups (#'graphden.executor.compile.lookups/build-lookups graph)
-              passthrough-bindings (#'graphden.executor.compile.bindings/collect-bindings
-                                    (:id composed) lookups)
-              narrowed-bindings (#'graphden.executor.compile.bindings/collect-bindings
-                                 (:id narrowed) lookups)]
-          (is (false? (:required (first passthrough-bindings)))
-              "no narrowing → free-arg keeps slot's :required false")
-          (is (true? (:required (first narrowed-bindings)))
-              "binding's :required true overrides slot's :required false"))
-        (finally
-          (sp/close storage))))))
+  (let [definitions {:root {:input {:value :any} :return :any :optional #{[:value]}}}
+        functions {:root support/echo}
+        narrowing (support/binding-row (fixture/address :root [] :root [:value]) {:required true})
+        optional (support/prepare definitions functions)
+        required (support/prepare definitions functions narrowing)
+        root (fixture/id :root)]
+    (is (nil? (cr/execute optional root {})))
+    (is (= :missing-required-input (support/rejection-code #(cr/execute required root {}))))
+    (is (false? (cr/execute required root {:value false})))))
 
-
-;; ============================================================================
-;; concurrent delta-recompile — write-discipline regression
-;; ============================================================================
-;;
-;; CRUD impls call `invalidate-graph-cache!` synchronously on the http-kit
-;; worker thread (see `crud/entities.clj`'s `notify-after-write!`), so two
-;; concurrent client requests CAN land in `delta-recompile!` against the
-;; same `:compiled-registry` atom. Previously the holder write was
-;; `reset!` over a read-modify-write computed outside the swap — two
-;; threads could both read `@holder`, both compute their merged map, and
-;; the last `reset!` would silently drop the other's `new-entries`,
-;; causing `/api/execute` against a just-modified fn to return the
-;; pre-mutation closure until something else invalidated it again. The
-;; fix moves the read-modify-write inside `swap!` (CAS-retry) — same
-;; pattern the `:compiled-templates` swap below already uses.
-;;
-;; The race window in the real code is microseconds (one `into` + one
-;; `merge` between deref and write), so even N=64 threads on the latch
-;; rarely overlap reliably enough to lose updates — that means this test
-;; functions as a CONCURRENT-EXERCISE smoke (no exceptions, result
-;; complete) rather than a strict race detector. The actual write-
-;; discipline guarantee lives in the `swap!` call in
-;; `compile-runtime/delta-recompile!`; reverting it to `reset!` is the
-;; failure mode this test is here to remind future reviewers about
-;; (the comment in the source explains why).
 
 (deftest concurrent-delta-recompile-preserves-all-entries
-  (testing "N parallel delta-recompiles each with a distinct seed all land in the registry"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (exec/register-base-fn! :add (setup/fn-impl [a b] (+ a b)))
-        (let [;; One :add base-fn + N composed children — each child has
-              ;; the same dependency shape so the delta-recompile blast
-              ;; for any one of them is small (just itself).
-              base-fn (setup/create-base-fn! storage "add" :int)
-              slot-a (setup/create-slot! storage "a" :int)
-              slot-b (setup/create-slot! storage "b" :int)
-              _ (setup/attach-slot! storage (:id base-fn) (:id slot-a) 0)
-              _ (setup/attach-slot! storage (:id base-fn) (:id slot-b) 1)
-              n 64
-              composed-ids (mapv (fn [i]
-                                   (:id (setup/create-composed-fn!
-                                          storage
-                                          (str "race-child-" i)
-                                          (:id base-fn))))
-                                 (range n))
-              ctx (exec/create-context {:storage storage})
-              _ (cr/rebuild! ctx)
-              delta! (fn [fid]
-                       (#'graphden.executor.compile-runtime/delta-recompile!
-                        ctx #{fid}))
-              run-round
-              (fn []
-                ;; One round: N workers race through the latch, each
-                ;; calling delta-recompile with a distinct seed. Returns
-                ;; the set of fn-ids missing from the registry after
-                ;; everyone finishes — empty means no lost update.
-                (let [start (java.util.concurrent.CountDownLatch. 1)
-                      done (java.util.concurrent.CountDownLatch. n)
-                      errors (atom [])
-                      workers (mapv (fn [fid]
-                                      (Thread.
-                                        ^Runnable
-                                        (fn []
-                                          (try
-                                            (java.util.concurrent.CountDownLatch/.await start)
-                                            (delta! fid)
-                                            (catch Exception t
-                                              (swap! errors conj t))
-                                            (finally
-                                              (java.util.concurrent.CountDownLatch/.countDown done))))))
-                                    composed-ids)]
-                  (doseq [t workers] (Thread/.start t))
-                  (java.util.concurrent.CountDownLatch/.countDown start)
-                  (when-not (java.util.concurrent.CountDownLatch/.await
-                              done 30 java.util.concurrent.TimeUnit/SECONDS)
-                    (throw (ex-info "delta-recompile workers timed out" {})))
-                  {:errors @errors
-                   :missing (set (remove (set (keys @(:compiled-registry ctx)))
-                                         composed-ids))}))
-              ;; Multiple rounds: with `reset!`-based read-modify-write
-              ;; the race surfaces probabilistically (depends on thread
-              ;; scheduling — a couple of overlaps per round is typical,
-              ;; but can be zero). Running 5 rounds accumulates the
-              ;; chance under the bug while the fixed code passes every
-              ;; round trivially.
-              rounds 5
-              results (vec (repeatedly rounds run-round))
-              total-errors (mapcat :errors results)
-              total-missing (reduce into #{} (map :missing results))]
-          (is (empty? total-errors)
-              (str "no worker threw across " rounds " rounds; got "
-                   (count total-errors) " exceptions"))
-          (is (empty? total-missing)
-              (str "every concurrently-recompiled fn-id is present in "
-                   "the registry across " rounds " rounds; lost "
-                   (count total-missing) " of " n
-                   " distinct fn-ids under the race")))
-        (finally
-          (sp/close storage))))))
+  (let [storage (setup/create-test-storage)]
+    (try
+      (let [base (setup/create-base-fn! storage "parent" :int)
+            ctx (exec/create-context {:storage storage})
+            _ (cr/rebuild! ctx)
+            children (mapv #(setup/create-composed-fn! storage (str "race-child-" %) (:id base)) (range 64))
+            start (promise)
+            ;; Exercise the same per-context invalidation lock as a CRUD write.
+            ;; Each caller contributes a new dependency absent from the warm graph.
+            workers (mapv (fn [{:keys [id input-type-fn-id]}]
+                            (future
+                              @start
+                              (ectx/invalidate-graph-cache! ctx #{id input-type-fn-id})
+                              :done))
+                          children)]
+        (deliver start true)
+        (is (= #{:done} (into #{} (map #(deref % 30000 :timeout)) workers)))
+        (let [{:keys [forward-deps reverse-deps]} @(:compile-deps ctx)]
+          (is (= (set (map :id children)) (get reverse-deps (:id base))))
+          (doseq [{:keys [id input-type-fn-id]} children]
+            (is (contains? (get forward-deps id) input-type-fn-id)))))
+      (finally (sp/close storage)))))
 
 
-;; ============================================================================
-;; Phase 2 — public-API translator (`translate-named-args`)
-;; ============================================================================
-
-(deftest translate-named-args-no-op-empty-test
-  (testing "nil and empty args short-circuit unchanged"
-    (is (nil? (cr/translate-named-args :fn-id nil {})))
-    (is (= {} (cr/translate-named-args :fn-id {} {})))))
-
-
-(deftest translate-named-args-emits-dual-keys-test
-  (testing "single walker entry → write under BOTH ext-name and slot-id"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [base (setup/build-fn! storage
-                                    {:name "txa-base"
-                                     :slots [{:name "x" :type :int}]})
-              composed (setup/build-fn! storage
-                                        {:name "txa-c" :parent base})
-              graph (#'graphden.executor.compile-runtime/read-graph storage)
-              lookups (#'graphden.executor.compile.lookups/build-lookups graph)
-              translated (cr/translate-named-args (-> composed :fn :id)
-                                                  {:x 42} lookups)
-              x-slot-id (-> base :slots (get "x") :id)]
-          (is (= 42 (get translated :x)) "name key preserved")
-          (is (= 42 (get translated x-slot-id)) "slot-id key added")
-          (is (= 2 (count translated))))
-        (finally (sp/close storage))))))
-
-
-(deftest translate-named-args-unknown-name-passes-through-test
-  (testing "names not in walker entries pass through unchanged"
-    ;; `execute` is lenient — `execute-with-named-args` upstream does
-    ;; the strict unknown-name validation. Tests calling `execute`
-    ;; directly with extra keys must continue to work.
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [base (setup/build-fn! storage
-                                    {:name "txu-base"
-                                     :slots [{:name "x" :type :int}]})
-              composed (setup/build-fn! storage
-                                        {:name "txu-c" :parent base})
-              graph (#'graphden.executor.compile-runtime/read-graph storage)
-              lookups (#'graphden.executor.compile.lookups/build-lookups graph)
-              translated (cr/translate-named-args (-> composed :fn :id)
-                                                  {:nonsense 999} lookups)]
-          (is (= {:nonsense 999} translated)
-              "unknown :nonsense passes through with no slot-id companion"))
-        (finally (sp/close storage))))))
-
-
-(deftest translate-named-args-multi-slot-writes-all-test
-  (testing "name reaching multiple chain-leaf slots writes value under each slot-id"
-    ;; This is NOT a real collision — most fn-graphs have a single
-    ;; caller-name reaching multiple inner consumers (every `:get`
-    ;; reading the same name contributes its own root-slot id). The
-    ;; translator writes under EVERY matching slot-id so each inner
-    ;; consumer's chain-leaf-keyed read in Phase 4 finds the value.
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [base-g (setup/build-fn! storage
-                                      {:name "txmulti-base-g"
-                                       :slots [{:name "x" :type :int}]})
-              fn-g   (setup/build-fn! storage
-                                      {:name "txmulti-g" :parent base-g})
-              base-f (setup/build-fn! storage
-                                      {:name "txmulti-base-f"
-                                       :slots [{:name "x" :type :int}
-                                               {:name "y" :type :int}]})
-              fn-f   (setup/build-fn! storage
-                                      {:name "txmulti-f"
-                                       :parent base-f
-                                       :bindings {"y" {:ref fn-g}}})
-              graph (#'graphden.executor.compile-runtime/read-graph storage)
-              lookups (#'graphden.executor.compile.lookups/build-lookups graph)
-              translated (cr/translate-named-args (-> fn-f :fn :id)
-                                                  {:x 1} lookups)
-              sid-f-x (-> base-f :slots (get "x") :id)
-              sid-g-x (-> base-g :slots (get "x") :id)]
-          (is (= 1 (get translated :x)) "ext-name :x preserved")
-          (is (= 1 (get translated sid-f-x)) "F's :x slot-id carries value")
-          (is (= 1 (get translated sid-g-x)) "G's :x slot-id also carries value")
-          (is (= 3 (count translated))
-              "one name key + two slot-id keys"))
-        (finally (sp/close storage))))))
-
-
-;; ── delta-recompile reuses the graph cache instead of re-reading Postgres ────
-;;
-;; `invalidate-graph-cache!` splices `:graph-cache` immediately before calling
-;; `delta-recompile!`, and that cache is the same shape delta-recompile needs.
-;; Re-reading the whole graph out of storage to recompile a handful of fns was
-;; the single most expensive thing on the write path: measured at 4137 fns, a
-;; `:fn` create spent 477 ms of its 918 ms in that one read, for a blast radius
-;; of one. This pins the reuse: with a warm, equivalent cache, delta-recompile
-;; must not call `read-graph` at all — and must still produce the right closure.
 (deftest delta-recompile-reuses-graph-cache-test
   (let [storage (setup/create-test-storage)]
     (try
-      (exec/register-base-fn! :add (setup/fn-impl [a b] (+ a b)))
-      (let [base-fn (setup/create-base-fn! storage "add" :int)
-            slot-a (setup/create-slot! storage "a" :int)
-            slot-b (setup/create-slot! storage "b" :int)
-            _ (setup/attach-slot! storage (:id base-fn) (:id slot-a) 0)
-            _ (setup/attach-slot! storage (:id base-fn) (:id slot-b) 1)
-            child-id (:id (setup/create-composed-fn! storage "cache-child" (:id base-fn)))
+      (let [{:keys [base-fn composed-fn]} (setup/setup-add-function! storage)
+            root (:id composed-fn)
             ctx (exec/create-context {:storage storage})
             _ (cr/rebuild! ctx)
-            ;; Warm the cache with exactly what read-graph would have returned —
-            ;; the same handle, no shard filter, so the reuse guard admits it.
-            _ (ectx/fill-graph-cache! ctx (#'graphden.executor.compile-runtime/read-graph storage))
-            reads (atom 0)
-            ;; The root fn value — its body re-checks `*impl-override*` on
-            ;; entry, so the counting stub must re-bind the seam to nil
-            ;; around the delegate call or it would recurse into itself.
-            orig @#'graphden.executor.compile-runtime/read-graph]
-        (testing "a warm, equivalent cache means zero storage reads"
-          (binding [cr/*impl-override*
-                    {:read-graph (fn [& args]
-                                   (swap! reads inc)
-                                   (binding [cr/*impl-override* nil]
-                                     (apply orig args)))}]
-            (#'graphden.executor.compile-runtime/delta-recompile! ctx #{child-id}))
-          (is (zero? @reads)
-              "delta-recompile re-read the whole graph despite a warm cache"))
-
-        (testing "and the recompiled closure is still correct"
-          (is (contains? @(:compiled-registry ctx) child-id)
-              "the child fn is compiled into the registry")
-          (is (= 7 (exec/execute ctx child-id {:a 3 :b 4}))
-              "the closure compiled from the cache computes the same result")))
+            reads (atom 0)]
+        (binding [cr/*impl-override* {:read-graph (fn [& _]
+                                                    (swap! reads inc)
+                                                    (throw (AssertionError. "Redundant full graph read")))}]
+          (cr/delta-recompile! ctx #{root}))
+        (is (zero? @reads))
+        (is (contains? (get-in @(:compile-deps ctx) [:forward-deps root]) (:id base-fn)))
+        (is (contains? (cr/load-cell! ctx root) root))
+        (is (= {} @(:compiled-registry ctx))))
       (finally (sp/close storage)))))
 
 

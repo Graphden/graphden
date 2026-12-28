@@ -31,6 +31,7 @@
     [graphden.crud.fn-execution.persist :as persist]
     [graphden.crud.fn-execution.retention :as retention]
     [graphden.crud.fn-execution.stats :as exec-stats]
+    [graphden.crud.structured-run :as structured]
     [graphden.crud.test-runs :as test-runs]
     [graphden.crud.type-check :as type-check]
     [graphden.executor.compile-eager :as ce]
@@ -41,6 +42,9 @@
     [graphden.executor.runtime :as rt]
     [graphden.executor.test-setup :as setup]
     [graphden.input.access :as input-access]
+    [graphden.input.compile :as input-compile]
+    [graphden.input.read-view :as view]
+    [graphden.input.references :as refs]
     [graphden.packages.owned :as owned]
     [graphden.packages.records :as records]
     [graphden.storage.postgres.core :as pg]
@@ -89,10 +93,6 @@
 
 (use-fixtures :once
   (setup/create-container-fixture)
-  ;; `record-rich-types-raw!` writes by this ns ("audit-composed",
-  ;; "tainted-composed", suffix-driven names) restore to a stub
-  ;; rather than dissoc — sticky stubs leak into sibling tests.
-  ;; `with-isolated-rich-types` enforces clean teardown.
   exec/with-isolated-rich-types
   (fn [f]
     (init-shared-storage!)
@@ -138,8 +138,10 @@
     ;; fn write — fn-execution refs them.
     (let [branch (sp/create-entity storage :branch
                                    {:name "test-branch"
-                                    :created-at (java.time.Instant/now)})]
-      (vs/->VersionedStorage storage (:id branch)))))
+                                    :created-at (java.time.Instant/now)})
+          versioned (vs/->VersionedStorage storage (:id branch))]
+      (sp/upsert-entities versioned :fn (sp/query-entities storage :fn {}))
+      versioned)))
 
 
 (defn- apply-and-await!
@@ -172,28 +174,56 @@
     out))
 
 
+(def ^:dynamic *natives* nil)
+
+
+(use-fixtures :each
+  (fn [run]
+    (binding [*natives* (atom {:implementations {} :signatures {}})]
+      (run))))
+
+
+(defn- execution-context
+  [storage]
+  (let [{:keys [implementations signatures]} @*natives*]
+    (exec/create-context {:storage storage
+                          :base-fns (with-meta implementations {::owned/native-signatures signatures})})))
+
+
+(defn- install-function!
+  "Install a trusted native declaration, its structured fields and a derived
+   callable. Use the same implementation identity at check and execution time."
+  [storage base-name child-name args return effects impl]
+  (let [key (keyword base-name)
+        definition {:name key :input (update-vals args #(hash-map :type % :required true))
+                    :return-type return :effects effects :execution #{:jvm-server} :impl impl}
+        {:keys [native-signatures records]} (registry/prepare-native-declarations!
+                                              {key definition} setup/primitive-fn-ids nil)
+        [id {:keys [physical-abi]}] (first native-signatures)
+        _ (doseq [row records :when (and (= :fn (:kind row)) (not= id (:id row)))]
+            (sp/create-entity storage :fn (dissoc row :kind :namespace)))
+        base (setup/create-derived! storage {:id id :name base-name :parent-ids []
+                                             :return-type-fn-id (:return-type-id physical-abi)})
+        fields (into {}
+                     (map-indexed
+                       (fn [position [arg {:keys [field-id type-id required]}]]
+                         (let [field (sp/create-entity storage :slot {:id field-id :name (name arg)
+                                                                      :type-fn-id type-id :required required})]
+                           (setup/attach-slot! storage id field-id position)
+                           [arg field])))
+                     (:arguments physical-abi))
+        child (setup/create-composed-fn! storage child-name id)]
+    (owned/record-owned-impls! {id impl})
+    (swap! *natives* #(-> % (assoc-in [:implementations key] impl)
+                          (update :signatures merge native-signatures)))
+    {:base base :composed child :fields fields}))
+
+
 (defn- make-pure-add-fn!
-  "Build a small base-fn + composed instance the executor can run.
-   `my-add` takes free args `:a` and `:b` (both ints), returns their
-   sum. The base-fn impl is registered globally; storage carries the
-   two fn rows. Returns the composed fn-record."
   [storage suffix]
-  (let [add-name (str "test-add-" suffix)
-        composed-name (str "my-test-add-" suffix)
-        impl-fn (fn [args _ctx]
-                  ;; args are plain values for eagerly-resolved slots
-                  ;; (no :lazy-seq-args declaration on the base-fn).
-                  (+ (:a args) (:b args)))]
-    (exec/register-base-fn! (keyword add-name) impl-fn)
-    (let [base (setup/create-base-fn! storage add-name :int)
-          slot-a (setup/create-slot! storage "a" :int)
-          slot-b (setup/create-slot! storage "b" :int)]
-      (setup/attach-slot! storage (:id base) (:id slot-a) 0)
-      (setup/attach-slot! storage (:id base) (:id slot-b) 1)
-      {:base base
-       :composed (setup/create-composed-fn! storage composed-name (:id base))
-       :slot-a slot-a
-       :slot-b slot-b})))
+  (let [installed (install-function! storage (str "test-add-" suffix) (str "my-test-add-" suffix)
+                                     {:a :int :b :int} :int #{} (fn [args _] (+ (rt/resolve-arg args :a) (rt/resolve-arg args :b))))]
+    (assoc installed :slot-a (get-in installed [:fields :a]) :slot-b (get-in installed [:fields :b]))))
 
 
 ;; Stage-2 pre-flight rejection coverage (no-fn / fn-not-found /
@@ -244,7 +274,7 @@
 (deftest apply-inline-for-fast-pure-fn-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "inline")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         result (apply-and-await!
                  c {:fn-id (:id composed)
                     :args {:a 1 :b 2}
@@ -269,7 +299,7 @@
     (let [storage (create-full-storage)
           {composed :composed} (make-pure-add-fn! storage "typerr")
           branch-id (vs/current-branch-id storage)
-          c (setup/default-registry-ctx storage)]
+          c (execution-context storage)]
       (testing "recorded diagnostics → :rejected envelope, nothing persisted"
         (diag/record! branch-id (:id composed)
                       [{:message "Type mismatch on arg :a"
@@ -298,9 +328,8 @@
             (is (= 3 (:result out))))))
       (testing "an fn never checked (fresh id, no recorded entry) is allowed"
         (let [{fresh :composed} (make-pure-add-fn! storage "typerr-fresh")
-              ;; Fresh ctx: `test-ctx` snapshots the base-fn registry,
-              ;; and the fresh base impl was registered after `c` above.
-              out (apply-and-await! (setup/default-registry-ctx storage)
+              ;; Include the additional native in this execution context.
+              out (apply-and-await! (execution-context storage)
                                     {:fn-id (:id fresh)
                                      :args {:a 2 :b 3}
                                      :timeout-ms 5000 :persist? false})]
@@ -314,23 +343,19 @@
   (binding [diag/*diagnostics-override* (atom {})]
     (let [storage (create-full-storage)
           {composed :composed slot-a :slot-a base :base} (make-pure-add-fn! storage "dep")
-          _ (registry/record-rich-types-raw!
-              (keyword (:name base)) {:return :int :args {:a :int :b :int} :effects #{}})
-          id-base (setup/create-base-fn! storage "test-id-dep")
-          v-slot (setup/create-slot! storage "v" :any)
-          _ (setup/attach-slot! storage (:id id-base) (:id v-slot) 0)
-          _ (registry/record-rich-types-raw!
-              :test-id-dep {:return 'a :args {:v 'a} :effects #{}})
-          callee (setup/create-composed-fn! storage "my-test-const-dep" (:id id-base))
+          {id-base :base callee :composed fields :fields}
+          (install-function! storage "test-id-dep" "my-test-const-dep" {:v 'a} 'a #{} (fn [args _] (rt/resolve-arg args :v)))
+          v-slot (:v fields)
           v-bind (setup/bind-value! storage (:id callee) (:id v-slot) 5)
           ref-bind (setup/bind-ref! storage (:id composed) (:id slot-a) (:id callee))
-          c (setup/default-registry-ctx storage)]
-      (is (nil? (type-check/type-check-fn-after-mutation! storage (:id callee))))
-      (is (nil? (type-check/type-check-fn-after-mutation! storage (:id composed))))
+          c (execution-context storage)]
+      (is (true? (type-check/record-input-signature! c (:id callee) nil)))
+      (is (true? (type-check/record-input-signature! c (:id composed) nil)))
       (reset! (:compile-deps c) (deps/build-deps-state
                                   {:fns [base composed id-base callee]
-                                   :slots [slot-a v-slot] :bindings [v-bind ref-bind]}))
-      (sp/update-entity storage :binding (:id v-bind) {:value "hello"})
+                                   :slots [slot-a v-slot] :input-edges (refs/dependency-edges [ref-bind])}))
+      (input-access/with-binding-write (:id callee) (:id v-bind)
+                                       #(sp/update-entity storage :input-binding (:id v-bind) {:value "hello"}))
       (is (= {:dependent-type-warning-count 1}
              (type-check/type-check-fn-and-dependents! c storage (:id callee)))
           "the callee is well-typed and its unchanged caller now has a diagnostic")
@@ -341,7 +366,7 @@
         (is (= :rejected (:status out)))
         (is (= :unresolved-type-errors (get-in out [:error-data :reason])))
         (is (str/includes? (:error out) "my-test-add-dep") "names the CALLER")
-        (is (= :a (get-in out [:error-data :diagnostics 0 :arg-name])))))))
+        (is (= :types/check-failed (get-in out [:error-data :diagnostics 0 :type])))))))
 
 
 (deftest recent-executions-are-branch-scoped-test
@@ -349,7 +374,7 @@
   ;; happened ON the branch, newest first, every status, fn names joined.
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "recent")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         pool (:pool (vs/unwrap storage))]
     (testing "nothing ran yet → empty"
       (is (= [] (exec-errors/recent-executions c pool nil 20))))
@@ -375,7 +400,7 @@
                                     {:name "recent-other"
                                      :base-branch-id (vs/current-branch-id storage)
                                      :created-at (java.time.Instant/now)})
-            c2 (setup/default-registry-ctx (vs/->VersionedStorage (vs/unwrap storage) (:id other)))]
+            c2 (execution-context (vs/->VersionedStorage (vs/unwrap storage) (:id other)))]
         (is (= [] (exec-errors/recent-executions c2 pool nil 20)))))))
 
 
@@ -386,7 +411,7 @@
   (let [storage (create-full-storage)
         {f1 :composed} (make-pure-add-fn! storage "child-one")
         {f2 :composed} (make-pure-add-fn! storage "child-two")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         run-fn! (fn [f]
                   (-> (apply-and-await! c {:fn-id (:id f) :args {:a 1 :b 2}
                                            :timeout-ms 5000 :persist? true})
@@ -470,7 +495,7 @@
   ;; the ctx carries :pg-storage (the raw pool), mirroring prod.
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "rollup")
-        c (assoc (setup/default-registry-ctx storage) :pg-storage @shared-storage)
+        c (assoc (execution-context storage) :pg-storage @shared-storage)
         result (apply-and-await!
                  c {:fn-id (:id composed)
                     :args {:a 2 :b 3}
@@ -486,12 +511,12 @@
   ;; listing with its (write-side scrubbed) error text.
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "errlog")
-        c (assoc (setup/default-registry-ctx storage) :pg-storage @shared-storage)
-        ;; :b "boom" → the impl's (+ a b) throws inline → :failed row
+        c (assoc (execution-context storage) :pg-storage @shared-storage)
+        ;; A valid integer input overflows at execution, after input validation.
         ;; (persist? true so the row is written even for the inline arm).
         result (apply-and-await!
                  c {:fn-id (:id composed)
-                    :args {:a 1 :b "boom"}
+                    :args {:a 1 :b Long/MAX_VALUE}
                     :timeout-ms 5000 :persist? true})]
     (is (= :failed (:status result)))
     (let [rows (exec-errors/recent-unresolved-failure-facts
@@ -525,7 +550,7 @@
   ;; shipping a new version of the fn; so does an explicit ack.
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "unres")
-        c (assoc (setup/default-registry-ctx storage) :pg-storage @shared-storage)
+        c (assoc (execution-context storage) :pg-storage @shared-storage)
         pool (:pool @shared-storage)
         run-b! (fn [b]
                  (apply-and-await!
@@ -533,20 +558,20 @@
                       :timeout-ms 5000 :persist? true}))
         listed (fn [] (exec-errors/recent-unresolved-failure-facts c pool nil 7 10))]
     (testing "a later succeeded run of the SAME version clears the failure"
-      (is (= :failed (:status (run-b! "boom"))))
+      (is (= :failed (:status (run-b! Long/MAX_VALUE))))
       (is (= 1 (count (listed))))
       (is (= :succeeded (:status (run-b! 2))))
       (is (empty? (listed)) "transient failure cleared by the clean re-run"))
 
     (testing "a new version of the fn clears the failure"
-      (is (= :failed (:status (run-b! "boom"))))
+      (is (= :failed (:status (run-b! Long/MAX_VALUE))))
       (is (= 1 (count (listed))))
       (sp/update-entity storage :fn (:id composed)
                         {:description "fixed (new version)"})
       (is (empty? (listed)) "old-version failure no longer current"))
 
     (testing "explicit acknowledge clears the failure"
-      (is (= :failed (:status (run-b! "boom"))))
+      (is (= :failed (:status (run-b! Long/MAX_VALUE))))
       (let [rows (listed)]
         (is (= 1 (count rows)))
         (is (true? (exec-errors/acknowledge! pool nil (:execution-id (first rows)))))
@@ -574,7 +599,7 @@
                       (vs/->VersionedStorage base (:id b))))
         child-storage (mk-child! "child-a")
         sibling-storage (mk-child! "child-b")
-        ctx-of (fn [s] (assoc (setup/default-registry-ctx s) :pg-storage base))
+        ctx-of (fn [s] (assoc (execution-context s) :pg-storage base))
         parent-ctx (ctx-of storage)
         child-ctx (ctx-of child-storage)
         sibling-ctx (ctx-of sibling-storage)
@@ -582,7 +607,7 @@
         listed (fn [ctx] (exec-errors/recent-unresolved-failure-facts ctx pool nil 7 10))
         fail-on! (fn [ctx]
                    (apply-and-await!
-                     ctx {:fn-id (:id composed) :args {:a 1 :b "boom"}
+                     ctx {:fn-id (:id composed) :args {:a 1 :b Long/MAX_VALUE}
                           :timeout-ms 5000 :persist? true}))]
     (testing "a parent-branch failure is inherited by the child, not invented for it"
       (is (= :failed (:status (fail-on! parent-ctx))))
@@ -615,90 +640,52 @@
           "the acked row WAS the parent's row — ack is per-row, not per-view"))))
 
 
-(deftest apply-stamps-touched-secret-on-rows-that-feed-side-effecting-sinks-test
-  ;; Followup-3 audit trail: a row carries `:touched-secret? true`
-  ;; iff (a) the fn-def's rich-type contains a `:secret` marker
-  ;; anywhere AND (b) the runtime observed at least one effect.
-  ;; Both halves matter — a pure tainted-aware run isn't an audit
-  ;; event; a runtime-side-effect on a fn that never saw a secret
-  ;; isn't either.
-  (let [storage (create-full-storage)
-        base-name "audit-sink"
-        composed-name "audit-composed"
-        ;; The base-fn's impl records an :io effect AND is declared
-        ;; with a `[:secret :text]` slot — so `touches-secret?`
-        ;; returns true and the run will have non-empty
-        ;; runtime-effects.
-        _ (exec/register-base-fn! (keyword base-name)
-                                  (fn [_args _ctx]
-                                    (graphden.executor.compile-runtime/record-effect! :io)
-                                    42))
-        _ (registry/record-rich-types! (keyword base-name)
-                                       {:args {:secret-arg {:type [:secret :text]}}
-                                        :return-type :int
-                                        :effects #{:io}})
-        base (setup/create-base-fn! storage base-name :int)
-        composed (setup/create-composed-fn! storage composed-name (:id base))
-        _ (registry/record-rich-types! (keyword composed-name)
-                                       {:args {:secret-arg {:type [:secret :text]}}
-                                        :return-type :int
-                                        :effects #{:io}})
-        c (setup/default-registry-ctx storage)]
-    (testing "execute → row carries :touched-secret? true"
-      (let [r (apply-and-await!
-                c {:fn-id (:id composed)
-                   :args {:secret-arg "literal-auto-promoted-to-secret"}
-                   :timeout-ms 5000 :persist? true})
-            row (sp/read-entity storage :fn-execution
-                                (java.util.UUID/fromString (:execution-id r)))]
-        (is (= :succeeded (:status r)))
-        (is (true? (:touched-secret? r))
-            "the inline response must carry :touched-secret? true")
-        (is (true? (:touched-secret? row))
-            "the persisted row must carry :touched-secret? true")))))
+(defn- run-worker!
+  "Run the checked graph through the internal worker and its completion writer.
+   Browser submission has a separate, narrower data contract."
+  [{:keys [storage base-fns] :as ctx} id args]
+  (let [frozen (view/collect storage id (tc/browser-source-policy storage))
+        {:keys [invoke analysis]} (input-compile/compile-boot-stored base-fns frozen id)
+        effects (get-in analysis [:scopes [] :signature :effects])
+        version (lookup/resolve-fn-version-id ctx id)
+        row (persist/create-pending-row! storage version effects nil)
+        worker (assoc ctx ::cr/named-root [id invoke] :allowed-effects effects)
+        [task trace] (persist/run-future worker id args (atom false) nil)]
+    @(persist/record-completion! storage (:id row) id task trace effects)
+    (sp/read-entity storage :fn-execution (:id row))))
 
 
-(deftest apply-hides-the-error-of-a-failed-run-that-touched-a-secret-test
-  ;; The return type is plain `:int`, so `tainted-fn?` is false and the
-  ;; RESULT redaction never fires — but the impl throws with the secret
-  ;; in the message. The audit flag is the signal: a failed run that
-  ;; consumed a secret has its error text withheld.
-  (let [storage (create-full-storage)
-        base-name "leaky-sink"
-        composed-name "leaky-composed"
-        _ (exec/register-base-fn! (keyword base-name)
-                                  (fn [_args _ctx]
-                                    (graphden.executor.compile-runtime/record-effect! :io)
-                                    (throw (ex-info "upstream said: token hunter2-plain" {}))))
-        _ (registry/record-rich-types! (keyword base-name)
-                                       {:args {:secret-arg {:type [:secret :text]}}
-                                        :return-type :int
-                                        :effects #{:io}})
-        base (setup/create-base-fn! storage base-name :int)
-        composed (setup/create-composed-fn! storage composed-name (:id base))
-        _ (registry/record-rich-types! (keyword composed-name)
-                                       {:args {:secret-arg {:type [:secret :text]}}
-                                        :return-type :int
-                                        :effects #{:io}})
-        c (setup/default-registry-ctx storage)
-        r (apply-and-await!
-            c {:fn-id (:id composed)
-               :args {:secret-arg "hunter2-plain"}
-               :timeout-ms 5000 :persist? true})
-        row (sp/read-entity storage :fn-execution
-                            (java.util.UUID/fromString (:execution-id r)))]
-    (is (= :failed (:status r)))
-    (is (true? (:touched-secret? r)))
-    (testing "the message is withheld on the inline response and the persisted row"
-      (is (not (str/includes? (str (:error r)) "hunter2")))
-      (is (not (str/includes? (str (:error row)) "hunter2")))
-      (is (= :secret-touched (some-> (:error-data row) :reason keyword))))))
+(deftest secret-consumers-require-internal-execution-and-audit-effects
+  (doseq [fail? [false true]]
+    (let [storage (create-full-storage)
+          impl (fn [args _]
+                 (let [secret (rt/resolve-arg args :secret-arg)]
+                   (cr/record-effect! :io)
+                   (if fail? (throw (ex-info (str "Upstream rejected " secret) {})) (count secret))))
+          {:keys [composed]} (install-function! storage "audit-sink" "audit-composed"
+                                                {:secret-arg [:secret :text]} :int #{:io} impl)
+          ctx (execution-context storage)
+          id (:id composed)
+          args {:secret-arg "private-token"}]
+      (is (true? (type-check/record-input-signature! ctx id nil)))
+      (let [response (apply-and-await! ctx {:fn-id id :args args :timeout-ms 5000 :persist? true})]
+        (is (= :rejected (:status response)))
+        (is (not (str/includes? (pr-str response) "private-token")))
+        (is (empty? (sp/query-entities storage :fn-execution {}))))
+      (let [row (run-worker! ctx id args)]
+        (is (true? (:touched-secret? row)))
+        (is (not (str/includes? (pr-str row) "private-token")))
+        (if fail?
+          (do (is (= :failed (:status row)))
+              (is (= :secret-touched (some-> (:error-data row) :reason keyword))))
+          (do (is (= :succeeded (:status row)))
+              (is (= (count (:secret-arg args)) (:result row)))))))))
 
 
 (deftest apply-leaves-touched-secret-nil-for-non-secret-fns-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "no-secret")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         r (apply-and-await!
             c {:fn-id (:id composed)
                :args {:a 1 :b 2}
@@ -718,19 +705,10 @@
   ;; request-wrap gate that used to do this 403'd the platform handler's own
   ;; storage reads — hence the two-layer gate in tenancy.addon.)
   (let [storage (create-full-storage)
-        nm "rawsql-sink"
-        composed-name "rawsql-composed"
-        _ (exec/register-base-fn! (keyword nm)
-                                  (fn [_args _ctx]
-                                    (cr/record-effect! :raw-sql)
-                                    :did-sql))
-        _ (registry/record-rich-types! (keyword nm)
-                                       {:args {} :return-type :any :effects #{:raw-sql}})
-        base (setup/create-base-fn! storage nm :any)
-        composed (setup/create-composed-fn! storage composed-name (:id base))
-        _ (registry/record-rich-types! (keyword composed-name)
-                                       {:args {} :return-type :any :effects #{:raw-sql}})
-        c (setup/default-registry-ctx storage)
+        {:keys [composed]} (install-function! storage "rawsql-sink" "rawsql-composed"
+                                              {} :keyword #{:raw-sql}
+                                              (fn [_ _] (cr/record-effect! :raw-sql) :did-sql))
+        c (execution-context storage)
         run #(apply-and-await! c {:fn-id (:id composed) :args {}
                                   :timeout-ms 5000 :persist? true})]
     (testing "platform / public execution is unrestricted — the :raw-sql fn runs"
@@ -752,19 +730,10 @@
   ;; allow-list, so an effect the static selection missed fired on every
   ;; edit. The plan list may only narrow what the caller already allows.
   (let [storage (create-full-storage)
-        nm "db-touch-sink"
-        composed-name "db-touch-composed"
-        _ (exec/register-base-fn! (keyword nm)
-                                  (fn [_args _ctx]
-                                    (cr/record-effect! :db)
-                                    :touched))
-        _ (registry/record-rich-types! (keyword nm)
-                                       {:args {} :return-type :any :effects #{:db}})
-        base (setup/create-base-fn! storage nm :any)
-        composed (setup/create-composed-fn! storage composed-name (:id base))
-        _ (registry/record-rich-types! (keyword composed-name)
-                                       {:args {} :return-type :any :effects #{:db}})
-        c (setup/default-registry-ctx storage)
+        {:keys [composed]} (install-function! storage "db-touch-sink" "db-touch-composed"
+                                              {} :keyword #{:db}
+                                              (fn [_ _] (cr/record-effect! :db) :touched))
+        c (execution-context storage)
         run #(apply-and-await! % {:fn-id (:id composed) :args {}
                                   :timeout-ms 5000 :persist? true})]
     (is (contains? cr/default-cloud-allowed-effects :db)
@@ -778,27 +747,15 @@
 
 (deftest checked-structured-run-persists-and-gates-effects
   (let [storage (create-full-storage)
-        name :checked-clock
-        native (records/fn-id nil name)
         calls (atom 0)
         effect (atom :time)
         impl (fn [_ _]
                (cr/record-effect! @effect)
                (swap! calls inc)
                1042)
-        base-fns (with-meta {name impl}
-                   {::owned/native-signatures
-                    {native {:fn-id native :name name :args {} :return :int
-                             :effects #{:time} :execution #{:jvm-server}}}})
-        owner (binding [input-access/*offline?* true]
-                (let [input (:id (sp/create-entity storage :fn {:constraint {}}))]
-                  (sp/create-entity storage :fn {:id native :name (clojure.core/name name)
-                                                 :input-type-fn-id input
-                                                 :return-type-fn-id (records/primitive-fn-id :int)})
-                  (:id (sp/create-entity storage :fn {:name "read-checked-clock"
-                                                      :input-type-fn-id input :parent-ids [native]}))))
-        _ (owned/record-owned-impls! {native impl})
-        ctx (exec/create-context {:storage storage :base-fns base-fns})
+        {:keys [composed]} (install-function! storage "checked-clock" "read-checked-clock" {} :int #{:time} impl)
+        owner (:id composed)
+        ctx (execution-context storage)
         args {:fn-id owner :args {} :timeout-ms 5000 :persist? false}
         allowed (apply-and-await! ctx args)
         denied (apply-and-await! (assoc ctx :allowed-effects #{}) args)
@@ -815,53 +772,27 @@
     (is (= 1 @calls))))
 
 
-(deftest apply-hides-result-for-tainted-fn-test
-  ;; A fn-def whose registered :return carries the `:secret` marker
-  ;; must NOT leak its computed value through `/api/execute`. The
-  ;; response shape becomes `{status: succeeded, result: nil,
-  ;; tainted?: true}` — the metadata still confirms success, but
-  ;; the value lives only inside the JVM.
+(deftest secret-returns-are-refused-by-run-and-redacted-on-worker-completion
   (let [storage (create-full-storage)
-        ;; Register a base-fn whose impl returns the literal secret
-        ;; value. Its rich-types signature pins return to
-        ;; `[:secret :text]` so `tainted-fn?` sees the marker.
-        base-name "tainted-base"
-        composed-name "tainted-composed"
-        _ (exec/register-base-fn! (keyword base-name)
-                                  (fn [_ _ctx] "hunter2"))
-        _ (registry/record-rich-types! (keyword base-name)
-                                       {:args {}
-                                        :return-type [:secret :text]})
-        base (setup/create-base-fn! storage base-name :text)
-        composed (setup/create-composed-fn! storage composed-name (:id base))
-        _ (registry/record-rich-types! (keyword composed-name)
-                                       {:args {}
-                                        :return-type [:secret :text]})
-        c (setup/default-registry-ctx storage)]
-    (testing "inline succeeded response carries :tainted? without value"
-      (let [r (apply-and-await!
-                c {:fn-id (:id composed)
-                   :args {}
-                   :timeout-ms 5000 :persist? false})]
-        (is (= :succeeded (:status r)))
-        (is (nil? (:result r)) "secret value MUST NOT appear in response")
-        (is (true? (:tainted? r)))))
-
-    (testing "persisted execution row also stores nil + tainted marker"
-      (let [r (apply-and-await!
-                c {:fn-id (:id composed)
-                   :args {}
-                   :timeout-ms 5000 :persist? true})
-            row (sp/read-entity storage :fn-execution
-                                (java.util.UUID/fromString (:execution-id r)))]
-        (is (nil? (:result row)) "persisted :result must be nil")
-        (is (= :tainted (:reason (:error-data row))))))))
+        {:keys [composed]} (install-function! storage "tainted-base" "tainted-composed"
+                                              {} [:secret :text] #{} (fn [_ _] "private-token"))
+        ctx (execution-context storage)
+        id (:id composed)]
+    (is (true? (type-check/record-input-signature! ctx id nil)))
+    (let [response (apply-and-await! ctx {:fn-id id :args {} :timeout-ms 5000 :persist? true})]
+      (is (= :rejected (:status response)))
+      (is (not (str/includes? (pr-str response) "private-token")))
+      (is (empty? (sp/query-entities storage :fn-execution {}))))
+    (let [row (run-worker! ctx id {})]
+      (is (= :succeeded (:status row)))
+      (is (nil? (:result row)))
+      (is (= :tainted (:reason (:error-data row)))))))
 
 
 (deftest apply-persists-when-persist-flag-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "persist")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         result (apply-and-await!
                  c {:fn-id (:id composed)
                     :args {:a 4 :b 5}
@@ -884,7 +815,7 @@
   ;; id does not.
   (let [storage (create-full-storage)
         {composed :composed slot-b :slot-b} (make-pure-add-fn! storage "ghash")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         run-once! (fn []
                     (apply-and-await! c {:fn-id (:id composed) :args {:a 1 :b 2}
                                          :timeout-ms 5000 :persist? true}))
@@ -896,14 +827,12 @@
     (testing "a 64-hex anchor, equal for two runs of the same graph"
       (is (re-matches #"[0-9a-f]{64}" (str (:graph-hash first-row))))
       (is (= (:graph-hash first-row) (:graph-hash second-row)))
-      (is (= (lookup/graph-hash c (:id composed)) (:graph-hash first-row))
-          "the pure function agrees with the cached stamp"))
+      (is (= (:graph-hash (structured/plan c (:id composed) {:a 1 :b 2})) (:graph-hash first-row))
+          "the checked plan agrees with the persisted stamp"))
     (testing "a binding edit below the root moves the anchor but not the version id"
       (setup/bind-value! storage (:id composed) (:id slot-b) 40)
       ;; A bare test ctx has no background revalidation gate — invalidate
       ;; (drops the free-arg / graph-hash memo) and recompile synchronously.
-      ((requiring-resolve 'graphden.executor.context/invalidate-graph-cache!) c)
-      ((requiring-resolve 'graphden.executor.compile-runtime/rebuild!) c)
       (let [r (apply-and-await! c {:fn-id (:id composed) :args {:a 1}
                                    :timeout-ms 5000 :persist? true})
             edited-row (row-of r)]
@@ -911,16 +840,19 @@
         (is (not= (:graph-hash first-row) (:graph-hash edited-row)))
         (is (= (:fn-version-id first-row) (:fn-version-id edited-row))
             "the root's own version is untouched by a binding edit — that is the gap the hash closes")
-        (testing "a description edit is prose, not code — the anchor stays (the version id moves)"
+        (testing "each version captures the exact structured source seen by its worker"
           (sp/update-entity storage :fn (:id composed) {:description "documented"})
-          ((requiring-resolve 'graphden.executor.context/invalidate-graph-cache!) c)
-          (is (= (:graph-hash edited-row) (lookup/graph-hash c (:id composed)))))))))
+          (let [next-plan (structured/plan c (:id composed) {:a 1})]
+            (is (not= (:fn-version-id edited-row) (:fn-version-id next-plan)))
+            (is (= (:graph-hash next-plan)
+                   (:graph-hash (row-of (apply-and-await! c {:fn-id (:id composed) :args {:a 1}
+                                                             :timeout-ms 5000 :persist? true})))))))))))
 
 
 (deftest apply-persists-args-rows-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "args")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         result (apply-and-await!
                  c {:fn-id (:id composed)
                     :args {:a 7 :b 8}
@@ -942,7 +874,7 @@
 (deftest get-execution-returns-row-with-args-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "getex")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         sub (apply-and-await!
               c {:fn-id (:id composed) :args {:a 10 :b 20}
                  :timeout-ms 5000 :persist? true})
@@ -969,7 +901,7 @@
 (deftest cancel-execution-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "cancel")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         sub (apply-and-await!
               c {:fn-id (:id composed) :args {:a 1 :b 2}
                  :timeout-ms 5000 :persist? true})
@@ -1008,7 +940,7 @@
                                :started-at (java.time.Instant/now)
                                :status :pending})
         emitted (atom [])
-        c (assoc (setup/default-registry-ctx storage) :notify-emitter #(swap! emitted conj %))]
+        c (assoc (execution-context storage) :notify-emitter #(swap! emitted conj %))]
     (testing "no local future → emit execution:cancel so the owning pod acts"
       (fn-exec/cancel-execution! c (:id row))
       (is (= [{:kind :execution :op :cancel :id (str (:id row))}] @emitted)))
@@ -1055,7 +987,7 @@
                               {:fn-version-id vid
                                :started-at (java.time.Instant/now)
                                :status :pending})
-        c (setup/default-registry-ctx storage)]
+        c (execution-context storage)]
     (try
       (testing "cancel returns :ok even when futures-registry has no entry"
         (let [resp (fn-exec/cancel-execution! c (:id row))]
@@ -1087,8 +1019,7 @@
 (defn- make-slow-cancelable-fn!
   "Build a base-fn that loops 50 times sleeping 100ms between
    iterations, calling `cr/check-cancel!` on every iteration. Returns
-   a composed fn-record. Registered globally so apply-execute's
-   bound-fn picks it up. Run total ≈ 5 seconds; cancel fires on the
+   a composed fn-record. It runs for about 5 seconds. Cancellation fires on the
    next iteration after the flag flips."
   [storage suffix]
   (let [base-name (str "slow-cancelable-" suffix)
@@ -1098,16 +1029,13 @@
                     (cr/check-cancel!)
                     (Thread/sleep 100))
                   :done)]
-    (exec/register-base-fn! (keyword base-name) impl-fn)
-    (let [base (setup/create-base-fn! storage base-name :keyword)]
-      {:base base
-       :composed (setup/create-composed-fn! storage composed-name (:id base))})))
+    (install-function! storage base-name composed-name {} :keyword #{} impl-fn)))
 
 
 (deftest cancel-actually-interrupts-running-future-test
   (let [storage (create-full-storage)
         {composed :composed} (make-slow-cancelable-fn! storage "real-cancel")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         ;; Short timeout — fn takes ~5s, timeout flips to pending fast.
         ;; Bypass the await-helper here: this test wants the :pending
         ;; intermediate state, polling the row to :cancelled itself.
@@ -1169,10 +1097,7 @@
         impl-fn (fn [_args _ctx]
                   (Thread/sleep ^long sleep-ms)
                   :done)]
-    (exec/register-base-fn! (keyword base-name) impl-fn)
-    (let [base (setup/create-base-fn! storage base-name :keyword)]
-      {:base base
-       :composed (setup/create-composed-fn! storage composed-name (:id base))})))
+    (install-function! storage base-name composed-name {} :keyword #{} impl-fn)))
 
 
 (deftest apply-pending-then-tail-writes-succeeded-test
@@ -1180,7 +1105,7 @@
         ;; Fn sleeps 600ms. timeout-ms 100 forces the pending flip;
         ;; tail-future writes :succeeded ~500ms later.
         {composed :composed} (make-slow-pure-fn! storage "tail-write" 600)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         ;; Bypass the await-helper: this test EXPECTS :pending and
         ;; polls the tail-write itself.
         sub (fn-exec/apply-execute c {:fn-id (:id composed)
@@ -1222,7 +1147,7 @@
 (deftest list-executions-empty-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "list-empty")
-        c (setup/default-registry-ctx storage)]
+        c (execution-context storage)]
     (try
       (is (= [] (fn-exec/list-executions-for-fn c (:id composed)))
           "fn that was never run has no history rows")
@@ -1232,7 +1157,7 @@
 (deftest list-executions-returns-recent-runs-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "list-runs")
-        c (setup/default-registry-ctx storage)]
+        c (execution-context storage)]
     (try
       ;; Three persisted runs — varying :b so we can identify them.
       (doseq [b [10 20 30]]
@@ -1259,7 +1184,7 @@
   ;; the CURRENT branch — older versions live behind the `⌛` panel.
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "list-branch-iso")
-        parent-ctx (setup/default-registry-ctx storage)
+        parent-ctx (execution-context storage)
         ;; one run on the parent (test-branch)
         _ (apply-and-await! parent-ctx {:fn-id (:id composed)
                                         :args {:a 1 :b 1}
@@ -1269,14 +1194,14 @@
     (try
       (testing "before child override: child inherits parent's version → sees the run"
         (let [rows (fn-exec/list-executions-for-fn
-                     (setup/default-registry-ctx child-storage) (:id composed))]
+                     (execution-context child-storage) (:id composed))]
           (is (= 1 (count rows))
               "no own version yet → resolves to parent's version → shared run")))
 
       ;; Edit fn on child → new version anchors subsequent runs.
       (sp/update-entity child-storage :fn (:id composed)
                         {:description "edited on child"})
-      (let [child-ctx (setup/default-registry-ctx child-storage)]
+      (let [child-ctx (execution-context child-storage)]
         (apply-and-await! child-ctx {:fn-id (:id composed)
                                      :args {:a 2 :b 2}
                                      :timeout-ms 5000 :persist? true}))
@@ -1288,14 +1213,14 @@
 
       (testing "child sees only its own version's run, not the parent's"
         (let [child-rows (fn-exec/list-executions-for-fn
-                           (setup/default-registry-ctx child-storage) (:id composed))]
+                           (execution-context child-storage) (:id composed))]
           (is (= 1 (count child-rows)))
           (is (= 4 (:result (first child-rows))) "2 + 2 from child run")))
 
       (testing "list-executions-for-fn-version explicitly targets a version row"
         (let [parent-vid (lookup/resolve-fn-version-id parent-ctx (:id composed))
               child-vid (lookup/resolve-fn-version-id
-                          (setup/default-registry-ctx child-storage) (:id composed))]
+                          (execution-context child-storage) (:id composed))]
           (is (not= parent-vid child-vid))
           (is (= 2 (:result (first (fn-exec/list-executions-for-fn-version
                                      parent-ctx parent-vid))))
@@ -1309,7 +1234,7 @@
 (deftest list-executions-caps-at-twenty-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "list-cap")
-        c (setup/default-registry-ctx storage)]
+        c (execution-context storage)]
     (try
       (dotimes [i 25]
         (apply-and-await! c {:fn-id (:id composed)
@@ -1505,10 +1430,7 @@
                   (throw (ex-info "boom"
                                   {:type :test/boom-err
                                    :context big-str})))]
-    (exec/register-base-fn! (keyword base-name) impl-fn)
-    (let [base (setup/create-base-fn! storage base-name :keyword)]
-      {:base base
-       :composed (setup/create-composed-fn! storage composed-name (:id base))})))
+    (install-function! storage base-name composed-name {} :keyword #{} impl-fn)))
 
 
 (deftest apply-failed-path-test
@@ -1516,7 +1438,7 @@
         ;; Small context — within error-data cap; exercises the
         ;; non-truncated branch first.
         {composed :composed} (make-throwing-fn! storage "fail-small" 16)
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         result (apply-and-await!
                  c {:fn-id (:id composed) :args {}
                     :timeout-ms 5000 :persist? true})
@@ -1541,7 +1463,7 @@
         ;; 70 KB context — exceeds 64 KB error-data cap. Should trigger
         ;; the truncation fallback: data shrinks to {:type :truncated true}.
         {composed :composed} (make-throwing-fn! storage "fail-big" (* 70 1024))
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         result (apply-and-await!
                  c {:fn-id (:id composed) :args {}
                     :timeout-ms 5000 :persist? true})
@@ -1581,35 +1503,23 @@
         composed-name (str "my-big-result-" suffix)
         big-str (str/join (repeat byte-count \Y))
         impl-fn (fn [_args _ctx] big-str)]
-    (exec/register-base-fn! (keyword base-name) impl-fn)
-    (let [base (setup/create-base-fn! storage base-name :text)]
-      {:base base
-       :composed (setup/create-composed-fn! storage composed-name (:id base))})))
+    (install-function! storage base-name composed-name {} :text #{} impl-fn)))
 
 
-(deftest apply-truncates-oversize-result-test
+(deftest oversized-results-remain-bounded-at-both-output-boundaries
   (let [storage (create-full-storage)
-        ;; 6 MB string — over 5 MB cap.
-        {composed :composed} (make-big-result-fn! storage "trunc" (* 6 1024 1024))
-        c (setup/default-registry-ctx storage)
-        result (apply-and-await!
-                 c {:fn-id (:id composed) :args {}
-                    :timeout-ms 30000 :persist? true})
-        exec-id (some-> (:execution-id result) java.util.UUID/fromString)]
-    (try
-      (testing "inline response still reports :succeeded with full :result"
-        ;; apply-execute returns the in-memory result regardless of
-        ;; storage cap; truncation happens on the persistence side.
-        (is (= :succeeded (:status result))))
-      (testing "persisted row has :result nil + :result-truncated? true"
-        (let [row (sp/read-entity storage :fn-execution exec-id)]
-          (is (some? row))
-          (is (#{:succeeded "succeeded"} (:status row)))
-          (is (nil? (:result row))
-              ":result dropped when over cap")
-          (is (true? (:result-truncated? row))
-              ":result-truncated? flag set on oversize")))
-      (finally nil))))
+        {composed :composed} (make-big-result-fn! storage "large" (* 6 1024 1024))
+        ctx (execution-context storage)
+        id (:id composed)
+        response (apply-and-await! ctx {:fn-id id :args {} :timeout-ms 30000 :persist? true})]
+    (testing "the wire encoder refuses an oversized response"
+      (is (= :failed (:status response)))
+      (is (nil? (:result response))))
+    (testing "internal completion retains the successful status and truncation marker"
+      (let [row (run-worker! ctx id {})]
+        (is (= :succeeded (:status row)))
+        (is (nil? (:result row)))
+        (is (true? (:result-truncated? row)))))))
 
 
 ;; ============================================================================
@@ -1628,16 +1538,13 @@
                   (cr/record-effect! :env)
                   (cr/record-effect! :io)
                   :ran)]
-    (exec/register-base-fn! (keyword base-name) impl-fn)
-    (let [base (setup/create-base-fn! storage base-name :keyword)]
-      {:base base
-       :composed (setup/create-composed-fn! storage composed-name (:id base))})))
+    (install-function! storage base-name composed-name {} :keyword #{:env :io} impl-fn)))
 
 
 (deftest apply-captures-runtime-effects-test
   (let [storage (create-full-storage)
         {composed :composed} (make-effectful-fn! storage "rt-eff")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         result (apply-and-await!
                  c {:fn-id (:id composed) :args {}
                     :timeout-ms 5000 :persist? true})
@@ -1664,41 +1571,25 @@
 ;; ============================================================================
 
 (defn- make-ref-chain-fn!
-  "Wrapper whose single `:x` slot is REF-BOUND to a pure add composed
-   fn — gives the execution a `:ref` invocation for the path-trace
-   seam to observe (top-level closures don't pass `call-with-cache`;
-   ref targets do). The add's `:a`/`:b` frees propagate up through
-   the ref. Returns `{:wrapped … :target …}`."
+  "Named inputs to the referenced sum are scoped under the wrapper's x field."
   [storage suffix]
-  (let [{composed :composed} (make-pure-add-fn! storage suffix)
-        wrap-base-name (str "trace-wrap-" suffix)
-        impl-fn (fn [args _ctx] (rt/resolve-arg args :x))]
-    (exec/register-base-fn! (keyword wrap-base-name) impl-fn)
-    (let [wrap-base (setup/create-base-fn! storage wrap-base-name :int)
-          slot-x (setup/create-slot! storage "x" :int)]
-      (setup/attach-slot! storage (:id wrap-base) (:id slot-x) 0)
-      (let [wrapped (setup/create-composed-fn!
-                      storage (str "my-trace-wrap-" suffix) (:id wrap-base))]
-        (setup/bind-ref! storage (:id wrapped) (:id slot-x) (:id composed))
-        ;; Raw-storage fns never pass check-fn-def!, so they'd have NO
-        ;; rich-types entries — and trace capture FAILS CLOSED on an
-        ;; unregistered id (`{:hidden :unknown-type}`, no timings, no
-        ;; values). Register plain entries so these tests exercise the
-        ;; plain-capture path through the real classifier, like every
-        ;; editor/sync-created fn in production.
-        (doseq [row [wrapped composed]]
-          (registry/record-rich-types-raw!
-            (:id row) (keyword (:name row)) {:return :int :effects #{}}))
-        {:wrapped wrapped :target composed}))))
+  (let [{target :composed} (make-pure-add-fn! storage suffix)
+        {wrapped :composed fields :fields}
+        (install-function! storage (str "trace-wrap-" suffix) (str "my-trace-wrap-" suffix)
+                           {:x :int} :int #{} (fn [args _] (rt/resolve-arg args :x)))]
+    (setup/bind-ref! storage (:id wrapped) (get-in fields [:x :id]) (:id target))
+    (doseq [row [target wrapped]]
+      (type-check/record-input-signature! (execution-context storage) (:id row) nil))
+    {:wrapped wrapped :target target}))
 
 
 (deftest apply-captures-path-trace-test
   (let [storage (create-full-storage)
         {:keys [wrapped target]} (make-ref-chain-fn! storage "pt-on")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         result (binding [ce/*traced-fn-ids* (atom #{(:id target)})]
                  (apply-and-await!
-                   c {:fn-id (:id wrapped) :args {:a 1 :b 2}
+                   c {:fn-id (:id wrapped) :args {:x {:a 1 :b 2}}
                       :timeout-ms 5000 :persist? true :trace? true}))
         exec-id (some-> (:execution-id result) java.util.UUID/fromString)
         entry-of (fn [payload]
@@ -1729,9 +1620,9 @@
   ;; subtree, so the ref frame records anyway.
   (let [storage (create-full-storage)
         {:keys [wrapped target]} (make-ref-chain-fn! storage "pt-all")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         result (apply-and-await!
-                 c {:fn-id (:id wrapped) :args {:a 5 :b 6}
+                 c {:fn-id (:id wrapped) :args {:x {:a 5 :b 6}}
                     :timeout-ms 5000 :persist? true :trace? true})
         entry (->> (:entries (:path-trace result))
                    (filter #(= (str (:id target)) (:fn-id %)))
@@ -1758,9 +1649,9 @@
   ;; RETURN VALUE in the persisted `:path-trace` entries.
   (let [storage (create-full-storage)
         {:keys [wrapped target]} (make-ref-chain-fn! storage "pt-vals")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         result (apply-and-await!
-                 c {:fn-id (:id wrapped) :args {:a 20 :b 22}
+                 c {:fn-id (:id wrapped) :args {:x {:a 20 :b 22}}
                     :timeout-ms 5000 :persist? true :capture-values? true})
         exec-id (some-> (:execution-id result) java.util.UUID/fromString)
         entry-of (fn [payload]
@@ -1792,12 +1683,12 @@
   ;; (wrapped + target here) goes in whole.
   (let [storage (create-full-storage)
         {:keys [wrapped target]} (make-ref-chain-fn! storage "pt-smpl")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         result (binding [ce/*traced-fn-ids* (atom #{(:id wrapped) (:id target)})
                          ce/*trace-sample-rate* (atom 0.01)]
                  (ce/set-trace-sampling! 1.0 {:confirm-full true})
                  (apply-and-await!
-                   c {:fn-id (:id wrapped) :args {:a 2 :b 3}
+                   c {:fn-id (:id wrapped) :args {:x {:a 2 :b 3}}
                       :timeout-ms 5000 :persist? true}))
         exec-id (some-> (:execution-id result) java.util.UUID/fromString)
         entry (->> (:entries (:path-trace result))
@@ -1816,7 +1707,7 @@
 (deftest apply-without-trace-flag-records-nothing-test
   (let [storage (create-full-storage)
         {:keys [wrapped target]} (make-ref-chain-fn! storage "pt-off")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         ;; fn IS in the traced set — but the submission didn't opt in,
         ;; so no atom is bound and nothing records. Sample rate pinned
         ;; to 0 — at the 0.01 default the P3 ambient draw would record
@@ -1824,7 +1715,7 @@
         result (binding [ce/*traced-fn-ids* (atom #{(:id target)})
                          ce/*trace-sample-rate* (atom 0.0)]
                  (apply-and-await!
-                   c {:fn-id (:id wrapped) :args {:a 3 :b 4}
+                   c {:fn-id (:id wrapped) :args {:x {:a 3 :b 4}}
                       :timeout-ms 5000 :persist? true}))
         exec-id (some-> (:execution-id result) java.util.UUID/fromString)]
     (try
@@ -1844,110 +1735,37 @@
 
 (deftest apply-auto-persists-when-declared-effects-test
   (let [storage (create-full-storage)
-        ;; A side-effectful base-fn — the impl matters less than the
-        ;; rich-type declaration; we stash an `:effects` set under the
-        ;; base-fn's name in the rich-types registry so
-        ;; `declared-effects-of` returns non-empty.
-        {composed :composed composed-name :composed-name}
-        (let [add-name "test-effectful-fn"
-              composed-name "my-test-effectful-fn"
-              impl-fn (fn [_args _ctx] :did-effect)]
-          (exec/register-base-fn! (keyword add-name) impl-fn)
-          ;; `apply-execute` reads the COMPOSED fn's name (it's the
-          ;; `:fn-id` the request points at) and looks IT up in
-          ;; rich-types — composed fn-defs normally inherit effects
-          ;; from their parent base via the type-checker. Mirror that
-          ;; by registering directly under the composed name.
-          (registry/record-rich-types-raw!
-            (keyword composed-name)
-            {:args {} :return :keyword :effects #{:env}})
-          (let [base (setup/create-base-fn! storage add-name :keyword)]
-            {:composed (setup/create-composed-fn! storage composed-name (:id base))
-             :composed-name composed-name}))
-        c (setup/default-registry-ctx storage)
-        ;; Note: persist?=false — relying on declared-effects to force persistence.
-        result (apply-and-await!
-                 c {:fn-id (:id composed) :args {}
-                    :timeout-ms 5000 :persist? false})]
-    (try
-      (testing "row persists despite persist?=false (declared-effects ≠ #{})"
-        (is (= :succeeded (:status result)))
-        (is (some? (:execution-id result))
-            ":execution-id surfaces in response when row was created"))
-      (testing "declared-effects snapshot stored on the row"
-        (let [exec-id (java.util.UUID/fromString (:execution-id result))
-              row (sp/read-entity storage :fn-execution exec-id)]
-          (is (some? row))
-          (is (= ["env"] (:declared-effects row))
-              "rich-type's :effects roundtripped onto the row")))
-      ;; (control "pure + ¬persist? → no row" lives in
-      ;;  apply-inline-for-fast-pure-fn-test — kept separate so the
-      ;;  registry's compiled cache doesn't need invalidation between
-      ;;  the two fn-creates within one ctx)
-      (finally
-        ;; Clean up the rich-type entry so it doesn't bleed into
-        ;; other tests via the JVM-wide registry atom. Goes through
-        ;; record-rich-types-raw! with a pure marker — the registry
-        ;; has no public dissoc, and overwriting with effects #{} is
-        ;; the closest no-op restoration.
-        (registry/record-rich-types-raw!
-          (keyword composed-name)
-          {:args {} :return :keyword :effects #{}})))))
+        {:keys [composed]} (install-function! storage "effectful-base" "effectful-child"
+                                              {} :keyword #{:env} (fn [_ _] :did-effect))
+        c (execution-context storage)
+        result (apply-and-await! c {:fn-id (:id composed) :args {} :timeout-ms 5000 :persist? false})
+        row (some->> (:execution-id result) parse-uuid (sp/read-entity storage :fn-execution))]
+    (is (= :succeeded (:status result)))
+    (is (some? (:execution-id result)))
+    (is (= #{:env} (:declared-effects row)))))
 
 
-;; ============================================================================
-;; List-typed args — persist-args! `(sequential? v)` branch spawns
-;; one :fn-execution-arg + N :fn-execution-arg-item rows ordered by
-;; :position. The GET endpoint stitches them into :args[*].items.
-;; ============================================================================
-
-(deftest apply-persists-list-args-as-item-rows-test
+(deftest apply-persists-structured-list-arguments-as-literals
   (let [storage (create-full-storage)
-        ;; Use the pure-add fn shape but pass a LIST value to :a so
-        ;; persist-args! takes the sequential? branch. The impl ignores
-        ;; the args (we don't care about the runtime result — only the
-        ;; row structure persisted).
-        {composed :composed} (make-pure-add-fn! storage "list-args")
-        c (setup/default-registry-ctx storage)
-        result (apply-and-await!
-                 c {:fn-id (:id composed)
-                    :args {:a [10 20 30]      ; sequential — spawns item rows
-                           :b 7}              ; scalar — single arg row
-                    :timeout-ms 5000 :persist? true})
-        exec-id (some-> (:execution-id result) java.util.UUID/fromString)]
-    (try
-      (testing "two arg rows total — one per supplied free-arg"
-        (let [arg-rows (sp/query-entities storage :fn-execution-arg
-                                          {:execution-id exec-id})]
-          (is (= 2 (count arg-rows)))))
-      (testing "list-typed arg has :value nil + spawns three item rows"
-        (let [arg-rows (sp/query-entities storage :fn-execution-arg
-                                          {:execution-id exec-id})
-              list-row (->> arg-rows (filter #(nil? (:value %))) first)]
-          (is (some? list-row)
-              "the list-arg row has :value nil (per the schema XOR)")
-          (let [items (->> (sp/query-entities storage :fn-execution-arg-item
-                                              {:execution-arg-id (:id list-row)})
-                           (sort-by :position))]
-            (is (= 3 (count items)))
-            (is (= [0 1 2] (mapv :position items))
-                ":position monotonic 0..N-1")
-            (is (= [10 20 30] (mapv :value items))
-                "item :values preserve input order"))))
-      (testing "read facts keep list items scoped to the acquired argument IDs"
-        (let [{:keys [arg-rows arg-item-rows]} (fn-exec/execution-read-facts c exec-id)
-              list-arg (first (filter #(nil? (:value %)) arg-rows))]
-          (is (some? list-arg))
-          (is (= 3 (count arg-item-rows)))
-          (is (= #{(:id list-arg)} (set (map :execution-arg-id arg-item-rows))))
-          (is (= #{10 20 30} (set (map :value arg-item-rows))))))
-      (finally nil))))
+        {:keys [composed fields]} (install-function! storage "sum-items" "sum-with-offset"
+                                                     {:a [:list :int] :b :int} :int #{}
+                                                     (fn [args _] (reduce + (rt/resolve-arg args :b) (rt/resolve-arg args :a))))
+        c (execution-context storage)
+        result (apply-and-await! c {:fn-id (:id composed) :args {:a [10 20 30] :b 7}
+                                    :timeout-ms 5000 :persist? true})
+        execution-id (some-> (:execution-id result) parse-uuid)
+        {:keys [arg-rows arg-item-rows]} (when execution-id (fn-exec/execution-read-facts c execution-id))]
+    (is (= :succeeded (:status result)) (pr-str result))
+    (is (= 67 (:result result)))
+    (is (= {(get-in fields [:a :id]) [10 20 30] (get-in fields [:b :id]) 7}
+           (into {} (map (juxt :slot-id :value)) arg-rows)))
+    (is (empty? arg-item-rows))))
 
 
 (deftest apply-pure-fn-has-no-runtime-effects-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "pure-eff")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         result (apply-and-await!
                  c {:fn-id (:id composed) :args {:a 1 :b 2}
                     :timeout-ms 5000 :persist? true})
@@ -1992,7 +1810,7 @@
 (deftest list-executions-http-envelope-shape-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "http-shape")
-        c (setup/default-registry-ctx storage)]
+        c (execution-context storage)]
     (try
       (doseq [b [10 20]]
         (apply-and-await! c {:fn-id (:id composed)
@@ -2021,7 +1839,7 @@
 (deftest list-executions-http-envelope-empty-fn-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "http-empty")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         rows (fn-exec/list-executions-for-fn c (:id composed))
         envelope {:ok true :executions rows}
         wire (-> envelope (json/generate-string) (json/parse-string true))]
@@ -2037,7 +1855,7 @@
   (let [storage (create-full-storage)
         {a-composed :composed} (make-pure-add-fn! storage "list-iso-a")
         {b-composed :composed} (make-pure-add-fn! storage "list-iso-b")
-        c (setup/default-registry-ctx storage)]
+        c (execution-context storage)]
     (try
       ;; Two runs of A, three of B — list for A should return only 2.
       (dotimes [_ 2]
@@ -2069,7 +1887,7 @@
         {composed :composed slot-a :slot-a slot-b :slot-b}
         (make-pure-add-fn! storage "ref-scalar")
         {target :composed} (make-pure-add-fn! storage "ref-scalar-target")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         version-id (lookup/resolve-fn-version-id c (:id composed))
         exec-row (persist/create-pending-row! storage version-id nil nil)
         free-slots {:a (:id slot-a) :b (:id slot-b)}]
@@ -2098,7 +1916,7 @@
   (let [storage (create-full-storage)
         {composed :composed slot-a :slot-a slot-b :slot-b}
         (make-pure-add-fn! storage "ref-unresolved")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         version-id (lookup/resolve-fn-version-id c (:id composed))
         exec-row (persist/create-pending-row! storage version-id nil nil)
         free-slots {:a (:id slot-a) :b (:id slot-b)}
@@ -2123,7 +1941,7 @@
         (make-pure-add-fn! storage "ref-list")
         {target-a :composed} (make-pure-add-fn! storage "ref-list-target-a")
         {target-b :composed} (make-pure-add-fn! storage "ref-list-target-b")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         version-id (lookup/resolve-fn-version-id c (:id composed))
         exec-row (persist/create-pending-row! storage version-id nil nil)
         free-slots {:a (:id slot-a) :b (:id slot-b)}]
@@ -2167,7 +1985,7 @@
   (let [storage (create-full-storage)
         {composed :composed slot-a :slot-a slot-b :slot-b}
         (make-pure-add-fn! storage "ref-skip")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         version-id (lookup/resolve-fn-version-id c (:id composed))
         exec-row (persist/create-pending-row! storage version-id nil nil)
         free-slots {:a (:id slot-a) :b (:id slot-b)}]
@@ -2195,7 +2013,7 @@
 (deftest write-finished-cancelled-without-effects-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "wf-cancel")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         version-id (lookup/resolve-fn-version-id c (:id composed))
         exec-row (persist/create-pending-row! storage version-id nil nil)]
     (try
@@ -2215,7 +2033,7 @@
 (deftest write-finished-cancelled-with-runtime-effects-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "wf-cancel-eff")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         version-id (lookup/resolve-fn-version-id c (:id composed))
         exec-row (persist/create-pending-row! storage version-id nil nil)]
     (try
@@ -2247,7 +2065,7 @@
         ;; for this test, then fork off a child.
         {composed :composed} (make-pure-add-fn! storage "chain-walk")
         parent-version-id (lookup/resolve-fn-version-id
-                            (setup/default-registry-ctx storage) (:id composed))
+                            (execution-context storage) (:id composed))
         child-branch (vs/create-branch! storage "chain-walk-child")
         child-storage (vs/switch-branch storage (:id child-branch))]
     (try
@@ -2255,7 +2073,7 @@
         (is (some? parent-version-id)))
 
       (testing "inherited-from-parent version resolves through chain walk"
-        (let [child-ctx (setup/default-registry-ctx child-storage)
+        (let [child-ctx (execution-context child-storage)
               resolved (lookup/resolve-fn-version-id child-ctx (:id composed))]
           (is (some? resolved)
               "child must NOT return nil for a fn it inherits from parent")
@@ -2267,9 +2085,9 @@
         (sp/update-entity child-storage :fn (:id composed)
                           {:description "edited on child"})
         (let [child-resolved (lookup/resolve-fn-version-id
-                               (setup/default-registry-ctx child-storage) (:id composed))
+                               (execution-context child-storage) (:id composed))
               parent-resolved (lookup/resolve-fn-version-id
-                                (setup/default-registry-ctx storage) (:id composed))]
+                                (execution-context storage) (:id composed))]
           (is (not= parent-version-id child-resolved)
               "child sees its newly-written version")
           (is (= parent-version-id parent-resolved)
@@ -2280,7 +2098,7 @@
 (deftest write-finished-succeeded-with-runtime-effects-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "wf-succ-eff")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         version-id (lookup/resolve-fn-version-id c (:id composed))
         exec-row (persist/create-pending-row! storage version-id nil nil)]
     (try
@@ -2305,7 +2123,7 @@
 (deftest write-finished-failed-without-effects-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "wf-fail")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         version-id (lookup/resolve-fn-version-id c (:id composed))
         exec-row (persist/create-pending-row! storage version-id nil nil)]
     (try
@@ -2325,7 +2143,7 @@
 (deftest write-finished-failed-with-runtime-effects-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "wf-fail-eff")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         version-id (lookup/resolve-fn-version-id c (:id composed))
         exec-row (persist/create-pending-row! storage version-id nil nil)]
     (try
@@ -2347,7 +2165,7 @@
   ;; variant was tested for :succeeded.
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "wf-succ-no-eff")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         version-id (lookup/resolve-fn-version-id c (:id composed))
         exec-row (persist/create-pending-row! storage version-id nil nil)]
     (try
@@ -2370,7 +2188,7 @@
   (let [storage (create-full-storage)
         {composed :composed slot-a :slot-a slot-b :slot-b}
         (make-pure-add-fn! storage "cpwa")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         version-id (lookup/resolve-fn-version-id c (:id composed))
         free-slots {:a (:id slot-a) :b (:id slot-b)}
         row (persist/create-pending-with-args! storage version-id
@@ -2400,7 +2218,7 @@
 (deftest record-completion-failed-future-writes-failed-row-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "rc-fail")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         version-id (lookup/resolve-fn-version-id c (:id composed))
         exec-row (persist/create-pending-row! storage version-id nil nil)
         ;; A future that throws on @deref — ExecutionException with the
@@ -2419,7 +2237,7 @@
 (deftest record-completion-cancelled-future-writes-cancelled-row-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "rc-cancel")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         version-id (lookup/resolve-fn-version-id c (:id composed))
         exec-row (persist/create-pending-row! storage version-id nil nil)
         ;; Wrap an InterruptedException in an ExecutionException — that
@@ -2436,7 +2254,7 @@
 (deftest record-completion-success-with-runtime-effects-test
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "rc-ok")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         version-id (lookup/resolve-fn-version-id c (:id composed))
         exec-row (persist/create-pending-row! storage version-id nil nil)
         trace (atom #{:io})
@@ -2482,10 +2300,8 @@
    test runner can execute. `impl` is the base's `(fn [args ctx])`.
    Returns the composed fn row."
   [storage suffix impl]
-  (let [base-name (str "test-runs-base-" suffix)]
-    (exec/register-base-fn! (keyword base-name) impl)
-    (let [base (setup/create-base-fn! storage base-name :any)]
-      (setup/create-composed-fn! storage (str "t-" suffix) (:id base)))))
+  (:composed (install-function! storage (str "test-runs-base-" suffix)
+                                (str "t-" suffix) {} :int #{} impl)))
 
 
 (defn- native-statuses-by-name
@@ -2528,10 +2344,8 @@
         helper (make-noarg-fn! storage "helper" (fn [_ _] 1))
         _ (sp/update-entity storage :fn (:id helper) {:name "_t-helper"})
         {unrunnable :composed} (make-pure-add-fn! storage "unrun")
-        ;; ctx AFTER the register-base-fn! calls — default-registry-ctx
-        ;; snapshots the registry. :pg-storage carries the raw pool for
-        ;; latest-statuses, same handle apply-execute's stats-ctx uses.
-        c (-> (setup/default-registry-ctx storage)
+        ;; Snapshot the declarations after installing all test functions.
+        c (-> (execution-context storage)
               (assoc :pg-storage @shared-storage))]
     (sp/update-entity storage :fn (:id passing) {:namespace-id (:id ns-tests)})
     (sp/update-entity storage :fn (:id failing) {:namespace-id (:id ns-proj-tests)})
@@ -2597,7 +2411,7 @@
   ;; row itself version-pinned.
   (let [storage (create-full-storage)
         {composed :composed} (make-pure-add-fn! storage "reprfnid")
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         result (apply-and-await! c {:fn-id (:id composed)
                                     :args {:a 2 :b 3}
                                     :timeout-ms 5000 :persist? true})
@@ -2618,7 +2432,7 @@
         {b :composed} (make-pure-add-fn! storage "batch-b")
         {gone :composed} (make-pure-add-fn! storage "batch-gone")
         _ (sp/delete-entity storage :fn (:id gone))
-        c (setup/default-registry-ctx storage)
+        c (execution-context storage)
         ids [(:id a) (:id b) (:id gone) (random-uuid)]
         batch (lookup/resolve-fn-version-ids c ids)]
     (is (= (into {} (keep (fn [id] (some->> (lookup/resolve-fn-version-id c id) (vector id)))) ids)
@@ -2635,8 +2449,8 @@
         {composed :composed} (make-pure-add-fn! storage "pre-rename")
         _ (sp/update-entity storage :fn (:id composed) {:name "post-rename-add"})
         pool (:pool @shared-storage)
-        c (assoc (setup/default-registry-ctx storage) :pg-storage @shared-storage)
-        _ (apply-and-await! c {:fn-id (:id composed) :args {:a 1 :b "boom"}
+        c (assoc (execution-context storage) :pg-storage @shared-storage)
+        _ (apply-and-await! c {:fn-id (:id composed) :args {:a 1 :b Long/MAX_VALUE}
                                :timeout-ms 5000 :persist? true})
         name-of (fn [rows] (:fn-name (first (filter #(= (str (:id composed)) (str (:fn-id %))) rows))))]
     (is (= "post-rename-add" (name-of (exec-errors/recent-unresolved-failure-facts c pool nil 7 10))))

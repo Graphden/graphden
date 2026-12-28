@@ -17,7 +17,6 @@
     [graphden.input.rows :as rows]
     [graphden.input.stored-implementations :as implementations]
     [graphden.input.wire-values :as wire-values]
-    [graphden.storage.protocol.core :as sp]
     [graphden.types.check.provenance :as provenance]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator]))
@@ -232,14 +231,12 @@
 
 
 (defn- project-public-input
-  [ctx root project other-slots]
+  [ctx root project]
   (source/with-context-snapshot
     ctx (request/require-storage ctx)
     (fn [storage authorize!]
       (let [ctx (assoc ctx :storage storage)]
-        (if (:input-type-fn-id (sp/read-entity storage :fn root))
-          (project (public-surface ctx storage root authorize!))
-          (other-slots ctx root))))))
+        (project (public-surface ctx storage root authorize!))))))
 
 
 (defn- field-facts
@@ -256,20 +253,20 @@
   "The editor displays the same exposed root fields that Run accepts."
   [ctx root]
   (if root
-    (project-public-input ctx root field-facts lookup/free-arg-facts)
+    (project-public-input ctx root field-facts)
     {:entries [] :via-names {}}))
 
 
 (defn public-free-slots
   "Read the checked public input even when the result cannot cross HTTP."
   [ctx root]
-  (project-public-input ctx root free-slots lookup/free-arg-slot-map))
+  (project-public-input ctx root free-slots))
 
 
 (defn service-blocking-free-args
   "Structured inputs already separate deferred callback inputs from the root."
   [ctx root]
-  (project-public-input ctx root free-slots lookup/service-blocking-free-args))
+  (public-free-slots ctx root))
 
 
 (defn- prepare-run

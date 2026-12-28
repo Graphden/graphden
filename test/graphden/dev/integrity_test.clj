@@ -7,6 +7,7 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.dev.integrity :as integrity]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.access :as access]
     [graphden.storage.protocol.core :as sp]
     [graphden.versioning.storage.core :as vs]))
 
@@ -41,16 +42,9 @@
             _ (setup/attach-slot! storage (:id caller-base) (:id slot-c) 2)
             caller (setup/create-composed-fn! storage "int-caller-use"
                                               (:id caller-base))
-            _ (sp/create-entity storage :binding
-                                {:fn-id (:id caller) :slot-id (:id slot-a)
-                                 :ref-fn-id (:id canonical)})
-            _ (sp/create-entity storage :binding
-                                {:fn-id (:id caller) :slot-id (:id slot-b)
-                                 :ref-fn-id (:id canonical)})
-            stale-ref (sp/create-entity storage :binding
-                                        {:fn-id (:id caller)
-                                         :slot-id (:id slot-c)
-                                         :ref-fn-id (:id stale)})]
+            _ (setup/bind-ref! storage (:id caller) (:id slot-a) (:id canonical))
+            _ (setup/bind-ref! storage (:id caller) (:id slot-b) (:id canonical))
+            stale-ref (setup/bind-ref! storage (:id caller) (:id slot-c) (:id stale))]
         (testing "detect: the twin group is found with majority-canonical"
           (let [[grp :as groups] (integrity/stale-identities storage)]
             (is (= 1 (count groups)))
@@ -58,7 +52,7 @@
             (is (= [(:id stale)] (mapv :id (:extras grp))))))
         (testing "detect: the stale ref is flagged"
           (let [d (integrity/dangling-refs storage)]
-            (is (some #(and (= :binding (:entity %))
+            (is (some #(and (= :input-binding (:entity %))
                             (= (:id stale-ref) (:id %))
                             (= :stale-extra (:kind %)))
                       d))))
@@ -69,12 +63,12 @@
             (is (pos? (:removed r)))
             (is (pos? (:repointed r)))
             (is (= (:id stale)
-                   (:ref-fn-id (sp/read-entity storage :binding
+                   (:ref-fn-id (sp/read-entity storage :input-binding
                                                (:id stale-ref)))))))
         (testing "repair repoints the ref and removes the extra's subgraph"
           (integrity/repair-stale-identities! storage {:dry-run? false})
           (is (= (:id canonical)
-                 (:ref-fn-id (sp/read-entity storage :binding
+                 (:ref-fn-id (sp/read-entity storage :input-binding
                                              (:id stale-ref)))))
           (is (empty? (integrity/stale-identities storage))
               "post-repair the graph is clean")
@@ -92,39 +86,30 @@
   (let [base (setup/create-test-storage)]
     (try
       (let [storage (vs/wrap-with-versioning base "main")
-            canonical (sp/create-entity base :fn
+            canonical (sp/create-entity storage :fn
                                         {:id (random-uuid) :name "vfn"
                                          :parent-ids []})
-            stale (sp/create-entity base :fn
-                                    {:id (random-uuid) :name "vfn"
+            stale (sp/create-entity storage :fn
+                                    {:id (random-uuid) :name "other-vfn"
                                      :parent-ids []})
-            owner-base (setup/create-base-fn! base "v-owner")
-            slot (setup/create-slot! base "s" :int)
-            _ (setup/attach-slot! base (:id owner-base) (:id slot) 0)
-            caller (setup/create-composed-fn! base "v-caller"
+            owner-base (setup/create-base-fn! storage "v-owner")
+            slot (setup/create-slot! storage "s" :int)
+            _ (setup/attach-slot! storage (:id owner-base) (:id slot) 0)
+            caller (setup/create-composed-fn! storage "v-caller"
                                               (:id owner-base))
             ;; identity binding at the canonical…
-            bind (sp/create-entity storage :binding
-                                   {:fn-id (:id caller) :slot-id (:id slot)
-                                    :ref-fn-id (:id canonical)})
+            bind (setup/bind-ref! storage (:id caller) (:id slot) (:id canonical))
             ;; …but a BRANCH's version row overrides the ref to the
             ;; STALE row (the diverging-branch shape).
-            branch (sp/create-entity base :branch
-                                     {:id (random-uuid) :name "feat"
-                                      :created-at (java.time.Instant/now)
-                                      :base-branch-id
-                                      (:branch-id storage)})
-            _ (sp/create-entity base :binding-version
-                                {:id (random-uuid)
-                                 :binding-id (:id bind)
-                                 :branch-id (:id branch)
-                                 :created-at (java.time.Instant/now)
-                                 :fn-id (:id caller) :slot-id (:id slot)
-                                 :ref-fn-id (:id stale)})]
+            branch (vs/create-branch! storage "feat")
+            child (vs/->VersionedStorage base (:id branch))]
+        (access/with-binding-write (:id caller) (:id bind)
+                                   #(sp/update-entity child :input-binding (:id bind) {:ref-fn-id (:id stale)}))
+        (sp/update-entity base :fn (:id stale) {:name "vfn"})
         (integrity/repair-stale-identities! storage {:dry-run? false})
         (testing "the branch's version row is repointed too"
-          (let [bv (first (sp/query-entities base :binding-version
-                                             {:binding-id (:id bind)
+          (let [bv (first (sp/query-entities base :input-binding-version
+                                             {:input-binding-id (:id bind)
                                               :branch-id (:id branch)}))]
             (is (= (:id canonical) (:ref-fn-id bv)))))
         (testing "the extra and its version rows are gone"
@@ -139,10 +124,10 @@
     (try
       (let [;; orphan slot: no fn-slot junction
             _orphan-slot (setup/create-slot! storage "unused" :int)
-            ;; orphan anon: _anon- name, nothing references it
+            ;; an unreferenced anonymous shape
             _orphan-anon (sp/create-entity storage :fn
                                            {:id (random-uuid)
-                                            :name "_anon-deadbeef"
+                                            :anonymous-hash "deadbeef"
                                             :parent-ids []})
             rep (integrity/report storage)]
         (is (pos? (get-in rep [:summary :orphan-slots])))

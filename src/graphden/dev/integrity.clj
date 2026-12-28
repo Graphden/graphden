@@ -12,15 +12,15 @@
                            (namespace-id, name); the extras are
                            ns-move / rename / delete-recreate orphans.
      :dangling-refs      — binding.ref-fn-id / type-override-fn-id,
-                           binding-list-item.ref-fn-id, slot.type-fn-id,
+                           fn.input-type-fn-id, slot.type-fn-id,
                            fn.{base,element,return-type}-fn-id and
                            parent-ids pointing at a STALE extra or at
                            no row at all.
      :orphan-versions    — *-version rows whose identity row is gone,
                            or whose :branch-id has no :branch row
                            (delete-branch! children-refusal leftovers).
-     :orphan-anons       — anonymous fn rows (:anonymous-hash set or
-                           _anon- name) with zero inbound refs —
+     :orphan-anons       — anonymous fn rows (:anonymous-hash set)
+                           with zero inbound refs —
                            pre-ns-salt leftovers accumulate here.
      :orphan-slots       — :slot rows no :fn-slot references (slots
                            are deliberately never reconciled; inert
@@ -36,7 +36,6 @@
      (report storage)              ;; full detect map
      (repair-stale-identities! storage {:dry-run? true})"
   (:require
-    [clojure.string :as str]
     [clojure.tools.logging :as log]
     [graphden.storage.protocol.core :as sp]
     [graphden.versioning.identity-repair :as idrepair]))
@@ -62,9 +61,7 @@
 (defn stale-identities
   "Groups of same-(namespace-id, name) :fn rows. Returns
    `[{:namespace-id … :name … :canonical row :extras [row …]} …]` —
-   canonical = the row the most live refs point at (ties: the row with
-   the most recent version activity wins, else arbitrary-but-stable by
-   id). Anonymous rows (nil :name) are excluded — dedup by
+   canonical = the row the most live refs point at (ties are resolved by id). Anonymous rows (nil :name) are excluded — dedup by
    :anonymous-hash is their identity, not the name."
   [storage]
   (let [fns (remove #(nil? (:name %)) (all-rows storage :fn))
@@ -74,18 +71,17 @@
         inbound (volatile! {})
         count! (fn [id] (when id (vswap! inbound update id (fnil inc 0))))]
     (when (seq dups)
-      (doseq [b (all-rows storage :binding)]
+      (doseq [b (all-rows storage :input-binding)]
         (count! (:ref-fn-id b))
         (count! (:type-override-fn-id b))
         (count! (:resolver-fn-id b)))
-      (doseq [i (all-rows storage :binding-list-item)]
-        (count! (:ref-fn-id i)))
       (doseq [s (all-rows storage :slot)]
         (count! (:type-fn-id s)))
       (doseq [f fns]
         (doseq [p (:parent-ids f)] (count! p))
         (count! (:base-fn-id f))
         (count! (:element-fn-id f))
+        (count! (:input-type-fn-id f))
         (count! (:return-type-fn-id f))))
     (mapv (fn [[[ns-id nm] rows]]
             (let [ranked (sort-by (fn [r]
@@ -117,15 +113,11 @@
                           :missing)}))]
      (vec
        (concat
-         (for [b (all-rows storage :binding)
+         (for [b (all-rows storage :input-binding)
                [f t] [[:ref-fn-id (:ref-fn-id b)]
                       [:type-override-fn-id (:type-override-fn-id b)]
                       [:resolver-fn-id (:resolver-fn-id b)]]
-               :let [d (hit :binding b f t)]
-               :when d]
-           d)
-         (for [i (all-rows storage :binding-list-item)
-               :let [d (hit :binding-list-item i :ref-fn-id (:ref-fn-id i))]
+               :let [d (hit :input-binding b f t)]
                :when d]
            d)
          (for [s (all-rows storage :slot)
@@ -136,6 +128,7 @@
                [fld t] (concat (map (fn [p] [:parent-ids p]) (:parent-ids f))
                                [[:base-fn-id (:base-fn-id f)]
                                 [:element-fn-id (:element-fn-id f)]
+                                [:input-type-fn-id (:input-type-fn-id f)]
                                 [:return-type-fn-id (:return-type-fn-id f)]])
                :let [d (hit :fn f fld t)]
                :when d]
@@ -160,10 +153,8 @@
                         :when reason]
                     {:entity ventity :id (:id v) :reason reason})))]
     (vec (concat (check :fn-version :fn-id :fn)
-                 (check :binding-version :binding-id :binding)
-                 (check :fn-slot-version :fn-slot-id :fn-slot)
-                 (check :binding-list-item-version :item-id
-                        :binding-list-item)))))
+                 (check :input-binding-version :input-binding-id :input-binding)
+                 (check :fn-slot-version :fn-slot-id :fn-slot)))))
 
 
 (defn orphan-anons
@@ -172,20 +163,19 @@
   [storage]
   (let [inbound (volatile! #{})
         mark! (fn [id] (when id (vswap! inbound conj id)))]
-    (doseq [b (all-rows storage :binding)]
+    (doseq [b (all-rows storage :input-binding)]
       (mark! (:ref-fn-id b))
       (mark! (:type-override-fn-id b))
       (mark! (:resolver-fn-id b)))
-    (doseq [i (all-rows storage :binding-list-item)] (mark! (:ref-fn-id i)))
     (doseq [s (all-rows storage :slot)] (mark! (:type-fn-id s)))
     (doseq [f (all-rows storage :fn)]
       (doseq [p (:parent-ids f)] (mark! p))
       (mark! (:base-fn-id f))
       (mark! (:element-fn-id f))
+      (mark! (:input-type-fn-id f))
       (mark! (:return-type-fn-id f)))
     (vec (for [f (all-rows storage :fn)
-               :when (and (or (:anonymous-hash f)
-                              (some-> (:name f) (str/starts-with? "_anon-")))
+               :when (and (:anonymous-hash f)
                           (not (contains? @inbound (:id f))))]
            {:id (:id f) :name (:name f)
             :anonymous-hash (:anonymous-hash f)}))))
@@ -209,12 +199,10 @@
         inbound (volatile! {})
         count! (fn [id] (when id (vswap! inbound update id (fnil inc 0))))]
     (when (seq dups)
-      (doseq [b (all-rows storage :binding)]
+      (doseq [b (all-rows storage :input-binding)]
         (count! (:ref-fn-id b))
         (count! (:type-override-fn-id b))
         (count! (:resolver-fn-id b)))
-      (doseq [i (all-rows storage :binding-list-item)]
-        (count! (:ref-fn-id i)))
       (doseq [f fns]
         (doseq [p (:parent-ids f)] (count! p))))
     (mapv (fn [[nm rows]]

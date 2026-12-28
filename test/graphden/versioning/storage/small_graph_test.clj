@@ -1,7 +1,7 @@
 (ns ^:integration graphden.versioning.storage.small-graph-test
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.crud.fn-execution.lookup :as lookup]
+    [graphden.crud.structured-run :as run]
     [graphden.executor.test-setup :as setup]
     [graphden.input.access :as access]
     [graphden.packages.records.ids :as ids]
@@ -105,8 +105,8 @@
     (try
       (sp/upsert-entities (vs/unwrap storage) :fn
                           (mapv (fn [n] {:id (random-uuid) :name (str "unrelated-" n)}) (range 200)))
-      (let [old (measured #(lookup/free-arg-facts ctx root))
-            fresh (measured #(lookup/free-arg-facts hinted root))]
+      (let [old (measured #(run/free-arg-facts ctx root))
+            fresh (measured #(run/free-arg-facts hinted root))]
         (is (= (:result old) (:result fresh)))
         (is (= :input (get-in fresh [:result :entries 0 :ext-name])))
         (is (< (:rows fresh) 40) "Small graph reads stay independent of unrelated identities")
@@ -150,8 +150,8 @@
     (try
       (sp/create-entity storage :fn-slot {:fn-id parent :slot-id source :position 0})
       (sp/create-entity storage :fn-slot {:fn-id child :slot-id view :position 0})
-      (let [expected (lookup/free-arg-facts ctx child)
-            actual (lookup/free-arg-facts hinted child)]
+      (let [expected (run/free-arg-facts ctx child)
+            actual (run/free-arg-facts hinted child)]
         (is (= expected actual))
         (is (= [{:ext-name :visible :slot-id view :optional? false :captured? nil :via nil}]
                (:entries actual))))

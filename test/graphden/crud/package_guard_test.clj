@@ -33,59 +33,25 @@
       (is (false? (pkg-guard/package-owned-fn? storage (random-uuid)))))))
 
 
-(deftest duplicate-binding-is-a-conflict-test
-  "A second binding on the same (fn-id, slot-id) is a CONFLICT, not an
-   internal error. The editor can produce one by double-clicking a
-   placeholder that has not repainted yet; it used to surface as a 500
-   (raw Postgres unique-violation carries no ex-data), which reads as a
-   server fault in logs and alerting."
-  (let [storage (setup/create-test-storage)
-        parent (sp/create-entity storage :fn {:name "dup-parent"})
-        slot (sp/create-entity storage :slot {:name "s" :type-fn-id (:id parent)})
-        child (sp/create-entity storage :fn {:name "dup-child"
-                                             :parent-ids [(:id parent)]})
-        mk (fn []
-             (entities/apply-create-core
-               {:entity-type :binding
-                :type-str "binding"
-                :form-data {}
-                :entity-data {:fn-id (:id child) :slot-id (:id slot)
-                              :value 1 :value-present true}}
-               {:storage storage}))]
-    (testing "the first write lands"
-      (is (some? (:created (mk)))))
-    (testing "the duplicate answers 409, not 500"
-      (let [result (mk)]
-        (is (string? (:error result)))
-        (is (true? (get-in result [:write-rejection :duplicate-key?]))
-            "duplicate (fn-id, slot-id) is a conflict")
-        (is (re-find #"(?i)already exists" (:error result))
-            "and says so in words the editor can show")))))
+(defn- forbidden?
+  [attempt]
+  (try (attempt) false
+       (catch clojure.lang.ExceptionInfo error (= :authz/forbidden (:type (ex-data error))))))
 
 
 (deftest write-and-delete-rejection-test
   (let [storage (setup/create-test-storage)
-        pkg (sp/create-entity storage :fn {:name "pgx-guarded"})
+        pkg (setup/create-base-fn! storage "pgx-guarded")
         pkg-id (:id pkg)
-        _ (owned/record-owned-ids! [pkg-id])
         user (sp/create-entity storage :fn {:name "pgx-mine2"})
-        slot (sp/create-entity storage :slot {:name "s" :type-fn-id pkg-id})
-        pkg-binding (sp/create-entity storage :binding
-                                      {:fn-id pkg-id :slot-id (:id slot)
-                                       :list-append true})
-        pkg-item (sp/create-entity storage :binding-list-item
-                                   {:binding-id (:id pkg-binding)
-                                    :position 0 :value 10})]
-    (testing "binding create/update onto the package fn is rejected"
-      (is (string? (pkg-guard/write-rejection
-                     storage :binding {:fn-id pkg-id :slot-id (:id slot)})))
-      (is (nil? (pkg-guard/write-rejection
-                  storage :binding {:fn-id (:id user) :slot-id (:id slot)}))))
-
-    (testing "list-item write resolves the owner through its binding"
-      (is (string? (pkg-guard/write-rejection
-                     storage :binding-list-item
-                     {:binding-id (:id pkg-binding) :value 11}))))
+        slot (setup/create-slot! storage "sequence" :sequence)
+        _ (setup/attach-slot! storage pkg-id (:id slot) 0)
+        pkg-binding (setup/bind-value! storage pkg-id (:id slot) [10])
+        _ (owned/record-owned-ids! [pkg-id (:input-type-fn-id pkg)])]
+    (testing "input writes follow the owner and its field record"
+      (is (string? (pkg-guard/write-rejection storage :input-binding pkg-binding)))
+      (is (string? (pkg-guard/write-rejection storage :slot slot)))
+      (is (nil? (pkg-guard/write-rejection storage :input-binding (assoc pkg-binding :fn-id (:id user))))))
 
     (testing "a slot write resolves the owner through the fn-slot that declares it"
       ;; `:required` / `:description` on a base-fn's slot surface in every fn
@@ -111,23 +77,17 @@
 
     (testing "delete of the package fn row / its binding family is rejected"
       (is (string? (pkg-guard/delete-rejection storage :fn {:id pkg-id})))
-      (is (string? (pkg-guard/delete-rejection storage :binding pkg-binding)))
-      (is (string? (pkg-guard/delete-rejection storage :binding-list-item pkg-item)))
+      (is (string? (pkg-guard/delete-rejection storage :input-binding pkg-binding)))
       (is (nil? (pkg-guard/delete-rejection storage :fn user)))
       (is (nil? (pkg-guard/delete-rejection storage :ns {:id (random-uuid)}))))
 
     (testing "apply-create-core refuses the write before touching storage"
-      (let [result (entities/apply-create-core
-                     {:entity-type :binding
-                      :type-str "binding"
-                      :form-data {}
-                      :entity-data {:fn-id pkg-id :slot-id (:id slot)}}
-                     {:storage storage})]
-        (is (string? (:error result)))
-        (is (= :package (get-in result [:write-rejection :kind])))
-        (is (= 1 (count (sp/query-entities storage :binding
-                                           {:fn-id pkg-id})))
-            "no second binding row was written")))
+      (doseq [owner [pkg-id (:id user)]]
+        (is (forbidden? #(entities/apply-create-core
+                           {:entity-type :input-binding :type-str "input-binding" :form-data {}
+                            :entity-data {:fn-id owner :target-path [(:id slot)]}}
+                           {:storage storage}))))
+      (is (= 1 (count (sp/query-entities storage :input-binding {:fn-id pkg-id})))))
 
     (testing "renaming / re-describing the package fn itself is refused"
       (is (string? (pkg-guard/write-rejection storage :fn {:id pkg-id})))
@@ -144,13 +104,8 @@
             "the package fn kept its name")))
 
     (testing "apply-update-core refuses touching the package binding"
-      (let [result (entities/apply-update-core
-                     {:entity-type :binding
-                      :type-str "binding"
-                      :id-uuid (:id pkg-binding)
-                      :form-data {}
-                      :entity-data {:terminal true}}
-                     {:storage storage})]
-        (is (string? (:error result)))
-        (is (nil? (:terminal (sp/read-entity storage :binding (:id pkg-binding))))
-            "the row is untouched")))))
+      (is (forbidden? #(entities/apply-update-core
+                         {:entity-type :input-binding :type-str "input-binding" :id-uuid (:id pkg-binding)
+                          :form-data {} :entity-data {:value [11]}}
+                         {:storage storage})))
+      (is (= [10] (:value (sp/read-entity storage :input-binding (:id pkg-binding))))))))

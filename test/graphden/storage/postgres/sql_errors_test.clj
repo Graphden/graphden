@@ -9,12 +9,6 @@
    against the test container (FK setup / raw hard-deletes), not
    stubs.
 
-   ## 2-Entity Schema
-
-   Uses simplified schema:
-   - fn: parent-id=nil for base-fn, parent-id set for composed fn
-   - arg: fn-id (owner), source-id (parent's arg), value/ref-id (data), is-fn (HOF)
-
    Covers:
    - SQL error unique violation
    - SQL error foreign key violation
@@ -25,6 +19,7 @@
    - DDL error tests"
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.executor.test-setup :as inputs]
     [graphden.schema.protocol.protocol :as ds]
     [graphden.storage.postgres.crud :as crud]
     [graphden.storage.postgres.ddl :as ddl]
@@ -121,84 +116,50 @@
 
 
 (deftest sql-error-foreign-key-violation-test
-  ;; The slot/binding model gives us FK relationships out of the box —
-  ;; binding.fn-id → fn.id and binding.slot-id → slot.id. Adding an
-  ;; ALTER TABLE to enforce them at DDL level so a fn-delete that
-  ;; orphans bindings hits a foreign-key-violation.
-  (testing "delete-entity throws wrapped error on foreign key violation"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (sp/initialize storage (setup/make-graph-schema))
-        (setup/seed-primitives! storage)
-        (let [pool (:pool storage)
-              _ (jdbc/execute! pool ["ALTER TABLE \"binding\" ADD CONSTRAINT fk_binding_fn
-                                      FOREIGN KEY (\"fn_id\") REFERENCES \"fn\"(\"id\")"])
-              base-fn (setup/create-base-fn! storage "test")
-              slot-x (setup/create-slot! storage "x" :int)
-              _ (setup/create-fn-slot! storage (:id base-fn) (:id slot-x) 0)
-              _ (setup/create-binding! storage (:id base-fn) (:id slot-x) :value 1)]
-          (try
-            (sp/delete-entity storage :fn (:id base-fn))
-            (is false "Should have thrown foreign key violation")
-            (catch clojure.lang.ExceptionInfo e
-              (is (= :foreign-key-violation (:type (ex-data e))))
-              (is (= :delete-entity (:operation (ex-data e))))
-              (is (some? (:sql-state (ex-data e)))))))
-        (finally
-          (sp/close storage)))))
-
-  (testing "delete-entities throws wrapped error on foreign key violation"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (sp/initialize storage (setup/make-graph-schema))
-        (setup/seed-primitives! storage)
-        (let [pool (:pool storage)
-              _ (jdbc/execute! pool ["ALTER TABLE \"binding\" ADD CONSTRAINT fk_binding_fn
-                                      FOREIGN KEY (\"fn_id\") REFERENCES \"fn\"(\"id\")"])
-              base-fn (setup/create-base-fn! storage "test")
-              slot-x (setup/create-slot! storage "x" :int)
-              _ (setup/create-fn-slot! storage (:id base-fn) (:id slot-x) 0)
-              _ (setup/create-binding! storage (:id base-fn) (:id slot-x) :value 1)]
-          (try
-            (sp/delete-entities storage :fn [(:id base-fn)])
-            (is false "Should have thrown foreign key violation")
-            (catch clojure.lang.ExceptionInfo e
-              (is (= :foreign-key-violation (:type (ex-data e))))
-              (is (= :delete-entities (:operation (ex-data e)))))))
-        (finally
-          (sp/close storage))))))
+  (let [storage (setup/create-test-storage)]
+    (try
+      (sp/initialize storage (setup/make-graph-schema))
+      (setup/seed-primitives! storage)
+      (jdbc/execute! (:pool storage)
+                     ["ALTER TABLE input_binding ADD CONSTRAINT fk_input_owner
+                       FOREIGN KEY (fn_id) REFERENCES fn(id)"])
+      (let [owner (inputs/create-base-fn! storage "test")
+            field (inputs/create-slot! storage "x" :int)
+            id (:id owner)]
+        (inputs/attach-slot! storage id (:id field) 0)
+        (inputs/bind-value! storage id (:id field) 1)
+        (doseq [[operation delete!] [[:delete-entity #(sp/delete-entity storage :fn id)]
+                                     [:delete-entities #(sp/delete-entities storage :fn [id])]]]
+          (testing (name operation)
+            (let [result (try (delete!) nil
+                              (catch clojure.lang.ExceptionInfo error (ex-data error)))]
+              (is (= :foreign-key-violation (:type result)))
+              (is (= operation (:operation result)))
+              (is (= "23503" (:sql-state result)))
+              (is (some? (sp/read-entity storage :fn id)))))))
+      (finally (sp/close storage)))))
 
 
-^:integration
 (deftest ^:integration sql-error-not-found-in-graph-queries-test
-  (testing "resolve-execution-graph handles missing referenced fns gracefully"
-    ;; The graph resolver must not blow up if a binding's :ref-fn-id
-    ;; points at a fn that was hard-deleted (FK bypass via raw SQL).
+  (testing "a dangling input reference leaves the rest of the resolved graph intact"
     (let [storage (setup/create-test-storage)]
       (try
         (sp/initialize storage (setup/make-graph-schema))
         (setup/seed-primitives! storage)
-        (let [pool (:pool storage)
-              base-fn (setup/create-base-fn! storage "identity")
-              slot-x (setup/create-slot! storage "x" :int)
-              _ (setup/create-fn-slot! storage (:id base-fn) (:id slot-x) 0)
-              main-fn (setup/create-composed-fn! storage "main" (:id base-fn))
-              ref-fn (setup/create-composed-fn! storage "ref-target" (:id base-fn))
-              _ (setup/create-binding! storage (:id main-fn) (:id slot-x)
-                                       :ref-fn-id (:id ref-fn))
-              ;; Hard-delete the referenced fn (bypass any FK cascade).
-              _ (jdbc/execute! pool [(str "DELETE FROM \"fn\" WHERE id = '" (:id ref-fn) "'")])
-              graph (sp/resolve-execution-graph storage (:id main-fn))]
-          ;; Resolver reports main + base + base's return-type type-row
-          ;; (a base-fn always carries a `return-type-fn-id`, and that
-          ;; is a reachable edge). The dangling ref is tolerated — its
-          ;; row is gone, so it's simply absent from the resolved set.
-          (is (= 3 (count (:fns graph))))
-          (is (contains? (:fns graph) (:id main-fn)))
-          (is (not (contains? (:fns graph) (:id ref-fn)))))
-        (finally
-          (sp/close storage)))))
-
+        (let [base (inputs/create-base-fn! storage "identity" :int)
+              field (inputs/create-slot! storage "x" :int)
+              _ (inputs/attach-slot! storage (:id base) (:id field) 0)
+              main (inputs/create-composed-fn! storage "main" (:id base))
+              target (inputs/create-composed-fn! storage "ref-target" (:id base))
+              edge (inputs/bind-ref! storage (:id main) (:id field) (:id target))]
+          (jdbc/execute! (:pool storage) ["DELETE FROM fn WHERE id = ?" (:id target)])
+          (let [graph (sp/resolve-execution-graph storage (:id main))]
+            (is (= #{(:id main) (:id base) (:return-type-fn-id base)
+                     (:input-type-fn-id main) (:input-type-fn-id base)}
+                   (set (keys (:fns graph)))))
+            (is (= [(:id edge)] (mapv :id (:input-bindings graph))))
+            (is (= (:id target) (:ref-fn-id (first (:input-bindings graph)))))))
+        (finally (sp/close storage)))))
 
   (testing "read-entities handles SQL errors"
     (let [storage (setup/create-test-storage)
@@ -244,7 +205,7 @@
       (is (instance? SQLException (ex-cause wrapped))))))
 
 
-;; The slot/binding graph traversal goes through the generic
+;; The structured input graph traversal goes through the generic
 ;; protocol-level resolver — its tests live in
 ;; graphden.versioning.storage.core-test (integration).
 
@@ -497,10 +458,11 @@
                         (catch clojure.lang.ExceptionInfo e e))]
             (is (= :not-found (:type (ex-data ex))))))
 
-        (testing "a fn with no bindings resolves to an empty list-items set"
-          (let [base  (setup/create-base-fn! storage "reg-no-bindings")
+        (testing "a function with no expressions still resolves its input descriptor"
+          (let [base  (inputs/create-base-fn! storage "reg-no-bindings")
                 graph (sp/resolve-execution-graph storage (:id base))]
             (is (contains? (:fns graph) (:id base)))
-            (is (empty? (:list-items graph)))))
+            (is (contains? (:fns graph) (:input-type-fn-id base)))
+            (is (= [] (:input-bindings graph)))))
         (finally
           (sp/close storage))))))

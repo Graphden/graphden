@@ -6,6 +6,9 @@
     [clojure.test :refer [deftest is]]
     [graphden.editor.component-config :as component-config]
     [graphden.editor.config-resolution :as config-resolution]
+    [graphden.editor.config-templates :as templates]
+    [graphden.editor.template-compiler :as compiler]
+    [graphden.editor.template-source :as source]
     [graphden.executor.composition.core :as composition]
     [graphden.executor.source-contract :as source-contract]
     [graphden.executor.structural-contracts :as contracts]
@@ -104,9 +107,8 @@
 
 
 (deftest packaged-editor-defaults-reference-all-shared-components-without-copying-bodies
-  (let [{:keys [fns] package-path :namespace} (edn/read-string
-                                                (slurp (io/resource "packages/app/ui-config/fns.edn")))
-        source (graph fns package-path)
+  (let [package-path "app.ui-config"
+        source (graph (filterv #(= package-path (:namespace %)) (templates/interfaces)) package-path)
         actual (component-config/configuration source (ids/fn-id package-path :editor-defaults))
         authored (component-config/manifest-entries source (ids/fn-id package-path :editor-defaults))
         contracts {:account-menu ["app.ui-account-menu" "account-menu" #{:initial :update :view}]
@@ -144,10 +146,18 @@
     (is (not-any? #(contains? (set (mapcat vals (vals actual))) (:id %)) (:fns source)))))
 
 
+(defn- resolver-graph
+  "Compile the protected V2 templates with the same interface compiler as discovery."
+  []
+  (let [{:keys [fns] path :namespace} (source/module "app/ui-config")
+        names #{:editor-resolver :_editor-discovery :_editor-defaults-id
+                :editor-root-resolver :_editor-root-discovery :_editor-root-default-id}]
+    (graph (into [] (comp (filter #(names (:name %))) (map compiler/interface)) fns) path)))
+
+
 (deftest protected-resolver-contract-refuses-source-and-binding-drift
-  (let [{:keys [fns] package-path :namespace} (edn/read-string
-                                                (slurp (io/resource "packages/app/ui-config/fns.edn")))
-        source (graph fns package-path)
+  (let [package-path "app.ui-config"
+        source (resolver-graph)
         owners (set (map #(ids/fn-id package-path %) [:editor-resolver :_editor-discovery :_editor-defaults-id]))
         id (ids/fn-id package-path :editor-resolver)
         resolver (ids/fn-id package-path :editor-resolver)
@@ -175,13 +185,12 @@
 
 
 (deftest packaged-resolver-requires-closed-public-package-source-before-discovery
-  (let [{:keys [fns] package-path :namespace} (edn/read-string
-                                                (slurp (io/resource "packages/app/ui-config/fns.edn")))
+  (let [package-path "app.ui-config"
         app-id (random-uuid)
         config-id (random-uuid)
         namespaces [{:id app-id :name "app" :parent-id nil}
                     {:id config-id :name "ui-config" :parent-id app-id}]
-        source (update (graph fns package-path) :fns
+        source (update (resolver-graph) :fns
                        #(mapv (fn [row]
                                 (if (= package-path (:namespace-id row)) (assoc row :namespace-id config-id) row)) %))
         snapshot {:graph source :namespaces namespaces}
@@ -210,13 +219,12 @@
 
 
 (deftest graph-bound-root-resolver-has-a-closed-public-source
-  (let [{:keys [fns] package-path :namespace} (edn/read-string
-                                                (slurp (io/resource "packages/app/ui-config/fns.edn")))
+  (let [package-path "app.ui-config"
         app-id (random-uuid)
         config-id (random-uuid)
         namespaces [{:id app-id :name "app" :parent-id nil}
                     {:id config-id :name "ui-config" :parent-id app-id}]
-        source (update (graph fns package-path) :fns
+        source (update (resolver-graph) :fns
                        #(mapv (fn [row]
                                 (if (= package-path (:namespace-id row)) (assoc row :namespace-id config-id) row)) %))
         snapshot {:graph source :namespaces namespaces}

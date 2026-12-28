@@ -8,7 +8,7 @@
    Sibling of `cron-schedule-service-test` (one cron trigger)."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.crud.fn-execution.lookup :as lookup]
+    [graphden.crud.structured-run :as run]
     [graphden.executor.registry.interface :as registry]
     [graphden.integration.test-helpers :as ith]
     [graphden.services.reconciler :as recon]
@@ -101,7 +101,7 @@
                                            :restart-policy :always})
             running (atom {})]
         (testing "the trigger list is service-eligible: nothing blocks starting it"
-          (is (empty? (lookup/service-blocking-free-args context (:id jobs)))))
+          (is (empty? (run/service-blocking-free-args context (:id jobs)))))
         (testing "reconcile-once! starts the whole trigger set as one service"
           (let [r (recon/reconcile-once! context running)]
             (is (= [(:id service-row)] (:started r)))

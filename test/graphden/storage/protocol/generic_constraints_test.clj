@@ -69,7 +69,7 @@
     (let [storage (setup/create-test-storage)]
       (try
         (let [base   (setup/create-base-fn! storage "gcc-base")
-              slot-x (setup/create-slot! storage "x" (:id base))
+              slot-x (setup/create-slot! storage "x" :any)
               _      (setup/attach-slot! storage (:id base) (:id slot-x) 0)
               a      (setup/create-composed-fn! storage "gcc-cyc-a" (:id base))
               b      (setup/create-composed-fn! storage "gcc-cyc-b" (:id base))
@@ -91,7 +91,7 @@
     (let [storage (setup/create-test-storage)]
       (try
         (let [base   (setup/create-base-fn! storage "gcc-id-base")
-              slot-x (setup/create-slot! storage "x" (:id base))
+              slot-x (setup/create-slot! storage "x" :any)
               slot-s (setup/create-slot! storage "s" :fn-ref)
               _      (setup/attach-slot! storage (:id base) (:id slot-x) 0)
               _      (setup/attach-slot! storage (:id base) (:id slot-s) 1)
@@ -100,10 +100,11 @@
               c      (setup/create-composed-fn! storage "gcc-id-c" (:id base))]
           (setup/bind-ref! storage (:id b) (:id slot-x) (:id c))
           (setup/bind-ref! storage (:id c) (:id slot-s) (:id a))
-          (is (= #{(:id c) (:id base) (:return-type-fn-id base)}
-                 (gc/dependency-closure storage (:id b)))
-              "the closure stops at the identity edge (the base's declared
-               return type-row is a dependency like any other)")
+          (let [closure (gc/dependency-closure storage (:id b))]
+            (is (every? closure [(:id c) (:id base) (:type-fn-id slot-s) (:return-type-fn-id base)
+                                 (:input-type-fn-id base) (:input-type-fn-id b) (:input-type-fn-id c)]))
+            (is (not (contains? closure (:id a))))
+            (is (not (contains? closure (:input-type-fn-id a)))))
           (is (nil? (gc/validate-no-dependency-cycle! storage (:id a) (:id b))))
           ;; The same edge through the CALL slot is the cycle it always was.
           (setup/bind-ref! storage (:id c) (:id slot-x) (:id a))
@@ -120,7 +121,7 @@
     (let [storage (setup/create-test-storage)]
       (try
         (let [base   (setup/create-base-fn! storage "gcc-big-base")
-              slot-x (setup/create-slot! storage "x" (:id base))
+              slot-x (setup/create-slot! storage "x" :any)
               _      (setup/attach-slot! storage (:id base) (:id slot-x) 0)
               n      1100
               fns    (mapv #(setup/create-composed-fn! storage (str "gcc-big-" %) (:id base))
@@ -128,10 +129,12 @@
           ;; A chain f0 → f1 → … → f(n-1) through the call slot.
           (doseq [[from to] (partition 2 1 fns)]
             (setup/bind-ref! storage (:id from) (:id slot-x) (:id to)))
-          (let [closure (gc/dependency-closure storage (:id (first fns)))]
-            (is (= (inc n) (count closure))
-                "every other chain member, the shared base and its return type-row")
-            (is (contains? closure (:id (last fns)))))
+          (let [closure (gc/dependency-closure storage (:id (first fns)))
+                dependencies (into #{(:id base) (:input-type-fn-id base) (:return-type-fn-id base)}
+                                   (concat (map :id (rest fns)) (map :input-type-fn-id fns)))]
+            (is (= (count dependencies) (count closure)))
+            (is (every? closure dependencies)
+                "the full chain includes the input declarations of the root and every callee"))
           (is (nil? (gc/validate-no-dependency-cycle! storage (:id (first fns)) (:id (last fns))))
               "head → tail: the tail depends on nothing but the base")
           (is (= :constraint-violation/dependency-cycle

@@ -17,6 +17,9 @@
   (:require
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.executor.test-setup :as inputs]
+    [graphden.input.access :as access]
+    [graphden.input.rows :as rows]
     [graphden.storage.postgres.test-setup :as setup]
     [graphden.storage.postgres.util :as util]
     [graphden.storage.protocol.config :as sp-config]
@@ -207,27 +210,39 @@
         (finally
           (sp/close storage)))))
 
-  (testing "updating a row with an enum column re-encodes the enum
-            (regression: read-entity decoded override_kind as a bare
-            string, so the full-row UPDATE re-sent it as varchar →
-            \"column override_kind is of type override_kind but
-            expression is of type character varying\")"
+  (testing "a value update preserves the expression kind, address and presence flag"
     (let [storage (setup/create-test-storage)]
       (try
         (sp/initialize storage (setup/make-graph-schema))
         (setup/seed-primitives! storage)
-        (let [base (setup/create-base-fn! storage "ec-base")
-              slot (setup/create-slot! storage "x" :int)
-              _    (setup/create-fn-slot! storage (:id base) (:id slot) 0)
-              bind (setup/create-binding! storage (:id base) (:id slot)
-                                          :value 1)]
-          (sp/update-entity storage :binding (:id bind) {:value 99})
-          (let [reread (sp/read-entity storage :binding (:id bind))]
-            (is (= 99 (:value reread)))
-            (is (nil? (:override-kind reread))
-                "retired column absent from decoded rows (audit-2 2b)")))
-        (finally
-          (sp/close storage))))))
+        (let [owner (inputs/create-base-fn! storage "ec-base")
+              field (inputs/create-slot! storage "x" :int)
+              _ (inputs/attach-slot! storage (:id owner) (:id field) 0)
+              row (inputs/bind-value! storage (:id owner) (:id field) 1)
+              id (:id row)]
+          (access/with-binding-write (:id owner) id #(sp/update-entity storage :input-binding id {:value 99}))
+          (let [saved (rows/normalize (sp/read-entity storage :input-binding id))]
+            (is (= {:id id :fn-id (:id owner) :scope-path [] :target-path [(:id field)]
+                    :expression-kind "value" :value-present true :value 99}
+                   (select-keys saved [:id :fn-id :scope-path :target-path :expression-kind :value-present :value])))))
+        (finally (sp/close storage))))))
+
+
+(deftest updating-a-row-reencodes-an-unchanged-enum
+  (let [storage (setup/create-test-storage)
+        schema (th/make-schema :entity-name :job
+                               :enum-name :job-state :enum-uuid (random-uuid)
+                               :enum-values [{:uuid (random-uuid) :value :active}
+                                             {:uuid (random-uuid) :value :inactive}]
+                               :fields {:state {:uuid (random-uuid) :type :enum :enum-name :job-state}
+                                        :name {:uuid (random-uuid) :type :text}})]
+    (try
+      (sp/initialize storage schema)
+      (let [row (sp/create-entity storage :job {:state :active :name "before"})]
+        (sp/update-entity storage :job (:id row) {:name "after"})
+        (is (= {:state :active :name "after"}
+               (select-keys (sp/read-entity storage :job (:id row)) [:state :name]))))
+      (finally (sp/close storage)))))
 
 
 (deftest crud-delete-entity-test

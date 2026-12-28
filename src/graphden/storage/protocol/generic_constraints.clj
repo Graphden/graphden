@@ -65,6 +65,7 @@
   "Index an `ExecutionGraphResult` for the in-memory dependency walk."
   [g]
   {:fns-by-id (or (:fns g) {})
+   :fields-by-owner (group-by :fn-id (:fn-slots g))
    :input-bindings-by-fn (group-by :fn-id (:input-bindings g))
    :slots-by-id (into {} (map (juxt :id identity)) (:slots g))})
 
@@ -72,6 +73,7 @@
 (defn- merge-index
   [a b]
   {:fns-by-id (merge (:fns-by-id a) (:fns-by-id b))
+   :fields-by-owner (merge (:fields-by-owner a) (:fields-by-owner b))
    :input-bindings-by-fn (merge (:input-bindings-by-fn a) (:input-bindings-by-fn b))
    :slots-by-id (merge (:slots-by-id a) (:slots-by-id b))})
 
@@ -84,7 +86,7 @@
    slot: the target is named, never evaluated) is not a dependency, so
    a cycle that closes only through one is legal — two services may
    each hold the other's identity."
-  [{:keys [fns-by-id input-bindings-by-fn slots-by-id]} fn-id]
+  [{:keys [fns-by-id fields-by-owner input-bindings-by-fn slots-by-id]} fn-id]
   (let [fn-rec (get fns-by-id fn-id)
         bindings (get input-bindings-by-fn fn-id)
         binding-refs (into #{}
@@ -96,10 +98,11 @@
                                             (:resolver-fn-id b)]))
                                  (filter some?))
                            bindings)
+        field-types (keep #(get-in slots-by-id [(:slot-id %) :type-fn-id]) (get fields-by-owner fn-id))
         parent-ids (remove nil? (:parent-ids fn-rec))
         type-refs (keep #(get fn-rec %)
                         [:base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id])]
-    {:ids (reduce into #{} [binding-refs parent-ids type-refs])
+    {:ids (reduce into #{} [binding-refs parent-ids type-refs field-types])
      :constraint-names (some-> fn-rec :constraint constraint-type-ref-names)}))
 
 

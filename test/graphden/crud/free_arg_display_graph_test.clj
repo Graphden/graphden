@@ -1,7 +1,7 @@
 (ns ^:integration ^:serial graphden.crud.free-arg-display-graph-test
   (:require
     [clojure.test :refer [deftest is use-fixtures]]
-    [graphden.crud.fn-execution.lookup :as lookup]
+    [graphden.crud.structured-run :as run]
     [graphden.executor.test-setup :as setup]
     [graphden.packages.records.ids :as ids]
     [graphden.test-infra.installed-stock :as installed]))
@@ -30,7 +30,7 @@
         rows (display target)
         by-name (into {} (map (juxt :name identity)) rows)]
     (is (= #{:coll :key :default} (set (keys by-name))))
-    (is (= (lookup/free-arg-slot-map (:ctx *graph*) target)
+    (is (= (run/public-free-slots (:ctx *graph*) target)
            (into {} (map (juxt :name :slot-id)) rows)))
     (is (true? (get-in by-name [:default :optional?])))
     (is (false? (get-in by-name [:coll :optional?])))
@@ -39,7 +39,7 @@
   (let [rows (display nil)]
     (is (= [] rows))
     (is (vector? rows)))
-  (is (= {:entries [] :via-names {}} (lookup/free-arg-facts {} nil))))
+  (is (= {:entries [] :via-names {}} (run/free-arg-facts {} nil))))
 
 
 (deftest captures-display-the-target-name-and-bound-inputs-disappear-test
@@ -65,7 +65,7 @@
 
 (deftest display-joins-one-fact-batch-with-explicit-false-flags-test
   (let [slot (random-uuid) target (random-uuid) calls (atom 0)]
-    (with-redefs [lookup/free-arg-facts
+    (with-redefs [run/free-arg-facts
                   (fn [_ _]
                     (swap! calls inc)
                     {:entries [{:ext-name :outer :slot-id slot :optional? true

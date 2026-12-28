@@ -167,12 +167,10 @@
   [ctx parsed stored-row]
   (if stored-row
     (or (type-error-rejection (request/require-storage ctx) stored-row)
-        (if (:input-type-fn-id stored-row)
-          (let [plan (try (structured/plan ctx (:id stored-row) (:args parsed))
-                          (catch clojure.lang.ExceptionInfo error (structured/rejection error)))]
-            (if (= :rejected (:status plan)) plan
-                (apply-execute* ctx parsed stored-row plan)))
-          (apply-execute* ctx parsed stored-row nil)))
+        (let [plan (try (structured/plan ctx (:id stored-row) (:args parsed))
+                        (catch clojure.lang.ExceptionInfo error (structured/rejection error)))]
+          (if (= :rejected (:status plan)) plan
+              (apply-execute* ctx parsed stored-row plan))))
     {:ok false :status :rejected :http-status 404 :error "Function not found"
      :error-data {:reason :fn-not-found}}))
 
@@ -204,11 +202,8 @@
   "The body of `execution-plan`, under its graph-load scope."
   [ctx parsed fn-row structured]
   (let [fn-id (:id fn-row)
-        ;; Cached: this call was ~1.3–1.9 s uncached and runs once per
-        ;; request. Safe here because /api/execute runs after CRUD writes
-        ;; (which invalidate), never during one. See lookup ns.
-        free-slots (if structured (:free-slots structured) (lookup/free-arg-slot-map-cached ctx fn-id))
-        declared-eff (if structured (not-empty (:declared-effects structured)) (persist/declared-effects-of fn-id))
+        free-slots (:free-slots structured)
+        declared-eff (not-empty (:declared-effects structured))
         org (tc/current-org)
         storage (request/require-storage ctx)
         policy-effects (if (= org tc/public-org)
@@ -217,12 +212,10 @@
                            (if-some [caller (:allowed-effects ctx)]
                              (set/intersection (set caller) organization-effects)
                              organization-effects)))
-        allowed-effects (if structured
-                          (if (some? policy-effects)
-                            (set/intersection (:declared-effects structured) (set policy-effects))
-                            (:declared-effects structured))
-                          policy-effects)]
-    {:storage storage :literal-args? (some? structured)
+        allowed-effects (if (some? policy-effects)
+                          (set/intersection (:declared-effects structured) (set policy-effects))
+                          (:declared-effects structured))]
+    {:storage storage
      ;; Which branch's view submitted the run — stamped on the persisted
      ;; row so the Errors panel can scope failures per branch-chain.
      :branch-id (vs/current-branch-id storage)
@@ -235,15 +228,10 @@
      ;; through `:pg-query` (a `:raw-sql`-recording base-fn) which must not
      ;; be gated. A checked structured invocation also caps the worker
      ;; at the effect set of its frozen plan.
-     :exec-ctx (cond-> ctx
-                 (some? allowed-effects) (assoc :allowed-effects allowed-effects)
-                 structured (assoc ::cr/named-root [fn-id (:invoke structured)]))
+     :exec-ctx (assoc ctx :allowed-effects allowed-effects ::cr/named-root [fn-id (:invoke structured)])
      :fn-id fn-id
-     :fn-version-id (if structured (:fn-version-id structured) (lookup/resolve-fn-version-id ctx fn-id))
-     ;; The run's content anchor — the hash of everything it can reach,
-     ;; stamped on the row beside the root's version id. Cached per
-     ;; graph epoch like `free-slots`.
-     :graph-hash (if structured (:graph-hash structured) (lookup/graph-hash-cached ctx fn-id))
+     :fn-version-id (:fn-version-id structured)
+     :graph-hash (:graph-hash structured)
      :free-slots free-slots
      :declared-eff declared-eff
      :org org
@@ -251,15 +239,7 @@
      ;; effects — an effectful run must leave a row even if it outlives the
      ;; inline window.
      :persist? (or (:persist? parsed) (seq declared-eff))
-     :executor-args (if structured (:args parsed)
-                        (into {}
-                              (keep (fn [[k v]]
-                                      (when (contains? free-slots (keyword k))
-                                        [(keyword k)
-                                         (if (persist/ref-arg? v)
-                                           (persist/parse-ref-fn-id v)
-                                           v)])))
-                              (:args parsed)))
+     :executor-args (:args parsed)
      :cancel-flag (atom false)
      ;; Rollup context (Phase C1): raw pool + org + submit time — threaded
      ;; to every terminal transition so `usage-stat` counts each run once,
@@ -303,14 +283,14 @@
    `release` is idempotent, so the task's own release when the work ends
    (`persist/release-on-done-task`) re-calling it is a no-op."
   [{:keys [storage exec-ctx fn-id fn-version-id free-slots declared-eff
-           executor-args cancel-flag persist? branch-id graph-hash literal-args?]}
+           executor-args cancel-flag persist? branch-id graph-hash]}
    parsed release]
   (try
     (let [row (when persist?
                 (persist/create-pending-with-args!
                   storage fn-version-id declared-eff
                   (:user-id parsed) (:args parsed) free-slots branch-id
-                  {:graph-hash graph-hash ::persist/literal-args? literal-args?}))]
+                  {:graph-hash graph-hash ::persist/literal-args? true}))]
       (try
         (let [[fut trace path-trace]
               (persist/run-future exec-ctx fn-id executor-args cancel-flag release
@@ -352,7 +332,7 @@
    terminal state SYNCHRONOUSLY so a GET by id right after is already
    consistent."
   [{:keys [storage fn-id declared-eff stats-ctx fn-version-id free-slots
-           persist? cancel-flag branch-id graph-hash literal-args?]}
+           persist? cancel-flag branch-id graph-hash]}
    parsed {:keys [row fut trace path-trace]}]
   (let [result (try (java.util.concurrent.Future/.get
                       fut (long (:timeout-ms parsed))
@@ -384,7 +364,7 @@
       (let [r (persist/create-pending-with-args!
                 storage fn-version-id declared-eff
                 (:user-id parsed) (:args parsed) free-slots branch-id
-                {:graph-hash graph-hash ::persist/literal-args? literal-args?})]
+                {:graph-hash graph-hash ::persist/literal-args? true})]
         (persist/register-future! (:id r) fut cancel-flag)
         (persist/record-completion! storage (:id r) fn-id fut trace declared-eff stats-ctx path-trace)
         {:status :pending :execution-id (str (:id r))})

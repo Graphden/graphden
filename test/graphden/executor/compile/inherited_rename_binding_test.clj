@@ -21,7 +21,7 @@
    source name."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.crud.fn-execution.lookup :as lookup]
+    [graphden.crud.structured-run :as run]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
@@ -101,8 +101,8 @@
   (testing "the crud (Run-form) surface and the executor surface AGREE on the name"
     ;; The whole point of the contract: one public name, everywhere.
     (is (= #{:body}
-           (set (keys (lookup/free-arg-slot-map harness/*context*
-                                                (harness/fn-id "irs-free"))))
+           (set (keys (run/public-free-slots harness/*context*
+                                             (harness/fn-id "irs-free"))))
            (set (cr/free-arg-ext-names harness/*context*
                                        (harness/fn-id "irs-free"))))))
 

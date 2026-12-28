@@ -40,8 +40,9 @@
 
 
 (deftest entity-route-primitives-keep-uri-and-schema-boundaries
-  (is (= {:type-str "binding" :id-str "xyz"}
-         (call :_entity-uri-params {:uri "/api/entities/binding/xyz"})))
+  (is (= {:type-str "input-binding" :id-str "xyz"}
+         (call :_entity-uri-params {:uri "/api/entities/input-binding/xyz"})))
   (is (nil? (call :_entity-uri-params {:uri nil})))
-  (is (= :binding (call :_entity-type-from-string {:type-str "binding"})))
+  (is (= :fn (call :_entity-type-from-string {:type-str "fn"})))
+  (is (nil? (call :_entity-type-from-string {:type-str "input-binding"})))
   (is (nil? (call :_entity-type-from-string {:type-str "unknown"}))))

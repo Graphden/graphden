@@ -10,6 +10,7 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.crud.fn-execution.lookup :as lookup]
     [graphden.crud.fn-execution.persist :as persist]
+    [graphden.crud.structured-run :as run]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
@@ -133,7 +134,7 @@
     (try
       (testing "naming a service lifts neither its free args nor its effects"
         (let [peek-id (records/fn-id nil :e2e-peek)]
-          (is (= {} (lookup/free-arg-slot-map ctx peek-id))
+          (is (= {} (run/public-free-slots ctx peek-id))
               "the listener's :listen-port is not the consumer's free arg")
           (is (= #{:db} (:effects (registry/rich-type-of-id peek-id)))
               "the consumer declares its own :db read, not the listener's :process")))

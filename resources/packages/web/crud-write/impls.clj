@@ -34,14 +34,14 @@
 
 (defbase write-rej
   "Stage-2 write-time validator for create/update entity flows. Wraps
-   `crud.validation/write-rej` which runs the generic cycle / MI /
-   value-override / `:list-closed` rejection chain against the supplied
+   `crud.validation/write-rej` which checks cycles, parent conflicts,
+   constraints and reference integrity against the supplied
    entity row (in the update path, the merged post-write view). Returns
    `{:reason \"…\"}` on rejection or nil when the write is acceptable.
 
    Single-library boundary; the underlying validator composes multiple
    recursive checks against the graph (cycle detection through
-   `binding.ref-fn-id`, MI compatibility against existing parent
+   structured input references, MI compatibility against existing parent
    set, etc.) — a §3.3 algorithm with invariants. Admins can layer
    additional graph-level guards on either side of this call but
    shouldn't try to decompose the cycle-detector itself.

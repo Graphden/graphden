@@ -79,12 +79,6 @@
   (lint-values/entries ctx))
 
 
-(defbase structured-lint-store?
-  []
-  (cr/record-effect! :db)
-  (lint-store/structured-store? ctx))
-
-
 (defbase lint-suppression-change
   [action rule fn-ids]
   (cr/record-effect! :db)
@@ -95,6 +89,5 @@
   {:branch-diagnostics-flat branch-diagnostics-flat
    :branch-lint-raw-findings {:impl branch-lint-raw-findings :taint-propagate? true}
    :_plint-suppressed lint-suppression-entries
-   :_plint-structured-store? structured-lint-store?
    :_plint-change-suppressions {:impl lint-suppression-change :taint-propagate? true}
    :request-capabilities request-capabilities})

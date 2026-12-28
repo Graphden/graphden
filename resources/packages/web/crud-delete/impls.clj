@@ -8,9 +8,12 @@
    dispatchers, sequence ops and the type-API bodies — lives in those
    `src/` namespaces so each base-fn impl stays a minimal primitive."
   (:require
+    [graphden.crud.entities :as entities]
     [graphden.crud.entities.delete-batch :as delete-batch]
     [graphden.crud.fn-execution :as fn-exec]
     [graphden.crud.request :as request]
+    [graphden.crud.types-api :as types-api]
+    [graphden.executor.compile-runtime :as cr]
     [graphden.executor.defbase :refer [defbase]]))
 
 
@@ -47,10 +50,26 @@
   (delete-batch/delete-receipts! ctx receipts))
 
 
+(defbase ref-owner-bindings
+  "Project visible live ref owners for the requested function."
+  [target-fn-id]
+  (cr/record-effect! :db)
+  (types-api/live-input-owners ctx entities/apply-view-impl-filter :ref-fn-id target-fn-id))
+
+
+(defbase resolver-owner-bindings
+  "Project visible live resolver owners for the requested function."
+  [target-fn-id]
+  (cr/record-effect! :db)
+  (types-api/live-input-owners ctx entities/apply-view-impl-filter :resolver-fn-id target-fn-id))
+
+
 ;; The package loader pairs each base-fn declared in this module's
 ;; `fns.edn` with its impl by looking up this map (keyword name -> impl).
 (def impls
   {:_query-param-raw {:impl _query-param-raw :taint-propagate? true}
+   :ref-owner-bindings {:impl ref-owner-bindings :materialized-result? true}
+   :resolver-owner-bindings {:impl resolver-owner-bindings :materialized-result? true}
    :parse-fn-delete-receipts {:impl parse-fn-delete-receipts :taint-propagate? true}
    :delete-fn-receipts {:impl delete-fn-receipts :taint-propagate? true}
    :_entity-uri-params {:impl _entity-uri-params :taint-propagate? true}

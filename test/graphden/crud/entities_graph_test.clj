@@ -16,12 +16,20 @@
     [cheshire.core :as cheshire]
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.auth.provider :as auth]
     [graphden.crud.entities :as entities]
+    [graphden.crud.entities.list :as entity-list]
+    [graphden.crud.structured-input-bind :as bind]
+    [graphden.crud.structured-input-change :as change]
+    [graphden.crud.structured-input-metadata :as metadata]
     [graphden.crud.types-api :as types-api]
     [graphden.executor.context :as ctx]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.authoring-principal :as principal]
+    [graphden.input.rows :as rows]
     [graphden.packages.owned :as owned]
+    [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.graph-harness :as gh :refer [*graph* form-req json-req uniq]]
     [graphden.types.core :as types]
@@ -49,32 +57,36 @@
 
 (defn- via-create
   [request]
-  (setup/via-graph *graph* :process-create-entity request))
+  (let [token (str (random-uuid))
+        context (assoc (:ctx *graph*) :auth-provider (auth/single-token-provider token))
+        request (assoc-in request [:headers "authorization"] (str "Bearer " token))]
+    (principal/with-standalone-request context request
+                                       #(gh/dispatch :entity-create "/:type" :create-entity-handler request))))
 
 
 (defn- via-update
   [request]
-  (setup/via-graph *graph* :process-update-entity request))
+  (gh/dispatch :entity-by-id "/:type/:id" :update-entity-handler request))
 
 
 (defn- via-delete
   [request]
-  (setup/via-graph *graph* :process-delete-entity request))
+  (gh/dispatch :entity-by-id "/:type/:id" :delete-entity-handler request))
 
 
 (defn- via-create-record
   [request]
-  (setup/via-graph *graph* :process-create-record-type request))
+  (-> (gh/dispatch :api-types-record "/record" :types-create-record-handler request) :body (cheshire/parse-string true)))
 
 
 (defn- via-create-list
   [request]
-  (setup/via-graph *graph* :process-create-list-type request))
+  (-> (gh/dispatch :api-types-list "/list" :types-create-list-handler request) :body (cheshire/parse-string true)))
 
 
 (defn- via-update-record
   [request]
-  (setup/via-graph *graph* :process-update-record-type request))
+  (-> (gh/dispatch :api-types-record-update "/record-update" :types-update-record-handler request) :body (cheshire/parse-string true)))
 
 
 ;; ============================================================================
@@ -97,9 +109,8 @@
 (deftest process-create-entity-fn-test
   (testing "form-encoded composed-fn create → 200 + entityCreated"
     (let [storage (:storage *graph*)
-          base-name (uniq "pce-base")
           comp-name (uniq "pce-composed")
-          base (setup/create-base-fn! storage base-name)
+          base (sp/read-entity storage :fn (get-in *graph* [:all-name->id :str-upper]))
           resp (via-create (form-req "/api/entities/fn"
                                      (str "name=" comp-name
                                           "&parent-ids=" (:id base))))]
@@ -108,15 +119,13 @@
                 (sp/query-entities storage :fn {})))))
 
   (testing "the CREATE itself records a platform-child's rich-types entry"
-    ;; Pre-fix only binding/binding-list-item writes ran the
-    ;; post-write type-check, so a freshly-extended child (no
-    ;; bindings yet) had NO registry entry until its first binding
-    ;; write — `fn-return-type` nil, no typed repr, effects unknown.
+    ;; A new child must already have an inferred signature before
+    ;; the editor writes its first input.
     ;; The bare `:fn` create must record it. The parent must be a
     ;; REGISTERED fn (the editor's extend case) — a synthetic test
     ;; base-fn has no registry entry to inherit from.
     (let [storage (:storage *graph*)
-          parent (first (sp/query-entities storage :fn {:name "wrap-custom-script"}))
+          parent (sp/read-entity storage :fn (get-in *graph* [:all-name->id :str-lower]))
           child-name (uniq "pce-fresh")
           resp (via-create (form-req "/api/entities/fn"
                                      (str "name=" child-name
@@ -127,112 +136,39 @@
       (is (some? (registry/rich-type-of-id (:id row)))))))
 
 
-(deftest process-create-entity-binding-test
-  (let [storage (:storage *graph*)
-        base (setup/create-base-fn! storage (uniq "pceb-base"))
-        slot (setup/create-slot! storage "n" :int)
-        _    (setup/attach-slot! storage (:id base) (:id slot) 0)
-        comp-fn (setup/create-composed-fn! storage (uniq "pceb-comp-fn") (:id base))]
-    (testing "form-encoded binding create → 200, binding persisted"
-      (let [resp (via-create (form-req "/api/entities/binding"
-                                       (str "fn-id=" (:id comp-fn)
-                                            "&slot-id=" (:id slot)
-                                            "&value=42&override-kind=fixed")))]
-        (is (= 200 (:status resp)))
-        (is (= 1 (count (sp/query-entities storage :binding
-                                           {:fn-id (:id comp-fn)}))))))
+(deftest structured-input-rename-and-edit-preserve-the-declared-field
+  (let [{:keys [storage ctx all-name->id]} *graph*
+        token (str (random-uuid))
+        parent (get all-name->id :str-upper)
+        field (ids/slot-id parent :string)
+        owner (setup/create-composed-fn! storage (uniq "owner") parent)
+        id (:id owner)]
+    (principal/with-standalone-request
+      (assoc ctx :auth-provider (auth/single-token-provider token))
+      {:headers {"authorization" (str "Bearer " token)}}
+      (fn []
+        (let [rename {:fn-id id :path ["string"] :new-name "renamed"}
+              renamed (metadata/apply! ctx :rename
+                                       (merge rename (select-keys (metadata/preview ctx :rename rename) [:expected-state])))
+              command {:fn-id id :path ["renamed"] :value "before"}
+              created (bind/bind! ctx (merge command (select-keys (bind/preview ctx command) [:expected-state])))
+              binding-id (:binding-id created)
+              read-row #(some-> (sp/read-entity storage :input-binding binding-id) rows/normalize)
+              apply-change (fn [action args]
+                             (let [request (merge {:fn-id id :binding-id binding-id} args)]
+                               (change/apply! ctx action
+                                              (merge request (select-keys (change/preview ctx action request)
+                                                                          [:expected-state :expected-version])))))]
+          (is (:ok renamed))
+          (is (:committed created))
+          (is (= [[field] "before"] ((juxt :target-path :value) (read-row))))
+          (is (:committed (apply-change :edit {:value "after"})))
+          (is (= [[field] "after"] ((juxt :target-path :value) (read-row))))
+          (is (= "string" (:name (sp/read-entity storage :slot field))))
+          (is (:committed (apply-change :remove {})))
+          (is (nil? (read-row)))
+          (is (= ["renamed"] (keep :public-name (sp/query-entities storage :input-binding {:fn-id id})))))))))
 
-    (testing "a binding carrying rename-to also mints the renamed-view slot"
-      (let [base2 (setup/create-base-fn! storage (uniq "pceb-base2"))
-            slot2 (setup/create-slot! storage "orig" :int)
-            _     (setup/attach-slot! storage (:id base2) (:id slot2) 0)
-            comp2 (setup/create-composed-fn! storage (uniq "pceb-comp2") (:id base2))
-            renamed (uniq "renamed-n")
-            resp  (via-create (form-req "/api/entities/binding"
-                                        (str "fn-id=" (:id comp2)
-                                             "&slot-id=" (:id slot2)
-                                             "&value=1&override-kind=fixed"
-                                             "&rename-to=" renamed)))]
-        (is (= 200 (:status resp)))
-        (is (some #(= renamed (:name %))
-                  (sp/query-entities storage :slot {})))))
-
-    (testing "an editor rename reaches the registry under its NEW name"
-      ;; The rename-view slot used to land AFTER the post-write type check,
-      ;; so the checker reconstructed the fn without it and the registry
-      ;; recorded the SOURCE name: a `string → item` rename on a str-upper
-      ;; child never made the fn `(item:a) → …`-shaped, and `map`'s picker
-      ;; never listed it. (`{:as :item}` in fns.edn always did — the sync
-      ;; path sees the rename in the def itself.)
-      (let [su-id    (:fn-id (registry/rich-type-of :str-upper))
-            string-slot (->> (sp/query-entities storage :fn-slot {:fn-id su-id})
-                             (map #(sp/read-entity storage :slot (:slot-id %)))
-                             (filter #(= "string" (:name %)))
-                             first)
-            child-name (uniq "pceb-shout")
-            _ (is (some? su-id) "the bootstrapped graph has str-upper")
-            _ (is (some? string-slot) "and its :string slot")
-            created (via-create (form-req "/api/entities/fn"
-                                          (str "name=" child-name "&parent-ids=" su-id)))
-            child (first (filter #(= child-name (:name %))
-                                 (sp/query-entities storage :fn {})))
-            renamed (via-create (form-req "/api/entities/binding"
-                                          (str "fn-id=" (:id child)
-                                               "&slot-id=" (:id string-slot)
-                                               "&override-kind=fixed"
-                                               "&rename-to=item")))
-            args (some-> (registry/rich-type-of-id (:id child)) :args)]
-        (is (= 200 (:status created)))
-        (is (= 200 (:status renamed)))
-        (is (contains? args :item)
-            (str "the registry records the renamed arg (got " (pr-str args) ")"))
-        (is (not (contains? args :string))
-            "and no longer the declared name it was renamed from")
-        (is (types-api/wire-type-var? "a") "sanity: the wire decoder is loaded")))))
-
-
-(deftest binding-on-a-renamed-view-slot-targets-the-declared-slot-test
-  ;; Within the owner's inheritance chain a renamed view and its declared
-  ;; source are the same reader. Normalize that inherited alias, while
-  ;; preserving views of separate referenced calls (queue lifecycle tests).
-  (let [storage (:storage *graph*)
-        base  (setup/create-base-fn! storage (uniq "rv-base"))
-        slot  (setup/create-slot! storage "content" :text)
-        _     (setup/attach-slot! storage (:id base) (:id slot) 0)
-        owner (setup/create-composed-fn! storage (uniq "rv-owner") (:id base))
-        renamed (uniq "rv-body")
-        _ (via-create (form-req "/api/entities/binding"
-                                (str "fn-id=" (:id owner)
-                                     "&slot-id=" (:id slot)
-                                     "&override-kind=fixed"
-                                     "&rename-to=" renamed)))
-        view (first (filter #(= renamed (:name %))
-                            (sp/query-entities storage :slot {})))
-        child (setup/create-composed-fn! storage (uniq "rv-child") (:id owner))
-        resp (via-create (form-req "/api/entities/binding"
-                                   (str "fn-id=" (:id child)
-                                        "&slot-id=" (:id view)
-                                        "&value=%22hi%22&override-kind=fixed")))]
-    (is (= (:id slot) (:source-slot-id view))
-        "the rename minted a view slot pointing at the declared one")
-    (is (= 200 (:status resp)))
-    (let [rows (sp/query-entities storage :binding {:fn-id (:id child)})]
-      (is (= 1 (count rows)))
-      (is (= (:id slot) (:slot-id (first rows)))
-          "the binding was normalised onto the DECLARED slot, not the view")
-      (let [binding-id (:id (first rows))
-            updated (via-update
-                      (form-req (str "/api/entities/binding/" binding-id)
-                                (str "slot-id=" (:id view) "&value=%22updated%22") :put))]
-        (is (= 200 (:status updated)))
-        (is (= {:slot-id (:id slot) :value "updated"}
-               (select-keys (sp/read-entity storage :binding binding-id) [:slot-id :value]))
-            "A slot update uses the stored owner when the form omits fn-id")))))
-
-
-;; ============================================================================
-;; process-update-entity
-;; ============================================================================
 
 (deftest process-update-entity-test
   (testing "form-encoded ns update → 200, field applied"
@@ -257,25 +193,10 @@
                                      "description=updated-desc" :put))]
       (is (= 200 (:status resp)))
       (is (= "updated-desc"
-             (:description (sp/read-entity storage :fn (:id f)))))))
-
-  (testing "form-encoded binding value update → 200, value applied"
-    ;; exercises the override_kind enum codec round-trip
-    (let [storage (:storage *graph*)
-          base    (setup/create-base-fn! storage (uniq "pue-base"))
-          slot    (setup/create-slot! storage "n" :int)
-          _       (setup/attach-slot! storage (:id base) (:id slot) 0)
-          comp-fn (setup/create-composed-fn! storage (uniq "pue-comp") (:id base))
-          bind    (sp/create-entity storage :binding
-                                    {:fn-id (:id comp-fn) :slot-id (:id slot)
-                                     :value 1})
-          resp    (via-update (form-req (str "/api/entities/binding/" (:id bind))
-                                        "value=99" :put))]
-      (is (= 200 (:status resp)))
-      (is (= 99 (:value (sp/read-entity storage :binding (:id bind))))))))
+             (:description (sp/read-entity storage :fn (:id f))))))))
 
 
-(deftest process-update-entity-slot-and-rename-test
+(deftest process-update-entity-slot-test
   (testing "form-encoded slot update dispatches through parse-slot-from-form"
     (let [storage (:storage *graph*)
           slot (setup/create-slot! storage "n" :int)
@@ -290,28 +211,8 @@
           f (setup/create-base-fn! storage (uniq "puesr-badform"))
           resp (via-update (form-req (str "/api/entities/fn/" (:id f))
                                      "parent-id=not-a-uuid" :put))]
-      (is (= 400 (:status resp)))))
+      (is (= 400 (:status resp))))))
 
-  (testing "a binding update carrying rename-to mints the renamed-view slot"
-    (let [storage (:storage *graph*)
-          base    (setup/create-base-fn! storage (uniq "puesr-base"))
-          slot    (setup/create-slot! storage "orig" :int)
-          _       (setup/attach-slot! storage (:id base) (:id slot) 0)
-          comp-fn (setup/create-composed-fn! storage (uniq "puesr-comp") (:id base))
-          bind    (sp/create-entity storage :binding
-                                    {:fn-id (:id comp-fn) :slot-id (:id slot)
-                                     :value 1})
-          renamed (uniq "renamed-orig")
-          resp    (via-update (form-req (str "/api/entities/binding/" (:id bind))
-                                        (str "value=2&rename-to=" renamed) :put))]
-      (is (= 200 (:status resp)))
-      (is (some #(= renamed (:name %))
-                (sp/query-entities storage :slot {}))))))
-
-
-;; ============================================================================
-;; process-delete-entity
-;; ============================================================================
 
 (deftest process-delete-entity-test
   (testing "deleting an empty namespace → 200"
@@ -358,28 +259,14 @@
           "the delete takes it out of the alias registry"))))
 
 
-(deftest process-delete-entity-fn-binding-test
+(deftest process-delete-entity-fn-test
   (testing "deleting an unreferenced fn → 200, row gone"
     (let [storage (:storage *graph*)
           f    (setup/create-base-fn! storage (uniq "pde-free-fn"))
           resp (via-delete {:uri (str "/api/entities/fn/" (:id f))
                             :request-method :delete})]
       (is (= 200 (:status resp)))
-      (is (nil? (sp/read-entity storage :fn (:id f))))))
-
-  (testing "deleting a binding → 200, row gone"
-    (let [storage (:storage *graph*)
-          base (setup/create-base-fn! storage (uniq "pde-bind-base"))
-          slot (setup/create-slot! storage "n" :int)
-          _    (setup/attach-slot! storage (:id base) (:id slot) 0)
-          comp-fn (setup/create-composed-fn! storage (uniq "pde-bind-comp-fn") (:id base))
-          bind (sp/create-entity storage :binding
-                                 {:fn-id (:id comp-fn) :slot-id (:id slot)
-                                  :value 1})
-          resp (via-delete {:uri (str "/api/entities/binding/" (:id bind))
-                            :request-method :delete})]
-      (is (= 200 (:status resp)))
-      (is (nil? (sp/read-entity storage :binding (:id bind)))))))
+      (is (nil? (sp/read-entity storage :fn (:id f)))))))
 
 
 (deftest delete-guard-counts-only-live-referrers-test
@@ -401,9 +288,7 @@
         slot    (setup/create-slot! storage "v" :any)
         _       (setup/attach-slot! storage (:id base) (:id slot) 0)
         referrer (setup/create-composed-fn! storage (uniq "orph-ref") (:id base))
-        _ (sp/create-entity storage :binding {:fn-id (:id referrer)
-                                              :slot-id (:id slot)
-                                              :ref-fn-id (:id target)})
+        _ (setup/bind-ref! storage (:id referrer) (:id slot) (:id target))
         del (fn [id]
               (:status (via-delete {:uri (str "/api/entities/fn/" id)
                                     :request-method :delete})))]
@@ -415,26 +300,22 @@
       (is (= 200 (del (:id target)))))))
 
 
-(deftest delete-guard-counts-only-live-list-item-referrers-test
-  ;; Same hole one level down: a sequence item's owner is a BINDING, whose
-  ;; owner is a fn. Deleting the host fn orphans both, and the orphaned item
-  ;; kept the fn it pointed at undeletable.
+(deftest delete-guard-counts-live-nested-input-references
   (let [storage (:storage *graph*)
-        target  (setup/create-base-fn! storage (uniq "orph-item-target"))
-        base    (setup/create-base-fn! storage (uniq "orph-item-base"))
-        slot    (setup/create-slot! storage "items" :sequence)
-        _       (setup/attach-slot! storage (:id base) (:id slot) 0)
-        host    (setup/create-composed-fn! storage (uniq "orph-item-host") (:id base))
-        bind    (sp/create-entity storage :binding {:fn-id (:id host)
-                                                    :slot-id (:id slot)
-                                                    :list-append true})
-        _ (sp/create-entity storage :binding-list-item {:binding-id (:id bind)
-                                                        :position 0
-                                                        :ref-fn-id (:id target)})
+        target (setup/create-base-fn! storage (uniq "nested-target"))
+        record (sp/create-entity storage :fn {:name (uniq "nested-input")})
+        field (setup/create-slot! storage "item" :any)
+        _ (setup/attach-slot! storage (:id record) (:id field) 0)
+        base (setup/create-base-fn! storage (uniq "nested-base"))
+        slot (setup/create-slot! storage "items" (:id record))
+        _ (setup/attach-slot! storage (:id base) (:id slot) 0)
+        host (setup/create-composed-fn! storage (uniq "nested-host") (:id base))
+        _ (setup/create-input! storage (:id host) [(:id slot) (:id field)]
+                               {:expression-kind "ref" :ref-fn-id (:id target)})
         del (fn [id]
               (:status (via-delete {:uri (str "/api/entities/fn/" id)
                                     :request-method :delete})))]
-    (testing "a LIVE list item still blocks"
+    (testing "A nested input reference still blocks deletion"
       (is (= 409 (del (:id target)))))
 
     (testing "deleting the host releases the target"
@@ -795,7 +676,7 @@
   ;;
   ;;   POST /api/entities/ns    390 ms  ->  next request  49.6 s
   ;;   POST /api/entities/slot  361 ms  ->  next request  49.8 s
-  ;;   (a seeded :fn or :binding write   ->  next request    12 ms)
+  ;;   (a seeded :fn or :input-binding write   ->  next request    12 ms)
   ;;
   ;; Reads either side of it cost 14 ms. Every type-editing test in the e2e suite
   ;; creates slots, which is why three of those files cost 165 s, 115 s and 114 s
@@ -856,10 +737,10 @@
   "Invoke the /api/graph/entities handler with the given query params and
    parse its JSON body (keywordized)."
   [params]
-  (let [resp (setup/via-graph *graph* :all-entities-handler
-                              {:request-method :get
-                               :uri "/api/graph/entities"
-                               :query-params params})]
+  (let [resp (gh/dispatch :api-entities "/entities" :all-entities-handler
+                          {:request-method :get
+                           :uri "/api/graph/entities"
+                           :query-params params})]
     (cheshire/parse-string (:body resp) true)))
 
 
@@ -943,8 +824,8 @@
       (is (seq (:fns result)))
       (is (every? #(contains? % :role) (:fns result)))
       (is (every? #(not-any? nil? (vals %)) (:fns result)))))
-  (testing "the row callback preserves false, zero and empty values, dropping only nil"
-    (is (= {:flag false :count 0 :name "" :parent-ids [] :extension {:v nil}}
-           (gh/exec-name :_graph-index-row
-                         {:row {:flag false :count 0 :name "" :parent-ids []
-                                :extension {:v nil} :absent nil}})))))
+  (testing "the index supplies its row callback and drops only nil fields"
+    (let [row {:flag false :count 0 :name "" :parent-ids [] :extension {:v nil}}]
+      (with-redefs [entity-list/graph-index-facts
+                    (fn [_] {:fns [(assoc row :absent nil)] :namespaces []})]
+        (is (= [row] (:fns (gh/exec-name :graph-index {}))))))))

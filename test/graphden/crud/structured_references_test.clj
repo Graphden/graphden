@@ -36,7 +36,15 @@
 
                   (query-latest-per-group [_ _ _ _] (unexpected :query-latest-per-group))
 
-                  (query-entities [_ entity _] (case entity :fn fns :slot slots []))
+                  (query-entities
+                    [_ entity where]
+                    (case entity
+                      :fn (if-let [ids (seq (:id where))] (filterv (comp (set ids) :id) fns) fns)
+                      :slot slots
+                      :input-binding (do
+                                       (is (#{{:ref-fn-id target} {:resolver-fn-id target}} where))
+                                       [{:fn-id visible} {:fn-id hidden} {:fn-id (random-uuid)}])
+                      []))
 
 
                   sp/StorageBoundedQuery
@@ -69,6 +77,12 @@
              (set (map (juxt :kind :fn-id :slot-name) (:links facts)))))
       (is (= :reachable (get-in facts [:reachability :state]))))
     (is (= #{:input-of} (set (map :kind (:links (acquire contract))))))
+    (reset! reads [])
+    (let [owners #(types/live-input-owners {:storage storage}
+                                           (fn [g] (listing/strip-impl-of g #{hidden})) % target)]
+      (is (= [{:fn-id visible}] (owners :ref-fn-id)))
+      (is (= [{:fn-id visible}] (owners :resolver-fn-id)))
+      (is (= [#{visible} #{visible}] @reads)))
     (is (identical? snapshot @cache))
     (is (not-any? #(contains? % :value) (view/reference-bindings storage #{visible})))
     (is (true? (pin/in-use? storage #{target})))

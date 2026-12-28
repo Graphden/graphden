@@ -205,7 +205,7 @@
   {:name :_tighten-apply-do-invalidate
    :parent :invalidate-after-write
    :input {:entity-type {:type :text, :description "Entity table name, e.g. `\"fn\"`, `\"binding\"`.", :required true}, :entity-data {:type [:union :null [:map :keyword :any]], :description "The just-written / about-to-be-deleted entity payload (incl. `:id` and any FKs needed for seed derivation).", :required true}}
-   :bind {:entity-data [:ref :web.crud/_tighten-apply-success-result], :entity-type [:value "binding"]}
+   :bind {:entity-data [:ref :web.crud/_tighten-apply-success-result], :entity-type [:value "input-binding"]}
    :public-names {[:entity-data :result] :result}}
 
   {:name :_tighten-apply-ok-response

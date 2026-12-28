@@ -4,7 +4,6 @@
     [graphden.crud.inspector-lint-values :as values]
     [graphden.crud.package-guard :as package-guard]
     [graphden.crud.request :as request]
-    [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.structured-input-bind :as bind]
     [graphden.input.access :as access]
     [graphden.input.authoring-principal :as principal]
@@ -17,12 +16,6 @@
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.versioning.storage.core :as vs]))
-
-
-(defn structured-store?
-  "Use the same installed parent boundary as ordinary child authoring."
-  [ctx]
-  (boolean (authoring/structured-parents? (request/require-storage ctx) [values/const-id])))
 
 
 (defn- constant-input!

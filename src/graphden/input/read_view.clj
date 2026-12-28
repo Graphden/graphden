@@ -53,6 +53,15 @@
     (sp/query-bounded-entities storage :input-binding {:fn-id (vec owners)} remaining)))
 
 
+(defn reference-candidates
+  "Use the branch-resolved reverse index to narrow a standalone read.
+   A source authority requires owner authorization before querying links,
+   so leave selection to the normal visibility pass in that case."
+  [storage field target]
+  (when-not (authority/operations (vs/unwrap storage))
+    (into #{} (keep :fn-id) (sp/query-entities storage :input-binding {field target}))))
+
+
 (defn reference-bindings
   "Project only graph links for the caller's already visible owners. Keep the
    branch and tenant operation of an ordinary source read. A whole-graph

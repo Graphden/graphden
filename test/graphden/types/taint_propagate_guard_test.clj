@@ -94,7 +94,7 @@
     ;; the `suppressed` arg only FILTERS them, never flows through.
     :branch-lint-raw-findings
     ;; The readers have no caller payload. The mutation returns its supplied entry.
-    :_plint-suppressed :_plint-structured-store? :_plint-change-suppressions
+    :_plint-suppressed :_plint-change-suppressions
     ;; IDs, revision and CAS token select stored history. The preview/commit
     ;; enforce source ACL and redact resolver paths; their results are fresh
     ;; server data and do not echo caller argument content.

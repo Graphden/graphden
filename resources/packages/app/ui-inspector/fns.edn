@@ -799,7 +799,7 @@
         :bind {:a [:ref :app.ui-inspector/_inspector-diff-entity], :b [:value "fn-slot"]}
         :public-names {[:a :coll :value :diff] :diff}}
        {:name :_inspector-diff-binding :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
-        :bind {:a [:ref :app.ui-inspector/_inspector-diff-entity], :b [:value "binding"]}
+        :bind {:a [:ref :app.ui-inspector/_inspector-diff-entity], :b [:value "input-binding"]}
         :public-names {[:a :coll :value :diff] :diff}}
        {:name :_inspector-diff-asset :parent :equal? :input {:a {:type :any, :description "Left operand.", :required true}, :b {:type :any, :description "Right operand.", :required true}}
         :bind {:a [:ref :app.ui-inspector/_inspector-diff-entity], :b [:value "resource-override"]}

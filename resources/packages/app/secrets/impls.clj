@@ -5,23 +5,69 @@
   (:require
     [graphden.crud.request :as request]
     [graphden.crud.secrets :as secrets]
+    [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.structured-secret :as structured]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.defbase :refer [defbase]]
+    [graphden.input.read-view :as view]
+    [graphden.packages.owned :as owned]
     [graphden.storage.protocol.core :as sp]
+    [graphden.tenancy.context :as tenancy]
     [graphden.types.core :as types]))
+
+
+(defn- installed-leaf
+  [ctx]
+  (let [storage (request/require-storage ctx)
+        signatures (::owned/native-signatures (meta (:base-fns ctx)))
+        [leaf & others] (for [[id {:keys [tags]}] signatures
+                              :when (contains? tags :secret-shape)
+                              :let [field (authoring/secret-field ctx id)]
+                              :when (and field (:input-type-fn-id (sp/read-entity storage :fn id)))]
+                          {:id id :field field})]
+    (when (empty? others) leaf)))
+
+
+(defbase _secret-leaf-fn-id
+  []
+  (cr/record-effect! :db)
+  (:id (installed-leaf ctx)))
+
+
+(defbase _list-secrets-path-slot-id
+  []
+  (cr/record-effect! :db)
+  (:field (installed-leaf ctx)))
+
+
+(defn- occupied-input
+  "Expose only identity for occupied non-Vault fields, so guards can reject
+   duplicate bindings and rotations without granting access to the value."
+  [storage owner matches?]
+  (when owner
+    (some (fn [row]
+            (when (and (:expression-kind row) (matches? row))
+              (select-keys row [:id :fn-id])))
+          (view/owner-bindings storage owner (tenancy/browser-source-policy storage)))))
 
 
 (defbase _secret-input-at
   [owner-id slot-id]
   (cr/record-effect! :db)
-  (structured/binding-at ctx owner-id slot-id))
+  (or (structured/binding-at ctx owner-id slot-id)
+      (when slot-id
+        (occupied-input (request/require-storage ctx) owner-id
+                        #(and (empty? (:scope-path %)) (= [slot-id] (:target-path %)))))))
 
 
 (defbase _secret-input-by-id
   [binding-id]
   (cr/record-effect! :db)
-  (structured/binding-by-id ctx binding-id))
+  (or (structured/binding-by-id ctx binding-id)
+      (when binding-id
+        (let [storage (request/require-storage ctx)
+              owner (:fn-id (sp/read-entity storage :input-binding binding-id))]
+          (occupied-input storage owner #(= binding-id (:id %)))))))
 
 
 (defbase _delete-secret-input
@@ -95,12 +141,6 @@
                              {:target-kind kind-str :target-id target-id}))))
 
 
-;; --- delete-secret ---
-;; `:_delete-secret-vault-cleanup` (:try over :vault-delete + :log-warn)
-;; and `:_delete-secret-storage-cleanup` (:do over two :delete-entity)
-;; are pure graph compositions in fns.edn — no impls here.
-
-
 (defn- committed-facts-type
   "The Vault payload is consumed, never returned. Preserve taint on the
    parsed envelope, receipt fields, journal and any other arguments."
@@ -112,7 +152,9 @@
 
 
 (def impls
-  {:_secret-input-at _secret-input-at
+  {:_secret-leaf-fn-id _secret-leaf-fn-id
+   :_list-secrets-path-slot-id _list-secrets-path-slot-id
+   :_secret-input-at _secret-input-at
    :_secret-input-by-id _secret-input-by-id
    :_delete-secret-input _delete-secret-input
    :_create-secret-facts     {:impl _create-secret-facts

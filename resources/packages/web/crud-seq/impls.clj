@@ -17,7 +17,7 @@
 
 (defbase pkg-delete-guard-reason
   "Reason string when deleting `row` of `entity-type` would damage a
-   package-synced fn (the fn row itself, or a binding-family row it
+   package-synced fn (the fn row itself, or a structured input row it
    owns); nil when the delete is fine. §3.1 thin wrapper over
    `crud.package-guard/delete-rejection`."
   [entity-type row]
@@ -39,7 +39,7 @@
 
 
 (defbase try-apply-tighten
-  "§3.3 core of tighten-fn-effects: narrows the fn-typed binding's
+  "§3.3 core of tighten-fn-effects: narrows a structured input's
    effective type. Returns `{:status :reason :result}` from
    `tighten-fn-type-impl!` — graph dispatches on `:status`."
   [parsed]

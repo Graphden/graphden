@@ -720,6 +720,28 @@
                 graph)))
 
 
+(defn live-input-owners
+  "Return one owner identity per visible input link in the current branch.
+   Preflight is advisory. The writer separately checks all dependencies."
+  [ctx conceal field target]
+  (if-not target
+    []
+    (let [storage (request/require-storage ctx)
+          candidates (input-view/reference-candidates storage field target)
+          snapshot (if candidates
+                     {:fns (sp/query-entities storage :fn {:id (vec (conj candidates target))})
+                      :bindings []}
+                     (load-graph-entities-uncached storage))
+          graph (usage-graph ctx conceal (assoc snapshot :namespaces (usage-namespaces ctx)))]
+      (if (and (::input-links graph) (some #(= target (:id %)) (:fns graph)))
+        (into []
+              (keep (fn [link]
+                      (when (and (= target (field link)) (not= target (:fn-id link)))
+                        (select-keys link [:fn-id]))))
+              @(::input-links graph))
+        []))))
+
+
 (defn types-usages-facts
   "One concealed snapshot for graph-side incoming-link selection and summaries.
    Shared edge/constraint walks and shortest-path computation stay native.

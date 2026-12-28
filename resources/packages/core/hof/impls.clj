@@ -81,7 +81,15 @@
 
 
 (defbase sort-by-fn [key-fn coll]
-  (vec (sort-by key-fn coll)))
+  ;; A pure key can execute an entire graph. Evaluate it once per item,
+  ;; preserving stable ties and skipping the callback for trivial inputs.
+  (let [items (vec coll)]
+    (if (< (count items) 2)
+      items
+      (->> items
+           (mapv (fn [item] [(key-fn item) item]))
+           (sort-by first)
+           (mapv second)))))
 
 
 (defbase constantly-fn [value _item]

@@ -246,6 +246,16 @@
     (is (= {} (call :group-by {:key-fn even? :coll nil})))))
 
 
+(deftest sort-computes-a-pure-key-once-per-item
+  (let [calls (atom [])
+        key-fn (fn [item] (swap! calls conj item) (second item))
+        items [[:a 2] [:b 1] [:c 2] [:d 1]]]
+    (is (= [[:a 2]] (call :sort-by {:key-fn key-fn :coll [[:a 2]]})))
+    (is (empty? @calls))
+    (is (= [[:b 1] [:d 1] [:a 2] [:c 2]] (call :sort-by {:key-fn key-fn :coll items})))
+    (is (= items @calls))))
+
+
 (deftest sort-by-returns-a-vector-and-takes-a-keyword-key-fn
   (testing "a bare keyword works as the key-fn — keywords are callables"
     (is (= [{:n 1} {:n 2}]

@@ -33,7 +33,28 @@
     [graphden.layout.core :as layout]
     [graphden.layout.data :as data]
     [graphden.layout.graph :as lgraph]
-    [graphden.layout.strip-facts :as strip-facts]))
+    [graphden.layout.strip-facts :as strip-facts]
+    [graphden.packages.owned :as owned]))
+
+
+(defonce ^:private origin-cache (atom nil))
+
+
+(defn- with-function-origins
+  "Annotate only visible rows. Reuse the layout snapshot while both the
+   viewer's graph and the installed declarations remain unchanged."
+  [ctx graph]
+  (let [installed (:fns (or (:stock-source ctx) (:stock-application-source ctx)))
+        generated (::owned/private-fn-ids (meta (:base-fns ctx)))
+        [prior catalog hidden result] @origin-cache]
+    (if (and (identical? graph prior) (identical? catalog installed) (identical? generated hidden))
+      result
+      (let [annotate (fn [{:keys [id anonymous-hash] :as row}]
+                       (assoc row :installed? (contains? installed id)
+                              :anonymous? (or (some? anonymous-hash) (contains? generated id))))
+            result (update graph :fns #(mapv annotate %))]
+        (reset! origin-cache [graph installed generated result])
+        result))))
 
 
 (defn- load-graph-entities
@@ -50,7 +71,7 @@
   ;; own + public rows like every other graph read (`org-visible-slice`).
   (when-not (exec-ctx/cached-graph ctx)
     (cr/record-effect! :db))
-  (lgraph/ensure-synth-args (types-api/cached-or-load-graph ctx)))
+  (with-function-origins ctx (lgraph/ensure-synth-args (types-api/cached-or-load-graph ctx))))
 
 
 (defbase _load-graph-cached
@@ -105,7 +126,7 @@
   (let [root (:root-id parsed)
         ;; The native can also be called directly. Never authorize a DB
         ;; read from a caller-supplied owner or target list.
-        viewer (when (:storage ctx) (types-api/cached-or-load-graph ctx))
+        viewer (when (:storage ctx) (load-graph-entities ctx))
         view (if (and viewer (= (:fns viewer) (:fns graph)))
                (:graph (entity-list/root-input-view ctx graph root))
                graph)]

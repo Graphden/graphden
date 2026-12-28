@@ -716,7 +716,7 @@
 (deftest breaking-changes-graph-matches-native-oracle
   (doseq [[label old new]
           [["empty" [] []]
-           ["private and anonymous names"
+           ["underscore-prefixed names and absent names"
             [{:name :_hidden} {:name :other/_hidden} {:name 'other/_hidden} {} {:name nil}]
             []]
            ["namespace normalization, nil versus empty, and stable string-key order"

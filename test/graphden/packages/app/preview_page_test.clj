@@ -151,8 +151,8 @@
       (is (str/includes? body "has side effects")))
     (testing "cards link to their single-fn preview"
       (is (str/includes? body "/preview?fn-id=")))
-    (testing "_-private components hidden by default, shown with ?all=1"
-      (is (not (str/includes? body "_pvg-priv-comp")))
+    (testing "an authored component can have a leading underscore"
+      (is (str/includes? body "_pvg-priv-comp"))
       (let [all-body (str (:body (*preview* (preview-req "all=1"))))]
         (is (str/includes? all-body "_pvg-priv-comp"))))
     (testing "malformed fn-id still 400s (raw-param distinction)"

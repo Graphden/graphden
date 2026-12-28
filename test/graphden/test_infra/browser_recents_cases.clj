@@ -18,7 +18,7 @@
    {:entry :recents-update :inputs {:state state :event {:kind "toggle-pin" :entry a}}
     :expected {:pins [a b] :trail [a b c a]}}
    {:entry :recents-update :inputs {:state state :event {:kind "push" :entry (assoc a :name "_anon-123")}}
-    :expected state}
+    :expected {:pins [b] :trail [(assoc a :name "_anon-123") b c]}}
    {:entry :recents-update :inputs {:state state :event {:kind "push" :entry (assoc a :name "")}}
     :expected state}
    {:entry :recents-update

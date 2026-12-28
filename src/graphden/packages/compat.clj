@@ -29,7 +29,7 @@
    | `:type-changed`        | a refine / list / union / … type-row's shape differs   |
    | `:dependency-incompatible` | a package dependency left its previous caret range (`incompatible-dependency-bumps`) |
 
-   Private fn-defs (`_`-prefixed) are implementation and never count.
+   Every named declaration in the exported surface participates.
    Additions — a new fn-def, a new OPTIONAL slot, a binding that fills a
    formerly free arg, a WIDER arg type, a NARROWER return type — are
    compatible. Subtyping is `types/subtype?`; a type the checker cannot
@@ -42,15 +42,8 @@
    dependency that jumped outside its previous caret range is reported
    (`incompatible-dependency-bumps`); a platform upgrade is not."
   (:require
-    [clojure.string :as str]
     [graphden.packages.semver :as semver]
     [graphden.types.core :as types]))
-
-
-(defn- public-name?
-  [d]
-  (let [n (some-> (:name d) name)]
-    (and n (not (str/starts-with? n "_")))))
 
 
 (defn- slot-spec
@@ -214,7 +207,7 @@
    compared verbatim."
   [old-fns new-fns]
   (let [key-of (juxt #(some-> (:namespace %) str) :name)
-        index (fn [fns] (into {} (map (juxt key-of identity)) (filter public-name? fns)))
+        index (fn [fns] (into {} (map (juxt key-of identity)) (filter :name fns)))
         old (index old-fns)
         new (index new-fns)]
     (vec

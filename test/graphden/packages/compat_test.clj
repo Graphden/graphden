@@ -31,9 +31,9 @@
                {:name :hello :namespace "pkg" :parent :greet
                 :bind {:who [:value "world"] :suffix [:value "!"]} :configure {[:loud] {:public-name "shout"}}}
                {:name :wave :namespace "pkg" :parent :greet :bind {:who [:value "hi"]}}]]
-      (is (= [] (compat/breaking-changes base new)))))
-  (testing "private fn-defs never count"
-    (is (= [] (compat/breaking-changes base (remove #(= :_helper (:name %)) base))))))
+      (is (= [] (compat/breaking-changes base (conj new (last base)))))))
+  (testing "an underscore is an ordinary part of a name"
+    (is (= [[:fn-removed :_helper nil]] (kinds base (remove #(= :_helper (:name %)) base))))))
 
 
 (deftest removals-and-narrowings-are-breaking

@@ -11,22 +11,24 @@
     [graphden.editor.config-preparation :as preparation]
     [graphden.editor.config-receipts :as receipts]
     [graphden.editor.config-resolution :as resolution]
-    [graphden.editor.config-templates :as templates]
     [graphden.editor.config-undo :as undo]
     [graphden.editor.preference-write :as preferences]
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.browser-source :as source]
-    [graphden.executor.composition.core :as composition]
     [graphden.executor.context :as context]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.source-contract :as source-contract]
+    [graphden.executor.test-setup :as setup]
     [graphden.graph.metadata :as metadata]
+    [graphden.input.access :as access]
+    [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.postgres.crud :as pg-crud]
     [graphden.storage.postgres.util :as pg]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router.epoch :as epoch]
+    [graphden.system.branch-router.recheck :as recheck]
     [graphden.tenancy.context :as tenancy]
     [graphden.test-infra.editor-inputs :as editor-inputs]
     [graphden.test-infra.golden-app :as ga]
@@ -45,31 +47,26 @@
     :canvas-inheritance :canvas-metadata :canvas-type-structure :canvas-bindings})
 
 
+(defn- inherited-child!
+  [storage namespace-row label parent]
+  (let [id (random-uuid)
+        input (:input-type-fn-id (sp/read-entity storage :fn parent))]
+    (binding [access/*package-input-types* {id input}]
+      (sp/create-entity storage :fn {:id id :name (name label) :namespace-id (:id namespace-row)
+                                     :parent-ids [parent] :input-type-fn-id input}))))
+
+
 (defn- create-legacy-record!
   [storage namespace-row menu-view]
-  (let [path (:name namespace-row)
-        interfaces (templates/interfaces)
-        index (fn [value-fn]
-                (reduce (fn [result {:keys [name] path :namespace :as definition}]
-                          (assoc result name (value-fn definition)
-                                 (keyword path (clojure.core/name name)) (value-fn definition)))
-                        {} interfaces))
-        definition {:name :legacy :namespace path :parent :app.ui-components/ui-components
-                    :args {:menu-initial {:ref :app.ui-account-menu/account-menu-initial}
-                           :menu-update {:ref :app.ui-account-menu/account-menu-update}
-                           :menu-view {:ref menu-view}
-                           :picker-view {:ref :app.ui-fn-picker/picker-view}}}
-        records (composition/fn-defs->records
-                  [definition] (merge (ids/primitive-fn-ids) (index #(ids/fn-id (:namespace %) (:name %))))
-                  (index identity))]
-    (doseq [entity [:fn :slot :fn-slot :binding :binding-list-item]
-            row (filter #(= entity (:kind %)) records)]
-      (sp/create-entity storage entity
-                        (cond-> (dissoc row :kind)
-                          (= entity :fn) (assoc :namespace-id (:id namespace-row)))))
-    (let [id (ids/fn-id path :legacy)]
-      (check/check-fn-def! (type-check/reconstruct-fn-def storage id))
-      id)))
+  (let [parent (ids/fn-id "app.ui-components" :ui-components)
+        {:keys [id]} (inherited-child! storage namespace-row :legacy parent)]
+    (doseq [[field target] {:menu-initial :app.ui-account-menu/account-menu-initial
+                            :menu-update :app.ui-account-menu/account-menu-update
+                            :menu-view menu-view
+                            :picker-view :app.ui-fn-picker/picker-view}]
+      (setup/bind-ref! storage id (ids/slot-id parent field) (ids/fn-id (namespace target) (name target))))
+    (type-check/record-input-signature! (:ctx ga/*bootstrap*) id nil)
+    id))
 
 
 (defn- activation-receipt
@@ -95,7 +92,6 @@
 (deftest explorer-optional-diff-preserves-a-stored-pinned-personal-child
   (let [storage (:storage ga/*bootstrap*)
         path (str "pinned-explorer-" (random-uuid))
-        namespace-row (sp/create-entity storage :ns {:name path})
         old-shape (->> (edn/read-string
                          (slurp "test/graphden/lint/explorer_toolbar_pre_dry.edn"))
                        :fns
@@ -108,16 +104,16 @@
                                  current-definitions)
         definition {:name :view :namespace path
                     :parent :app.ui-explorer/_explorer-input-surface
-                    :args {:inputs {:as :inputs :type :_explorer-toolbar-inputs}}}
+                    :configure {[:inputs] {:type :app.ui-explorer/_explorer-toolbar-inputs}}}
         id (ids/fn-id path :view)]
     (is (= old-shape current-shape)
         "The shipped toolbar record keeps the old pinned personal contract")
-    (composition/sync-fns-to-storage! storage [definition] {path (:id namespace-row)})
-    (let [stored (type-check/reconstruct-fn-def storage id)]
-      (is (= :app.ui-explorer/_explorer-toolbar-inputs
-             (get-in stored [:args :inputs :type])))
+    (setup/sync-and-invalidate! (:ctx ga/*bootstrap*) storage [definition])
+    (let [stored (first (map rows/normalize (sp/query-entities storage :input-binding {:fn-id id})))]
+      (is (= (ids/fn-id "app.ui-explorer" :_explorer-toolbar-inputs) (:type-override-fn-id stored)))
+      (is (= "inputs" (:name (sp/read-entity storage :slot (first (:target-path stored))))))
       (is (some? (registry/rich-type-of :app.ui-explorer/_explorer-input-surface)))
-      (is (some? (check/check-fn-def! stored))
+      (is (true? (type-check/record-input-signature! (:ctx ga/*bootstrap*) id nil))
           "The stored old child still passes strict type checking"))
     (is (some? (registry/rich-type-of :app.ui-explorer/_explorer-diff-read)))
     (is (thrown-with-msg?
@@ -143,7 +139,6 @@
 (deftest inspector-optional-compare-preserves-a-stored-pinned-personal-child
   (let [storage (:storage ga/*bootstrap*)
         path (str "pinned-inspector-" (random-uuid))
-        namespace-row (sp/create-entity storage :ns {:name path})
         old-inputs {:selected :bool :name :text :namespace :text :description :text
                     :parents [:list :text] :has-return :bool :narrow :bool :surface :text
                     :usages :_inspector-usages-payload}
@@ -152,15 +147,15 @@
         current-inputs (some #(when (= :_inspector-inputs (:name %)) (:type %)) definitions)
         definition {:name :surface :namespace path
                     :parent :app.ui-inspector/_inspector-surface
-                    :args {:inputs {:as :inputs :type :_inspector-inputs}}}
+                    :configure {[:inputs] {:type :app.ui-inspector/_inspector-inputs}}}
         id (ids/fn-id path :surface)]
     (is (= old-inputs current-inputs)
         "The installed Inspector record is unchanged for explicitly pinned children")
-    (composition/sync-fns-to-storage! storage [definition] {path (:id namespace-row)})
-    (let [stored (type-check/reconstruct-fn-def storage id)]
-      (is (= :app.ui-inspector/_inspector-inputs
-             (get-in stored [:args :inputs :type])))
-      (is (some? (check/check-fn-def! stored))))
+    (setup/sync-and-invalidate! (:ctx ga/*bootstrap*) storage [definition])
+    (let [stored (first (map rows/normalize (sp/query-entities storage :input-binding {:fn-id id})))]
+      (is (= (ids/fn-id "app.ui-inspector" :_inspector-inputs) (:type-override-fn-id stored)))
+      (is (= "inputs" (:name (sp/read-entity storage :slot (first (:target-path stored))))))
+      (is (true? (type-check/record-input-signature! (:ctx ga/*bootstrap*) id nil))))
     (is (some? (registry/rich-type-of :app.ui-inspector/_inspector-diff-read)))
     (is (thrown-with-msg?
           clojure.lang.ExceptionInfo #"(?i)type-check failed"
@@ -170,7 +165,8 @@
         "The optional slot rejects a value outside nullable Inspector Diff")
     (let [view-id (ids/fn-id "app.ui-inspector" :inspector-view)
           authorized (tenancy/browser-source-policy storage)
-          graph (source/collect-manifest storage view-id authorized)
+          graph (binding [source/*installed-inputs* (source/installed-catalog (:ctx ga/*bootstrap*))]
+                  (source/collect-manifest storage view-id authorized))
           namespaces (source/collect-namespaces storage graph)
           policy (snapshot/capture-policy @(registry/active-rich-types-atom))
           plan (snapshot/export-snapshot {:graph graph :namespaces namespaces}
@@ -254,7 +250,7 @@
 (defn- current-configuration
   [storage]
   (let [policy (snapshot/capture-policy @(registry/active-rich-types-atom))]
-    (source/with-snapshot storage #(resolution/capture %1 %2 policy))))
+    (source/with-context-snapshot (:ctx ga/*bootstrap*) storage #(resolution/capture %1 %2 policy))))
 
 
 (deftest reviewed-cleanup-keeps-original-receipts-and-rejects-edits-after-consent
@@ -285,16 +281,16 @@
           (is (= (activation-created-ids result) (set (map :id (:delete review)))))
           (is (not= (:cohort-revision original) (get-in review [:request :cohort-revision])))
           (is (= resolution/defaults-id (get-in review [:restore :id])))
-          (let [external (sp/create-entity storage :fn {:name "kept-caller" :namespace-id (:id home)})
-                binding (sp/create-entity storage :binding
-                                          {:fn-id (:id external) :slot-id (ids/slot-id (ids/fn-id "core.logic" :const) :value)
-                                           :ref-fn-id role-id})]
+          (let [parent (ids/fn-id "core.logic" :const)
+                external (inherited-child! storage home :kept-caller parent)
+                binding (setup/bind-ref! storage (:id external) (ids/slot-id parent :value) role-id)]
             (epoch/seed-watermark! storage)
             (is (= :graph-write/functions-in-use
                    (try (receipts/cleanup-preview! ctx input) nil
                         (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))
             (is (= rows (sp/read-entities storage :fn (:functions result))))
-            (sp/delete-entity storage :binding (:id binding))
+            (access/with-binding-write (:id external) (:id binding)
+                                       #(sp/delete-entity storage :input-binding (:id binding)))
             (sp/delete-entity storage :fn (:id external)))
           (sp/update-entity storage :fn role-id {:description "Edited after visible review"})
           (epoch/seed-watermark! storage)
@@ -411,7 +407,7 @@
           (is (= 6 (count (:functions personalized))))
           (is (= (:id second-home) (:namespace-id child)))
           (is (= [(:entry-id shared)] (:parent-ids child)))
-          (is (empty? (sp/query-entities storage :binding {:fn-id (:id child)})))
+          (is (empty? (sp/query-entities storage :input-binding {:fn-id (:id child)})))
           (is (some? (sp/read-entity storage :fn (:entry-id shared)))))))))
 
 
@@ -421,20 +417,21 @@
         nonce (random-uuid)
         policy (snapshot/capture-policy @(registry/active-rich-types-atom))
         authorize! (tenancy/browser-source-policy storage)]
-    (writer/with-write [storage :graph]
-                       (let [first-plan (preparation/prepared-records storage home {} authorize! policy nonce)
-                             second-plan (preparation/prepared-records storage home {} authorize! policy nonce)]
-                         (is (= (:records first-plan) (:records second-plan)))
-                         (is (= (:id first-plan) (:id second-plan)))
-                         (is (= [(:id first-plan)] (preparation/create-records! storage (:records first-plan))))
-                         (binding [versioned/*tombstone-delete?* true]
-                           (sp/delete-entity storage :fn (:id first-plan)))
-                         (is (nil? (sp/read-entity storage :fn (:id first-plan))))
-                         (is (some? (sp/read-entity (versioned/unwrap storage) :fn (:id first-plan))))
-                         (is (= :identity-collision
-                                (try (preparation/prepared-records storage home {} authorize! policy nonce) nil
-                                     (catch clojure.lang.ExceptionInfo error (:reason (ex-data error))))))
-                         (is (nil? (sp/read-entity storage :fn (:id first-plan))))))))
+    (binding [source/*installed-inputs* (source/installed-catalog ctx)]
+      (writer/with-write [storage :graph]
+                         (let [first-plan (preparation/prepared-records storage home {} authorize! policy nonce)
+                               second-plan (preparation/prepared-records storage home {} authorize! policy nonce)]
+                           (is (= (:records first-plan) (:records second-plan)))
+                           (is (= (:id first-plan) (:id second-plan)))
+                           (is (= [(:id first-plan)] (preparation/create-records! storage (:records first-plan))))
+                           (binding [versioned/*tombstone-delete?* true]
+                             (sp/delete-entity storage :fn (:id first-plan)))
+                           (is (nil? (sp/read-entity storage :fn (:id first-plan))))
+                           (is (some? (sp/read-entity (versioned/unwrap storage) :fn (:id first-plan))))
+                           (is (= :identity-collision
+                                  (try (preparation/prepared-records storage home {} authorize! policy nonce) nil
+                                       (catch clojure.lang.ExceptionInfo error (:reason (ex-data error))))))
+                           (is (nil? (sp/read-entity storage :fn (:id first-plan)))))))))
 
 
 (deftest inherited-personalization-retains-other-groups-and-protects-new-role-body-edits
@@ -453,7 +450,7 @@
         (is (= 6 (count (:functions picker))))
         (is (= [(get-in before [:configuration :fn-picker :view])]
                (:parent-ids (sp/read-entity storage :fn (:entry-id picker)))))
-        (is (empty? (sp/query-entities storage :binding {:fn-id (:entry-id picker)})))
+        (is (empty? (sp/query-entities storage :input-binding {:fn-id (:entry-id picker)})))
         (epoch/seed-watermark! storage)
         (let [current (current-configuration storage)]
           (is (= (:configuration-revision picker) (:revision current)))
@@ -476,9 +473,8 @@
               (is (= (:configuration-revision recents) (:revision current)))
               ;; This changes actual own source of a new role child, while its
               ;; identity metadata and normal terminal manifest view stay equal.
-              (sp/create-entity storage :binding
-                                {:fn-id (:entry-id recents) :slot-id (ids/slot-id (ids/fn-id "core.collections" :zipmap) :keys)
-                                 :value [:styles :tree :hidden] :value-present true})
+              (setup/bind-value! storage (:entry-id recents) (ids/slot-id (ids/fn-id "core.collections" :zipmap) :keys)
+                                 [:styles :tree :hidden])
               (epoch/seed-watermark! storage)
               (is (= (:revision current) (:revision (current-configuration storage))))
               (is (= :stale-configuration
@@ -504,7 +500,7 @@
             child (versioned/switch-branch storage (:id branch))
             child-ctx (context/create-context {:storage child})
             policy (snapshot/capture-policy @(registry/active-rich-types-atom))
-            current (source/with-snapshot child #(resolution/capture %1 %2 policy))
+            current (source/with-context-snapshot (:ctx ga/*bootstrap*) child #(resolution/capture %1 %2 policy))
             input {:selection-id legacy-id :expected-preference {:present false :value nil}
                    :expected-configuration-revision (:revision current)}]
         (epoch/seed-watermark! child)
@@ -527,7 +523,7 @@
                         (catch clojure.lang.ExceptionInfo error (:reason (ex-data error))))))
             (is (= before (sp/query-entities child :fn {:namespace-id (:id home)}))))
           (let [policy (snapshot/capture-policy @(registry/active-rich-types-atom))
-                current (source/with-snapshot child #(resolution/capture %1 %2 policy))
+                current (source/with-context-snapshot (:ctx ga/*bootstrap*) child #(resolution/capture %1 %2 policy))
                 undo-input (activation-receipt result)
                 original-create pg-crud/create-entity
                 deletes (atom 0) denied-renames (atom 0)]
@@ -627,78 +623,76 @@
   (let [ctx (:ctx ga/*bootstrap*)
         policy (snapshot/capture-policy
                  @(or (:rich-types-atom ctx) (registry/active-rich-types-atom)))]
-    (source/with-snapshot
-      (:storage ga/*bootstrap*)
-      (fn [storage authorize!]
-        (let [graph (source/collect-manifest storage resolution/resolver-id authorize!)
-              captured {:graph graph :namespaces (source/collect-namespaces storage graph)}
-              scope {:namespace-path nil :name "editor" :principal-id "anonymous"
-                     :org "public" :branch-id (random-uuid)}
-              capability (metadata/function-lookup storage authorize! scope)
-              selected-reference (resolution/resolve-identity captured scope capability)
-              defaults (source/collect-manifest storage (:id selected-reference) authorize!)
-              default-snapshot {:graph defaults :namespaces (source/collect-namespaces storage defaults)}
-              configuration (config/configuration defaults (:id selected-reference))]
-          (is (= resolution/defaults-id (:id selected-reference)))
-          (is (nil? (validate-with-safe-provenance-diagnostic! storage captured resolution/resolver-id policy)))
-          (is (nil? (validate-with-safe-provenance-diagnostic! storage default-snapshot resolution/defaults-id policy)))
-          (is (= default-component-roles (set (keys configuration)))))))))
+    (source/with-context-snapshot (:ctx ga/*bootstrap*)
+                                  (:storage ga/*bootstrap*)
+                                  (fn [storage authorize!]
+                                    (let [graph (source/collect-manifest storage resolution/resolver-id authorize!)
+                                          captured {:graph graph :namespaces (source/collect-namespaces storage graph)}
+                                          scope {:namespace-path nil :name "editor" :principal-id "anonymous"
+                                                 :org "public" :branch-id (random-uuid)}
+                                          capability (metadata/function-lookup storage authorize! scope)
+                                          selected-reference (resolution/resolve-identity captured scope capability)
+                                          defaults (source/collect-manifest storage (:id selected-reference) authorize!)
+                                          default-snapshot {:graph defaults :namespaces (source/collect-namespaces storage defaults)}
+                                          configuration (config/configuration defaults (:id selected-reference))]
+                                      (is (= resolution/defaults-id (:id selected-reference)))
+                                      (is (nil? (validate-with-safe-provenance-diagnostic! storage captured resolution/resolver-id policy)))
+                                      (is (nil? (validate-with-safe-provenance-diagnostic! storage default-snapshot resolution/defaults-id policy)))
+                                      (is (= default-component-roles (set (keys configuration)))))))))
 
 
 (deftest installed-default-component-bodies-export-from-certified-storage-input
   (let [ctx (:ctx ga/*bootstrap*)
         policy (snapshot/capture-policy
                  @(or (:rich-types-atom ctx) (registry/active-rich-types-atom)))]
-    (source/with-snapshot
-      (:storage ga/*bootstrap*)
-      (fn [storage authorize!]
-        (let [resolved (resolution/capture storage authorize! policy)
-              paths (atom #{})]
-          (doseq [[component entries] (:configuration resolved)]
-            (let [body (source/collect-closure storage (vals entries) authorize!)
-                  captured {:graph body :namespaces (source/collect-namespaces storage body)}
-                  check! check/check-fn-def!
-                  plan (with-redefs [check/check-fn-def!
-                                     (fn [definition]
-                                       (try (check! definition)
-                                            (catch clojure.lang.ExceptionInfo error
-                                              (println "Safe component checker diagnostic"
-                                                       {:component component
-                                                        :checker (select-keys (ex-data error)
-                                                                              [:type :expected :actual :declared :computed])})
-                                              (throw error))))]
-                         (snapshot/export-snapshot captured (:base-fns ctx) entries policy))]
-              (swap! paths into (vals (ns-path/path-map (:namespaces captured))))
-              (is (map? plan) (name component))))
-          ;; Audit the union of the same bounded component exports used by the
-          ;; browser. One artificial all-component closure exceeds its per-call
-          ;; safety limit as UI groups grow.
-          (spit "/tmp/gd-personal-config-default-source-namespaces.edn" (pr-str (sort @paths)))
-          (is (every? #(or (= % "core") (= % "web") (= % "app")
-                           (str/starts-with? % "core.") (= % "web.html")
-                           (str/starts-with? % "app.ui-")) @paths)))))))
+    (source/with-context-snapshot (:ctx ga/*bootstrap*)
+                                  (:storage ga/*bootstrap*)
+                                  (fn [storage authorize!]
+                                    (let [resolved (resolution/capture storage authorize! policy)
+                                          paths (atom #{})]
+                                      (doseq [[component entries] (:configuration resolved)]
+                                        (let [body (source/collect-closure storage (vals entries) authorize!)
+                                              captured {:graph body :namespaces (source/collect-namespaces storage body)}
+                                              check! check/check-fn-def!
+                                              plan (with-redefs [check/check-fn-def!
+                                                                 (fn [definition]
+                                                                   (try (check! definition)
+                                                                        (catch clojure.lang.ExceptionInfo error
+                                                                          (println "Safe component checker diagnostic"
+                                                                                   {:component component
+                                                                                    :checker (select-keys (ex-data error)
+                                                                                                          [:type :expected :actual :declared :computed])})
+                                                                          (throw error))))]
+                                                     (snapshot/export-snapshot captured (:base-fns ctx) entries policy))]
+                                          (swap! paths into (vals (ns-path/path-map (:namespaces captured))))
+                                          (is (map? plan) (name component))))
+                                      ;; Audit the union of the same bounded component exports used by the
+                                      ;; browser. One artificial all-component closure exceeds its per-call
+                                      ;; safety limit as UI groups grow.
+                                      (spit "/tmp/gd-personal-config-default-source-namespaces.edn" (pr-str (sort @paths)))
+                                      (is (every? #(or (= % "core") (= % "web") (= % "app")
+                                                       (str/starts-with? % "core.") (= % "web.html")
+                                                       (str/starts-with? % "app.ui-")) @paths)))))))
 
 
 (deftest actual-personal-editor-child-resolves-with-shared-default-dependencies
   (let [storage (:storage ga/*bootstrap*)
         capture (fn []
                   (let [policy (snapshot/capture-policy @(registry/active-rich-types-atom))]
-                    (source/with-snapshot storage
-                                          (fn [storage authorize!]
-                                            (resolution/capture storage authorize! policy)))))
+                    (source/with-context-snapshot (:ctx ga/*bootstrap*) storage
+                                                  (fn [storage authorize!]
+                                                    (resolution/capture storage authorize! policy)))))
         defaults (capture)
         home (sp/create-entity storage :ns {:name "personal"})
-        editor (sp/create-entity storage :fn
-                                 {:name "editor" :namespace-id (:id home)
-                                  :parent-ids [resolution/defaults-id]})]
-    (check/check-fn-def! (type-check/reconstruct-fn-def storage (:id editor)))
+        editor (inherited-child! storage home :editor resolution/defaults-id)]
+    (recheck/record-imported-fn-types! (:ctx ga/*bootstrap*) (versioned/current-branch-id storage) [(:id editor)])
     (let [personal (capture)]
       (is (= resolution/defaults-id (:id defaults)))
       (is (= (:id editor) (:id personal)))
       (is (= (:configuration defaults) (:configuration personal)))
       (is (not= (:revision defaults) (:revision personal)))
       (is (= [resolution/defaults-id] (:parent-ids (sp/read-entity storage :fn (:id editor)))))
-      (is (empty? (sp/query-entities storage :binding {:fn-id (:id editor)})))
+      (is (empty? (sp/query-entities storage :input-binding {:fn-id (:id editor)})))
       (is (empty? (sp/query-entities storage :fn-slot {:fn-id (:id editor)})))
       (sp/update-entity storage :fn (:id editor) {:description "Personal authored description"})
       (is (not= (:revision personal) (:revision (capture)))))
@@ -727,7 +721,7 @@
         (is (= "editor" (:name root)))
         (is (= (:id home) (:namespace-id root)))
         (is (= [resolution/defaults-id] (:parent-ids root)))
-        (is (empty? (sp/query-entities storage :binding {:fn-id (:id root)})))
+        (is (empty? (sp/query-entities storage :input-binding {:fn-id (:id root)})))
         ;; These direct helper calls bypass HTTP branch-router validation.
         ;; Publication checked the new root; absorb only that completed local
         ;; mutation before simulating the next request.
@@ -735,7 +729,7 @@
         (is (= {:id (:id result) :created false :functions [] :namespaces []}
                (preparation/prepare! ctx {:create true})))
         (let [policy (snapshot/capture-policy @(or (:rich-types-atom ctx) (registry/active-rich-types-atom)))
-              captured (source/with-snapshot storage #(resolution/capture %1 %2 policy))]
+              captured (source/with-context-snapshot (:ctx ga/*bootstrap*) storage #(resolution/capture %1 %2 policy))]
           (is (= (:id result) (:id captured)))
           (is (= default-component-roles (set (keys (:configuration captured))))))))))
 
@@ -753,15 +747,16 @@
                                               :branch-id (str (versioned/current-branch-id storage))}})
         capture (fn []
                   (let [policy (snapshot/capture-policy @(registry/active-rich-types-atom))]
-                    (source/with-snapshot storage #(resolution/capture %1 %2 policy))))]
+                    (source/with-context-snapshot (:ctx ga/*bootstrap*) storage #(resolution/capture %1 %2 policy))))]
     (epoch/seed-watermark! storage)
     (binding [tenancy/*seams-override* (atom (tenancy/seams-isolation-seed))]
       (tenancy/install-personal-namespace-fn!
         (constantly {:namespace-path home-name :source :fixture :isolated? false}))
       (let [result (preparation/prepare! ctx {})
             captured (capture)
-            old-binding (some #(when (= "menu-view" (:name (sp/read-entity storage :slot (:slot-id %)))) %)
-                              (sp/query-entities storage :binding {:fn-id old-id}))]
+            menu-field (ids/slot-id (ids/fn-id "app.ui-components" :ui-components) :menu-view)
+            old-binding (some #(when (and (= [] (:scope-path %)) (= [menu-field] (:target-path %))) %)
+                              (map rows/normalize (sp/query-entities storage :input-binding {:fn-id old-id})))]
         (is (:committed result))
         (is (not= old-id (:id result)))
         (is (not-any? #{old-id} (:functions result)))
@@ -772,9 +767,10 @@
                (get-in captured [:configuration :account-menu :view])))
         (is (sp/read-entity storage :fn old-id))
         (is (some? old-binding))
-        (sp/update-entity storage :binding (:id old-binding)
-                          {:ref-fn-id (ids/fn-id "app.ui-account-menu" :account-menu-view)})
-        (check/check-fn-def! (type-check/reconstruct-fn-def storage old-id))
+        (access/with-binding-write old-id (:id old-binding)
+                                   #(sp/update-entity storage :input-binding (:id old-binding)
+                                                      {:ref-fn-id (ids/fn-id "app.ui-account-menu" :account-menu-view)}))
+        (type-check/record-input-signature! ctx old-id nil)
         (is (= (ids/fn-id "app.ui-account-menu" :account-menu-view)
                (get-in (capture) [:configuration :account-menu :view])))
         (epoch/seed-watermark! storage)
@@ -814,21 +810,19 @@
   (let [ctx (:ctx ga/*bootstrap*) storage (:storage ctx)
         path (str "hint-profile-" (random-uuid))
         home (sp/create-entity storage :ns {:name path})
-        old (sp/create-entity storage :fn {:id (random-uuid) :namespace-id (:id home)
-                                           :name "editor" :parent-ids [resolution/defaults-id]})
+        old (inherited-child! storage home :editor resolution/defaults-id)
         hint (types-api/load-graph-entities-uncached storage)]
     (sp/update-entity storage :fn (:id old) {:name "obsolete-editor"})
-    (let [current (sp/create-entity storage :fn {:id (random-uuid) :namespace-id (:id home)
-                                                 :name "editor" :parent-ids [resolution/defaults-id]})]
-      (check/check-fn-def! (type-check/reconstruct-fn-def storage (:id current)))
+    (let [current (inherited-child! storage home :editor resolution/defaults-id)]
+      (type-check/record-input-signature! ctx (:id current) nil)
       (binding [tenancy/*seams-override* (atom (tenancy/seams-isolation-seed))]
         (tenancy/install-personal-namespace-fn!
           (constantly {:namespace-path path :source :fixture :isolated? false}))
         (let [policy (snapshot/capture-context-policy ctx)
               capture (fn [context guard]
-                        (source/with-snapshot storage
-                                              (fn [fixed authorize!]
-                                                (resolution/capture-for-context context fixed (or guard authorize!) policy))))
+                        (source/with-context-snapshot (:ctx ga/*bootstrap*) storage
+                                                      (fn [fixed authorize!]
+                                                        (resolution/capture-for-context context fixed (or guard authorize!) policy))))
               ordinary (capture (assoc ctx :graph-cache (atom nil)) nil)
               queries (atom [])
               observe (fn [execute]
@@ -839,7 +833,7 @@
                                                    :execute-one! (observe jdbc/execute-one!)}]
                        (capture (assoc ctx :graph-cache (atom hint)) nil))
               obsolete-payload? (fn [query]
-                                  (and (re-find #"(?:FROM|JOIN) (?:public\.)?\"(?:binding|fn_slot)(?:_version)?\"" (first query))
+                                  (and (re-find #"(?:FROM|JOIN) (?:public\.)?\"(?:input_binding|fn_slot)(?:_version)?\"" (first query))
                                        (some #{(:id old)} (rest query))))]
           (is (= (:id current) (:id ordinary) (:id hinted)))
           (is (= (select-keys ordinary [:id :configuration :revision])

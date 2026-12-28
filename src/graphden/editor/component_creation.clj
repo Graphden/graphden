@@ -132,6 +132,10 @@
         selected (when group (selection/capture storage group authorize! policy root))
         parsed (if group (bundle/parse root group (:retained selected) (:legacy selected) (:names selected))
                    (bundle/parse root))
+        ;; Check before declaration expansion indexes rows by identity.
+        _ (when-not (= (count (:records parsed))
+                       (count (into #{} (map (juxt :kind :id)) (:records parsed))))
+            (refuse! :identity-conflict 409))
         _ (when-not (batch-budget/accepted-count?
                       (count (filter #(= :fn (:kind %)) (:records parsed))))
             (refuse! :function-batch-limit 422))

@@ -1135,6 +1135,7 @@
     (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in module [:fns 0 :return-type-wide?] true))))
     (is (thrown? clojure.lang.ExceptionInfo (parse (update-in module [:fns 0] assoc :return-type :text :return-type-wide? :yes))))
     (is (= source (get-in rows [link :ref-fn-id])))
+    (is (= module-id (get-in rows [(get-in rows [source :input-type-fn-id]) :namespace-id])))
     (is (= "Ada" (get-in rows [source-binding :value])))
     (testing "a public alias retains a separately typed physical source on a checked path"
       (let [path [:value :argument]

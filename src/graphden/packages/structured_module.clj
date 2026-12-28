@@ -245,7 +245,7 @@
   "Rebind the checked parent field types to the new membership identities.
    Binding-specific assertions remain local to the parent."
   [owner constraint members]
-  (let [record (migration/input-type-record owner)
+  (let [record (assoc (migration/input-type-record owner) :namespace-id (:namespace-id owner))
         fields (receipt/entries constraint)
         slots (into {} (map (juxt :slot-id identity)) members)]
     (if (seq fields)

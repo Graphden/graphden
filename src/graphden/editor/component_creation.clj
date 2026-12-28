@@ -236,7 +236,11 @@
     (let [graph (bundle/graph records)
           expected (or (expected-source/canonical-graph storage graph)
                        (refuse! :expected-source-unavailable 422))
-          ids (preparation/create-records! storage records)
+          ids (try (preparation/create-records! storage records)
+                   (catch clojure.lang.ExceptionInfo error
+                     (if (= :write-refused (:reason (ex-data error)))
+                       (refuse! :write-refused 403)
+                       (throw error))))
           authorize! (tenancy/browser-source-policy storage)]
       ;; A whole UI contains more owners than a single browser closure.
       ;; Verify the fixed manifest in bounded reads inside the writer.

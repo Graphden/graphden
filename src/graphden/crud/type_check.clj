@@ -70,32 +70,6 @@
         (partition-all owner-prefetch-batch-size ids)))
 
 
-(defn prefetch-reconstruction-owners!
-  "Within the current import snapshot, load only the fn owners scheduled for
-   recheck and their fields. Empty owners are complete negative hits.
-   Install the index only after every bounded query succeeds; an unrelated
-   owner or a different storage/org still takes its normal read path."
-  [storage fn-ids]
-  (when-let [scope *reconstruction-reads*]
-    (when (and (identical? storage (:storage scope))
-               (= (tc/current-org) (:org scope)))
-      (let [owners (vec (distinct (seq fn-ids)))
-            fn-slots (query-owner-batches storage :fn-slot :fn-id owners)]
-        (reset! (:owners scope)
-                {:fn-ids (set owners)
-                 :fn-slots (group-by :fn-id fn-slots)})))))
-
-
-(defn- prefetched-owner-query
-  [index entity argument]
-  (when (and index (map? argument))
-    (case entity
-      :fn-slot (when (and (= [:fn-id] (vec (keys argument)))
-                          (contains? (:fn-ids index) (:fn-id argument)))
-                 (get (:fn-slots index) (:fn-id argument) []))
-      nil)))
-
-
 (defn- reconstruction-row-read
   "Share individual rows and absent IDs across overlapping batch/single reads.
    Retain each identity once for this snapshot, rather than caching every
@@ -115,6 +89,43 @@
       (if (= operation :one)
         (get known argument)
         (into {} (keep (fn [id] (when-let [row (get known id)] [id row]))) ids)))))
+
+
+(defn- reconstruction-lineage
+  [scope storage fn-ids]
+  (loop [pending (set fn-ids) seen #{}]
+    (if (empty? pending)
+      seen
+      (let [visited (into seen pending)
+            parents (into #{}
+                          (comp (mapcat #(vals (reconstruction-row-read scope storage :many :fn %)))
+                                (mapcat :parent-ids)
+                                (remove visited))
+                          (partition-all owner-prefetch-batch-size pending))]
+        (recur parents visited)))))
+
+
+(defn prefetch-reconstruction-owners!
+  "Load the imported functions and their visible ancestors once in the
+   decorated snapshot. Publish the index only after every batch succeeds."
+  [storage fn-ids]
+  (when-let [scope *reconstruction-reads*]
+    (when (and (identical? storage (:storage scope))
+               (= (tc/current-org) (:org scope)))
+      (let [owners (reconstruction-lineage scope storage fn-ids)
+            fn-slots (query-owner-batches storage :fn-slot :fn-id owners)]
+        (reset! (:owners scope)
+                {:fn-ids owners
+                 :fn-slots (group-by :fn-id fn-slots)})))))
+
+
+(defn- prefetched-owner-query
+  [index entity argument]
+  (when (and index (= entity :fn-slot) (map? argument) (= [:fn-id] (vec (keys argument))))
+    (let [owner (:fn-id argument)
+          ids (if (vector? owner) (distinct owner) [owner])]
+      (when (and (seq ids) (every? (:fn-ids index) ids))
+        (into [] (mapcat (:fn-slots index)) ids)))))
 
 
 (defn- reconstruction-read

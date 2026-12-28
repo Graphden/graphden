@@ -317,6 +317,11 @@
       (prefetch/bounded-closure roots (set (keys fn-map)) dependencies max-functions))))
 
 
+(def witness-batch-size
+  "Maximum owners per authorization frontier for a fixed import snapshot."
+  256)
+
+
 (defn- capture-node-rows
   "Read exact server-owned witness IDs without traversing sibling dependencies.
    This is raw evidence, not a checked executable/export graph. Every owner is
@@ -344,7 +349,7 @@
                 (update :bindings into bindings)
                 (update :list-items into items)))))
       {:fns [] :fn-slots [] :slots [] :bindings [] :list-items []}
-      (partition-all 128 ids))))
+      (partition-all witness-batch-size ids))))
 
 
 (defn- row-limit?

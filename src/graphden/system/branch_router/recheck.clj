@@ -144,7 +144,7 @@
           ;; The compiler's cached dependencies can predate an import.
           ;; Derive ordering and checker rows from the same authorized
           ;; projection, retaining references between different batches.
-          batches (for [ids (partition-all 128 (remove stock? snapshot-ids))]
+          batches (for [ids (partition-all source/witness-batch-size (remove stock? snapshot-ids))]
                     (try (capture ids)
                          (catch clojure.lang.ExceptionInfo _ nil)))
           projected (into {} (mapcat type-check/projected-inputs) batches)]
@@ -226,7 +226,7 @@
         (type-check/call-with-reconstruction-memo
           snapshot
           #(do
-             (when-not (source/installed-catalog branch-ctx) (type-check/prefetch-reconstruction-owners! snapshot fn-ids))
+             (type-check/prefetch-reconstruction-owners! snapshot fn-ids)
              (record-fn-types! (assoc branch-ctx :storage snapshot) branch-id fn-ids options)))))))
 
 

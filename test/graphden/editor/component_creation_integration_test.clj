@@ -19,6 +19,8 @@
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.browser-source :as source]
     [graphden.executor.context :as context]
+    [graphden.executor.test-setup :as setup]
+    [graphden.input.access :as access]
     [graphden.packages.records.ids :as records]
     [graphden.storage.postgres.crud :as pg-crud]
     [graphden.storage.protocol.core :as sp]
@@ -27,7 +29,6 @@
     [graphden.system.branch-router.recheck :as recheck]
     [graphden.test-infra.editor-inputs :as editor-inputs]
     [graphden.test-infra.golden-app :as ga]
-    [graphden.test-infra.impls :as impls]
     [graphden.types.check :as check]
     [graphden.versioning.storage.core :as vs]
     [graphden.versioning.storage.resolution :as resolution]
@@ -51,7 +52,6 @@
 
 (use-fixtures :once
   (ga/fixture (ns-name *ns*)) editor-inputs/fixture
-  (impls/impls-fixture "storage" "branches")
   writable-destination-fixture)
 
 
@@ -93,9 +93,9 @@
   [f stats]
   (let [original jdbc/execute!
         reader (fn [connection sql & opts]
-                 (let [table (case (second (re-find #"(?i)\bFROM\s+\"(fn_slot|binding_list_item|binding|slot|fn|ns)(?:_version)?\"" (first sql)))
+                 (let [table (case (second (re-find #"(?i)\bFROM\s+\"(fn_slot|input_binding|slot|fn|ns)(?:_version)?\"" (first sql)))
                                "fn" :fn "fn_slot" :fn-slot "slot" :slot
-                               "binding" :binding "binding_list_item" :binding-list-item "ns" :ns :other)
+                               "input_binding" :input-binding "ns" :ns :other)
                        start (System/nanoTime)]
                    (try (apply original connection sql opts)
                         (finally
@@ -192,7 +192,7 @@
     (let [publication (some #(when (= 'record-imported-fn-types! (:stage %)) %) (:creation-phases created))
           batches (quot (+ (count (:functions manifest)) 255) 256)]
       (is (:complete publication) "The imported component types are published synchronously")
-      (doseq [family [:binding :binding-list-item]]
+      (doseq [family [:input-binding :fn-slot]]
         (is (<= (get-in publication [:sql-profile family :count] 0) (* 16 batches))
             (str "Full import owner reads scale with batches: " family))))
     (if-let [prior (first (sp/query-entities storage :ui-pref {:owner-id "anonymous" :key "components"}))]
@@ -252,7 +252,7 @@
 (defn- graph-identities
   [storage]
   (into {} (map (fn [entity] [entity (ids storage entity)]))
-        [:ns :fn :slot :fn-slot :binding :binding-list-item]))
+        [:ns :fn :slot :fn-slot :input-binding]))
 
 
 (defn- shipped-function-count
@@ -351,14 +351,14 @@
       (is (<= (reduce + (map :count (vals @profile))) (* 16 (count fn-ids)))
           (str "publication must avoid repeated metadata/item reads: " (pr-str @profile)))
       (let [batches (quot (+ (count fn-ids) 255) 256)]
-        (doseq [family [:binding :binding-list-item]]
+        (doseq [family [:input-binding :fn-slot]]
           (is (<= (get-in @profile [family :count] 0) (* 16 batches))
               (str "import owner reads must scale with bounded batches, not function count: "
-                   (pr-str (select-keys @profile [:binding :binding-list-item]))))))
+                   (pr-str (select-keys @profile [:input-binding :fn-slot]))))))
       (with-redefs [jdbc/execute! reader]
         (recheck/record-imported-fn-types! ctx (vs/current-branch-id storage) fn-ids))
       (is (= 2 @queries) "a later import obtains fresh metadata instead of a global cached view")
-      (let [bound-id (:fn-id (first (sp/query-entities storage :binding {:fn-id fn-ids})))
+      (let [bound-id (:fn-id (first (sp/query-entities storage :input-binding {:fn-id fn-ids})))
             row (or (when bound-id (sp/read-entity storage :fn bound-id))
                     (some #(let [row (sp/read-entity storage :fn %)]
                              (when (seq (:parent-ids row)) row)) fn-ids))
@@ -445,11 +445,13 @@
   (let [storage (:storage ga/*bootstrap*)
         reserved (preview)
         before (graph-identities storage)
-        writes (atom 0)
+        writes (atom [])
         original @#'pg-crud/create-entities]
     (binding [pg-crud/*create-entities-override*
               (fn [datasource entity data fields]
-                (when (and (= entity :binding-list-item) (= 2 (swap! writes inc)))
+                (when (#{:input-binding :input-binding-version} entity)
+                  (swap! writes conj entity))
+                (when (= entity :input-binding-version)
                   (throw (ex-info "Injected SQL failure after an earlier batch" {})))
                 (binding [pg-crud/*create-entities-override* nil]
                   (original datasource entity data fields)))]
@@ -457,7 +459,8 @@
         (is (= 500 (:status result)) "A rolled-back internal SQL failure is not an authorization refusal")
         (is (false? (get-in result [:body :committed])))
         (is (= before (graph-identities storage)))))
-    (is (<= 2 @writes) "a prior item chunk committed inside the outer transaction")
+    (is (= [:input-binding :input-binding-version] (distinct @writes))
+        "The identity batch was written before the version batch failed")
     (is (:ok (:body (apply-preview reserved))) "same reservation can be retried after rollback")))
 
 
@@ -487,7 +490,7 @@
       {#'vs/create-entities-versioned!
        (fn [base branch entity rows]
          (let [created (original base branch entity rows)]
-           (if (= entity :binding-list-item)
+           (if (= entity :input-binding)
              (assoc (vec created) 0 (assoc (first created) :id (random-uuid)))
              created)))}
       #(let [result (apply-preview reserved)]
@@ -521,7 +524,7 @@
   (fn [connection sql & opts]
     (when (re-find #"(?i)\bSELECT\b" (first sql))
       (let [targets? (boolean (some #(contains? bodies (str %)) (rest sql)))
-            body? (boolean (re-find #"(?i)\b(?:FROM|JOIN)\s+\"(?:binding|fn_slot)(?:_version)?\"" (first sql)))]
+            body? (boolean (re-find #"(?i)\b(?:FROM|JOIN)\s+\"(?:input_binding|fn_slot)(?:_version)?\"" (first sql)))]
         (swap! queries conj {:retained-root? (boolean (some #(= configuration-id (str %)) (rest sql)))
                              :retained-target? targets? :body? body?})
         (when (and targets? body?)
@@ -561,7 +564,7 @@
                   _ (with-redefs [jdbc/execute! reader]
                       (is (thrown? Exception
                             (resolution/call-with-fresh-memos
-                              #(sp/query-entities storage :binding {:fn-id (parse-uuid (first body-ids))}))))
+                              #(sp/query-entities storage :input-binding {:fn-id (parse-uuid (first body-ids))}))))
                       (is (some #(and (:body? %) (:retained-target? %)) @queries)))
                   _ (reset! queries [])
                   {:keys [result] :as diagnosed} (with-redefs [jdbc/execute! reader]
@@ -601,7 +604,7 @@
         picker-ns (:id (first (filter #(= "picker" (:name %)) (:namespaces first-copy))))
         bodies (into #{} (map :id) (filter #(= picker-ns (:namespace-id %)) (:functions first-copy)))
         leaf (first (filter #(= "picker-active-background" (:name %)) (:functions first-copy)))
-        binding (first (sp/query-entities storage :binding {:fn-id (java.util.UUID/fromString (:id leaf))}))
+        binding (first (sp/query-entities storage :input-binding {:fn-id (java.util.UUID/fromString (:id leaf))}))
         original-query jdbc/execute!
         queries (atom [])]
     (is (= #{"picker"} (set (map :name (rest (:namespaces first-copy))))))
@@ -609,7 +612,8 @@
     ;; A selected graph is identified by UUID, including an anonymous root.
     ;; Recheck the authored edit rather than retaining a stale certificate.
     (sp/update-entity storage :fn (java.util.UUID/fromString first-config) {:name nil})
-    (sp/update-entity storage :binding (:id binding) {:value "#fed7aa" :value-present true})
+    (access/with-binding-write (:fn-id binding) (:id binding)
+                               #(sp/update-entity storage :input-binding (:id binding) {:value "#fed7aa" :value-present true}))
     (let [changed [(java.util.UUID/fromString first-config) (java.util.UUID/fromString (:id leaf))]]
       (context/invalidate-graph-cache! ctx changed)
       (recheck/record-imported-fn-types! ctx (vs/current-branch-id storage) changed))
@@ -621,7 +625,7 @@
               ;; body query on the same decorated graph storage.
               (is (thrown? Exception
                     (resolution/call-with-fresh-memos
-                      #(sp/query-entities storage :binding
+                      #(sp/query-entities storage :input-binding
                                           {:fn-id (java.util.UUID/fromString (:id leaf))}))))
               (is (some #(and (:body? %) (:retained-target? %)) @queries)))
           _ (reset! queries [])
@@ -638,7 +642,7 @@
             "the selective Explorer copy must fit its existing function budget"))
       (is (empty? (set/intersection (set (map :id (:functions first-copy))) (set (map :id (:functions added))))))
       (is (= :saved (activate-selected storage added)))
-      (is (= "#fed7aa" (:value (sp/read-entity storage :binding (:id binding)))))
+      (is (= "#fed7aa" (:value (sp/read-entity storage :input-binding (:id binding)))))
       (is (= theme-before (sp/query-entities storage :ui-pref {:owner-id "anonymous" :key "theme"})))
       ;; Selection writes compatibility metadata; the ordinary resolver reads
       ;; the explicitly prepared personal editor root.
@@ -690,11 +694,12 @@
         root (:path (first (:namespaces full)))
         legacy-id (records/fn-id root :legacy-addition)
         definition {:name :legacy-addition :namespace root :parent :app.ui-components/ui-components
-                    :args {:menu-initial (keyword (str root ".menu") "account-menu-initial")
-                           :menu-update (keyword (str root ".menu") "account-menu-update")
-                           :menu-view (keyword (str root ".menu") "account-menu-view")
-                           :picker-view (keyword (str root ".picker") "picker-view")}}]
-    ((impls/impl-of :sync-fn-defs-branch!) {:branch-id (vs/current-branch-id storage) :fn-defs [definition]} ctx)
+                    :bind {:menu-initial [:ref (keyword (str root ".menu") "account-menu-initial")]
+                           :menu-update [:ref (keyword (str root ".menu") "account-menu-update")]
+                           :menu-view [:ref (keyword (str root ".menu") "account-menu-view")]
+                           :picker-view [:ref (keyword (str root ".picker") "picker-view")]}}]
+    (setup/sync-and-invalidate! ctx storage [definition])
+    (recheck/record-imported-fn-types! ctx (vs/current-branch-id storage) [legacy-id])
     (preferences/write! storage "components"
                         {:fn-id (str legacy-id) :branch-id (str (vs/current-branch-id storage)) :org "public"} false nil)
     (epoch/seed-watermark! storage)

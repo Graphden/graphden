@@ -174,7 +174,7 @@
 
 
 (deftest witness-batch-authorizes-all-owners-before-reading-values
-  (let [ids (vec (repeatedly 100 random-uuid))
+  (let [ids (vec (repeatedly source/witness-batch-size random-uuid))
         graph {:fns (mapv #(hash-map :id %) ids)}
         calls (atom [])
         storage (fixture-storage (graph-tables graph) calls)

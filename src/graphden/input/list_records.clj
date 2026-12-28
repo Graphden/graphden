@@ -11,7 +11,6 @@
     [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as types]
-    [graphden.schema.versioned.schema :as versioned]
     [graphden.types.core.shapes :as shapes]))
 
 
@@ -147,108 +146,6 @@
   (let [paths (rest (reductions conj [] (map :binding-id fragments)))]
     (into (:bindings (builder/link-fragments fragments))
           (mapcat #(materialize %1 field name->id %2) fragments paths))))
-
-
-(defn- version-stamp
-  [version]
-  (select-keys version [:id :branch-id :created-at :deleted-at :change-revision :change-id
-                        :author-id :author-label]))
-
-
-(defn replay-binding-versions
-  "Translate append binding revisions whose owner, field and tail stay fixed."
-  [fragments records versions]
-  (let [origins (into {} (map (juxt :binding-id identity)) fragments)
-        bindings (into {} (comp (filter #(= :input-binding (:kind %))) (map (juxt :id identity))) records)]
-    (mapv (fn [{:keys [binding-id deleted-at] :as version}]
-            (let [fragment (origins binding-id)
-                  edge (bindings binding-id)
-                  original (builder/resolved-fragment (assoc version :id binding-id) [])]
-              (when-not (and fragment (= "ref" (:expression-kind edge))
-                             (= (:builder-id fragment) (:ref-fn-id edge))
-                             (= (select-keys fragment [:owner-id :target-id :tail])
-                                (select-keys original [:owner-id :target-id :tail]))
-                             (nil? deleted-at))
-                (reject! :list-binding-structure-history-required))
-              (merge (version-stamp version)
-                     (select-keys edge [:fn-id :scope-path :target-path :expression-kind :ref-fn-id :value-present])
-                     {:input-binding-id binding-id})))
-          versions)))
-
-
-(defn- constructor-origins
-  [fragments]
-  (into {}
-        (mapcat (fn [{:keys [builder-id tail-id binding-id tail]}]
-                  (cond-> [[builder-id binding-id]
-                           [(:id (migration/input-type-record {:id builder-id})) binding-id]]
-                    (= :closed tail) (conj [(ids/binding-id builder-id tail-id) binding-id]))))
-        fragments))
-
-
-(defn replay-constructor-versions
-  "Introduce immutable generated declarations at the first proven append on
-   each branch. Call with binding revisions already checked by replay-binding-versions."
-  [fragments records append-versions]
-  (let [origins (constructor-origins fragments)
-        births (->> append-versions (group-by (juxt :binding-id :branch-id)) vals
-                    (map #(first (sort-by (juxt :created-at :id) %)))
-                    (group-by :binding-id))]
-    (into []
-          (mapcat (fn [{:keys [kind id fn-id] :as row}]
-                    (let [version-kind (versioned/version-entity-for kind)
-                          original (origins (if (= :fn-slot kind) fn-id id))]
-                      (when (and version-kind original)
-                        (let [data (select-keys row (versioned/version-data-fields kind))
-                              identity-key (versioned/version-id-field-for kind)]
-                          (map (fn [birth]
-                                 (assoc (merge data (version-stamp birth))
-                                        :kind version-kind :id (migration/derived-id :list-constructor-version id (:id birth))
-                                        identity-key id))
-                               (get births original)))))))
-          records)))
-
-
-(defn- version-expression
-  [{:keys [kind source-marker]} operand {:keys [value ref-fn-id literal]}]
-  (case kind
-    :projection
-    (when (and (nil? ref-fn-id) (not literal) source-marker (positions/marker? value)
-               (= source-marker (select-keys value [:as :type])))
-      (merge (select-keys operand [:expression-kind :value-present :projection-scope-path :projection-path])
-             (positions/occurrence-policy value)))
-
-    (:value :ref)
-    (cond
-      (and (nil? value) (uuid? ref-fn-id))
-      {:expression-kind "ref" :value-present false :ref-fn-id ref-fn-id}
-
-      (and (nil? ref-fn-id) (not (and (map? value) (:as value) (not literal))))
-      {:expression-kind "value" :value-present true :value value})
-
-    nil))
-
-
-(defn replay-item-versions
-  "Translate content revisions at unchanged list positions. Preserve the
-   old version UUID and branch stamp. A structural edit needs a matching
-   constructor revision and is refused here."
-  [fragments records versions]
-  (let [origins (into {} (mapcat (fn [{:keys [binding-id items]}]
-                                   (map (fn [item] [(:id item) (assoc item :binding-id binding-id)]) items))) fragments)
-        bindings (into {} (comp (filter #(= :input-binding (:kind %))) (map (juxt :id identity))) records)]
-    (mapv (fn [{:keys [item-id binding-id position deleted-at] :as version}]
-            (let [origin (origins item-id)
-                  operand (bindings item-id)
-                  expression (when operand (version-expression origin operand version))]
-              (when-not (and expression (= [binding-id position] ((juxt :binding-id :position) origin))
-                             (nil? deleted-at))
-                (reject! :list-item-structure-history-required))
-              (merge (version-stamp version)
-                     (select-keys operand [:fn-id :scope-path :target-path :type-override-fn-id])
-                     {:input-binding-id item-id}
-                     expression)))
-          versions)))
 
 
 (defn- read-contribution

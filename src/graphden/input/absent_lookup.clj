@@ -3,7 +3,6 @@
   (:require
     [graphden.input.list-read-domain :as domain]
     [graphden.input.lookup-abi :as lookup-abi]
-    [graphden.input.source-read-checks :as reads]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -34,11 +33,16 @@
       (update-vals argument-paths #(vector [(:fn-id graph) path] %)))))
 
 
+(defn- binding-at
+  [graph [[_ scope] _ :as address]]
+  (get-in graph [:scopes scope :bindings address]))
+
+
 (defn- literal-map
   [graph address]
   (loop [address address visited #{}]
     (when (and (= (:fn-id graph) (ffirst address)) (not (visited address)))
-      (let [{:keys [binding-id expression reference]} (reads/binding-at graph address)
+      (let [{:keys [binding-id expression reference]} (binding-at graph address)
             source (:source reference)]
         (case (:kind expression)
           :projection
@@ -55,7 +59,7 @@
 (defn- missing-key
   [graph fields]
   (when fields
-    (let [{:keys [expression reference]} (reads/binding-at graph (:key fields))
+    (let [{:keys [expression reference]} (binding-at graph (:key fields))
           key (:value expression)
           [origin literal] (literal-map graph (:coll fields))]
       (when (and origin (keyword? key) (= {:kind :value :value key} expression)
@@ -64,8 +68,17 @@
 
 
 (defn- use-path
-  [graph address]
-  (when address (second (reads/value-use graph graph address))))
+  [graph [[owner path] _ :as address]]
+  (when address
+    (let [{:keys [binding-id expression reference]} (binding-at graph address)
+          {:keys [kind fn-id]} expression
+          target (conj path binding-id)]
+      (when (and (= :ref kind) (uuid? fn-id) (uuid? binding-id) (= :value (:mode reference))
+                 (= fn-id (get-in graph [:scopes target :fn-id]))
+                 (some #(and (= address (:from %)) (= :value (:mode %)) (= fn-id (:target-fn-id %))
+                             (= binding-id (:binding-id %)) (= [owner target] (:to %)))
+                       (:dependencies graph)))
+        target))))
 
 
 (defn- prefix?
@@ -94,7 +107,7 @@
              (or (= :text expected-type) (types/type-var? expected-type)))
     (let [child (use-path graph address)
           fields (native-fields graph implementations child :lookup)
-          fallback (reads/binding-at graph (:default fields))
+          fallback (binding-at graph (:default fields))
           absent (missing-key graph fields)]
       (when (and absent (= {:kind :value :value nil} (:expression fallback))
                  (= :literal (get-in fallback [:reference :mode]))
@@ -124,8 +137,8 @@
   [graph implementations path]
   (when-let [fields (native-fields graph implementations path :lookup)]
     (let [[origin literal] (literal-map graph (:coll fields))
-          key (reads/binding-at graph (:key fields))
-          fallback (reads/binding-at graph (:default fields))
+          key (binding-at graph (:key fields))
+          fallback (binding-at graph (:default fields))
           field (get-in key [:expression :value])]
       (when (and origin (keyword? field) (contains? literal field) (nil? (get literal field))
                  (= {:kind :value :value field} (:expression key))

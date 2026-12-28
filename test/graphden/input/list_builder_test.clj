@@ -110,15 +110,9 @@
            (reason #(builder/resolved-fragment append (assoc-in items [1 :binding-id] (random-uuid))))))
     (let [field {:id target :type [:list :any] :type-id (ids/primitive-fn-id :sequence)}
           records (list-records/materialize-chain [fragment] field {})
-          version-id (random-uuid)
-          old-version {:id version-id :item-id read-id :binding-id binding-id :position 3
-                       :value {:as :item :description "Earlier label"}}
-          replay #(first (list-records/replay-item-versions [fragment] records [%]))
-          version (replay old-version)]
-      (is (= [version-id read-id "projection" [input] "Earlier label" false]
-             ((juxt :id :input-binding-id :expression-kind :projection-path :description :value-present) version)))
-      (is (= :list-item-structure-history-required
-             (reason #(replay (assoc-in old-version [:value :type] :text))))))))
+          projected (first (filter #(= read-id (:id %)) records))]
+      (is (= [:input-binding "projection" [input] "Input item" false]
+             ((juxt :kind :expression-kind :projection-path :description :value-present) projected))))))
 
 
 (deftest generated-callable-records-recover-every-item-and-its-order

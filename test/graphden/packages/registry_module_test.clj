@@ -44,3 +44,40 @@
                    (assoc entry :bind [[:test [:ref :demo/callee :extra]]])
                    (assoc entry :bind [[:test [:value 1] :extra]])]]
     (is (thrown? clojure.lang.ExceptionInfo (relocate [changed callee])))))
+
+
+(deftest relocate-qualified-sibling-references-and-retain-path-policies
+  (let [owner (assoc entry :return-type :text :configure [[[:choice :title] {:type :text}]]
+                     :bind [[:then [:ref :demo.child/callee]] [:else [:value :demo.child/callee]]])
+        child (assoc callee :namespace "demo.child")
+        paths {"demo" "demo@1" "demo.child" "demo@1.child"}
+        [caller target] (:entries (registry/registry-source [owner child] paths))]
+    (is (= "demo@1.child" (:namespace target)))
+    (is (= [:ref (keyword "demo@1.child" "callee")] (get-in caller [:bind :then])))
+    (is (= [:value :demo.child/callee] (get-in caller [:bind :else])))
+    (is (= :text (:return-type caller)))
+    (is (= {[:choice :title] {:type :text}} (:configure caller)))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (registry/registry-source [(update owner :configure into (:configure owner)) child] paths)))))
+
+
+(deftest relocate-declaration-references-without-changing-data
+  (let [record {:namespace "demo.types" :name :item :type {:title :text}}
+        records {:namespace "demo.types" :name :items :list :demo.types/item}
+        caller (assoc entry :return-type :demo.types/items
+                      :configure [[[:then] {:type :demo.types/item :default :demo.types/item}]])
+        paths {"demo" "demo@1" "demo.types" "demo@1.types"}
+        [body _ _ items] (:entries (registry/registry-source [caller callee record records] paths))]
+    (is (= (keyword "demo@1.types" "items") (:return-type body)))
+    (is (= (keyword "demo@1.types" "item") (:list items) (get-in body [:configure [:then] :type])))
+    (is (= :demo.types/item (get-in body [:configure [:then] :default])))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (registry/registry-source [caller callee (assoc record :parent :demo/callee)] paths)))))
+
+
+(deftest type-variable-markers-are-interpreted-only-in-type-positions
+  (let [marker [:graphden.input/value-variable "item"]
+        owner (assoc entry :input {:xs {:type [:list marker] :default marker}})
+        parsed (first (:entries (relocate [owner callee])))]
+    (is (= '[:list item] (get-in parsed [:input :xs :type])))
+    (is (= marker (get-in parsed [:input :xs :default])))))

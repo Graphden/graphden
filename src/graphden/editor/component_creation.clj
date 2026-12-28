@@ -13,14 +13,10 @@
     [graphden.editor.components :as components]
     [graphden.editor.config-preparation :as preparation]
     [graphden.executor.browser-contracts :as contracts]
-    [graphden.executor.browser-input :as browser-input]
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.browser-source :as source]
     [graphden.executor.context :as context]
     [graphden.executor.source-contract :as contract]
-    [graphden.input.editor-captures :as captures]
-    [graphden.input.editor-projections :as projections]
-    [graphden.input.editor-types :as editor-types]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.expected-source :as expected-source]
     [graphden.storage.graph-writer :as writer]
@@ -128,18 +124,6 @@
         (refuse! :identity-conflict 409)))))
 
 
-(defn- declare-records
-  [records external]
-  (if-let [installed source/*installed-inputs*]
-    (let [declared (projections/declare-inputs records (partial editor-types/declaration? installed))
-          parents (into {} (map (juxt :id identity)) (:fns external))
-          owners (into {} (map (juxt :id identity)) (filter #(= :fn (:kind %)) declared))]
-      (when-not (every? #(or (editor-types/declaration? installed %) (browser-input/inherited? installed %)) (vals owners))
-        (refuse! :type-source-mismatch 422))
-      (vary-meta (captures/resolve-receivers installed owners declared) assoc ::cohort/addresses (projections/public-addresses installed parents owners)))
-    (refuse! :invalid-template-source 422)))
-
-
 (defn- plan
   [storage command policy]
   (let [authorize! (tenancy/browser-source-policy storage)
@@ -174,7 +158,7 @@
                           (select-keys external [:fns :slots :fn-slots :bindings :list-items])
                           (select-keys (:graph selected) [:fns :slots :fn-slots :bindings :list-items]))
               (ids/fn-id root :ui)))
-        records (declare-records records external)
+        records (cohort/declare-records records external)
         physical (cohort/storage-rows records)
         functions (mapv #(select-keys % [:id :name :namespace-id])
                         (identity-order (filter #(= :fn (:kind %)) records)))

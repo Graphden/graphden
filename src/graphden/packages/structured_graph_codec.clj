@@ -159,6 +159,12 @@
   [{:keys [fns fields members by-owner]} {:keys [fn-id id scope-path ref-fn-id] :as edge}]
   (let [builder ref-fn-id
         input (get-in fns [builder :input-type-fn-id])
+        home (:namespace-id (fns fn-id))
+        constructor (fn [key]
+                      (let [row (fns key)]
+                        (when (and (:namespace-id row) (not= home (:namespace-id row)))
+                          (reject! :unsupported-export-list))
+                        (structural :fn (dissoc row :namespace-id))))
         positions (members input)
         slots (mapv #(fields (:slot-id %)) positions)
         targets (set (map :id slots))
@@ -166,8 +172,8 @@
                          (by-owner fn-id))]
     ;; input-type-record explicitly includes a nil name and platform org.
     (concat [(binding-record edge)
-             (structural :fn (fns builder))
-             (merge {:name nil :org-id nil} (structural :fn (fns input)))]
+             (constructor builder)
+             (merge {:name nil :org-id nil} (constructor input))]
             (map #(structural :fn-slot %) positions)
             (map #(structural :slot %) slots)
             (map binding-record (concat (by-owner builder) operands)))))

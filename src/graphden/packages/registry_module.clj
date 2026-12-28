@@ -21,6 +21,7 @@
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
+    [graphden.types.nominal :as nominal]
     [graphden.util.ns-path :as ns-path]
     [graphden.versioning.storage.core :as vs]))
 
@@ -30,56 +31,112 @@
   (throw (ex-info "Cannot materialize registry module" {:type :package-error/structured-bundle :code code})))
 
 
+(defn- reference-id
+  [entry-label]
+  (ids/fn-id (namespace entry-label) entry-label))
+
+
 (defn- relocate-form
-  "Relocate reference expressions only. A keyword inside a literal is data."
-  [original destination names form]
+  "Only references participate in relocation. Literals are opaque."
+  [targets form]
   (when-not (and (vector? form) (= 2 (count form))) (reject! :unsupported-binding))
   (let [[tag operand] form]
     (case tag
       :value form
       :project form
-      :ref (do
-             (when-not (and (qualified-keyword? operand) (= original (namespace operand))
-                            (names (keyword (name operand))))
-               (reject! :unknown-reference))
-             [:ref (keyword destination (name operand))])
+      :ref (if-let [target (targets operand)]
+             [:ref target]
+             (if (and (qualified-keyword? operand) (owned/owned-fn-id? (reference-id operand)))
+               form
+               (reject! :unknown-reference)))
       :list-builder
       (do
         (when-not (and (map? operand) (vector? (:items operand))) (reject! :unsupported-binding))
-        [tag (update operand :items #(mapv (partial relocate-form original destination names) %))])
+        [tag (update operand :items #(mapv (partial relocate-form targets) %))])
       (reject! :unsupported-binding))))
 
 
-(defn- declaration
-  [original destination names {:keys [name parent input bind input-format] :as entry}]
-  ;; PostgreSQL JSONB cannot represent vector keys. The wire is an ordered
-  ;; sequence of pairs. Detect duplicates before turning it into EDN.
-  (when-not (and (= 2 input-format) (= original (:namespace entry)) (simple-keyword? name)
-                 (qualified-keyword? parent) (map? input) (vector? bind)
-                 (every? #(and (vector? %) (= 2 (count %))) bind)
-                 (= (count bind) (count (set (map first bind))))
-                 (every? #{:namespace :name :input-format :description :parent :input :bind :alias-sources :alias-order :shared-order :lambda-params} (keys entry)))
+(defn- path-map
+  "Vector paths travel as pairs because JSONB keys are strings."
+  [pairs]
+  (when-not (and (vector? pairs) (every? #(and (vector? %) (= 2 (count %))) pairs)
+                 (= (count pairs) (count (set (map first pairs)))))
     (reject! :unsupported-declaration))
-  (assoc (dissoc entry :namespace :input-format)
-         :bind (into {} (map (fn [[path form]] [path (relocate-form original destination names form)])) bind)))
+  (into {} pairs))
+
+
+(defn- transform-types
+  "Only type positions carry variables. Preserve literals, including default values."
+  [entry transform]
+  (let [spec #(if (and (map? %) (contains? % :type)) (update % :type transform) %)]
+    (cond-> entry
+      (:input entry) (update :input update-vals spec)
+      (:configure entry) (update :configure update-vals spec)
+      (:alias-sources entry) (update :alias-sources update-vals spec)
+      (:return-type entry) (update :return-type transform))))
+
+
+(defn- callable
+  [targets paths {:keys [parent input input-format] :as entry}]
+  (when-not (and (= 2 input-format) (qualified-keyword? parent) (map? input)
+                 (every? #{:namespace :name :input-format :description :parent :input :bind :alias-sources
+                           :alias-order :shared-order :lambda-params :return-type :configure} (keys entry)))
+    (reject! :unsupported-declaration))
+  (cond-> (-> entry
+              (dissoc :input-format)
+              (update :namespace paths)
+              (update :bind #(update-vals (path-map %) (partial relocate-form targets))))
+    (contains? entry :configure) (update :configure path-map)))
+
+
+(defn- declaration
+  [targets paths {element :list :keys [type] :as entry}]
+  (let [relocate #(get targets % %)
+        spec (fn [value] (if (map? value) (update value :type relocate) (relocate value)))]
+    (cond
+      (or type element)
+      (do
+        (when-not (and (not (and type element)) (or (map? type) (keyword? element))
+                       (every? #{:namespace :name :type :list :description :branch-local?} (keys entry))
+                       (nil? (:branch-local? entry)))
+          (reject! :unsupported-declaration))
+        (cond-> (update (dissoc entry :branch-local?) :namespace paths)
+          type (update :type update-vals spec)
+          element (update :list relocate)))
+
+      :else
+      (transform-types (callable targets paths entry)
+                       #(nominal/walk-type (nominal/decode-variables %) relocate (constantly nil) 0)))))
 
 
 (defrecord RegistryModule
   [entries])
 
 
+(defn- valid-path?
+  [path]
+  (and (string? path) (every? (complement str/blank?) (str/split path #"\." -1))))
+
+
+(defn- entry-label
+  [{path :namespace n :name}]
+  (keyword path (name n)))
+
+
 (defn registry-source
   [entries relocate]
-  (let [original (:namespace (first entries))
-        destination (if (and (string? original) relocate) (relocate original) original)
-        names (set (map :name entries))]
-    (when-not (and (vector? entries) (seq entries) (= (count names) (count entries))
-                   (string? original) (string? destination)
-                   (or (nil? relocate) (not= original destination))
-                   (every? (complement str/blank?) (str/split original #"\." -1))
-                   (every? (complement str/blank?) (str/split destination #"\." -1)))
+  (when-not (and (vector? entries) (seq entries)
+                 (every? #(and (valid-path? (:namespace %)) (simple-keyword? (:name %))) entries))
+    (reject! :mixed-registry-bundle))
+  (let [paths (into {} (map (fn [p] [p ((or relocate identity) p)])) (set (map :namespace entries)))
+        targets (into {} (map (fn [e] [(entry-label e) (entry-label (update e :namespace paths))])) entries)]
+    (when-not (and (= (count targets) (count entries))
+                   (= (count paths) (count (set (vals paths))))
+                   (every? valid-path? (vals paths))
+                   (or (nil? relocate) (not-any? (fn [[a b]] (= a b)) paths)))
       (reject! :mixed-registry-bundle))
-    (map->RegistryModule {:namespace destination :entries (mapv (partial declaration original destination names) entries)})))
+    (map->RegistryModule {:namespace (paths (:namespace (first entries)))
+                          :entries (mapv (partial declaration targets paths) entries)})))
 
 
 (defn module?
@@ -87,25 +144,51 @@
   (instance? RegistryModule source))
 
 
+(defn- references
+  [[tag operand]]
+  (case tag
+    :ref [operand]
+    :list-builder (mapcat references (:items operand))
+    nil))
+
+
+(defn- parse-group
+  [base names namespaces [path entries]]
+  (let [data {:namespace path :input-format 2 :fns (mapv #(dissoc % :namespace) entries)}
+        text (pr-str (wire/encode-unreadable-kws data))
+        pin {:namespace path :namespace-id (namespaces path) :sha256 (ids/digest-hex "SHA-256" text)}]
+    (update (module/parse-derived base (apply dissoc names (map entry-label entries))
+                                  (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8) pin)
+            :records (fn [records]
+                       (mapv #(if (and (= :fn (:kind %)) (nil? (:namespace-id %)))
+                                (assoc % :namespace-id (namespaces path)) %) records)))))
+
+
 (defn- read-module
-  [ctx storage {path :namespace :keys [entries]} ns-id]
+  [ctx storage {:keys [entries]} namespaces]
   (let [aliases (mapcat (comp vals :alias-sources) entries)
-        references (concat (map :parent entries) (filter qualified-keyword? (map :type aliases)))
-        dependencies (into {} (map (fn [ref] [ref (ids/fn-id (namespace ref) ref)])) references)
+        local (set (map entry-label entries))
+        types (concat (map :type aliases) (map :return-type entries) (map :list entries)
+                      (mapcat (comp vals :type) entries)
+                      (mapcat (comp vals :configure) entries))
+        labels (map #(if (map? %) (:type %) %) types)
+        primitives (keep (ids/primitive-fn-ids) labels)
+        refs (concat (keep :parent entries) (filter qualified-keyword? labels)
+                     (mapcat references (mapcat (comp vals :bind) entries)))
+        dependencies (into {} (map (juxt identity reference-id)) (remove local refs))
+        names (into dependencies (map (juxt identity reference-id)) local)
         catalog (or (:stock-source ctx) (:stock-application-source ctx))
-        base (update (view/collect-roots storage (vals dependencies) (tenancy/browser-source-policy storage)) :bindings #(update-vals % rows/normalize))
-        _ (stock/verify-authorized! catalog base)
         _ (doseq [id (vals dependencies)]
             (when-not (owned/owned-fn-id? id) (reject! :unknown-parent))
             (when-let [guard (:execute-guard ctx)] (guard ctx id)))
-        data {:namespace path :input-format 2 :fns entries}
-        text (pr-str (wire/encode-unreadable-kws data))
-        pin {:namespace path :namespace-id ns-id :sha256 (ids/digest-hex "SHA-256" text)}
-        parsed (module/parse-derived base dependencies (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8) pin)
-        groups (group-by :kind (:records parsed))
-        functions (mapv :id (:fn groups))]
+        base (update (view/collect-roots storage (distinct (concat primitives (vals dependencies))) (tenancy/browser-source-policy storage)) :bindings #(update-vals % rows/normalize))
+        _ (stock/verify-authorized! catalog base)
+        parsed (mapv (partial parse-group base names namespaces) (group-by :namespace entries))
+        groups (group-by :kind (mapcat :records parsed))
+        functions (mapv :id (:fn groups))
+        available (into (set functions) (keys (:fns base)))]
     (when-not (and (every? #{:fn :fn-slot :slot :input-binding} (keys groups))
-                   (every? #(contains? (:fns base) %) (:external-ids parsed))
+                   (every? available (mapcat :external-ids parsed))
                    (not-any? owned/owned-fn-id? functions)
                    (every? (fn [[_ rows]] (= (count rows) (count (set (map :id rows))))) groups))
       (reject! :unsupported-module))
@@ -134,7 +217,7 @@
 
 (defn- matches?
   [ctx storage groups]
-  (let [roots (mapv :id (filter :name (:fn groups)))
+  (let [roots (mapv :id (filter #(and (:name %) (seq (:parent-ids %))) (:fn groups)))
         frozen (view/collect-roots storage roots (tenancy/browser-source-policy storage))
         owners (set (map :id (:fn groups)))
         members (mapcat #(get-in frozen [:members %]) owners)
@@ -156,14 +239,15 @@
 
 
 (defn facts
-  [ctx storage {path :namespace :keys [entries] :as source}]
-  (let [ids (mapv #(ids/fn-id path (:name %)) entries)
+  [ctx storage {:keys [entries] :as source}]
+  (let [ids (mapv (comp reference-id entry-label) entries)
         owners (sp/read-entities storage :fn ids)
-        ns-id (:namespace-id (get owners (first ids)))]
+        paths (ns-path/path-map (sp/query-entities storage :ns {}))
+        namespaces (into {} (map (fn [[id path]] [path id])) paths)]
     {:expected (count ids) :present (count owners) :body-required true
      :body-present (boolean (and (= (count ids) (count owners))
-                                 (= path (get (ns-path/path-map (sp/query-entities storage :ns {})) ns-id))
-                                 (matches? ctx storage (read-module ctx storage source ns-id))))}))
+                                 (every? #(= (:namespace %) (paths (:namespace-id (owners (reference-id (entry-label %)))))) entries)
+                                 (matches? ctx storage (read-module ctx storage source namespaces))))}))
 
 
 (defn- create!
@@ -228,7 +312,7 @@
 (defn install!
   "Inside the caller's authenticated transaction. A whole module needs
    atomic creation of its descriptors and all nested projection edges."
-  [ctx storage source ns-id]
+  [ctx storage source namespaces]
   (when-not (:authenticated? (principal/current))
     (throw (ex-info "Authentication required" {:type :authz/forbidden})))
   (when-not (and (vs/versioned-storage? storage) (vs/current-branch-id storage))
@@ -238,7 +322,7 @@
                       (and (:registry-bindings? ops) (tenancy/tenancy-addon-active?) (not (tenancy/current-platform-tier?)))
                       (and (tenancy/current-platform-tier?) (not (tenancy/tenancy-addon-active?))))
             (reject! :unsupported-storage))
-        groups (read-module ctx storage source ns-id)
+        groups (read-module ctx storage source namespaces)
         ids (mapv :id (:fn groups))]
     (when (empty? (sp/read-entities storage :fn ids)) (write! storage groups (some? ops)))
     (when-not (matches? ctx storage groups) (reject! :body-mismatch))
@@ -263,19 +347,44 @@
     (if (seq origins) (assoc-in frozen [:members id] (vec origins)) frozen)))
 
 
+(defn- nominal-name
+  [{:keys [fns]} paths id fallback]
+  (let [{:keys [name namespace-id]} (fns id)
+        path (paths namespace-id)]
+    (if (and path name (= id (ids/fn-id path (keyword name))))
+      (keyword path name)
+      fallback)))
+
+
+(defn- export-type
+  [frozen paths definition]
+  (let [id (reference-id (entry-label definition))
+        qualify (partial nominal-name frozen paths)
+        field (fn [label t]
+                (let [slot (ids/slot-id id label)
+                      fk (get-in frozen [:fields slot :type-fn-id])]
+                  (if (map? t) (update t :type #(qualify fk %)) (qualify fk t))))]
+    (cond-> definition
+      (:list definition) (update :list #(qualify (get-in frozen [:fns id :element-fn-id]) %))
+      (:type definition) (update :type #(into {} (map (fn [[k v]] [k (field k v)])) %)))))
+
+
 (defn export-group
-  [ctx storage paths [ns-id owners]]
+  [ctx storage paths owners types]
   (let [roots (mapv :id owners)
-        frozen (view/collect-roots storage roots (tenancy/browser-source-policy storage))
+        frozen (view/collect-roots storage (into roots (map (comp reference-id entry-label)) types)
+                                   (tenancy/browser-source-policy storage))
         frozen (reduce with-alias-origins (update frozen :bindings #(update-vals % rows/normalize)) owners)
         read-body (codec/checked-body-reader frozen paths)
-        entries (mapv (fn [id]
-                        (-> (read-body id)
-                            (assoc :input-format 2)
-                            (update :bind #(mapv vec (sort-by (comp pr-str key) %)))))
+        pairs #(mapv vec (sort-by (comp pr-str key) %))
+        entries (into (mapv (partial export-type frozen paths) types)
+                      (map (fn [id]
+                             (let [body (transform-types (read-body id) nominal/encode-variables)]
+                               (cond-> (assoc body :input-format 2 :bind (pairs (:bind body)))
+                                 (:return-type body) (update :return-type #(nominal-name frozen paths (get-in frozen [:fns id :return-type-fn-id]) %))
+                                 (:configure body) (update :configure pairs)))))
                       roots)
         source (registry-source entries nil)]
-    (when-not (and (= (:namespace source) (paths ns-id))
-                   (:body-present (facts ctx storage source)))
+    (when-not (:body-present (facts ctx storage source))
       (reject! :body-mismatch))
     entries))

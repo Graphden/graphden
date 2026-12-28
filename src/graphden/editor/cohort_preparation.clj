@@ -11,6 +11,7 @@
     [graphden.executor.source-contract :as contract]
     [graphden.input.access :as access]
     [graphden.input.authority :as authority]
+    [graphden.input.editor-captures :as captures]
     [graphden.input.editor-constructors :as constructors]
     [graphden.input.editor-projections :as projections]
     [graphden.input.editor-types :as editor-types]
@@ -72,6 +73,19 @@
            [:binding :bindings] [:binding-list-item :list-items]]))
 
 
+(defn declare-records
+  "Declare fresh inputs against the authorized external graph for components and configurations."
+  [records external]
+  (if-let [installed source/*installed-inputs*]
+    (let [declared (projections/declare-inputs records (partial editor-types/declaration? installed))
+          parents (into {} (map (juxt :id identity)) (:fns external))
+          owners (into {} (map (juxt :id identity)) (filter #(= :fn (:kind %)) declared))]
+      (when-not (every? #(or (editor-types/declaration? installed %) (browser-input/inherited? installed %)) (vals owners))
+        (refuse! :type-source-mismatch))
+      (vary-meta (captures/resolve-receivers installed owners declared) assoc ::addresses (projections/public-addresses installed parents owners)))
+    (refuse! :invalid-template-source)))
+
+
 (defn inherit-input
   "Reuse the exact authorized parent contract on each fresh extension."
   [records external]
@@ -99,7 +113,7 @@
         {lists true other false} (group-by #(true? (:list-append %)) (:binding groups))
         items (group-by :binding-id (:binding-list-item groups))
         anchors (constructors/anchors groups)
-        addresses (assoc addresses ::projections/positional anchors)
+        addresses (assoc (or addresses (projections/public-addresses installed {} owners)) ::projections/positional anchors)
         installed (assoc installed ::constructors/parents owners ::constructors/positional anchors)
         sources (into {} (map (juxt :id :source-slot-id)) (:slot groups))
         fields (set (map (juxt :fn-id (comp sources :slot-id)) (:fn-slot groups)))]
@@ -248,7 +262,7 @@
             (let [base (versioned/unwrap storage)]
               (when (some (fn [[entity rows]]
                             (seq (sp/read-entities base entity (mapv :id rows))))
-                          (group-by :kind (distinct (concat records physical))))
+                          (group-by :kind physical))
                 (refuse! :identity-collision))))
           {:records records :id (:root-id parsed)
            :derived-policy derived-policy

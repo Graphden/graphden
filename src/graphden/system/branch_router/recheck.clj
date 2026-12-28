@@ -150,7 +150,8 @@
                     (try (capture ids)
                          (catch clojure.lang.ExceptionInfo _ nil)))
           projected (into {} (mapcat type-check/projected-inputs) batches)]
-      {:reverse-deps (when (and (seq batches) (every? some? batches))
+      {:projected (set (keys projected))
+       :reverse-deps (when (and (seq batches) (every? some? batches))
                        (reduce (partial merge-with into) {} (map deps/build-reverse-deps batches)))
        :read (fn [{:keys [id]}]
                (when-not (stock? id)
@@ -178,10 +179,17 @@
    (record-fn-types! branch-ctx branch-id fn-ids nil))
   ([branch-ctx branch-id fn-ids options]
    (when (seq fn-ids)
-     (let [{reader :read imported-deps :reverse-deps} (input-reader branch-ctx (when (::import-snapshot? options) fn-ids))
+     (let [;; Anonymous constructors are checked as part of their owning projection.
+           projection-ids (when (::import-snapshot? options)
+                            (let [rows (sp/read-entities (:storage branch-ctx) :fn fn-ids)]
+                              (filterv #(some? (:name (get rows %))) fn-ids)))
+           {reader :read imported-deps :reverse-deps projected :projected} (input-reader branch-ctx projection-ids)
            options (cond-> options
                      reader (assoc :input-source reader
-                                   :record-structured! #(when-not (contains? (:fns (source/installed-catalog branch-ctx)) %)
+                                   ;; Check the exact authorized browser projection when present. Its
+                                   ;; signature must carry the checker provenance used by the next edit.
+                                   :record-structured! #(when-not (or (contains? projected %)
+                                                                      (contains? (:fns (source/installed-catalog branch-ctx)) %))
                                                           (call-with-read-snapshot
                                                             (:storage branch-ctx)
                                                             (fn [snapshot]

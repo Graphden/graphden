@@ -583,7 +583,7 @@
         (let [path "anondemo@1-0-0"
               ns-id (:namespace-id (sp/read-entity st :fn (ids/fn-id path :avg)))
               owners (sp/query-entities st :fn {:namespace-id ns-id})
-              exported (registry-module/export-group ctx st (ns-path/path-map (sp/query-entities st :ns {})) [ns-id owners])
+              exported (registry-module/export-group ctx st (ns-path/path-map (sp/query-entities st :ns {})) owners [])
               destination "anondemo@2-0-0"
               copy (bundle/registry-module exported (constantly destination))
               written (bundle/install! st copy ctx)]

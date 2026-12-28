@@ -1,12 +1,11 @@
 (ns graphden.test-infra.editor-inputs
-  "Install the editor handler's structured references on a fresh golden clone."
+  "Verify the editor handler's structured references on a fresh golden clone."
   (:require
-    [graphden.editor.component-creation :as creation]
+    [graphden.editor.cohort-preparation :as cohort]
     [graphden.editor.config-preparation :as preparation]
     [graphden.executor.browser-source :as source]
     [graphden.executor.composition.core :as composition]
     [graphden.input.access :as access]
-    [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
     [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
@@ -20,36 +19,13 @@
 (def ^:private handler (ids/fn-id "app.editor" :_editor-handler))
 
 
-(defn- inherited-members
-  [storage owner]
-  (loop [pending [owner] seen #{} members []]
-    (if-let [row (peek pending)]
-      (let [id (:id row)]
-        (if (seen id)
-          (recur (pop pending) seen members)
-          (recur (into (pop pending) (map #(sp/read-entity storage :fn %) (:parent-ids row)))
-                 (conj seen id)
-                 (into members (sp/query-entities storage :fn-slot {:fn-id id})))))
-      members)))
-
-
 (defn fixture
   [run]
   (let [storage (:storage ga/*bootstrap*)
         owner (sp/read-entity storage :fn handler)]
-    (when-not (:input-type-fn-id owner)
-      (binding [access/*offline?* true]
-        (let [input (migration/input-type-record owner)
-              members (inherited-members storage owner)
-              edges (sp/query-entities storage :binding {:fn-id handler})]
-          (sp/create-entity storage :fn input)
-          (sp/create-entities storage :fn-slot
-                              (mapv #(migration/input-membership-record owner (select-keys % [:id :slot-id :position])) members))
-          (sp/update-entity storage :fn handler {:input-type-fn-id (:id input)})
-          (sp/create-entities storage :input-binding
-                              (mapv #(assoc (select-keys % [:id :fn-id :ref-fn-id])
-                                            :scope-path [] :target-path [(:slot-id %)]
-                                            :expression-kind "ref" :value-present false) edges))))))
+    (when-not (and (:input-type-fn-id owner)
+                   (seq (sp/query-entities storage :input-binding {:fn-id handler})))
+      (throw (ex-info "Editor handler has no installed inputs" {:fn-id handler}))))
   (run))
 
 
@@ -81,6 +57,6 @@
                                                       (:records prepared))
                                            parents (into #{} (mapcat :parent-ids) rows)
                                            external {:fns (vals (select-keys (:fns stock-source) parents))}
-                                           declared (#'creation/declare-records rows external)]
+                                           declared (cohort/declare-records rows external)]
                                        (preparation/create-records! storage declared))))]
         (recheck/record-imported-fn-types! ctx branch ids)))))

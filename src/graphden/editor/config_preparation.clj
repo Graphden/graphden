@@ -66,7 +66,7 @@
                   (templates/parse parser-root (:id selected) (:record? selected) (:prior-id selected)))]
      (cohort/prepare storage home parsed
                      {:authorize! authorize! :policy policy :source-root resolution/defaults-id
-                      :normalize-records cohort/inherit-input
+                      :normalize-records cohort/declare-records
                       :validate-result! (fn [graph root-id] (config/configuration graph root-id))
                       :root-metadata selected :derive-policy? derive-policy?}))))
 

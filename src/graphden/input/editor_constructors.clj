@@ -127,7 +127,7 @@
                            (:items fragment)))
       (reject!))
     (mapv (partial scoped owner)
-          (records/materialize-chain [(dissoc fragment :resolved-identity?)] field (if-let [element (:element-id field)] {(second (:type field)) element} {})))))
+          (records/materialize-chain [(assoc (dissoc fragment :resolved-identity?) :explicit-binding? true)] field (if-let [element (:element-id field)] {(second (:type field)) element} {})))))
 
 
 (defn- comparable

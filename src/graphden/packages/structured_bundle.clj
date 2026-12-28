@@ -500,11 +500,12 @@
                            (let [ctx (assoc ctx :storage snapshot)
                                  definitions (when-not (registry-module/module? source) (registry-definitions ctx snapshot source))
                                  path (:namespace source)
-                                 namespaces (loader/sync-namespaces! snapshot #{path})
+                                 paths (if (registry-module/module? source) (set (map :namespace (:entries source))) #{path})
+                                 namespaces (loader/sync-namespaces! snapshot paths)
                                  namespace-id (get namespaces path)]
                              (when-not (uuid? namespace-id) (reject! :namespace-refused))
                              (with-meta (cond
-                                          (registry-module/module? source) (registry-module/install! ctx snapshot source namespace-id)
+                                          (registry-module/module? source) (registry-module/install! ctx snapshot source namespaces)
                                           (instance? InstalledNamespace source) (install-references! ctx snapshot path namespace-id definitions)
                                           :else (mapv (partial install-definition! ctx snapshot namespace-id) definitions))
                                (select-keys (meta namespaces) [:created-namespaces]))))))
@@ -623,7 +624,9 @@
         ids (mapv #(ids/fn-id (:namespace %) (:name %)) fn-defs)
         _ (when-not (= (count ids) (count (set ids))) (reject! :duplicate-owner))
         {compositions true direct false} (group-by registry-entry? structured)
-        derived (mapv #(registry-module/registry-source % nil) (vals (group-by :namespace compositions)))
+        composition-paths (set (map :namespace compositions))
+        {local true standalone false} (group-by #(contains? composition-paths (:namespace %)) data-types)
+        derived (when (seq compositions) [(registry-module/registry-source (into (vec compositions) local) nil)])
         {aliases true children false} (group-by #(contains? % :installed-parent) direct)
         batches (mapcat #(partition-all 128 %) (vals (group-by :namespace children)))
         modules (mapv graph-module batches)
@@ -636,7 +639,7 @@
         protected (into (set (map :fn-id definitions)) (map :fn-id) (mapcat second groups))
         protected (into protected (map #(ids/fn-id (:namespace %) (:name %))) compositions)]
     (check-graph-identities! storage fn-defs protected)
-    {:definitions definitions :derived derived :groups groups :protected protected :data-types data-types :declared ids}))
+    {:definitions definitions :derived derived :groups groups :protected protected :data-types standalone :declared ids}))
 
 
 (defn preflight-graph!
@@ -659,7 +662,7 @@
             ctx (assoc ctx :storage snapshot)
             aliases (mapcat (fn [[path entries]]
                               (install-references! ctx snapshot path (get namespaces path) entries)) groups)
-            composed (mapcat (fn [source] (registry-module/install! ctx snapshot source (get namespaces (:namespace source)))) derived)
+            composed (mapcat (fn [source] (registry-module/install! ctx snapshot source namespaces)) derived)
             installed (into (into (vec aliases) composed) (map (fn [definition]
                                                                  (let [id (get namespaces (:namespace definition))]
                                                                    (when-not (uuid? id) (reject! :namespace-refused))
@@ -881,7 +884,7 @@
           #(contains? % :installed) (export-reference-subset ctx paths definitions)
           registry-entry?
           (do
-            (when-not (:body-present (registry-module/facts ctx storage (registry-module/registry-source definitions nil)))
+            (when-not (:body-present (registry-module/facts ctx storage (registry-module/registry-source (vec definitions) nil)))
               (reject! :body-mismatch))
             definitions)
           #(contains? % :installed-parent)
@@ -1018,8 +1021,9 @@
         graph-owners (into #{} (map :id) authorable)
         derived (filterv registry-module/derived-owner? fn-rows)
         derived-ids (set (map :id derived))
-        derived-entries (mapcat (partial registry-module/export-group ctx (:storage ctx) paths)
-                                (group-by :namespace-id derived))
+        derived-paths (set (map (comp paths :namespace-id) derived))
+        local-types (filterv #(and (derived-paths (:namespace %)) (type-declaration? %)) definitions)
+        derived-entries (when (seq derived) (registry-module/export-group ctx (:storage ctx) paths derived local-types))
         aliases (filterv (fn [{:keys [id] :as row}]
                            (and (composition? row) (not (graph-owners id)) (not (derived-ids id))
                                 (not (and (owned/owned-fn-id? id) (composition? (get-in catalog [:fns id]))))))

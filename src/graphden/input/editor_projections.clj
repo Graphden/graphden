@@ -2,9 +2,11 @@
   "Local input declarations of checked editor wrappers. Store each alias
    once on the descriptor and reconstruct compiler membership on read."
   (:require
+    [graphden.input.declared-members :as declared]
     [graphden.input.editor-captures :as captures]
     [graphden.input.migration :as migration]
-    [graphden.input.rows :as rows]))
+    [graphden.input.rows :as rows]
+    [graphden.packages.records.ids :as ids]))
 
 
 (defn- reject!
@@ -45,10 +47,17 @@
 
 (defn public-addresses
   [installed parents owners]
-  (into {} (for [[id row] owners
-                 :let [parent (get parents (first (:parent-ids row)))]
-                 :when parent]
-             [id (routes installed parent)])))
+  (let [base (fn [row] (get-in installed [:fns (first (:parent-ids row))]))
+        inherited (into [] (mapcat (fn [row]
+                                     (when-let [parent (base row)]
+                                       (declared/derived-members installed row (:id parent)
+                                                                 (get-in installed [:members (:input-type-fn-id parent)]) []))))
+                        (vals owners))]
+    (into {::inherited inherited}
+          (for [[id row] owners
+                :let [parent (get parents (first (:parent-ids row)))]
+                :when parent]
+            [id (routes installed parent)]))))
 
 
 (defn declare-inputs
@@ -121,7 +130,8 @@
            [(map #(assoc (descriptor %) :kind :fn) (vals owners))
             (:slot groups)
             (captures/links owners groups)
-            (map #(update % :fn-id (comp :input-type-fn-id owners)) (:fn-slot groups))
+            (::inherited addresses)
+            (map #(migration/input-membership-record (owners (:fn-id %)) %) (:fn-slot groups))
             (map (fn [edge]
                    (let [row (expression names edge)
                          field (:slot-id edge)
@@ -130,6 +140,22 @@
                      (when (contains? paths field) (reject!))
                      (cond-> row source (assoc :target-path [source]))))
                  operations)]))))
+
+
+(defn- local-members
+  "Verify the complete inherited set before reconstructing local alias origins."
+  [by-type addresses stored]
+  (let [expected (index (::inherited addresses))
+        {inherited true own false} (group-by #(contains? expected (:id %)) stored)]
+    (when-not (= expected (index inherited)) (reject!))
+    (mapv (fn [{:keys [id fn-id slot-id] :as row}]
+            (let [owner (by-type fn-id)
+                  origin (ids/fn-slot-id owner slot-id)]
+              (cond
+                (= id (migration/derived-id :membership owner origin)) (assoc row :id origin)
+                (= id (ids/fn-slot-id fn-id slot-id)) row
+                :else (reject!))))
+          own)))
 
 
 (defn collect
@@ -142,7 +168,7 @@
     (when-not (= (index (map descriptor (vals owners))) (index descriptors)) (reject!))
     (doseq [row descriptors] (when (some? (authorize! row)) (reject!)))
     (when (seq (query! :input-binding types)) (reject!))
-    (let [members (captures/projected-members owners by-type inputs (query! :fn-slot types) read!)
+    (let [members (captures/projected-members owners by-type inputs (local-members by-type addresses (query! :fn-slot types)) read!)
           slots (set (map :slot-id members))
           fields (when (seq slots) (read! :slot slots))
           names (aliases owners members fields (::positional addresses))

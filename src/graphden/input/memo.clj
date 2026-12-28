@@ -342,7 +342,9 @@
                                     (or (and (= :supplied op) (contains? supplied address) (get cells address)
                                              (= :oversized shape))
                                         (and (= :supplied op) (= :any type) (contains? supplied address)
-                                             (instance? clojure.lang.Atom known) (get cells address))
+                                             ;; Both journals and caught exceptions belong to one invocation.
+                                             (or (instance? clojure.lang.Atom known) (instance? Exception known))
+                                             (get cells address))
                                         (and (= :supplied op) (contains? (:record-parameter-leaves ir) address)
                                              (contains? supplied address) (get cells address)
                                              (or (and (types/list-type? type) (vector? known))

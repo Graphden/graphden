@@ -595,6 +595,9 @@
                           [:supplied address] (atom []))
         key-for #((memo/scope-key-reader %) root)
         prior (key-for checked)]
+    (let [caught (assoc-in checked [:supplied address] (ex-info "failed" {:opaque (Object.)}))]
+      (is (= prior (key-for caught)))
+      (is (not= prior (key-for (assoc-in caught [:cells address] (delay :other))))))
     (swap! (get-in checked [:supplied address]) conj :step)
     (is (= prior (key-for checked)))
     (is (not= prior (key-for (assoc-in checked [:cells address] (delay :other)))))

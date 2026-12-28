@@ -23,13 +23,18 @@
     [graphden.auth.provider :as auth]
     [graphden.clients.vault :as vault]
     [graphden.crud.entities :as crud-entities]
+    [graphden.crud.structured-authoring :as authoring]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.authoring-principal :as principal]
+    [graphden.input.rows :as rows]
     [graphden.packages.owned :as owned]
+    [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as br]
     [graphden.tenancy.context :as tctx]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.shared-bootstrap :as sb]))
 
 
@@ -40,6 +45,16 @@
 
 
 (def ^:private ^:dynamic *ctx* nil)
+
+
+(def ^:private ^:dynamic *request-org* nil)
+
+
+(defn- request-scope
+  ;; Shared route preparation runs outside the authenticated request.
+  [ctx request run]
+  (tctx/with-org (or *request-org* (tctx/current-org))
+                 (principal/with-standalone-request ctx request run)))
 
 
 (def ^:private token "secrets-graph-test-token")
@@ -58,7 +73,7 @@
     (let [{:keys [storage ctx]} (setup/bootstrap-crud-graph-from-golden!*
                                   (str (ns-name *ns*)) ["core" "web" "app"]
                                   {:auth-provider (auth/single-token-provider token)})
-          ctx (assoc ctx :vault {:address "http://fake-vault" :token "fake"})]
+          ctx (assoc ctx :request-scope request-scope :vault {:address "http://fake-vault" :token "fake"})]
       (try
         (binding [*router* (setup/application-router ctx)
                   *storage* storage
@@ -231,10 +246,9 @@
       (let [{:keys [ok secret]} (create-secret! {:name nm :path path :value "v1"})
             fn-id (parse-uuid (:id secret))
             fn-row (sp/read-entity (storage) :fn fn-id)
-            bindings (sp/query-entities (storage) :binding {:fn-id fn-id})
+            bindings (sp/query-entities (storage) :input-binding {:fn-id fn-id})
             leaf (secret-leaf)
-            leaf-slot-ids (set (map :slot-id (sp/query-entities (storage) :fn-slot
-                                                                {:fn-id (:id leaf)})))]
+            leaf-field (authoring/secret-field *ctx* (:id leaf))]
         (is ok)
         (testing "vault holds the value"
           (is (= "v1" (get-in @vault-state [:values path]))))
@@ -245,26 +259,28 @@
           (is (= 1 (count bindings)))
           (is (= path (:value (first bindings))))
           (is (some? (:resolver-fn-id (first bindings))))
-          (is (contains? leaf-slot-ids (:slot-id (first bindings)))))))))
+          (is (uuid? leaf-field))
+          (is (= [[] [leaf-field] "value" true]
+                 ((juxt :scope-path :target-path :expression-kind :value-present) (rows/normalize (first bindings))))))))))
 
 
 (deftest create-secret-rolls-back-on-graphden-failure-test
-  ;; Storage fn row lands, the binding write fails — the journal replay
-  ;; must delete the fn row and leave nothing in vault.
+  ;; Fail after the owner has been written inside the SQL transaction.
   (let [vault-state (fresh-vault)
         nm (uniq "_rollback-pwd")
         path (str "rollback/" nm)]
     (with-fake-vault vault-state
       (binding [crud-entities/*create-entity-override*
                 (fn [entity-type data ctx]
-                  (if (= entity-type :binding)
-                    (throw (ex-info "simulated binding-write failure" {:type :test/simulated}))
-                    (binding [crud-entities/*create-entity-override* nil]
-                      (crud-entities/create-entity entity-type data ctx))))]
+                  (let [row (binding [crud-entities/*create-entity-override* nil]
+                              (crud-entities/create-entity entity-type data ctx))]
+                    (when (and (= entity-type :fn) (= nm (:name row)))
+                      (throw (ex-info "simulated post-create failure" {:type :test/simulated})))
+                    row))]
         (let [{:keys [ok error]} (create-secret! {:name nm :path path :value "leaked?"})]
           (testing "the envelope is :ok false with the underlying error"
             (is (false? ok))
-            (is (re-find #"simulated binding-write failure" (str error)))))))
+            (is (re-find #"simulated post-create failure" (str error)))))))
     (testing "vault holds nothing at the path"
       (is (nil? (get-in @vault-state [:values path]))))
     (testing "no fn row survives the rollback"
@@ -366,7 +382,7 @@
         (testing "vault holds the new value at the same path"
           (is (= "v2" (get-in @vault-state [:values path]))))
         (testing "the path binding did not move"
-          (is (= path (:value (first (sp/query-entities (storage) :binding
+          (is (= path (:value (first (sp/query-entities (storage) :input-binding
                                                         {:fn-id (parse-uuid (:id secret))}))))))))))
 
 
@@ -399,8 +415,8 @@
         path (str "shared/" nm)]
     (with-fake-vault vault-state
       (let [{:keys [secret]} (create-secret! {:name nm :path path :value "v1"})
-            {:keys [ok reason]} (tctx/with-org "tenant-x"
-                                               (rotate-secret! (:id secret) {:value "v2"}))]
+            {:keys [ok reason]} (binding [*request-org* "tenant-x"]
+                                  (rotate-secret! (:id secret) {:value "v2"}))]
         (is (false? ok))
         (is (= "forbidden" reason))
         (testing "the vault value is untouched"
@@ -424,17 +440,12 @@
 ;; ============================================================================
 
 (defn- seed-secret-slot-owner!
-  "A base-fn with one `[:secret :text]` slot (the `:sql-exec/:password`
-   shape) — the resolver gate accepts a `:vault-get` binding on it."
+  "Inherit the installed secret contract and its verified implementation."
   []
-  (let [owner (setup/create-base-fn! (storage) (uniq "vf-db") :int)
-        slot (setup/create-slot! (storage) "password" :text)]
-    (setup/attach-slot! (storage) (:id owner) (:id slot) 0)
-    (registry/record-rich-types! (:id owner) (keyword (:name owner))
-                                 {:args {:password {:type [:secret :text]}}
-                                  :return-type :int
-                                  :effects #{:db}})
-    {:owner owner :slot slot}))
+  (let [leaf (secret-leaf)
+        owner (setup/create-composed-fn! (storage) (uniq "vf-db") (:id leaf))
+        slot (authoring/secret-field *ctx* (:id leaf))]
+    {:owner owner :slot (sp/read-entity (storage) :slot slot)}))
 
 
 (deftest rotate-inline-binding-happy-test
@@ -459,7 +470,7 @@
             (is (= "succeeded" (:status event)))
             (is (not-any? #(contains? event %) [:value :path]))))
         (testing "the binding still points at the path"
-          (is (= path (:value (sp/read-entity (storage) :binding
+          (is (= path (:value (sp/read-entity (storage) :input-binding
                                               (parse-uuid (:id binding)))))))))))
 
 
@@ -468,8 +479,7 @@
         {:keys [owner slot]} (seed-secret-slot-owner!)
         plain (setup/create-slot! (storage) "sql" :text)
         _ (setup/attach-slot! (storage) (:id owner) (:id plain) 1)
-        lit (sp/create-entity (storage) :binding {:fn-id (:id owner) :slot-id (:id plain)
-                                                  :value "select 1"})]
+        lit (setup/bind-value! (storage) (:id owner) (:id plain) "select 1")]
     (with-fake-vault vault-state
       (testing "unknown binding → not-found"
         (is (= "not-found" (:reason (rotate-inline-binding! (random-uuid) {:value "x"})))))
@@ -532,7 +542,7 @@
         (is (= 409 (:status resp)))
         (is (re-find #"already bound" (str (:body resp)))))
       (is (= "v1" (get-in @vault-state [:values path])))
-      (is (empty? (sp/query-entities (storage) :binding {:fn-id (:id (:owner b))}))))))
+      (is (empty? (sp/query-entities (storage) :input-binding {:fn-id (:id (:owner b))}))))))
 
 
 (deftest inline-bind-refuses-a-package-owned-fn-test
@@ -548,7 +558,7 @@
                              :path path :value "v1"})]
         (is (= 403 (:status resp)))
         (is (nil? (get-in @vault-state [:values path])))
-        (is (empty? (sp/query-entities (storage) :binding {:fn-id (:id owner)})))))))
+        (is (empty? (sp/query-entities (storage) :input-binding {:fn-id (:id owner)})))))))
 
 
 (deftest inline-bind-scopes-a-tenant-path-to-its-org-test
@@ -559,28 +569,28 @@
         victim "org/victim/db/password"]
     (swap! vault-state assoc-in [:values victim] "victim-secret")
     (with-fake-vault vault-state
-      (tctx/with-org "tenant-a"
-                     (testing "a relative path lands under the tenant's own prefix"
-                       (let [{:keys [ok binding]} (create-inline-binding!
-                                                    {:fn-id (str (:id owner)) :slot-id (str (:id slot))
-                                                     :path "db/password" :value "mine"})]
-                         (is ok)
-                         (is (= "org/tenant-a/db/password" (:path binding)))
-                         (is (= "mine" (get-in @vault-state [:values "org/tenant-a/db/password"])))))
-                     (testing "naming another org's path only nests it under the tenant's own prefix"
-                       (let [other (seed-secret-slot-owner!)
-                             res (create-inline-binding! {:fn-id (str (:id (:owner other)))
-                                                          :slot-id (str (:id (:slot other)))
-                                                          :path victim :value "pwned"})]
-                         (is (= "org/tenant-a/org/victim/db/password" (get-in res [:binding :path])))
-                         (is (= "victim-secret" (get-in @vault-state [:values victim])))))
-                     (testing "a path escaping the KV mount is refused"
-                       (let [other (seed-secret-slot-owner!)
-                             res (create-inline-binding! {:fn-id (str (:id (:owner other)))
-                                                          :slot-id (str (:id (:slot other)))
-                                                          :path "../../sys/policy/root" :value "x"})]
-                         (is (false? (:ok res)))
-                         (is (re-find #"invalid path" (str (:error res))))))))))
+      (binding [*request-org* "tenant-a"]
+        (testing "a relative path lands under the tenant's own prefix"
+          (let [{:keys [ok binding]} (create-inline-binding!
+                                       {:fn-id (str (:id owner)) :slot-id (str (:id slot))
+                                        :path "db/password" :value "mine"})]
+            (is ok)
+            (is (= "org/tenant-a/db/password" (:path binding)))
+            (is (= "mine" (get-in @vault-state [:values "org/tenant-a/db/password"])))))
+        (testing "naming another org's path only nests it under the tenant's own prefix"
+          (let [other (seed-secret-slot-owner!)
+                res (create-inline-binding! {:fn-id (str (:id (:owner other)))
+                                             :slot-id (str (:id (:slot other)))
+                                             :path victim :value "pwned"})]
+            (is (= "org/tenant-a/org/victim/db/password" (get-in res [:binding :path])))
+            (is (= "victim-secret" (get-in @vault-state [:values victim])))))
+        (testing "a path escaping the KV mount is refused"
+          (let [other (seed-secret-slot-owner!)
+                res (create-inline-binding! {:fn-id (str (:id (:owner other)))
+                                             :slot-id (str (:id (:slot other)))
+                                             :path "../../sys/policy/root" :value "x"})]
+            (is (false? (:ok res)))
+            (is (re-find #"invalid path" (str (:error res))))))))))
 
 
 (deftest generic-crud-cannot-forge-or-mutate-secret-rotation-events-test
@@ -604,7 +614,7 @@
                         :occurred-at (java.time.Instant/ofEpochSecond (quot i 3))})
                      (range 63))
         expected (vec (take 50 (sort-by :occurred-at #(compare %2 %1) events)))
-        run #(exec/execute-by-name *ctx* "_secret-history-page" {:events %})]
+        run #(installed/execute-by-name *ctx* "_secret-history-page" {:events %})]
     (is (= expected (run events)))
     (is (= ["60" "61" "62"] (mapv :actor-id (take 3 (run events))))
         "equal timestamps retain the native stable sort's input order")
@@ -616,11 +626,14 @@
   ;; a raw Atom supplied as a free arg would be dereferenced by the executor.
   (setup/sync-and-invalidate!
     *ctx* *storage*
-    [{:name :secret-rollback-envelope-test :parent :_apply-secret-rollback
-      :args {:journal {:parent :atom :args {:initial-value {:value []}}}}}])
-  (let [response (exec/execute-by-name *ctx* "secret-rollback-envelope-test"
-                                       {:exception (ex-info "refused" {:type :secrets/path-in-use
-                                                                       :http-status 409
-                                                                       :body "private-vault-response"})})]
+    [{:name :secret-rollback-journal :parent :atom :bind {:initial-value [:value []]}}
+     {:name :secret-rollback-envelope-test :parent :_apply-secret-rollback
+      :input {:exception {:type :any :description nil :required true}}
+      :alias-sources {:exception {:path [:map :exception] :type :any}}
+      :bind {[:map :journal] [:ref :secret-rollback-journal]
+             [:map :exception] [:project [:exception]]}}])
+  (let [owner (ids/fn-id nil :secret-rollback-envelope-test)
+        failure (ex-info "refused" {:type :secrets/path-in-use :http-status 409 :body "private-vault-response"})
+        response (installed/execute-branch-local *ctx* owner {:exception failure})]
     (is (= {:ok false :error "refused" :data {:type :secrets/path-in-use}
             :http-status 409} response))))

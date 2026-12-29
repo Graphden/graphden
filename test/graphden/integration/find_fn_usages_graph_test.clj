@@ -10,7 +10,6 @@
    lookup."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.test-infra.graph-harness :as gh :refer [*graph*]]))
 
@@ -29,9 +28,7 @@
     (when-not target-id
       (throw (ex-info "find-fn-usages fn-id missing — bootstrap regression"
                       {:type :test/missing-fn-id})))
-    (exec/execute-with-named-args
-      ctx target-id
-      (setup/inject-storage-query ctx storage target-id {:fn-id fn-id}))))
+    (setup/exec-with-storage ctx storage target-id {:fn-id fn-id})))
 
 
 (deftest nil-fn-id-short-circuits-to-empty-test

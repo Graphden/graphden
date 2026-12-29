@@ -98,12 +98,7 @@
                 (installed/prepare ctx id)
                 (installed/prepare-branch-local ctx id))
         backend (delay (storage-query graph))
-        ;; Each HTTP method can expose an independent storage port.
-        args (reduce-kv (fn [args path {:keys [kind whole-bindable?]}]
-                          (if (and (= :input-field kind) whole-bindable? (= :storage-query (peek path)))
-                            (assoc-in args path @backend)
-                            args))
-                        {} (::installed/routes ready))]
+        args (setup/bind-storage-query ready {} backend)]
     (exec/execute ready id args)))
 
 

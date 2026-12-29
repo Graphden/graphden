@@ -18,7 +18,7 @@
   ;; script; an unbound OPTIONAL slot anywhere in that chain (get-in's
   ;; :default, once) surfaces as a free arg of the route and every tour
   ;; walk 500s on the first fetch. Executing the handler is the check.
-  (let [resp (ga/exec-handler :tour-lessons-handler {})
+  (let [resp (ga/exec-route :api-tour "/tour" :tour-lessons-handler {:uri "/api/tour" :request-method :get})
         body (json/parse-string (:body resp) true)]
     (is (= 200 (:status resp)))
     (testing "the script's default when the environment does not override"
@@ -40,7 +40,7 @@
   ;; under the effect gate, which excludes `:env`.
   (try
     (deploy-config/install! {:tutorial-base "https://example.test/ru/tutorial/"})
-    (let [resp (ga/exec-handler :tour-lessons-handler {})
+    (let [resp (ga/exec-route :api-tour "/tour" :tour-lessons-handler {:uri "/api/tour" :request-method :get})
           body (json/parse-string (:body resp) true)]
       (is (= 200 (:status resp)))
       (is (= "https://example.test/ru/tutorial/" (get-in body [:text :base]))))

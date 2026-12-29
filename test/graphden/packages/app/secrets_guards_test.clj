@@ -18,9 +18,9 @@
 
 (defn- create-secret!
   [body-map]
-  (let [resp (ga/exec-handler :create-secret-handler
-                              {:headers {"content-type" "application/json"}
-                               :body (json/generate-string body-map)})]
+  (let [resp (ga/exec-route :api-secrets-root "/secrets" :create-secret-handler
+                            {:request-method :post :uri "/api/secrets" :headers {"content-type" "application/json"}
+                             :body (json/generate-string body-map)})]
     (json/parse-string (:body resp) true)))
 
 
@@ -51,9 +51,9 @@
   (let [lookups (atom [])
         response (with-redefs [entities/get-entity
                                (fn [entity id _] (swap! lookups conj [entity id]) nil)]
-                   (ga/exec-handler :delete-secret-handler
-                                    {:request-method :delete :uri "/api/secrets/invalid-id"
-                                     :path-params {:fn-id "invalid-id"} :headers {}}))]
+                   (ga/exec-route :api-secret-delete "/secrets/:fn-id" :delete-secret-handler
+                                  {:request-method :delete :uri "/api/secrets/invalid-id"
+                                   :path-params {:fn-id "invalid-id"} :headers {}}))]
     (is (empty? @lookups))
     (is (= 200 (:status response)))
     (is (= {:ok false :reason "not-found" :error "Secret not found: invalid-id"}

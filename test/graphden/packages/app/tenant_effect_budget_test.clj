@@ -25,7 +25,6 @@
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.registry.core :as registry]
-    [graphden.executor.test-setup :as setup]
     [graphden.system.deploy-config :as deploy-config]
     [graphden.test-infra.golden-app :as ga]
     [graphden.test-infra.native-packages :as native-packages]
@@ -47,9 +46,15 @@
   (update ga/*bootstrap* :ctx assoc :allowed-effects cr/cloud-request-allowed-effects))
 
 
+(defn- restricted-route
+  [route path handler request]
+  (binding [ga/*bootstrap* (restricted-bootstrap)]
+    (ga/exec-route route path handler request)))
+
+
 (deftest ui-preview-renders-shipped-assets-for-a-tenant-request
-  (let [resp (setup/via-graph (restricted-bootstrap) :_ui-preview-page-handler
-                              {:request-method :get :uri "/ui-preview"})]
+  (let [resp (restricted-route :ui-preview-page-route "/ui-preview" :_ui-preview-page-handler
+                               {:request-method :get :uri "/ui-preview"})]
     (is (= 200 (:status resp)))
     (doseq [asset ["browser-runtime.js" "browser-adapter.js" "preview.css"]]
       (is (str/includes? (str (:body resp))
@@ -58,8 +63,8 @@
 
 
 (deftest branch-popover-renders-for-a-tenant-request
-  (let [resp (setup/via-graph (restricted-bootstrap) :_partial-branch-popover-handler
-                              {:request-method :get :uri "/partials/branch-popover"})]
+  (let [resp (restricted-route :partial-branch-popover "/partials/branch-popover" :_partial-branch-popover-handler
+                               {:request-method :get :uri "/partials/branch-popover"})]
     (is (= 200 (:status resp)))
     (is (re-find #"branch-popover" (str (:body resp))))))
 
@@ -67,8 +72,8 @@
 (deftest feedback-config-answers-for-a-tenant-request
   (try
     (deploy-config/install! {:feedback-url "https://intake.example/api/feedback"})
-    (let [resp (setup/via-graph (restricted-bootstrap) :feedback-config-handler
-                                {:request-method :get :uri "/api/feedback/config"})]
+    (let [resp (restricted-route :api-feedback-config "/feedback/config" :feedback-config-handler
+                                 {:request-method :get :uri "/api/feedback/config"})]
       (is (= 200 (:status resp)))
       (is (= {"url" "https://intake.example/api/feedback"}
              (json/parse-string (str (:body resp))))))
@@ -82,12 +87,12 @@
   ;; restricted ctx without reaching :env / :network.
   (try
     (deploy-config/install! {:feedback-intake "1"})
-    (let [resp (setup/via-graph (restricted-bootstrap) :feedback-handler
-                                {:request-method :post :uri "/api/feedback"
-                                 :headers {"content-type" "text/plain"}
-                                 :remote-addr "127.0.0.1"
-                                 :body (json/generate-string
-                                         {:category "bug" :text "probe" :website "http://bot"})})]
+    (let [resp (restricted-route :api-feedback "/feedback" :feedback-handler
+                                 {:request-method :post :uri "/api/feedback"
+                                  :headers {"content-type" "text/plain"}
+                                  :remote-addr "127.0.0.1"
+                                  :body (json/generate-string
+                                          {:category "bug" :text "probe" :website "http://bot"})})]
       (is (= 200 (:status resp)))
       (is (= {"ok" true} (json/parse-string (str (:body resp))))))
     (finally (deploy-config/clear!))))

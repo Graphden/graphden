@@ -592,31 +592,32 @@
     (exec-ctx/invalidate-graph-cache! ctx changed)))
 
 
-(defn inject-storage-query
-  "Add `:storage-query` to `args` if `fn-id`'s free-arg set declares it.
-
-   Production binds `:storage-query → :pg-query` at `:web-server`.
-   Tests that call `exec/execute` directly (without going through the
-   web-server / `via-graph`) must satisfy the same propagated free
-   arg. Resolve `:pg-query` via `sp/query-entities` against `storage`,
-   wrap in a callable via `make-single-arg-callable`, merge into
-   `args`. No-op if `fn-id` doesn't propagate `:storage-query`."
-  [ctx storage fn-id args]
-  (let [valid-args (set (cr/free-arg-ext-names ctx fn-id))]
-    (cond-> args
-      (contains? valid-args :storage-query)
-      (assoc :storage-query
-             (let [pg-id (:id (first (sp/query-entities storage :fn {:name "pg-query"})))]
-               (exec/make-single-arg-callable (installed/prepare ctx pg-id) pg-id))))))
+(defn bind-storage-query
+  "Bind the PostgreSQL backend at each open storage port of a prepared graph.
+   Build the callable once, only when the graph actually exposes a port."
+  [ready args backend]
+  (reduce-kv (fn [args path {:keys [kind whole-bindable?]}]
+               (if (and (= :input-field kind) whole-bindable? (= :storage-query (peek path)))
+                 (assoc-in args path @backend)
+                 args))
+             args (::installed/routes ready)))
 
 
 (defn exec-with-storage
-  "`exec/execute` + auto-inject `:storage-query` when the fn-def
-   propagates it. Use this in place of `(exec/execute ctx fn-id args)`
-   in tests where the target chain hits storage-protocol calls."
+  "Execute a prepared definition with the same storage ports as its HTTP route."
   [ctx storage fn-id args]
-  (let [ready (installed/prepare ctx fn-id)]
-    (exec/execute ready fn-id (inject-storage-query ready storage fn-id args))))
+  (let [prepare (if (and (:stock-source ctx) (not (identical? storage (get-in ctx [:stock-source :storage]))))
+                  installed/prepare-branch-local
+                  installed/prepare)
+        ready (prepare ctx fn-id)
+        pg (delay (let [id (:id (first (sp/query-entities storage :fn {:name "pg-query"})))]
+                    (exec/make-single-arg-callable (prepare ctx id) id)))
+        supplied (if (::installed/routes ready)
+                   (bind-storage-query ready args pg)
+                   (cond-> args
+                     (some #{:storage-query} (cr/free-arg-ext-names ready fn-id))
+                     (assoc :storage-query @pg)))]
+    (exec/execute ready fn-id supplied)))
 
 
 (defn via-graph

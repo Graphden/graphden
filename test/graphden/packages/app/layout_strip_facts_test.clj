@@ -8,6 +8,8 @@
   (:require
     [cheshire.core :as json]
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.executor.browser-source :as source]
+    [graphden.input.route-mounts :as mounts]
     [graphden.test-infra.golden-app :as ga]))
 
 
@@ -19,7 +21,12 @@
   [root-name]
   (let [root-id (ga/fn-id root-name)
         body (json/generate-string {:root-id (str root-id) :expansions {}})
-        resp (ga/exec-handler :get-layout-data {:body body})]
+        ctx (:ctx ga/*bootstrap*)
+        serve (source/with-context-snapshot
+                ctx (:storage ctx)
+                #(mounts/prepare-route-method ctx %1 %2 (ga/fn-id :layout-api) nil))
+        response (serve {:request-method :post :uri "/layout" :headers {} :body body})
+        resp (json/parse-string (:body response) true)]
     (is (vector? (:nodes resp)) "layout returns a node vector")
     (assoc resp ::root-id root-id)))
 

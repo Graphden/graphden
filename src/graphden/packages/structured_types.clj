@@ -62,19 +62,30 @@
 
 
 (defn linked-signatures
-  "Carry marker propagation from the trusted implementation through its
-   descendants. The signed declaration alone cannot opt into a native rule."
+  "Recover native rule ownership and marker propagation from the linked
+   graph. A declaration cannot claim a native rule by matching its name."
   [{:keys [fns]} signatures native-definitions]
-  (let [roots (into #{} (keep (fn [[n {ns-name* :namespace :keys [taint-propagate?]}]]
-                                (when taint-propagate? (ids/fn-id ns-name* n)))) native-definitions)
-        children (reduce-kv (fn [index id {:keys [parent-ids]}]
+  (let [children (reduce-kv (fn [index id {:keys [parent-ids]}]
                               (reduce #(update %1 %2 (fnil conj []) id) index parent-ids))
-                            {} fns)]
-    (loop [pending (vec roots) seen #{} result signatures]
-      (if-let [id (peek pending)]
-        (if (seen id)
-          (recur (pop pending) seen result)
-          (recur (into (pop pending) (children id))
-                 (conj seen id)
-                 (cond-> result (contains? signatures id) (assoc-in [id :taint-propagate?] true))))
-        result))))
+                            {} fns)
+        owners (reduce-kv
+                 (fn [index label {ns-path :namespace :keys [taint-propagate?]}]
+                   (let [root (ids/fn-id ns-path label)]
+                     (loop [pending [root] seen #{} result index]
+                       (if-let [id (peek pending)]
+                         (if (seen id)
+                           (recur (pop pending) seen result)
+                           (recur (into (pop pending) (children id))
+                                  (conj seen id)
+                                  (cond-> result
+                                    (not= id root) (update-in [id :roots] (fnil conj #{}) label)
+                                    taint-propagate? (assoc-in [id :taint-propagate?] true))))
+                         result))))
+                 {} native-definitions)]
+    (reduce-kv (fn [result id {:keys [roots taint-propagate?]}]
+                 (if (contains? result id)
+                   (cond-> result
+                     (= 1 (count roots)) (assoc-in [id :primary-parent] (first roots))
+                     taint-propagate? (assoc-in [id :taint-propagate?] true))
+                   result))
+               signatures owners)))

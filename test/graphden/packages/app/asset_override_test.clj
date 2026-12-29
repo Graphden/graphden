@@ -11,7 +11,8 @@
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.protocol.postgres-test-helpers :as pth]
-    [graphden.test-infra.graph-harness :as gh]))
+    [graphden.test-infra.graph-harness :as gh]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (def ^:dynamic *container* nil)
@@ -26,9 +27,21 @@
 (def ^:private css-path "packages/app/editor/components.css")
 
 
+(defn- asset-content
+  [path]
+  (let [{:keys [ctx all-name->id]} gh/*graph*]
+    (installed/execute-repeated ctx (:read-resource-overridable all-name->id)
+                                {:asset-path 3} {:asset-path path})))
+
+
+(defn- asset-request
+  [route path handler method {:keys [request]}]
+  (gh/dispatch route path handler (assoc request :uri (str "/api" path) :request-method method)))
+
+
 (deftest override-shadows-classpath-and-rolls-the-hash-test
   (let [storage (:storage gh/*graph*)
-        baseline (gh/exec-name :read-resource-overridable {:asset-path css-path})
+        baseline (asset-content css-path)
         hash0 (gh/exec-name :frontend-hash-effective {})]
     (testing "without an override, the classpath baseline is served"
       (testing "…and a multi-path bundle is exactly the files joined by a blank line"
@@ -50,7 +63,7 @@
                         {:path css-path
                          :content "/* overridden */ .card{border:0}"})
       (is (= "/* overridden */ .card{border:0}"
-             (gh/exec-name :read-resource-overridable {:asset-path css-path}))))
+             (asset-content css-path))))
 
     (testing "the bundle chain picks the override up"
       (let [css (gh/exec-name :_graphden-components-css {})]
@@ -63,15 +76,14 @@
 
     (testing "an unrelated path still reads its classpath baseline"
       (is (str/includes?
-            (str (gh/exec-name :read-resource-overridable
-                               {:asset-path "packages/app/editor/editor-styles.css"}))
+            (str (asset-content "packages/app/editor/editor-styles.css"))
             "arg-value-edit")))
 
     (testing "deleting the override restores the baseline AND the hash"
       (let [row (first (sp/query-entities storage :resource-override
                                           {:path css-path}))]
         (sp/delete-entity storage :resource-override (:id row)))
-      (is (= baseline (gh/exec-name :read-resource-overridable {:asset-path css-path})))
+      (is (= baseline (asset-content css-path)))
       (is (= hash0 (gh/exec-name :frontend-hash-effective {}))))))
 
 
@@ -81,7 +93,7 @@
 
 (deftest assets-panel-handlers-test
   (let [storage (:storage gh/*graph*)
-        panel0 (:body (gh/exec-name :_partial-assets-panel-handler {}))]
+        panel0 (:body (asset-request :partial-assets-panel "/partials/assets-panel" :_partial-assets-panel-handler :get {}))]
     (testing "the panel lists bundle files, all baseline"
       (is (str/includes? panel0 "data-assets-panel"))
       (is (str/includes? panel0 css-path))
@@ -89,74 +101,74 @@
       (is (not (str/includes? panel0 "gd-asset-chip-override"))))
 
     (testing "the edit partial prefills the classpath baseline, no revert offered"
-      (let [resp (gh/exec-name :_partial-asset-edit-handler
-                               {:request {:query-string (str "path=" css-path)}})]
+      (let [resp (asset-request :partial-asset-edit "/partials/asset-edit" :_partial-asset-edit-handler :get
+                                {:request {:query-string (str "path=" css-path)}})]
         (is (= 200 (:status resp)))
         (is (str/includes? (:body resp) "--gd-"))
         (is (str/includes? (:body resp) "/api/assets/save"))
         (is (not (str/includes? (:body resp) "gd-asset-revert-btn")))))
 
     (testing "save upserts an override; the refreshed panel shows it"
-      (let [resp (gh/exec-name :_asave-handler
-                               {:request {:request-method :post
-                                          :headers form-headers
-                                          :body (str "path=" css-path
-                                                     "&content=%2F*+panel+*%2F")}})]
+      (let [resp (asset-request :api-assets-save "/assets/save" :_asave-handler :post
+                                {:request {:request-method :post
+                                           :headers form-headers
+                                           :body (str "path=" css-path
+                                                      "&content=%2F*+panel+*%2F")}})]
         (is (= 200 (:status resp)))
         (is (str/includes? (:body resp) "gd-asset-chip-override")))
       (is (= "/* panel */"
-             (gh/exec-name :read-resource-overridable {:asset-path css-path}))))
+             (asset-content css-path))))
 
     (testing "a second save updates in place — no duplicate row"
-      (gh/exec-name :_asave-handler
-                    {:request {:request-method :post
-                               :headers form-headers
-                               :body (str "path=" css-path "&content=v2")}})
-      (is (= "v2" (gh/exec-name :read-resource-overridable {:asset-path css-path})))
+      (asset-request :api-assets-save "/assets/save" :_asave-handler :post
+                     {:request {:request-method :post
+                                :headers form-headers
+                                :body (str "path=" css-path "&content=v2")}})
+      (is (= "v2" (asset-content css-path)))
       (is (= 1 (count (sp/query-entities storage :resource-override
                                          {:path css-path})))))
 
     (testing "the edit partial now prefills the override and offers revert"
-      (let [resp (gh/exec-name :_partial-asset-edit-handler
-                               {:request {:query-string (str "path=" css-path)}})]
+      (let [resp (asset-request :partial-asset-edit "/partials/asset-edit" :_partial-asset-edit-handler :get
+                                {:request {:query-string (str "path=" css-path)}})]
         (is (str/includes? (:body resp) "v2"))
         (is (str/includes? (:body resp) "gd-asset-revert-btn"))))
 
     (testing "an orphan override (unknown path) still surfaces in the panel"
       (sp/create-entity storage :resource-override
                         {:path "no/such/file.css" :content "x"})
-      (is (str/includes? (:body (gh/exec-name :_partial-assets-panel-handler {}))
+      (is (str/includes? (:body (asset-request :partial-assets-panel "/partials/assets-panel" :_partial-assets-panel-handler :get {}))
                          "no/such/file.css"))
       (let [row (first (sp/query-entities storage :resource-override
                                           {:path "no/such/file.css"}))]
         (sp/delete-entity storage :resource-override (:id row))))
 
     (testing "revert drops the override; the panel returns to baseline"
-      (let [resp (gh/exec-name :_arev-handler
-                               {:request {:query-string (str "path=" css-path)}})]
+      (let [resp (asset-request :api-assets-revert "/assets/revert" :_arev-handler :delete
+                                {:request {:query-string (str "path=" css-path)}})]
         (is (= 200 (:status resp)))
         (is (not (str/includes? (:body resp) "gd-asset-chip-override"))))
       (is (str/includes?
-            (str (gh/exec-name :read-resource-overridable {:asset-path css-path}))
+            (str (asset-content css-path))
             "--gd-")))
 
     (testing "the baseline endpoint serves the SHIPPED body even while overridden"
-      (gh/exec-name :_asave-handler
-                    {:request {:request-method :post
-                               :headers form-headers
-                               :body (str "path=" css-path "&content=zz")}})
-      (let [resp (gh/exec-name :_abase-handler
-                               {:request {:query-string (str "path=" css-path)}})]
+      (asset-request :api-assets-save "/assets/save" :_asave-handler :post
+                     {:request {:request-method :post
+                                :headers form-headers
+                                :body (str "path=" css-path "&content=zz")}})
+      (let [resp (asset-request :api-assets-baseline "/assets/baseline" :_abase-handler :get
+                                {:request {:query-string (str "path=" css-path)}})]
         (is (= 200 (:status resp)))
         (is (str/includes? (:body resp) "--gd-") "baseline, not the override"))
-      (gh/exec-name :_arev-handler
-                    {:request {:query-string (str "path=" css-path)}}))
+      (asset-request :api-assets-revert "/assets/revert" :_arev-handler :delete
+                     {:request {:query-string (str "path=" css-path)}}))
 
     (testing "a body without a path is a no-op, not a blank-path row"
-      (let [resp (gh/exec-name :_asave-handler
-                               {:request {:request-method :post
-                                          :headers form-headers
-                                          :body "content=zzz"}})]
+      (let [resp (asset-request :api-assets-save "/assets/save" :_asave-handler :post
+                                {:request {:request-method :post
+                                           :headers form-headers
+                                           :body "content=zzz"}})]
         (is (= 200 (:status resp))))
       (is (= [] (sp/query-entities storage :resource-override {}))))))
 
@@ -168,17 +180,17 @@
   ;; slurp private source off the classpath.
   (let [traversal "graphden/tenancy/storage.clj"]
     (testing "baseline endpoint refuses an unknown path"
-      (let [resp (gh/exec-name :_abase-handler
-                               {:request {:query-string (str "path=" traversal)}})]
+      (let [resp (asset-request :api-assets-baseline "/assets/baseline" :_abase-handler :get
+                                {:request {:query-string (str "path=" traversal)}})]
         (is (= 200 (:status resp)))
         (is (= "" (:body resp)) "unknown path yields empty, not the file")))
     (testing "baseline endpoint still serves a KNOWN bundle path"
-      (let [resp (gh/exec-name :_abase-handler
-                               {:request {:query-string (str "path=" css-path)}})]
+      (let [resp (asset-request :api-assets-baseline "/assets/baseline" :_abase-handler :get
+                                {:request {:query-string (str "path=" css-path)}})]
         (is (str/includes? (:body resp) "--gd-"))))
     (testing "the edit prefill refuses an unknown path (empty textarea, not the file)"
-      (let [resp (gh/exec-name :_partial-asset-edit-handler
-                               {:request {:query-string (str "path=" traversal)}})]
+      (let [resp (asset-request :partial-asset-edit "/partials/asset-edit" :_partial-asset-edit-handler :get
+                                {:request {:query-string (str "path=" traversal)}})]
         (is (= 200 (:status resp)))
         (is (not (str/includes? (:body resp) "graphden.tenancy"))
             "no private source leaked into the editor")))))

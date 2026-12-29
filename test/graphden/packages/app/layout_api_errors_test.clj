@@ -13,9 +13,9 @@
    a real package-synced graph."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
-    [graphden.test-infra.exec-harness :as eh :refer [*context*]]))
+    [graphden.test-infra.exec-harness :as eh]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (use-fixtures :once
@@ -25,7 +25,15 @@
 
 (defn- run
   [nm args]
-  (exec/execute *context* (eh/fn-id nm) args))
+  (let [counts (case nm
+                 "_parse-layout-request" {:request 8}
+                 "_layout-build-elements" {:parsed 3 :graph 1}
+                 "_layout-place" {:elements 3})]
+    (installed/execute-repeated eh/*context* (eh/fn-id nm) counts
+                                (cond-> args
+                                  (:request args)
+                                  (update :request #(installed/ring-request
+                                                      (assoc % :uri "/api/graph/layout" :request-method :post)))))))
 
 
 (defn- stream-of
@@ -95,12 +103,12 @@
 
 (deftest build-elements-passes-parse-error-through
   (testing "an `{:ok false}` parsed value travels through build untouched"
-    (let [parsed-error {:ok false :error "boom"}
-          result (run "_layout-build-elements" {:graph {} :parsed parsed-error})]
+    (let [parsed-error {:ok false :error "boom" :root-id (random-uuid) :expansions {}}
+          result (run "_layout-build-elements" {:graph {:fns [] :slots [] :fn-slots [] :args []} :parsed parsed-error})]
       (is (= parsed-error result)))))
 
 
 (deftest place-elements-passes-error-through
   (testing "_layout-place forwards `:ok false` payload to the JSON encoder unchanged"
-    (let [err {:ok false :error "boom"}]
+    (let [err {:ok false :error "boom" :nodes [] :edges []}]
       (is (= err (run "_layout-place" {:elements err}))))))

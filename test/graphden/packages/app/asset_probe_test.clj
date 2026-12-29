@@ -16,15 +16,17 @@
 
 
 (deftest editor-css-handler-serves-baseline
-  (let [resp1 (gh/exec-name :_editor-css-handler {:request {:uri "/assets/editor.css"}})
-        resp2 (gh/exec-name :_editor-css-handler {:request {:uri "/assets/editor.css"}
-                                                  :path "/assets/editor.css"})]
-    (is (= 200 (:status resp1)))
-    (is (= 200 (:status resp2))
-        (str "handler must ignore a caller-env :path — got " (:status resp2)))))
+  (let [request {:uri "/assets/editor.css" :request-method :get}
+        response #(gh/dispatch :editor-css-asset "/assets/editor.css" :_editor-css-handler %)
+        baseline (response request)
+        override (response (assoc request :path "/bogus"))]
+    (is (= 200 (:status baseline) (:status override)))
+    (is (= (:body baseline) (:body override)))))
 
 
 (deftest plain-read-resource-pin-probe
-  (is (string? (gh/exec-name :_auth-css {})) "pinned read-resource, no caller args")
-  (is (string? (gh/exec-name :_auth-css {:path "/bogus"}))
-      "caller :path must NOT override the pin on a :read-resource descendant"))
+  (is (string? (gh/exec-name :_auth-css {})))
+  (is (= :unknown-input-field
+         (try (gh/exec-name :_auth-css {:path "/bogus"}) nil
+              (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))
+      "A pinned path is closed to caller input"))

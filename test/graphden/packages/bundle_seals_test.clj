@@ -1,11 +1,9 @@
 (ns ^:integration graphden.packages.bundle-seals-test
-  "`sync-bundle!` refuses a bundle that breaks an ancestor's seal —
-   over storage AND over the bundle's own rows — before writing a row.
-   An MCP `upsert-fn-defs` and a registry install / fork / import all
-   come through here; until 2026-09-20 they bypassed the API's
-   value-override / terminal-seal / list-closed refusals entirely."
+  "Check occupancy and list continuation through the authenticated graph importer."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.auth.provider :as auth]
+    [graphden.input.authoring-principal :as principal]
     [graphden.packages.sync :as pkg-sync]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.golden-app :as ga]))
@@ -14,58 +12,59 @@
 (use-fixtures :once (ga/fixture (ns-name *ns*)))
 
 
-(defn- storage
-  []
-  (:storage ga/*bootstrap*))
-
-
 (defn- fn-named
-  [n]
-  (first (sp/query-entities (storage) :fn {:name n})))
+  [label]
+  (first (sp/query-entities (:storage ga/*bootstrap*) :fn {:name (name label)})))
 
 
 (defn- sync!
-  [fn-defs]
-  (pkg-sync/sync-bundle! (storage) (mapv #(assoc % :namespace "seals.t") fn-defs)))
+  [& entries]
+  (let [token (str (random-uuid))
+        ctx (assoc (:ctx ga/*bootstrap*) :auth-provider (auth/single-token-provider token))
+        request {:headers {"authorization" (str "Bearer " token)}}]
+    (principal/with-standalone-request ctx request
+                                       #(pkg-sync/sync-graph-bundle! (:storage ctx) (vec entries) ctx))))
 
 
 (defn- refusal
-  [fn-defs]
-  (try (sync! fn-defs) nil
-       (catch clojure.lang.ExceptionInfo e (ex-data e))))
+  [& definitions]
+  (try (apply sync! definitions) nil
+       (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))
+
+
+(defn- scalar
+  [label parent bindings]
+  {:namespace "seals.t" :name label :parent parent :input-format 2
+   :input {:value {:type :any :description "Value to return as-is." :required true}}
+   :bind bindings})
+
+
+(defn- addition
+  [label parent tail items]
+  {:namespace "seals.t" :name label :parent parent :input-format 2
+   :input {:nums {:type [:list :numeric] :description "Vector of numbers to add." :required true}}
+   :bind [[:nums [:list-builder {:tail tail :items (mapv #(vector :value %) items)}]]]})
 
 
 (deftest a-bundle-cannot-override-a-value-an-ancestor-set
-  (sync! [{:name :bs-base :parent :const :args {:value {:status 200}}}])
-  (testing "a child re-binding the parent's valued slot is refused, and nothing lands"
-    (let [rej (refusal [{:name :bs-child :parent :bs-base :args {:value {:status 500}}}])]
-      (is (= :constraint-violation/value-override (:type rej)) (pr-str rej))
-      (is (nil? (fn-named "bs-child")) "no fn row was written")))
-  (testing "a platform value is final for a tenant bundle too — :ok-response pins :status"
-    (let [rej (refusal [{:name :bs-status :parent :json-ok-response :args {:status 500}}])]
-      (is (= :constraint-violation/value-override (:type rej)) (pr-str rej))))
-  (testing "a seal two levels up in storage is found through the batched ancestor walk"
-    (sync! [{:name :bs-mid :parent :bs-base}])
-    (let [rej (refusal [{:name :bs-grand :parent :bs-mid :args {:value {:status 404}}}])]
-      (is (= :constraint-violation/value-override (:type rej)) (pr-str rej))
-      (is (nil? (fn-named "bs-grand")))))
-  (testing "the sealer and the offender in ONE bundle are caught through the overlay"
-    (let [rej (refusal [{:name :bs-p :parent :add :args {:nums {:append [1] :closed true}}}
-                        {:name :bs-c :parent :bs-p :args {:nums [2]}}])]
-      (is (= :constraint-violation/list-closed (:type rej)) (pr-str rej))
-      (is (nil? (fn-named "bs-p")) "the whole bundle is refused, sealer included"))))
+  (let [base (scalar :bs-base :core.logic/const [[:value [:value 200]]])
+        mid (scalar :bs-mid :seals.t/bs-base [])
+        child (scalar :bs-child :seals.t/bs-mid [[:value [:value 404]]])]
+    (testing "a transitive conflict rejects the entire bundle"
+      (is (= :occupied (refusal base mid child)))
+      (is (not-any? fn-named [:bs-base :bs-mid :bs-child])))
+    (testing "a free inherited input can be filled"
+      (is (seq (sync! (assoc base :bind []) mid child)))
+      (is (every? fn-named [:bs-base :bs-mid :bs-child])))
+    (testing "a second import cannot silently overwrite a persisted declaration"
+      (is (some? (refusal base)))
+      (is (fn-named :bs-child)))))
 
 
-(deftest a-bundle-may-extend-an-open-list-and-bind-a-free-slot
-  (sync! [{:name :bs-seed :parent :add :args {:nums [1 2]}}])
-  (is (seq (sync! [{:name :bs-more :parent :bs-seed :args {:nums [3]}}]))
-      "appending to an inherited open list is how lists compose")
-  (testing "a slot sealed with :terminal refuses the child; re-syncing the sealer itself is fine"
-    (sync! [{:name :bs-tpl :parent :add :args {:nums {:terminal true}}}])
-    (is (seq (sync! [{:name :bs-tpl :parent :add :args {:nums {:terminal true}}}]))
-        "the sealer's own binding is not its ancestor's")
-    (is (= :constraint-violation/terminal-seal
-           (:type (refusal [{:name :bs-tpl-child :parent :bs-tpl :args {:nums [9]}}])))))
-  (testing "a route's items list is closed — appending a third element is refused"
-    (is (= :constraint-violation/list-closed
-           (:type (refusal [{:name :bs-route3 :parent :get-route :args {:items ["extra"]}}]))))))
+(deftest a-bundle-may-extend-an-open-list
+  (let [seed (addition :bs-seed :core.arithmetic/add :closed [1 2])
+        more (addition :bs-more :seals.t/bs-seed :append-only [3])]
+    (is (= :closed-list-continuation (refusal seed more)))
+    (is (not-any? fn-named [:bs-seed :bs-more]))
+    (is (seq (sync! (addition :bs-seed :core.arithmetic/add :append-only [1 2]) more)))
+    (is (every? fn-named [:bs-seed :bs-more]))))

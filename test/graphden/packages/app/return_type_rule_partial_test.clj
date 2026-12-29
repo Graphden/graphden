@@ -1,8 +1,7 @@
 (ns ^:integration graphden.packages.app.return-type-rule-partial-test
   "Executes the `/partials/return-type-rule` graph chain end-to-end —
    `:_partial-rtr-handler` against a golden-DB bootstrap. Covers the
-   three response shapes: rule-owner found (intro + narrative +
-   Inputs), no rule-owning ancestor (hidden body), unknown or
+   three response shapes: rule-owner found (intro + narrative), no rule-owning ancestor (hidden body), unknown or
    malformed fn id (hidden body). The `:fix` rule-owner walk and the narrative lookup
    both run for real here; the sibling EDN-level coverage lives in
    `graphden.packages.app.rule-narratives-test`."
@@ -10,7 +9,8 @@
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.registry.core :as registry]
-    [graphden.test-infra.golden-app :as ga]))
+    [graphden.test-infra.golden-app :as ga]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (use-fixtures :once (ga/fixture (ns-name *ns*)))
@@ -21,8 +21,8 @@
    id: a bare name can live in several namespaces, and the partial used
    to explain whichever fn the name view picked."
   [fn-id]
-  (let [resp (ga/exec-handler :_partial-rtr-handler
-                              {:query-params {"fn-id" (str fn-id)}})]
+  (let [resp (ga/exec-route :partial-return-type-rule "/partials/return-type-rule" :_partial-rtr-handler
+                            {:uri "/partials/return-type-rule" :request-method :get :query-params {"fn-id" (str fn-id)}})]
     (is (= 200 (:status resp)) "handler responds 200")
     (:body resp)))
 
@@ -46,9 +46,11 @@
         (is (str/includes? body (str "data-fn-id=\"" expected "\"")))))
     (testing "narrative prose from :_rtr-narratives"
       (is (str/includes? body "record shape")))
-    (testing "Inputs table over :resolved-bindings"
-      (is (str/includes? body "Inputs"))
-      (is (str/includes? body "type-inline-resolution-row")))))
+    (testing "the active graph supplies the rule inputs, the registry fragment only explains the rule"
+      (let [ready (installed/prepare (:ctx ga/*bootstrap*) (ga/fn-id :_fibn-where))
+            facts (:resolved-bindings (::installed/signature ready))]
+        (is (every? #(get-in facts [% :type]) [:map :key :value]))
+        (is (not (str/includes? body "type-inline-resolution-row")))))))
 
 
 (deftest no-rule-owning-ancestor

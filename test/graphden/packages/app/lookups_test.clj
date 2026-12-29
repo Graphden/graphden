@@ -15,7 +15,8 @@
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
-    [graphden.storage.protocol.postgres-test-helpers :as pth]))
+    [graphden.storage.protocol.postgres-test-helpers :as pth]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (def ^:dynamic *container* nil)
@@ -38,14 +39,14 @@
 
 
 (defn- exec-name
-  "Execute the named fn-def `nm` (keyword) with `args`, auto-
-   injecting `:storage-query` when the fn-def propagates it."
   [nm args]
-  (let [{:keys [ctx storage]} *bootstrap*
+  (let [{:keys [ctx]} *bootstrap*
         fn-id (fn-id-of nm)]
     (when-not fn-id
       (throw (ex-info (str "No fn-id for " nm) {:nm nm})))
-    (setup/exec-with-storage ctx storage fn-id args)))
+    (case nm
+      :fn-row-by-id (installed/execute-repeated ctx fn-id {:fn-id 2} args)
+      :fn-ns-path (installed/execute-repeated ctx fn-id {:ns-id 2} args))))
 
 
 ;; =============================================================================
@@ -72,10 +73,10 @@
     ;; description (or declared-effects contract) never showed up in
     ;; any partial built on this reader.
     (let [{:keys [storage]} *bootstrap*
-          add-id (fn-id-of :add)
-          _ (sp/update-entity storage :fn add-id
+          local-id (:id (sp/create-entity storage :fn {:name "lookups-version-probe"}))
+          _ (sp/update-entity storage :fn local-id
                               {:description "updated-by-lookups-test"})
-          row (exec-name :fn-row-by-id {:fn-id add-id})]
+          row (exec-name :fn-row-by-id {:fn-id local-id})]
       (is (= "updated-by-lookups-test" (:description row))
           "reader sees the version row, not the create-time base row"))))
 

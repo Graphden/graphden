@@ -17,6 +17,7 @@
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry-core]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.authoring-principal :as principal]
     [graphden.packages.sync :as pkg-sync]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as br]
@@ -62,18 +63,17 @@
 
 
 (deftest branch-syncs-plus-dispatches-do-not-poison-the-router
-  ;; The MCP upsert-fn-defs shape (shipped pre-import): switch to a branch,
-  ;; sync-bundle!, delta-invalidate the TARGET branch ctx, then dispatch on
-  ;; main again — repeated. This is pure develop-path code.
+  ;; Install on a branch, invalidate that branch, then dispatch on main.
   (dotimes [i 10]
     (let [branch (vs/create-branch! *storage* (str "repro/s" i))
           on-branch (vs/switch-branch *storage* (:id branch))
-          fn-ids (pkg-sync/sync-bundle!
-                   on-branch
-                   [{:name (keyword (str "repro-fn-" i))
-                     :namespace "repro.demo"
-                     :parent :add :args {:nums [1 2]}}])]
-      (graphden.executor.context/invalidate-graph-cache!
-        (br/ctx-for *router* (:id branch))
-        fn-ids)
+          ctx (br/ctx-for *router* (:id branch))
+          request {:headers {"authorization" (str "Bearer " tok)}}
+          definition {:name (keyword (str "repro-fn-" i))
+                      :namespace "repro.demo"
+                      :parent :core.strings/str-upper :bind {:string [:value "branch"]}}
+          fn-ids (principal/with-standalone-request ctx request
+                                                    #(pkg-sync/sync-graph-bundle! on-branch [definition] ctx))]
+      (is (seq fn-ids))
+      (graphden.executor.context/invalidate-graph-cache! ctx fn-ids)
       (is (= 200 (hit!)) (str "dispatch after branch sync " i)))))

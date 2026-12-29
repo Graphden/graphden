@@ -35,6 +35,7 @@
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.graph-harness :as gh :refer [*graph*]]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.types.diagnostics :as diag]
     [graphden.versioning.storage.core :as vs]))
 
@@ -61,9 +62,10 @@
 
 
 (deftest form-constraint-graph-preserves-refinement-value-domains-test
-  (let [parse (fn [base raw]
-                (gh/exec-name :_parse-fn-form-constraint-fragment
-                              {:form-data {:base-fn-id base :constraint raw}}))]
+  (let [fragment (installed/prepare-repeated (:ctx *graph*) (get-in *graph* [:all-name->id :_parse-fn-form-constraint-fragment])
+                                             {:form-data 3})
+        parse (fn [base raw]
+                (fragment {:form-data {:base-fn-id base :constraint raw}}))]
     (is (= {:constraint [:= "x"]}
            (parse "text" "[\"=\", \"x\"]")))
     (is (= {:constraint [:in [:get :post]]}
@@ -151,11 +153,11 @@
 
 (deftest partial-secret-rotate-form-handler-renders-title-from-params-test
   (testing "GET /partials/secret-rotate-form?name=&path= renders the rotate form + title from the query params"
-    (let [response (gh/via :_partial-secret-rotate-form-handler
-                           {:uri "/partials/secret-rotate-form"
-                            :request-method :get
-                            :query-string "name=db-pw&path=kv/db"
-                            :headers {}})
+    (let [response (gh/dispatch :partial-secret-rotate-form "/partials/secret-rotate-form" :_partial-secret-rotate-form-handler
+                                {:uri "/partials/secret-rotate-form"
+                                 :request-method :get
+                                 :query-string "name=db-pw&path=kv/db"
+                                 :headers {}})
           body (str (:body response))]
       (is (= 200 (:status response)))
       (is (str/includes? body "Rotate db-pw"))
@@ -195,12 +197,12 @@
         ;; are not — the seam under test is the same.
         target (first (sp/query-entities storage :fn {:name "add"}))
         detail (fn []
-                 (gh/via :_partial-inspector-detail-handler
-                         {:uri "/partials/inspector-detail"
-                          :query-string (str "fn-id=" (:id target))
-                          :query-params {"fn-id" (str (:id target))}
-                          :request-method :get
-                          :headers {}}))]
+                 (gh/dispatch :partial-inspector-detail "/partials/inspector-detail" :_partial-inspector-detail-handler
+                              {:uri "/partials/inspector-detail"
+                               :query-string (str "fn-id=" (:id target))
+                               :query-params {"fn-id" (str (:id target))}
+                               :request-method :get
+                               :headers {}}))]
     (is (some? target) "golden graph has an add fn to point at")
     (testing "a clean store renders the arg rows with no diagnostic line"
       (let [response (detail)
@@ -256,10 +258,10 @@
 
 (deftest list-services-handler-returns-services-without-leak-test
   (testing "GET /api/services returns the services list — no `:where`-via-closure leak"
-    (let [response (gh/via :list-services-handler
-                           {:uri "/api/services"
-                            :request-method :get
-                            :headers {}})
+    (let [response (gh/dispatch :api-services-list "/services" :list-services-handler
+                                {:uri "/api/services"
+                                 :request-method :get
+                                 :headers {}})
           body (cheshire/parse-string (:body response) true)]
       (is (= 200 (:status response))
           "happy path returns 200; if 500 with `Unknown field 'request-method'`,
@@ -339,13 +341,13 @@
 ;; binding-lookup that finds the path-binding to overwrite.
 
 (deftest rotate-secret-handler-reaches-identity-query-without-leak-test
-  (testing "POST /api/secrets/:id/rotate — non-existent id; no `:where`-via-closure leak"
-    (let [response (gh/via :rotate-secret-handler
-                           {:uri "/api/secrets/00000000-0000-0000-0000-000000000000/rotate"
-                            :request-method :post
-                            :headers {"content-type" "application/json"}
-                            :body "{\"value\":\"new-val\"}"
-                            :path-params {:fn-id "00000000-0000-0000-0000-000000000000"}})]
+  (testing "PUT /api/secrets/:fn-id/value — non-existent id; no `:where`-via-closure leak"
+    (let [response (gh/dispatch :api-secret-rotate-value "/secrets/:fn-id/value" :rotate-secret-handler
+                                {:uri "/api/secrets/00000000-0000-0000-0000-000000000000/value"
+                                 :request-method :put
+                                 :headers {"content-type" "application/json"}
+                                 :body "{\"value\":\"new-val\"}"
+                                 :path-params {:fn-id "00000000-0000-0000-0000-000000000000"}})]
       (is (no-where-clause-leak? response)
           "if 500 with `Unknown field 'request-method'`, the pin on
            `_rotate-secret-binding-identities` was removed"))))
@@ -363,11 +365,11 @@
 
 (deftest delete-secret-handler-reaches-identity-queries-without-leak-test
   (testing "DELETE /api/secrets/:id — non-existent id; no `:where`-via-closure leak"
-    (let [response (gh/via :delete-secret-handler
-                           {:uri "/api/secrets/00000000-0000-0000-0000-000000000000"
-                            :request-method :delete
-                            :headers {}
-                            :path-params {:fn-id "00000000-0000-0000-0000-000000000000"}})]
+    (let [response (gh/dispatch :api-secret-delete "/secrets/:fn-id" :delete-secret-handler
+                                {:uri "/api/secrets/00000000-0000-0000-0000-000000000000"
+                                 :request-method :delete
+                                 :headers {}
+                                 :path-params {:fn-id "00000000-0000-0000-0000-000000000000"}})]
       (is (no-where-clause-leak? response)
           "if 500 with `Unknown field 'request-method'`, one of the three
            pins on the usage-check + cascade chain was removed"))))
@@ -404,33 +406,29 @@
 
 (deftest delete-entity-fn-handler-reaches-identity-queries-without-leak-test
   (testing "DELETE /api/entities/fn/:id — non-existent id; no `:where`-via-closure leak"
-    (let [response (gh/via :delete-entity-handler
-                           {:uri "/api/entities/fn/00000000-0000-0000-0000-000000000000"
-                            :request-method :delete
-                            :headers {}
-                            :path-params {:entity-type "fn"
-                                          :id "00000000-0000-0000-0000-000000000000"}})]
+    (let [response (gh/dispatch :entity-by-id "/:type/:id" :delete-entity-handler
+                                {:uri "/api/entities/fn/00000000-0000-0000-0000-000000000000"
+                                 :request-method :delete
+                                 :headers {}
+                                 :path-params {:type "fn"
+                                               :id "00000000-0000-0000-0000-000000000000"}})]
       (is (no-where-clause-leak? response)
           "if 500 with `Unknown field 'request-method'`, one of the two
            pins on the ref-cleanup cascade was removed"))))
 
 
 (deftest runs-tab-carries-the-trap-block-for-a-service-fn-test
-  ;; The «catch next request» trap moved from the (retired) diagnostics
-  ;; drawer to the Runs tab of a fn that is a SERVICE on the branch:
-  ;; the history partial composes `:_peh-trap-block` —
-  ;; the block for such a fn, nothing for any other. The block fn-def is
-  ;; exercised directly (the whole history partial also reads the usage
-  ;; rollup table, which this harness does not carry).
   (let [storage (:storage *graph*)
         target (first (sp/query-entities storage :fn {:name "add"}))
         block (fn []
-                (pr-str (gh/via :_peh-trap-block
-                                {:uri "/partials/execute-history"
-                                 :query-string (str "fn-id=" (:id target))
-                                 :query-params {"fn-id" (str (:id target))}
-                                 :request-method :get
-                                 :headers {}})))]
+                (let [response (gh/dispatch :partial-execute-history "/partials/execute-history" :_partial-execute-history-handler
+                                            {:uri "/partials/execute-history"
+                                             :query-string (str "fn-id=" (:id target))
+                                             :query-params {"fn-id" (str (:id target))}
+                                             :request-method :get
+                                             :headers {}})]
+                  (is (= 200 (:status response)))
+                  (:body response)))]
     (is (some? target))
     (testing "a fn without a service has no trap block"
       (is (not (str/includes? (block) "gd-run-trap"))))

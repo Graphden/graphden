@@ -32,8 +32,8 @@
 (defn- branch!
   [branch-name]
   (:branch (cheshire/parse-string
-             (:body (gh/via :create-branch-handler
-                            (json-req "/api/branches" {:name branch-name})))
+             (:body (gh/dispatch :api-branches-root "/branches" :create-branch-handler
+                                 (json-req "/api/branches" {:name branch-name})))
              true)))
 
 
@@ -51,8 +51,10 @@
                     (real base source-branch-id))]
       (binding [*probe* :carried]
         (tc/with-org "org-x"
-                     (gh/via :merge-branch-handler
-                             (json-req "/api/branches/main/merge" {:source (:name feat)})))))
+                     (let [response (gh/dispatch :api-branch-merge "/branches/:ref/merge" :merge-branch-handler
+                                                 (json-req "/api/branches/main/merge" {:source (:name feat)}))]
+                       (is (= 200 (:status response)))
+                       (is (:ok (cheshire/parse-string (:body response) true)))))))
     (is (seq @seen) "the finisher ran")
     (is (every? #{["org-x" :carried]} @seen)
         "it read the merge's rows as the caller's org, with the caller's bindings")))

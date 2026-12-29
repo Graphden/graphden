@@ -56,7 +56,7 @@
 
 (defn with-precedence
   "Replace the single inherited projection identified by the owning declaration."
-  [ctx [_ path :as scope] local]
+  [ctx [_ path] local]
   (if (some (fn [{:keys [origin-fn-id]}]
               (let [receipt (get-in ctx [:fns origin-fn-id :constraint])]
                 (and (vector? receipt) (= tag (first receipt))))) local)

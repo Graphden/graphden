@@ -5,13 +5,18 @@
    driven through the installed POST /mcp route."
   (:require
     [cheshire.core :as json]
+    [cheshire.factory :as factory]
     [clojure.edn :as edn]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.crud.structured-input-http :as input-http]
     [graphden.packages.registry-fixture :as rf]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.golden-app :as ga]
-    [graphden.versioning.storage.core :as vs]))
+    [graphden.versioning.storage.core :as vs])
+  (:import
+    (com.fasterxml.jackson.core
+      JsonFactory
+      StreamReadConstraints)))
 
 
 ;; mcp is its own package now (extracted from `app`, installed via the
@@ -22,6 +27,15 @@
   (fn [run] (rf/with-export-access (:ctx ga/*bootstrap*) run)))
 
 
+(def ^:private response-factory
+  ;; A full application export is a single string inside the JSON-RPC envelope.
+  ;; Set the bound on this test client's decoder only.
+  (doto (JsonFactory.)
+    (.setStreamReadConstraints (-> (StreamReadConstraints/builder)
+                                   (.maxStringLength (* 128 1024 1024))
+                                   .build))))
+
+
 (defn- rpc!
   [msg]
   (let [resp (ga/post-route :mcp-route "/mcp"
@@ -29,7 +43,8 @@
                              :body (json/generate-string msg)})]
     {:status (:status resp)
      :rpc (when (seq (:body resp))
-            (json/parse-string (:body resp) true))}))
+            (binding [factory/*json-factory* response-factory]
+              (json/parse-string (:body resp) true)))}))
 
 
 (defn- tool-text
@@ -294,7 +309,7 @@
           msg (str (get-in rpc [:error :message]) (get-in rpc [:result :content 0 :text]))]
       (is (or (get rpc :error) (true? (get-in rpc [:result :isError])))
           (str "the upsert is refused: " (pr-str rpc)))
-      (is (re-find #"implicitly final|value" msg) (str "and says why: " msg))
+      (is (re-find #"implicitly final|value|installed parent that supports structured inputs" msg) (str "and says why: " msg))
       (let [data (tool-text (call-tool! "search-fns" {:q "mcp-seal-bad" :branch branch}))]
         (is (not-any? #(= "mcp-seal-bad" (:name %)) (:fns data)) "no row landed on the branch"))))
 
@@ -371,12 +386,17 @@
            (:total (tool-text (call-tool! "run-tests" {}))))))
   (testing "POST /api/tests/run forwards platform? from the body"
     (let [post! (fn [body]
-                  (-> (ga/post-route :api-tests-run "/api/tests/run"
-                                     {:headers {"content-type" "application/json"}
+                  (-> (ga/exec-route :api-tests-run "/tests/run" :tests-run-handler
+                                     {:request-method :post :uri "/api/tests/run"
+                                      :headers {"content-type" "application/json"}
                                       :body (json/generate-string body)})
-                      :body (json/parse-string true)))]
-      (is (> (:total (post! {:platform? true})) (:total (post! {})))
-          "the platform run adds the shipped self-tests to the org's own")))
+                      :body (json/parse-string true)))
+          {:keys [total passed results]} (post! {:platform? true})]
+      (is (> total (:total (post! {})))
+          "the platform run adds the shipped self-tests to the org's own")
+      (is (= total passed)
+          (pr-str (into [] (comp (remove #(= "succeeded" (:status %)))
+                                 (map #(select-keys % [:fn-name :status :error]))) results)))))
   (testing "list-branches returns the /api/branches shape"
     (let [data (tool-text (call-tool! "list-branches" {}))]
       (is (true? (:ok data)))

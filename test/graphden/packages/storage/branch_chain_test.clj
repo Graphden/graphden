@@ -10,10 +10,9 @@
    `:fn-cycle-detect?` / `:fn-mi-compat?` in later phases."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
-    [graphden.test-infra.exec-harness :as eh :refer [*context* *storage*]]
+    [graphden.test-infra.exec-harness :as eh :refer [*storage*]]
     [graphden.versioning.storage.core :as vs]
     [graphden.versioning.storage.resolution :as res]))
 
@@ -45,18 +44,18 @@
 
       (testing "leaf → mid → root (3-deep)"
         (is (= [leaf mid root-id]
-               (exec/execute *context* (eh/fn-id "branch-chain")
-                             {:branch-id leaf}))))
+               (eh/execute-stock "branch-chain"
+                                 {:branch-id leaf}))))
 
       (testing "mid → root (2-deep)"
         (is (= [mid root-id]
-               (exec/execute *context* (eh/fn-id "branch-chain")
-                             {:branch-id mid}))))
+               (eh/execute-stock "branch-chain"
+                                 {:branch-id mid}))))
 
       (testing "root alone (1-deep)"
         (is (= [root-id]
-               (exec/execute *context* (eh/fn-id "branch-chain")
-                             {:branch-id root-id})))))))
+               (eh/execute-stock "branch-chain"
+                                 {:branch-id root-id})))))))
 
 
 (deftest branch-chain-matches-existing-clojure-walker
@@ -66,9 +65,10 @@
                                           {:base-branch-id root-id}))
           leaf    (:id (vs/create-branch! *storage* "match-leaf"
                                           {:base-branch-id mid}))
-          via-graph   (exec/execute *context* (eh/fn-id "branch-chain")
-                                    {:branch-id leaf})
-          via-clojure (#'res/collect-branch-chain-impl
-                       (vs/unwrap *storage*) leaf)]
+          via-graph   (eh/execute-stock "branch-chain"
+                                        {:branch-id leaf})
+          [via-clojure rooted?] (#'res/collect-branch-chain-impl
+                                 (vs/unwrap *storage*) leaf)]
+      (is rooted?)
       (is (= via-clojure via-graph)
           "both walkers produce the same chain in the same order"))))

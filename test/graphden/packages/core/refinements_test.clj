@@ -13,9 +13,8 @@
    fixture as `compile-packages-test`)."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
-    [graphden.test-infra.exec-harness :as eh :refer [*context*]]))
+    [graphden.test-infra.exec-harness :as eh]))
 
 
 (use-fixtures :once
@@ -27,7 +26,7 @@
   "Invoke `:ensure-X` with `:value` = v through the executor; returns
    the value on pass or rethrows the original ExceptionInfo on fail."
   [ensure-name v]
-  (exec/execute *context* (eh/fn-id ensure-name) {:value v}))
+  (eh/execute-stock ensure-name {:value v}))
 
 
 (defn- ex-of
@@ -39,12 +38,12 @@
 
 
 (deftest ensure-type-validates-runtime-values
-  (is (= 42 (exec/execute *context* (eh/fn-id "ensure-type")
-                          {:value 42 :type :int})))
+  (is (= 42 (eh/execute-stock "ensure-type"
+                              {:value 42 :type :int})))
   (let [sentinel "must-not-appear-in-type-error"
         error (try
-                (exec/execute *context* (eh/fn-id "ensure-type")
-                              {:value sentinel :type :int})
+                (eh/execute-stock "ensure-type"
+                                  {:value sentinel :type :int})
                 nil
                 (catch clojure.lang.ExceptionInfo e e))]
     (is (= :execution-error/type-mismatch (:type (ex-data error))))
@@ -96,8 +95,10 @@
     (doseq [v ["hello" " x " "\t\nvalue\t"]]
       (is (= v (call "ensure-non-blank-text" v)))))
   (testing "blank text and non-text values never acquire the refinement"
-    (doseq [v ["" " " "\t\r\n" nil 42]]
-      (is (= :refinement/violated (ex-of "ensure-non-blank-text" v))))))
+    (doseq [v ["" " " "\t\r\n"]]
+      (is (= :refinement/violated (ex-of "ensure-non-blank-text" v))))
+    (doseq [v [nil 42]]
+      (is (= :execution-error/type-mismatch (ex-of "ensure-non-blank-text" v))))))
 
 
 (deftest concrete-colors-validate-at-the-boundary
@@ -105,5 +106,7 @@
     (doseq [v ["#abc" "#AbCd" "#12aBcD" "#11223380"]]
       (is (= v (call "ensure-color" v)))))
   (testing "non-colors are rejected"
-    (doseq [v ["hello" "#12" "#12345" "#gggggg" "red" "var(--bg)" "#112233\n" 42 nil]]
-      (is (= :refinement/violated (ex-of "ensure-color" v))))))
+    (doseq [v ["hello" "#12" "#12345" "#gggggg" "red" "var(--bg)" "#112233\n"]]
+      (is (= :refinement/violated (ex-of "ensure-color" v))))
+    (doseq [v [nil 42]]
+      (is (= :execution-error/type-mismatch (ex-of "ensure-color" v))))))

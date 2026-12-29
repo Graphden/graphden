@@ -130,7 +130,9 @@
                                 (is (= :reachable (get-in actual [:reachability :state])))
                                 (is (= :service (get-in actual [:reachability :origin])))
                                 (is (true? (:anonymous (first (:usages actual)))))
-                                (is (true? (:anonymous (second (:usages actual)))))))))))))
+                                (let [named (second (:usages actual))]
+                                  (is (= "_anon-fixture" (:fn-name named)))
+                                  (is (not (:anonymous named)) "A name prefix cannot mark a user function anonymous"))))))))))
 
 
 (deftest tree-graph-conceals-facts-and-keeps-anonymous-diagnostics

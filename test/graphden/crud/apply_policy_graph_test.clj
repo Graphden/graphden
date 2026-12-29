@@ -10,16 +10,21 @@
   (gh/graph-fixture (str (ns-name *ns*))))
 
 
+(defn- render-outcome
+  [outcome]
+  (with-redefs [entities/apply-create-core (fn [_ _] outcome)]
+    (gh/exec-name :try-apply-create {:entity-type "fn" :entity-data {} :type-str "fn" :form-data {}})))
+
+
 (deftest guarded-outcomes-keep-success-and-authority-rejections
   (doseq [outcome [{:created (random-uuid) :type-warnings [{:reason "warning"}]}
                    {:updated (random-uuid) :dependent-type-warning-count 2}
                    {:error "Denied" :http-status 403}
                    {:error "Collision" :http-status 409}
                    {:error "Secret flow refused"}]]
-    (is (= outcome (gh/exec-name :_apply-response {:outcome outcome :fallback "Fallback"}))))
+    (is (= outcome (render-outcome outcome))))
   (is (= {:error "Failed to create fn"}
-         (gh/exec-name :_apply-response
-                       {:outcome {:error :crud/write-failed} :fallback "Failed to create fn"}))))
+         (render-outcome {:error :crud/write-failed}))))
 
 
 (deftest safe-rejection-facts-select-wire-status-after-rollback
@@ -29,12 +34,9 @@
                           [{:kind :storage :status 404} 404]
                           [{:kind :storage :include-null-status? true} nil]]]
     (is (= {:error "Safe reason" :http-status status}
-           (gh/exec-name :_apply-response
-                         {:outcome {:error "Safe reason" :write-rejection facts} :fallback "Fallback"}))))
-  (is (= {:error "Fallback"}
-         (gh/exec-name :_apply-response
-                       {:outcome {:error :crud/write-failed :write-rejection {:kind :storage}}
-                        :fallback "Fallback"}))))
+           (render-outcome {:error "Safe reason" :write-rejection facts}))))
+  (is (= {:error "Failed to create fn"}
+         (render-outcome {:error :crud/write-failed :write-rejection {:kind :storage}}))))
 
 
 (deftest form-graphs-assemble-the-exact-atomic-input

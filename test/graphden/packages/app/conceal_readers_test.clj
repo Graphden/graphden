@@ -16,17 +16,16 @@
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
     [graphden.layout.core :as lc]
+    [graphden.layout.data :as data]
     [graphden.layout.graph :as lg]
     [graphden.layout.strip-facts :as strip-facts]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.test-infra.golden-app :as ga]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.versioning.storage.core :as vs]
     [graphden.versioning.storage.history :as history]
     [graphden.versioning.storage.restore :as restore]))
-
-
-(use-fixtures :once (ga/fixture (ns-name *ns*)))
 
 
 (defn- hide-where
@@ -58,6 +57,17 @@
   (assoc (:ctx ga/*bootstrap*) :storage (storage)))
 
 
+(use-fixtures :once (ga/fixture (ns-name *ns*))
+  (fn [test-fn]
+    ;; Install a checked composed signature alongside the native signatures
+    ;; so the control has actual bindings and a rule-owning parent to hide.
+    (let [id (ga/fn-id :_fibn-where)
+          signature (::installed/signature (installed/prepare-branch-local (ctx) id))
+          index (update-in @(registry/active-rich-types-atom) [:by-id id] merge signature)]
+      (binding [registry/*rich-types-override* (atom index)]
+        (test-fn)))))
+
+
 (defn- run-fn
   [fn-name args]
   (setup/exec-with-storage (:ctx ga/*bootstrap*) (storage) (ga/fn-id fn-name) args))
@@ -73,7 +83,16 @@
   ([root-name] (layout-nodes root-name #{}))
   ([root-name also-expand]
    (let [root (ga/fn-id root-name)
-         graph (lg/load-graph-entities-uncached (storage))
+         base (lg/load-graph-entities-uncached (storage))
+         ;; Feed the viewer the actual direct edges for every expanded node
+         ;; before concealment. The HTTP projection only includes the root.
+         links (for [id (conj also-expand root)
+                     link (sp/query-entities (storage) :input-binding {:fn-id id})
+                     :when (and (= "ref" (:expression-kind link)) (empty? (:scope-path link)))
+                     :let [path (mapv #(if (uuid? %) % (parse-uuid %)) (:target-path link))]
+                     :when (= 1 (count path))]
+                 (assoc link :target-path path :layout-label (:name (sp/read-entity (storage) :slot (first path)))))
+         graph (data/resynth-args (assoc base :input-bindings (vec links)))
          spec {:full-depth 3 :partial-fns #{}}
          build #(:nodes (lc/build-elements-for-viewer graph root %))
          first-pass (build {(str "fn-" root) spec})
@@ -164,12 +183,12 @@
 ;; ---------------------------------------------------------------------------
 
 (deftest registry-reads-by-id-drop-a-hidden-fns-internals
-  (let [id (ga/fn-id :web-server)
+  (let [id (ga/fn-id :_fibn-where)
         entry #(run-fn :rich-type-of-id {:fn-id id})]
     (testing "control — the raw entry carries the chain's bindings"
       (is (seq (:resolved-bindings (entry))))
       (is (some? (:primary-parent (entry)))))
-    (with-filter* (hide-named "web-server")
+    (with-filter* (hide-named "_fibn-where")
       (fn []
         (let [e (entry)]
           (is (some? (:return e)) "the signature stays")
@@ -197,9 +216,9 @@
 
 (defn- versions-resp
   [fn-id]
-  (let [resp (ga/exec-handler :list-fn-versions-handler
-                              {:uri (str "/api/fns/" fn-id "/versions")
-                               :request-method :get :headers {}})]
+  (let [resp (ga/exec-route :api-fn-versions "/fns/:fn-id/versions" :list-fn-versions-handler
+                            {:uri (str "/api/fns/" fn-id "/versions") :path-params {:fn-id (str fn-id)}
+                             :request-method :get :headers {}})]
     {:status (:status resp) :body (json/parse-string (:body resp) true)}))
 
 

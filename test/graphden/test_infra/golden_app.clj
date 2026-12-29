@@ -15,6 +15,7 @@
     [graphden.executor.registry.core :as registry-core]
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.postgres-test-helpers :as pth]
+    [graphden.test-infra.graph-harness :as harness]
     [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.shared-bootstrap :as sb]))
 
@@ -72,6 +73,13 @@
   (let [{:keys [ctx storage]} *bootstrap*]
     (setup/exec-with-storage ctx storage (fn-id handler-name)
                              {:request (installed/ring-request request)})))
+
+
+(defn exec-route
+  "Invoke a checked method with the matched request and its original URI."
+  [route path handler request]
+  (binding [harness/*graph* *bootstrap*]
+    (harness/dispatch route path handler request)))
 
 
 (defn- compile-post

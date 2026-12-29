@@ -35,11 +35,11 @@
 
 (defn- put
   [body]
-  (let [response (ga/exec-handler :_pref-put-handler
-                                  {:request-method :put :uri "/api/prefs/components"
-                                   :path-params {:key "components"}
-                                   :headers {"content-type" "application/json"}
-                                   :body (json/generate-string body)})]
+  (let [response (ga/exec-route :api-prefs-put "/prefs/:key" :_pref-put-handler
+                                {:request-method :put :uri "/api/prefs/components"
+                                 :path-params {:key "components"}
+                                 :headers {"content-type" "application/json"}
+                                 :body (json/generate-string body)})]
     {:status (:status response) :body (json/parse-string (:body response) true)}))
 
 

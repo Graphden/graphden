@@ -27,8 +27,8 @@
    wedged socket, a lock never released) — the caller stops waiting,
    logs, best-effort-cancels the task and throws `:abort-shield/timeout`
    rather than pinning the request thread and blocking shutdown forever.
-   The bound only ever fires for a genuinely stuck task; a healthy write
-   pipeline finishes in milliseconds."
+   Bulk writes have a separate default because they can validate thousands
+   of dependent records before committing."
   (:refer-clojure :exclude [run!])
   (:require
     [clojure.string :as str]
@@ -52,14 +52,17 @@
             (Thread/.setDaemon true)))))))
 
 
+(def ^:private configured-timeout-ms
+  (some-> (System/getenv "GRAPHDEN_ABORT_SHIELD_TIMEOUT_MS") parse-long))
+
+
 (def ^:dynamic *join-timeout-ms*
   "Upper bound (ms) on the uninterruptible join before a shielded task is
    presumed hung and abandoned (log + best-effort cancel + throw
    `:abort-shield/timeout`). Keeps a wedged write from pinning the request
    thread / blocking shutdown. Env `GRAPHDEN_ABORT_SHIELD_TIMEOUT_MS`
    (default 30 000). Dynamic so tests can bind a small value."
-  (or (some-> (System/getenv "GRAPHDEN_ABORT_SHIELD_TIMEOUT_MS") parse-long)
-      30000))
+  (or configured-timeout-ms 30000))
 
 
 (defn- abandon-hung!
@@ -123,3 +126,13 @@
                 (= r ::timed-out) (abandon-hung! fut timeout-ms)
                 (:t r) (throw (:t r))
                 :else (:v r)))))))))
+
+
+(defn run-bulk!
+  "Give a bulk transaction or its publication up to 90 seconds. Explicit
+   operator and caller deadlines still take precedence over this default."
+  [f]
+  (if (or configured-timeout-ms (thread-bound? #'*join-timeout-ms*))
+    (run! f)
+    (binding [*join-timeout-ms* 90000]
+      (run! f))))

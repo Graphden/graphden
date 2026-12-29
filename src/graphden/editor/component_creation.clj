@@ -292,12 +292,12 @@
 (defn apply!
   [ctx input]
   (let [storage (request/require-storage ctx)
-        result (shield/run! #(commit-copy! ctx storage input))]
+        result (shield/run-bulk! #(commit-copy! ctx storage input))]
     ;; Registry publication is a separate, bounded post-commit operation.
     ;; Keep the cleanup receipt even if the derived view cannot be refreshed.
     (if (:committed result)
       (try
-        (shield/run! #(publish ctx storage result))
+        (shield/run-bulk! #(publish ctx storage result))
         (catch clojure.lang.ExceptionInfo error
           (if (= :abort-shield/timeout (:type (ex-data error)))
             (assoc result :publication-incomplete? true)

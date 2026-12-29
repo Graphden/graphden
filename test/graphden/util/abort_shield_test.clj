@@ -85,3 +85,11 @@
   (testing "a task finishing WITHIN the budget still returns its value"
     (is (= :ok (binding [shield/*join-timeout-ms* 2000]
                  (shield/run! (fn [] (Thread/sleep 20) :ok)))))))
+
+
+(deftest bulk-join-respects-explicit-deadlines
+  (binding [shield/*join-timeout-ms* 1200]
+    (is (= 1200 (shield/run-bulk! (fn [] shield/*join-timeout-ms*)))))
+  (when-not (System/getenv "GRAPHDEN_ABORT_SHIELD_TIMEOUT_MS")
+    (is (= 90000 (shield/run-bulk! (fn [] shield/*join-timeout-ms*))))
+    (is (= 30000 (shield/run! (fn [] shield/*join-timeout-ms*))))))

@@ -6,6 +6,7 @@
     [graphden.input.authoring-principal :as principal]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
+    [graphden.input.stock-source :as stock]
     [graphden.input.storage :as input-storage]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as records]
@@ -68,6 +69,23 @@
                 (recur (first parent-ids) (conj seen id))))))))))
 
 
+(defn- extendable?
+  "Accept a composed template only from the verified installation. The
+   caller's snapshot and execution guard still govern every dependency."
+  [ctx frozen parent runnable?]
+  (let [row (get-in frozen [:fns parent])
+        catalog (or (:stock-source ctx) (:stock-application-source ctx))]
+    (if (and catalog (seq (:parent-ids row)) (owned/owned-fn-id? parent))
+      (try
+        (stock/verify-authorized! catalog frozen)
+        (and (uuid? (:input-type-fn-id row))
+             (or runnable? (= :checked (:status (run/compiled-analysis ctx frozen parent)))))
+        (catch clojure.lang.ExceptionInfo error
+          (if (= :authz/forbidden (:type (ex-data error))) false (throw error))))
+      (and (extension-contract? ctx frozen parent)
+           (or runnable? (run/authorable-package-root? ctx frozen parent))))))
+
+
 (defn- child-call
   [storage phase child f]
   (input-storage/authorized-call storage {:operation :extend :phase phase :child child} f))
@@ -78,8 +96,7 @@
    The actual Extend rechecks the selected namespace inside its writer."
   [ctx storage frozen parent runnable?]
   (when (and (:authenticated? (principal/current)) (vs/versioned-storage? storage)
-             (extension-contract? ctx frozen parent)
-             (or runnable? (run/authorable-package-root? ctx frozen parent)))
+             (extendable? ctx frozen parent runnable?))
     (try
       (binding [vs/*enforce-require-merge?* true]
         (let [child {:id (random-uuid) :namespace-id nil :parent-ids [parent]
@@ -177,7 +194,7 @@
               child (assoc data :id id :input-type-fn-id input)]
           (when-not (and (if admin-secret?
                            (secret-leaf-contract? ctx frozen parent)
-                           (and (extension-contract? ctx frozen parent) (run/authorable-package-root? ctx frozen parent)))
+                           (extendable? ctx frozen parent false))
                          (not (owned/owned-fn-id? id)) (nil? (sp/read-entity (vs/unwrap storage) :fn id)))
             (deny!))
           (binding [vs/*enforce-require-merge?* true access/*package-input-types* {id input}]

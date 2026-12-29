@@ -1,7 +1,6 @@
 (ns graphden.versioning.storage.input
   "Validate structured input rows in the resolved branch view."
   (:require
-    [graphden.input.archived-alias-reads :as archived]
     [graphden.input.authority :as authority]
     [graphden.input.callback-map :as callback-map]
     [graphden.input.callback-storage :as callback-storage]
@@ -222,7 +221,7 @@
                            (input/paths-overlap? (:target-path seal) (:target-path row)))]
           (reject! :terminal-seal))
         (let [effective (callback-map/effective-action-rows view fn-id inherited own)]
-          (rows/state (map #(assoc % :fn-id fn-id) (archived/effective-stored-rows view fn-id effective))))))
+          (rows/state (map #(assoc % :fn-id fn-id) effective)))))
     snapshot))
 
 

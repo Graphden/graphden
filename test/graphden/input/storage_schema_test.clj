@@ -206,7 +206,7 @@
                                          (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))
 
 
-(deftest inherited-namespace-omission-requires-exact-forwarding
+(deftest inherited-explicit-nil-occupies-its-address
   (let [[parent child target input edge slot] (repeatedly 6 random-uuid)
         old (migration/derived-id :archived-ns-path-default parent [edge] slot)
         new (migration/derived-id :forwarded-lookup-default child [edge] slot old)
@@ -219,7 +219,8 @@
                               :expression-kind "value" :value-present true :value nil}
                          new {:id new :fn-id child :scope-path [edge] :target-path [slot]
                               :expression-kind "projection" :projection-scope-path [] :projection-path [slot]}}}]
-    (is (= view (input-storage/validate-view! view)))
+    (is (= :occupied (try (input-storage/validate-view! view)
+                          (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))
     (doseq [changed [(assoc-in view [:bindings old :value] "authored")
                      (assoc-in view [:bindings old :required] true)
                      (assoc-in view [:bindings new :id] (random-uuid))]]

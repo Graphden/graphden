@@ -764,7 +764,7 @@
         (is (not= key (memo/scope-keys (assoc-in call [:cells address] (Object.)))))))))
 
 
-(deftest direct-and-projected-records-share-only-unchecked-reads
+(deftest direct-and-projected-records-share-only-without-additional-checks
   (let [root (random-uuid)
         direct [root []]
         projected [root [(random-uuid)]]
@@ -780,6 +780,11 @@
         shared? (fn [model]
                   (let [inputs (memo/scope-keys model)]
                     (= (inputs direct) (inputs projected))))]
+    (let [checks {:required [:id] :key-type :any}
+          guarded (assoc-in fixture [:ir :container-obligations copy] checks)]
+      (is (not (shared? guarded)))
+      (is (shared? (assoc-in guarded [:ir :container-obligations record] checks)))
+      (is (not (shared? (assoc-in guarded [:ir :container-obligations record] {:key-type :any})))))
     (is (shared? fixture))
     (is (not (shared? (assoc-in fixture [:ir :expressions copy :type] :any))))
     (is (not (shared? (assoc-in fixture [:ir :value-obligations copy] [type]))))

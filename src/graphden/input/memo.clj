@@ -254,8 +254,11 @@
                                                  (and (= :record (first source-key) (get-in ir [:expressions source :op]))
                                                       (= type (get-in ir [:expressions source :type]))
                                                       (= #{:op :source :type} (set (keys expression)))
+                                                      (or (nil? (get-in ir [:container-obligations address]))
+                                                          (= (get-in ir [:container-obligations address])
+                                                             (get-in ir [:container-obligations source])))
                                                       (not-any? #(get-in ir [% address])
-                                                                [:container-obligations :value-obligations :host-input-domains :whole-record-inputs]))
+                                                                [:value-obligations :host-input-domains :whole-record-inputs]))
                                                  source-key
                                                  ;; An unchecked hop to the same external invocation cell
                                                  ;; cannot distinguish two reads of one computed scalar.

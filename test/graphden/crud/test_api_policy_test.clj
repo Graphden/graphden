@@ -63,7 +63,9 @@
       (is (= [(merge {:fn-id (str a) :fn-name "a" :namespace-id (str ns-id) :platform? true} status)
               {:fn-id (str b) :fn-name "b" :namespace-id nil :platform? false}]
              (api/tests-with-statuses (:ctx *graph*))))
-      (is (= 1 @calls) "identities and statuses come from one scoped batch"))))
+      (is (= 1 @calls) "identities and statuses come from one scoped batch")
+      (api/tests-with-statuses (:ctx *graph*))
+      (is (= 2 @calls) "a new request reads fresh statuses"))))
 
 
 (deftest each-json-request-starts-one-batch

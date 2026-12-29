@@ -34,7 +34,7 @@
         _ (binding [access/*package-input-types* {parent input}]
             (sp/create-entity storage :fn {:id parent :name "editor-defaults"
                                            :parent-ids [(:id base)] :input-type-fn-id input}))
-        functions (sp/read-entities storage :fn [(:id base) (:return-type-fn-id base) parent input])
+        functions (sp/read-entities storage :fn [(:id base) (:return-type-fn-id base) (:input-type-fn-id base) parent input])
         fingerprint (get (contract/fingerprints {:fns [(functions parent)]}) parent)
         installed {:fns functions :members {} :bindings {}
                    :browser-inputs {parent {:fingerprint fingerprint}}}
@@ -132,7 +132,7 @@
     (binding [access/*package-input-types* {parent input owner input}]
       (sp/create-entity storage :fn native))
     (sp/create-entity storage :slot {:id field :name "items" :type-fn-id sequence-id})
-    (sp/create-entity storage :fn-slot {:fn-id input :slot-id field :position 0})
+    (sp/create-entity storage :fn-slot {:id (ids/fn-slot-id input field) :fn-id input :slot-id field :position 0})
     (binding [source/*installed-inputs* installed]
       (writer/with-write [storage :graph]
                          (is (= [owner] (preparation/create-records! storage records)))))

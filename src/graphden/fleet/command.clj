@@ -30,9 +30,12 @@
     [clojure.string :as str]
     [clojure.tools.logging :as log]
     [graphden.auth.provider :as auth]
+    [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as cr]
     [graphden.fleet.controller :as controller]
     [graphden.fleet.status :as status]
+    [graphden.input.compile :as compile]
+    [graphden.input.read-view :as view]
     [org.httpkit.client :as http])
   (:import
     (java.util
@@ -89,6 +92,25 @@
        (auth/constant-time-equal? (auth/extract-bearer request) internal-token)))
 
 
+(defn- compile-cell
+  [ctx storage owners]
+  (source/with-context-snapshot
+    ctx storage
+    (fn [snapshot authorize!]
+      (into {}
+            (map (fn [id]
+                   (let [frozen (view/collect snapshot id authorize!)
+                         program (compile/compile-boot-stored (:base-fns ctx) frozen id)]
+                     [id (:invoke program)])))
+            owners))))
+
+
+(defn load-cell!
+  "Compile a fleet cell from one authorized input snapshot before acknowledging the load."
+  [ctx root]
+  (cr/load-cell! ctx root compile-cell))
+
+
 (defn handle-command
   "Run a parsed cell command on `ctx`'s registry.
 
@@ -99,7 +121,7 @@
    when nothing was held)."
   [ctx {:keys [op root-fn-id]}]
   (case op
-    :load (let [loaded (cr/load-cell! ctx root-fn-id)]
+    :load (let [loaded (load-cell! ctx root-fn-id)]
             (if (seq loaded)
               (json-resp 200 {:ok true :loaded (count loaded)})
               (json-resp 409 {:ok false :error "cell not in this executor's shard"})))

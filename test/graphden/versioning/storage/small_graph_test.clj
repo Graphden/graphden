@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.crud.structured-run :as run]
+    [graphden.executor.runtime :as runtime]
     [graphden.executor.test-setup :as setup]
     [graphden.input.access :as access]
     [graphden.packages.records.ids :as ids]
@@ -110,7 +111,7 @@
         (is (= (:result old) (:result fresh)))
         (is (= :input (get-in fresh [:result :entries 0 :ext-name])))
         (is (< (:rows fresh) 40) "Small graph reads stay independent of unrelated identities")
-        (is (> (- (:rows old) (:rows fresh)) 190)))
+        (is (< (:rows old) 40) "Unhinted input reads are bounded too"))
       (declare-input! storage root slot)
       (setup/create-input! storage root [slot] {:expression-kind "value" :value-present true :value false})
       (let [inputs (:input-bindings (compare-graph storage root #{root}))]
@@ -136,27 +137,26 @@
 
 (deftest inherited-renames-and-optionality-use-the-same-public-surface
   (let [storage (setup/create-versioned-test-storage)
-        any-id (ids/primitive-fn-id :any)
-        parent (:id (sp/create-entity storage :fn {:name "rename-parent"}))
-        child (:id (sp/create-entity storage :fn {:name "rename-child" :parent-ids [parent]}))
-        source (:id (sp/create-entity storage :slot
-                                      {:name "original" :type-fn-id any-id :required true}))
-        view (:id (sp/create-entity storage :slot
-                                    {:name "visible" :type-fn-id any-id
-                                     :source-slot-id source :required false}))
-        ctx {:storage storage}
-        hinted (assoc ctx :compile-deps
-                      (atom {:forward-deps {child #{parent any-id} parent #{any-id} any-id #{}}}))]
+        base (setup/create-base-fn! storage "rename-parent")
+        parent (:id base)
+        child (:id (setup/create-composed-fn! storage "rename-child" parent))
+        source (:id (sp/create-entity storage :slot {:name "original" :type-fn-id (ids/primitive-fn-id :any)
+                                                     :required true}))
+        impl (fn [args _] (runtime/resolve-arg args :original))
+        ctx {:storage storage :base-fns (setup/native-implementation! base
+                                                                      {:original :any} :any impl)}
+        hinted (assoc ctx :compile-deps (atom {:forward-deps {child #{parent} parent #{}}}))]
     (try
-      (sp/create-entity storage :fn-slot {:fn-id parent :slot-id source :position 0})
-      (sp/create-entity storage :fn-slot {:fn-id child :slot-id view :position 0})
-      (let [expected (run/free-arg-facts ctx child)
+      (setup/attach-slot! storage parent source 0)
+      (let [rename (setup/create-input! storage child [source] {:public-name "visible" :value-present false})
+            expected (run/free-arg-facts ctx child)
             actual (run/free-arg-facts hinted child)]
         (is (= expected actual))
-        (is (= [{:ext-name :visible :slot-id view :optional? false :captured? nil :via nil}]
-               (:entries actual))))
-      (declare-input! storage child view)
-      (setup/create-input! storage child [view] {:expression-kind "value" :value-present true :value nil})
+        (is (= [{:ext-name :visible :slot-id source :optional? false :captured? nil :via nil}]
+               (:entries actual)))
+        (access/with-binding-write child (:id rename)
+                                   #(sp/update-entity storage :input-binding (:id rename)
+                                                      {:expression-kind "value" :value-present true :value nil :public-name nil})))
       (let [inputs (:input-bindings (compare-graph storage child #{child}))]
         (is (= [true] (mapv :value-present inputs)))
         (is (= [nil] (mapv :value inputs))))

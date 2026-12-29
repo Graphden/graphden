@@ -290,6 +290,17 @@
                                                          expression)))))
 
 
+(defn native-implementation!
+  "Register a fixture implementation with the checked signature used at boot."
+  [base args result impl]
+  (let [id (:id base)
+        label (keyword (:name base))]
+    (owned/record-owned-impls! {id impl})
+    (with-meta {label impl}
+      {::owned/native-signatures
+       {id {:fn-id id :name label :args args :return result :effects #{} :execution #{:jvm-server}}}})))
+
+
 (defn ring-implementation!
   "Declare a request record so streams and channels keep invocation-local identities."
   [storage base effects impl]

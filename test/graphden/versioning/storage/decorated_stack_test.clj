@@ -14,17 +14,20 @@
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.authority :as authority]
     [graphden.schema.graph.schema :as gds]
     [graphden.schema.malli.core :as mds]
     [graphden.schema.protocol.protocol :as ds]
     [graphden.schema.traits.schema :as vts]
     [graphden.schema.versioned.schema :as vds]
+    [graphden.storage.graph-writer :as writer]
     [graphden.storage.postgres.core :as pg]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.protocol.postgres-test-helpers :as th]
     [graphden.storage.tx :as tx]
     [graphden.tenancy.context :as tc]
     [graphden.versioning.storage.core :as vs]
+    [graphden.versioning.storage.input :as input-store]
     [graphden.versioning.storage.merge :as mrg]
     [graphden.versioning.storage.resolution :as res]
     [graphden.versioning.storage.uniqueness :as uniq]
@@ -183,6 +186,36 @@
   (resolve-execution-graph [_ fn-id] (sp/resolve-execution-graph base fn-id)))
 
 
+;; This real JDBC decorator's installed authorization seam mirrors its actual
+;; write guard. The callback injects a refusal after earlier real SQL writes.
+(extend-type GuardedStorage
+  sp/StorageBoundedQuery
+  (query-identity-candidates [store entity where source maximum]
+    (sp/query-identity-candidates (:base store) entity where source maximum))
+  (query-bounded-entities [store entity where maximum]
+    (sp/query-bounded-entities (:base store) entity where maximum))
+  writer/GraphWriterScope
+  (writer-scope [_] nil)
+  writer/GraphWriteAuthorization
+  (authorize-graph-write! [storage entity _data _id]
+    ((:authorize-write storage) :preview entity))
+  writer/GraphCreationAuthorization
+  (authorize-graph-creation! [storage _data _branch]
+    ((:authorize-write storage) :preview-create :fn)))
+
+
+(defn guarded-storage
+  [pg guard]
+  (assoc (->GuardedStorage pg (atom {}) guard)
+         ::authority/operations
+         {:source-bindings (fn [base branch owners maximum]
+                             (res/resolve-bounded-entities base :input-binding branch
+                                                           {:fn-id (vec owners)} maximum))
+          :version-ids (fn [base branch owners]
+                         (res/resolve-version-ids base :input-binding (vec (keys owners)) branch))
+          :validate-candidates! input-store/validate-candidates!}))
+
+
 (defn- pg-storage
   []
   (let [schema (-> (mds/create-builder)
@@ -202,12 +235,12 @@
    guard / quota."
   [pg]
   (let [refused (atom #{})]
-    (assoc (->GuardedStorage pg (atom {})
-                             (fn [op entity-name]
-                               (when (contains? @refused [op entity-name])
-                                 (throw (ex-info "refused by the decorator"
-                                                 {:type :test/refused
-                                                  :op op :entity entity-name})))))
+    (assoc (guarded-storage pg
+                            (fn [op entity-name]
+                              (when (contains? @refused [op entity-name])
+                                (throw (ex-info "refused by the decorator"
+                                                {:type :test/refused
+                                                 :op op :entity entity-name})))))
            :refused refused)))
 
 
@@ -406,7 +439,7 @@
           (setup/attach-slot! v (:id owner) (:id field) position))
         (reset! (:refused deco) #{[:create :input-binding-version]})
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"refused by the decorator"
-                              (setup/bind-value! vf (:id owner) (:id (first fields)) 99)))
+              (setup/bind-value! vf (:id owner) (:id (first fields)) 99)))
         (is (empty? (sp/query-entities pg :input-binding {:fn-id (:id owner)}))
             "Refusing the version rolls back the binding identity")
         (reset! (:refused deco) #{})

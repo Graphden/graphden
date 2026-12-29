@@ -4,7 +4,6 @@
     [graphden.crud.inheritance :as inheritance]
     [graphden.executor.test-setup :as setup]
     [graphden.input.access :as access]
-    [graphden.input.authority :as authority]
     [graphden.input.rows :as rows]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
@@ -12,8 +11,6 @@
     [graphden.tenancy.context :as tenancy]
     [graphden.versioning.storage.core :as vs]
     [graphden.versioning.storage.decorated-stack-test :as decorated]
-    [graphden.versioning.storage.input :as input-store]
-    [graphden.versioning.storage.resolution :as resolution]
     [next.jdbc :as jdbc]))
 
 
@@ -25,24 +22,6 @@
                         (test-fn))))
 
 
-;; This real JDBC decorator's installed authorization seam mirrors its actual
-;; write guard. The callback injects a refusal after earlier real SQL writes.
-(extend-type graphden.versioning.storage.decorated_stack_test.GuardedStorage
-  sp/StorageBoundedQuery
-  (query-identity-candidates [store entity where source maximum]
-    (sp/query-identity-candidates (:base store) entity where source maximum))
-  (query-bounded-entities [store entity where maximum]
-    (sp/query-bounded-entities (:base store) entity where maximum))
-  writer/GraphWriterScope
-  (writer-scope [_] nil)
-  writer/GraphWriteAuthorization
-  (authorize-graph-write! [storage entity _data _id]
-    ((:authorize-write storage) :preview entity))
-  writer/GraphCreationAuthorization
-  (authorize-graph-creation! [storage _data _branch]
-    ((:authorize-write storage) :preview-create :fn)))
-
-
 (defn- new-storage
   ([] (let [storage (setup/create-versioned-test-storage 6)]
         (sp/upsert-entities storage :fn (sp/query-entities (vs/unwrap storage) :fn {}))
@@ -50,14 +29,7 @@
   ([guard]
    (let [versioned (new-storage)]
      (assoc versioned :base-storage
-            (assoc (decorated/->GuardedStorage (vs/unwrap versioned) (atom {}) guard)
-                   ::authority/operations
-                   {:source-bindings (fn [base branch owners maximum]
-                                       (resolution/resolve-bounded-entities base :input-binding branch
-                                                                            {:fn-id (vec owners)} maximum))
-                    :version-ids (fn [base branch owners]
-                                   (resolution/resolve-version-ids base :input-binding (vec (keys owners)) branch))
-                    :validate-candidates! input-store/validate-candidates!})))))
+            (decorated/guarded-storage (vs/unwrap versioned) guard)))))
 
 
 (defn- row!

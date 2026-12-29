@@ -950,27 +950,37 @@
    Returns the set of fn-ids the cell contributed (empty if `root-fn-id` isn't
    in this executor's shard). Cell fns absent from the graph (a stale forward
    edge to a deleted fn) are filtered out rather than crashing the compile."
-  [ctx root-fn-id]
-  (if-let [f (impl :load-cell!)]
-    (f ctx root-fn-id)
-    (let [holder (:compiled-registry ctx)
-          storage (compile-storage ctx)
-          epoch (some-> (:invalidation-count ctx) deref)
-          {:keys [graph fns-map lookups]}
-          (prep-compile-inputs
-            ctx (read-graph storage (:executor-orgs ctx)))
-          forward-deps (ctx-forward-deps ctx (constantly graph))
-          cell (into #{}
-                     (filter #(contains? fns-map %))
-                     (deps/forward-closure forward-deps [root-fn-id]))]
-      (when (seq cell)
-        (swap! holder (fn [current] (compile-registry ctx lookups (or current {}) cell)))
-        (prime-graph-cache-if-current! ctx graph epoch)
-        (prime-compile-deps! ctx lookups (vec cell))
-        ;; Record the root so `evict-cell!` can reference-count shared fns.
-        (when-let [roots (:loaded-roots ctx)]
-          (swap! roots conj root-fn-id)))
-      cell)))
+  ([ctx root-fn-id] (load-cell! ctx root-fn-id nil))
+  ([ctx root-fn-id compile-cell]
+   (if-let [f (impl :load-cell!)]
+     (f ctx root-fn-id)
+     (let [holder (:compiled-registry ctx)
+           storage (compile-storage ctx)
+           epoch (some-> (:invalidation-count ctx) deref)
+           {:keys [graph fns-map lookups]}
+           (prep-compile-inputs
+             ctx (read-graph storage (:executor-orgs ctx)))
+           forward-deps (ctx-forward-deps ctx (constantly graph))
+           cell (into #{}
+                      (filter #(contains? fns-map %))
+                      (deps/forward-closure forward-deps [root-fn-id]))]
+       (when (seq cell)
+         (if compile-cell
+           (let [owners (filterv #(:input-type-fn-id (get fns-map %)) cell)
+                 compiled (compile-cell ctx storage owners)]
+             (swap! holder
+                    (fn [current]
+                      (when-not (and (get compiled root-fn-id)
+                                     (= epoch (some-> (:invalidation-count ctx) deref)))
+                        (throw (ex-info "Cell changed while compiling" {:type :execution-error/stale-cell})))
+                      (merge current compiled))))
+           (swap! holder (fn [current] (compile-registry ctx lookups (or current {}) cell))))
+         (prime-graph-cache-if-current! ctx graph epoch)
+         (prime-compile-deps! ctx lookups (vec cell))
+         ;; Record the root so `evict-cell!` can reference-count shared fns.
+         (when-let [roots (:loaded-roots ctx)]
+           (swap! roots conj root-fn-id)))
+       cell))))
 
 
 (defn evict-cell!

@@ -149,6 +149,15 @@
         (is (empty? (:created-namespaces (meta retry))))
         (is (= ["Ada"] (mapv :value (sp/query-entities storage :input-binding {:fn-id bound}))))
         (is (empty? (sp/query-entities storage :input-binding {:fn-id free})))))
+    (testing "only the matching graph body can restore a pruned owner on its branch"
+      (let [before (sp/read-entity storage :fn bound)]
+        (binding [vs/*tombstone-delete?* true]
+          (sp/delete-entity storage :fn bound))
+        (is (nil? (sp/read-entity storage :fn bound)))
+        (is (thrown? clojure.lang.ExceptionInfo (install (assoc-in graph [1 :bind] {}))))
+        (is (nil? (sp/read-entity storage :fn bound)))
+        (is (= [label bound free] (install graph)))
+        (is (= (:input-type-fn-id before) (:input-type-fn-id (sp/read-entity storage :fn bound))))))
     (testing "a graph update edits an existing binding without replacing its identity"
       (let [current #(first (sp/query-entities storage :input-binding {:fn-id bound}))
             before (current)

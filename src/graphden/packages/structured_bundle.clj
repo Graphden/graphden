@@ -475,14 +475,35 @@
                                             {:value-format "tagged" :value (wire/encode-input-value value)}))))))
 
 
+(defn- authorized-child-write!
+  [storage {:keys [id input-type-fn-id] :as child} f]
+  (binding [vs/*enforce-require-merge?* true access/*package-input-types* {id input-type-fn-id}]
+    (input-storage/authorized-call
+      storage {:operation :extend :phase :write :child child}
+      (fn []
+        (writer/assert-creation-authorized! storage child (vs/current-branch-id storage))
+        (f)))))
+
+
+(defn- revive-child!
+  [storage id]
+  (when-not (vs/revive-entity! storage :fn id) (reject! :owner-conflict)))
+
+
 (defn- install-definition!
   ([ctx storage namespace-id definition]
    (install-definition! ctx storage namespace-id definition false))
   ([ctx storage namespace-id {:keys [fn-id bindings names contract] :as definition} graph?]
    (let [child (child-row namespace-id definition)
          expected (mapv (if graph? graph-binding-row registry-binding-row) bindings)]
-     (if (sp/read-entity storage :fn fn-id)
+     (cond
+       (sp/read-entity storage :fn fn-id)
        (when (and graph? (seq expected)) (edit-graph-bindings! ctx storage fn-id expected))
+
+       (and graph? (sp/read-entity (vs/unwrap storage) :fn fn-id))
+       (authorized-child-write! storage child #(revive-child! storage fn-id))
+
+       :else
        (do
          (when-not (authoring/create! ctx storage (dissoc child :input-type-fn-id)) (reject! :creation-refused))
          (doseq [row expected]
@@ -504,19 +525,17 @@
         pending (volatile! [])]
     (when-not (and (uuid? namespace-id) branch (vs/versioned-storage? storage)) (reject! :unsupported-relocation))
     (doseq [definition definitions
-            :let [{:keys [id input-type-fn-id] :as child} (child-row namespace-id definition)]
+            :let [{:keys [id] :as child} (child-row namespace-id definition)]
             :when (not (sp/read-entity storage :fn id))]
-      (binding [vs/*enforce-require-merge?* true access/*package-input-types* {id input-type-fn-id}]
-        (input-storage/authorized-call
-          storage {:operation :extend :phase :write :child child}
-          (fn []
-            (writer/assert-creation-authorized! storage child branch)
-            (if (sp/read-entity (vs/unwrap storage) :fn id)
-              (if (authority/operations (vs/unwrap storage))
-                (when-not (vs/revive-entity! storage :fn id) (reject! :owner-conflict))
-                (vswap! pending conj id))
-              (do (sp/create-entity storage :fn child)
-                  (doseq [row (:bindings definition)] (create-binding! storage row))))))))
+      (authorized-child-write!
+        storage child
+        (fn []
+          (if (sp/read-entity (vs/unwrap storage) :fn id)
+            (if (authority/operations (vs/unwrap storage))
+              (revive-child! storage id)
+              (vswap! pending conj id))
+            (do (sp/create-entity storage :fn child)
+                (doseq [row (:bindings definition)] (create-binding! storage row)))))))
     (when (seq @pending)
       (binding [vs/*enforce-require-merge?* true]
         (try

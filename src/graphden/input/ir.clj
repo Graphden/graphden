@@ -4244,14 +4244,44 @@
       (mapv :target call-sites))))
 
 
+(defn- eager-consumer?
+  [analysis scopes [scope path]]
+  (let [{:keys [fn-id args return effects eager-callbacks]} (get-in scopes [scope :root-entry])]
+    (and (seq eager-callbacks)
+         (some #(and (types/fn-type? (args %)) (= path [(ids/slot-id fn-id %)])) eager-callbacks)
+         (list-domain/native? analysis scopes scope fn-id args return effects))))
+
+
 (defn- local-eager-callback?
   "A registered synchronous consumer may release a pure callback's
    intermediate cells as soon as the callback returns."
-  [analysis scopes [scope path] callable-type]
-  (let [{:keys [fn-id args return effects eager-callbacks]} (get-in scopes [scope :root-entry])]
-    (and (seq eager-callbacks) (= #{} (types/fn-effects callable-type))
-         (some #(and (types/fn-type? (args %)) (= path [(ids/slot-id fn-id %)])) eager-callbacks)
-         (list-domain/native? analysis scopes scope fn-id args return effects))))
+  [analysis scopes address callable-type]
+  (and (= #{} (types/fn-effects callable-type)) (eager-consumer? analysis scopes address)))
+
+
+(defn- pure-frame?
+  "A callback can read an outer, effectful snapshot through its original
+   cell. Only discard intermediate keys if all local operations are pure.
+   Exclude nested callbacks, resolvers and unknown callable effects."
+  [scopes expressions {owners :scopes program :presence-program}]
+  (let [local (set owners)]
+    (and (seq local) (seq program)
+         (every? (fn [id]
+                   (let [{:keys [base-fn-id root-entry]} (scopes id)
+                         {:keys [fn-id args effects call-time-effects arg-effects]} root-entry]
+                     (and (uuid? fn-id) (= fn-id base-fn-id) (= #{} effects)
+                          (map? args) (nil? call-time-effects) (nil? arg-effects)
+                          (not-any? #(types/type-any? (fn [t]
+                                                        (and (types/fn-type? t) (not= #{} (types/fn-effects t)))) %)
+                                    (vals args)))))
+                 local)
+         (every? (fn [{:keys [address]}]
+                   (let [{:keys [op scope resolver-call?]} (expressions address)]
+                     (case op
+                       (:literal :supplied :record :read) true
+                       :invoke (and (not resolver-call?) (contains? local scope))
+                       false)))
+                 program))))
 
 
 (defn- local-map-projection?
@@ -4817,6 +4847,13 @@
                                       (keep (fn [[address field]] (when (:fields field) address)) (:record-fields resolver-plan))))
           program (presence-program {:expressions expressions :root-scope root :record-inputs record-inputs})
           layouts (frame-layouts root scopes expressions closures program (:required-addresses analysis) resolver-plan)
+          closures (reduce-kv (fn [result address {:keys [scope]}]
+                                (if (and (= #{:db} (get-in scopes [scope :effects]))
+                                         (eager-consumer? analysis scopes address)
+                                         (pure-frame? scopes expressions (get layouts scope)))
+                                  (assoc-in result [address :invocation-local-memo?] true)
+                                  result))
+                              closures closures)
           _ (when (and (seq default-members)
                        (or (some (fn [[scope n]] (some #(default-members [scope %]) (vals (:argument-paths n)))) scopes)
                            (some (fn [[_ c]]

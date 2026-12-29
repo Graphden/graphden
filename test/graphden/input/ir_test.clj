@@ -4507,3 +4507,28 @@
     (is (not (matches? node [field field])))
     (is (not (matches? (assoc-in node [:configured-contract :fields 0 :name] :other) [field])))
     (is (not (matches? (assoc-in node [:configured-contract :fields 0 :type :uri] :any) [field])))))
+
+
+(deftest callback-local-memo-requires-a-pure-frame
+  (let [id (random-uuid)
+        scope [id []]
+        address [scope [(random-uuid)]]
+        entry {:fn-id id :effects #{} :args {:value :text}}
+        layout {:scopes [scope] :presence-program [{:address address}]}
+        local? (fn [native expression]
+                 (#'ir/pure-frame? {scope {:base-fn-id id :root-entry native :effects #{:db}}}
+                                   {address expression} layout))
+        projection {:op :read :source [[(random-uuid) []] [(random-uuid)]]}]
+    (is (local? entry projection))
+    (is (local? entry {:op :invoke :scope scope}))
+    (doseq [unsafe [(assoc entry :effects #{:db})
+                    (assoc entry :fn-id (random-uuid))
+                    (assoc entry :arg-effects {:value #{:db}})
+                    (assoc entry :args {:f [:fn {} :text #{:db}]})
+                    (dissoc entry :effects)]]
+      (is (not (local? unsafe projection))))
+    (doseq [expression [{:op :invoke :scope scope :resolver-call? true}
+                        {:op :invoke :scope [(random-uuid) []]}
+                        {:op :closure}
+                        {:op :unknown}]]
+      (is (not (local? entry expression))))))

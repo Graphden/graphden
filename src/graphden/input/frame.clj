@@ -220,6 +220,15 @@
       (view (into {} (map (juxt identity cell)) (keys value))))))
 
 
+(defn- cache-context
+  "Keys prefixed by this callback's private identity cannot be reused
+   outside the frame. Keep shared reads and grouped calls in the root memo."
+  [{::keys [private-cache] :keys [invocation-key]} input-key ctx]
+  (if (and private-cache (vector? input-key) (identical? invocation-key (first input-key)))
+    (assoc ctx ::eager/call-cache private-cache)
+    ctx))
+
+
 (defn- resolve-expression
   [frame address ctx]
   (let [{:keys [op value source fields scope target-id default default-source nil-when-absent? resolver-call?]}
@@ -262,14 +271,16 @@
                   ;; The stored-value callable runs once in its binding cell.
                   ;; Independent resolver bindings must run their own effects.
                   (invoke-scope frame scope ctx)
-                  (eager/invoke-compiled
-                    {:target-id target-id :name name :invocation-local-memo? local-memo?
-                     :effects (cond-> effects captured (disj :time))
-                     :specialization (cond-> [base-fn-id argument-paths]
-                                       delayed-list? (conj :delayed-list)
-                                       captured (conj captured))
-                     :input-key (or shared-key (when-not local-memo? (memo/invocation-input-key frame scope)))}
-                    #(invoke-scope frame scope %) ctx))))))
+                  (let [input-key (or shared-key (when-not local-memo? (memo/invocation-input-key frame scope)))]
+                    (eager/invoke-compiled
+                      {:target-id target-id :name name :invocation-local-memo? local-memo?
+                       :effects (cond-> effects captured (disj :time))
+                       :specialization (cond-> [base-fn-id argument-paths]
+                                         delayed-list? (conj :delayed-list)
+                                         captured (conj captured))
+                       :input-key input-key}
+                      (fn [_] (invoke-scope frame scope ctx))
+                      (cache-context frame input-key ctx))))))))
 
 
 (defn- required-on-entry
@@ -373,6 +384,9 @@
                        :lifetime (if parent (:lifetime parent)
                                      (when (seq (:closures ir))
                                        {:thread (Thread/currentThread) :open? (volatile! true)}))}
+                (and parent (::eager/call-cache ctx) (nil? (::callback-group parent))
+                     (not (:invocation-local-memo? parent)))
+                (assoc ::private-cache (HashMap.))
                 (seq (::memo/repeated ir)) (assoc ::memo/frame-key (Object.))
                 (::body-readers ir)
                 (assoc :request-bodies (or (:request-bodies parent) (IdentityHashMap.)))

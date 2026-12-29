@@ -823,3 +823,17 @@
     (is (not= left independent))
     (is (not= left concrete))
     (is (= expressions (get-in model [:ir :expressions])))))
+
+
+(deftest only-keys-scoped-to-one-callback-use-its-private-cache
+  (let [token (Object.)
+        root (java.util.HashMap.)
+        local (java.util.HashMap.)
+        ctx {::eager/call-cache root}
+        callback {:invocation-key token ::frames/private-cache local}
+        context (fn [key] (#'frames/cache-context callback key ctx))]
+    (is (identical? local (::eager/call-cache (context [token {}]))))
+    (is (identical? ctx (context [(Object.) {}])))
+    (is (identical? ctx (context (Object.))))
+    (is (identical? ctx (context nil)))
+    (is (identical? ctx (#'frames/cache-context {:invocation-key token} [token {}] ctx)))))

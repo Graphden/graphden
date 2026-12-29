@@ -58,9 +58,7 @@
                   :body nil
                   :async-channel nil
                   :query-string nil})
-          ;; The outer listener serializes header names after :_app-secured.
-          header-key (if (get-in *bootstrap* [:ctx :stock-source]) name identity)
-          header #(get-in resp [:headers (header-key %)])]
+          header #(get-in resp [:headers (name %)])]
       (is (= 400 (:status resp))
           "unknown branch surfaces a 400 from the dispatch layer")
       (is (= "Unknown branch: no-such-branch" (:error (json/parse-string (:body resp) true))))

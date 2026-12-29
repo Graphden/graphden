@@ -274,13 +274,7 @@
    :configure {[:arg] {:type :web.ring-adapter/ring-request-shape}}
    :public-names {[:arg :entries :item-3 :items :item-1 :default] [:project [:arg :entries :item-0 :items :item-1 :default]], [:arg :entries :item-4 :items :item-1 :default] [:project [:arg :entries :item-0 :items :item-1 :default]], [:arg :entries :item-0 :items :item-1 :default] :default, [:arg :entries :item-2 :items :item-1 :default] [:project [:arg :entries :item-0 :items :item-1 :default]], [:arg :entries :item-5 :items :item-1 :default] [:project [:arg :entries :item-0 :items :item-1 :default]], [:arg :entries :item-1 :items :item-1 :default] [:project [:arg :entries :item-0 :items :item-1 :default]]}}
 
-  ;; Opinionated default security headers — merged into every response's
-  ;; `:headers` map. Keyword-keyed because http-kit accepts both string
-  ;; and keyword keys in response headers (it calls `name` on them
-  ;; before writing to the wire); same convention `:json-content-type`
-  ;; and friends already rely on. Keeping the record-shape end-to-end
-  ;; lets `:security-headers-shape` flow through the merge-in into
-  ;; consumers without a type-erasing stringification step.
+  ;; Merge text keys with the handler's text keys so explicit headers win.
   ;; `Content-Security-Policy` deliberately omits `default-src` /
   ;; `script-src`: the editor and user-composed pages rely on inline
   ;; scripts/styles, so a source-restricting CSP would break them.
@@ -295,9 +289,9 @@
   {:name :default-security-headers
    :description "Default security-header map merged into every response — `X-Content-Type-Options`, `X-Frame-Options`, `X-XSS-Protection`, `Referrer-Policy`, `Content-Security-Policy`, `Strict-Transport-Security`."
    :parent :const
-   :return-type :security-headers-shape
+   :return-type :text-map
    :input {:value {:type :any, :description "Value to return as-is.", :required true}}
-   :bind {:value [:value {:Referrer-Policy "strict-origin-when-cross-origin", :X-Frame-Options "DENY", :X-XSS-Protection "0", :X-Content-Type-Options "nosniff", :Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'self'", :Strict-Transport-Security "max-age=31536000; includeSubDomains"}]}}
+   :bind {:value [:value {"Referrer-Policy" "strict-origin-when-cross-origin", "X-Frame-Options" "DENY", "X-XSS-Protection" "0", "X-Content-Type-Options" "nosniff", "Content-Security-Policy" "frame-ancestors 'none'; object-src 'none'; base-uri 'self'", "Strict-Transport-Security" "max-age=31536000; includeSubDomains"}]}}
 
   ;; Take the router-result (a Ring response map) and merge default
   ;; security headers into its `:headers`. One node, no re-assembly:

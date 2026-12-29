@@ -189,7 +189,7 @@
 
 (defn- merge-in-map-read-type
   [analysis expressions scopes closures address expected]
-  (when (= [:union :null [:map :keyword :any]] expected)
+  (when (contains? #{[:union :null [:map :keyword :any]] [:union :null [:map :text :any]]} expected)
     (let [[merger field] (generated-list-source analysis address :operand)
           source (case (get-in expressions [address :op])
                    :read (get-in expressions [address :source])
@@ -1048,7 +1048,7 @@
                  (= {:mode :projection :actual-type expected}
                     (select-keys (get-in analysis [:scopes scope :bindings address :reference]) [:mode :actual-type])))
             (and (types/union-type? expected)
-                 (contains? #{#{:input-stream :jsonb} #{:null [:map :keyword :any]} #{:null [:map [:union :keyword :text] :any]} #{:null [:map :any :any]}
+                 (contains? #{#{:input-stream :jsonb} #{:null [:map :keyword :any]} #{:null [:map :text :any]} #{:null [:map [:union :keyword :text] :any]} #{:null [:map :any :any]}
                               #{:null [:map :any :any] [:list :any]}
                               #{:null [:map :any :any] [:list :any] [:set :any]}
                               #{:null [:map :keyword :any] [:list :any]}}
@@ -1959,6 +1959,7 @@
                               bound (get-in analysis [:scopes scope :bindings address])
                               selected (:selected-read-type bound)]
                           (or (lookup-abi/text-keys-read analysis expressions scopes address expected-type)
+                              (lookup-abi/positional-dictionary-read analysis expressions scopes address expected-type)
                               (when (and selected (types/subtype? selected expected-type) (validatable-type? selected)
                                          (= selected (conditional/selected-read-type analysis nil scope bound)))
                                 selected)

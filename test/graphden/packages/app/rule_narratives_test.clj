@@ -48,7 +48,8 @@
     :repeat :keys :vals
     :take :drop :reverse :sort :distinct :concat
     :case :cond :coalesce :if :invoke :const
-    :add :sub :mul :mod :quot :neg :abs
+    :add :sub :mul :mod :quot :neg :abs :round
+    :_inline-secret-facts :_create-secret-facts
     ;; signature owners — no hand rule; the declared polymorphic
     ;; signature is the narrowing (checker's `signature-return`).
     ;; `:range` left OUT deliberately: fully concrete declaration,

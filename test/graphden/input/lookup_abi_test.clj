@@ -741,3 +741,29 @@
     (is (nil? (operand (assoc signature :effects #{:io}))))
     (is (nil? (operand (assoc (dissoc signature :lookup-mode)
                               :namespace "core.collections" :name :get :fn-id (ids/fn-id "core.collections" :get)))))))
+
+
+(deftest positional-selection-needs-a-verified-closed-prefix
+  (let [source (assoc-in (native-source "core.collections" :first '{:coll [:union :null [:list a]]} '[:union :null a])
+                         [:root-entry :collection-op] :first-item)
+        root (random-uuid)
+        scope [root []]
+        address [scope (get-in source [:argument-paths :coll])]
+        edge (random-uuid)
+        child (random-uuid)
+        ref {:binding-id edge :expression {:kind :ref :fn-id child} :reference {:mode :value}}
+        items {:fn-id child
+               :signature-source {:generated-list {:append-only? true :operands [:item-0 :item-1]}}
+               :signature {:resolved-bindings {:item-0 {:type :text :value-present true :value "a"}
+                                               :item-1 {:type :int :value-present true :value 1}
+                                               :tail {:value-present true :value []}}}}
+        graph {:scopes {[] {:bindings {address ref}} [edge] items}
+               :dependencies [{:from address :to [root [edge]] :mode :value :target-fn-id child}]}
+        result #(lookup/positional-result % scope source [:union :null :int :text])]
+    (is (= :text (result graph)))
+    (is (nil? (result (dissoc graph :dependencies))))
+    (is (nil? (result (update-in graph [:scopes [edge] :signature :resolved-bindings] dissoc :tail))))
+    (is (nil? (result (assoc-in graph [:scopes [edge] :signature :resolved-bindings :item-0 :value-present] false))))
+    (is (nil? (lookup/positional-result graph scope source [:union :int :null])))
+    (is (nil? (lookup/positional-result graph scope (assoc-in source [:root-entry :effects] #{:db})
+                                        [:union :text :null])))))

@@ -121,6 +121,41 @@
         operands))))
 
 
+(defn- positional-item
+  "For first after zero or more rest operations, a checked list constructor
+   proves the selected item's type. Never infer through an unbound element,
+   an unresolved projection, a dynamic tail or an unknown operation."
+  [graph scope implementation]
+  (when (domain/collection-op? implementation :first-item)
+    (loop [address [scope (get-in implementation [:argument-paths :coll])] position 0 seen #{}]
+      (when-let [[_ path :as child] (projected-value graph address)]
+        (when-not (seen child)
+          (let [node (get-in graph [:scopes path])
+                source (:signature-source node)
+                argument #(vector child (get-in source [:argument-paths %]))]
+            (cond
+              (domain/collection-op? source :remaining-items)
+              (recur (argument :coll) (inc position) (conj seen child))
+
+              (domain/collection-op? source :build-list)
+              (recur (argument :items) position (conj seen child))
+
+              (:generated-list source)
+              (let [{:keys [operands append-only?]} (:generated-list source)
+                    item (get (vec operands) position)
+                    fact (get-in node [:signature :resolved-bindings item])]
+                (when (and item (or (not append-only?) (fixed-operands graph child))
+                           (or (:value-present fact) (uuid? (:ref fact))))
+                  fact)))))))))
+
+
+(defn positional-result
+  [graph scope implementation result]
+  (when (types/union-type? result)
+    (let [item (positional-item graph scope implementation)]
+      (some #{(:type item)} (types/union-members result)))))
+
+
 (defn fixed-list-result
   "A literal key selects one element of a fixed zipmap. Keep its list
    type when the dictionary also holds scalars, without narrowing other keys."
@@ -616,6 +651,24 @@
       (:value key-fact))))
 
 
+(defn- positional-text-keys?
+  "Follow the selected item to a chain of literal text writes on an empty
+   dictionary. A normalized record alone cannot prove runtime key spelling."
+  [graph address]
+  (when-let [[_ path :as child] (projected-value graph address)]
+    (let [producer (get-in graph [:scopes path])
+          item (positional-item graph child (:signature-source producer))]
+      (when (= (:type item) (get-in producer [:signature :return]))
+        (loop [source (value-producer graph (:address item)) seen #{}]
+          (let [{base :map key-fact :key} (get-in source [:signature :resolved-bindings])]
+            (when (and (domain/map-write? (:signature-source source))
+                       (:value-present key-fact) (string? (:value key-fact))
+                       (not (seen (:address base))))
+              (if (:value-present base)
+                (= {} (:value base))
+                (recur (value-producer graph (:address base)) (conj seen (:address base)))))))))))
+
+
 (defn literal-text-keys?
   "Record inference normalizes field names. A fresh assoc preserves the
    original string, including through a get of the same freshly written key."
@@ -627,11 +680,24 @@
      (let [source (value-producer graph address)]
        (boolean
          (or (fresh-text-key source)
+             (positional-text-keys? graph address)
              (when (= :key (get-in source [:signature-source :root-entry :lookup-mode]))
                (let [{:keys [coll key]} (get-in source [:signature :resolved-bindings])
                      outer (value-producer graph (:address coll))]
                  (and (:value-present key) (string? (:value key)) (= (:value key) (fresh-text-key outer))
                       (fresh-text-key (value-producer graph (get-in outer [:signature :resolved-bindings :value :address]))))))))))))
+
+
+(defn positional-dictionary-read
+  "A path lookup consumes the selected dictionary with its actual key domain.
+   Inference normalizes literal keys into record fields, even for text writes."
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (and (= [:union :null [:map :keyword :any]] expected)
+             (= path (get-in scopes [scope :argument-paths :map]))
+             (native-lookup? analysis scopes scope :path)
+             (domain/value-scope analysis expressions address)
+             (positional-text-keys? analysis address))
+    [:map :text :any]))
 
 
 (defn text-keys-read
@@ -641,7 +707,8 @@
         actual (get-in node [:bindings address :reference :actual-type])]
     (when (and (= (get-in scopes [scope :argument-paths :map]) path) (types/map-type? expected)
                (= :keyword (types/map-key expected)) (types/record-type? actual)
-               (= 1 (count actual)) (= (types/map-val expected) (first (vals actual)))
+               (or (and (= 1 (count actual)) (= (types/map-val expected) (first (vals actual))))
+                   (positional-text-keys? analysis address))
                (= [:list :text] (get-in node [:signature :return]))
                (domain/value-scope analysis expressions address)
                (domain/collection-op? analysis scopes scope :map-keys)

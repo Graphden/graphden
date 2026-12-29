@@ -634,7 +634,8 @@
   (if stored-return
     (when (= :sequence stored-return result)
       (conditional-list-result implementation facts))
-    (lookup-abi/fixed-list-result graph scope implementation (get-in facts [:bindings-info :key]) result)))
+    (or (lookup-abi/positional-result graph scope implementation result)
+        (lookup-abi/fixed-list-result graph scope implementation (get-in facts [:bindings-info :key]) result))))
 
 
 (defn infer-use

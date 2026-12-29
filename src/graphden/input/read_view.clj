@@ -371,6 +371,20 @@
     fields))
 
 
+(defn empty-owners?
+  "Check for local members and bindings after verifying the installed parents.
+   Authorize the declarations before reading relations, without following edges."
+  [storage ids authorize!]
+  (every? (fn [batch]
+            (let [owners (set batch)]
+              (authorized-functions storage owners authorize!)
+              (every? (fn [entity]
+                        (let [[rows remaining] (owned-rows storage entity owners max-relations)]
+                          (and (not (neg? remaining)) (empty? rows))))
+                      [:fn-slot :input-binding])))
+          (partition-all 128 ids)))
+
+
 (defn owner-bindings
   "Read one checked owner's V2 rows without opening its reference targets."
   [storage owner authorize!]

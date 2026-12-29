@@ -6,7 +6,8 @@
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
     [graphden.input.stock-source :as stock]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.storage.remote.core :as remote]))
 
 
 (defn- type-closure
@@ -254,3 +255,15 @@
              [row {field slot} [link] [{:fn-id id :value-present true}]]]]
       (is (thrown? clojure.lang.ExceptionInfo (verify owner fields members bindings))))
     (is (thrown? clojure.lang.ExceptionInfo (#'view/authorized-source nil policy {id row})))))
+
+
+(deftest installed-aliases-require-empty-authorized-local-bodies
+  (let [a (random-uuid)
+        b (random-uuid)
+        declarations {:fn [{:id a :parent-ids [(random-uuid)]} {:id b :parent-ids [a]}]}
+        empty-local? #(view/empty-owners? (remote/from-bundle %) [a b] (constantly nil))]
+    (is (true? (empty-local? declarations)))
+    (doseq [relation [:input-binding :fn-slot]]
+      (is (false? (empty-local? (assoc declarations relation [{:id (random-uuid) :fn-id b}])))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (view/empty-owners? (remote/from-bundle declarations) [a b] #(when (= b (:id %)) :interface))))))

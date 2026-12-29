@@ -347,19 +347,31 @@
   ([ctx storage definitions owners path]
    (complete? ctx storage definitions owners path registry-binding-row))
   ([ctx storage definitions owners path binding-row]
-   (let [ids (keys owners)
+   (let [;; An installed alias without overrides has no local expression to
+         ;; compile. Its parent was verified by export-reference-subset.
+         {aliases true bodies false} (group-by #(boolean (and (:installed-alias? %) (empty? (:bindings %)) (empty? (:names %)))) definitions)
+         ids (mapv :fn-id bodies)
+         authorize! (tenancy/browser-source-policy storage)
          namespaces (ns-path/path-map (browser-source/collect-namespaces storage {:fns (vals owners)}))
-         frozen (view/collect-roots storage ids (tenancy/browser-source-policy storage))
+         frozen (when (seq ids) (view/collect-roots storage ids authorize!))
          by-owner (group-by :fn-id (vals (:bindings frozen)))
          indexed (assoc frozen :bindings by-owner)]
-     (every? (fn [{:keys [fn-id bindings names] :as definition}]
-               (let [namespace-id (:namespace-id (get owners fn-id))]
-                 (and (= path (get namespaces namespace-id))
-                      (or (not (:installed-alias? definition))
-                          (and (plain-alias? (get owners fn-id)) (empty? (get-in frozen [:members fn-id]))))
-                      (body-matches? ctx (view/collect-frozen fn-id indexed) (child-row namespace-id definition)
-                                     (into (if (:installed-alias? definition) bindings (mapv binding-row bindings)) names) (get by-owner fn-id)))))
-             definitions))))
+     (and (every? (fn [{:keys [fn-id] :as definition}]
+                    (let [{:keys [namespace-id] :as owner} (get owners fn-id)
+                          child (child-row namespace-id definition)]
+                      (and (= path (get namespaces namespace-id))
+                           (= child (select-keys owner (keys child)))
+                           (plain-alias? owner))))
+                  aliases)
+          (view/empty-owners? storage (map :fn-id aliases) authorize!)
+          (every? (fn [{:keys [fn-id bindings names] :as definition}]
+                    (let [namespace-id (:namespace-id (get owners fn-id))]
+                      (and (= path (get namespaces namespace-id))
+                           (or (not (:installed-alias? definition))
+                               (and (plain-alias? (get owners fn-id)) (empty? (get-in frozen [:members fn-id]))))
+                           (body-matches? ctx (view/collect-frozen fn-id indexed) (child-row namespace-id definition)
+                                          (into (if (:installed-alias? definition) bindings (mapv binding-row bindings)) names) (get by-owner fn-id)))))
+                  bodies)))))
 
 
 (declare export-reference-subset installed-source)

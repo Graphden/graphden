@@ -27,7 +27,8 @@
     [graphden.test-infra.editor-inputs :as editor-inputs]
     [graphden.test-infra.golden-app :as ga]
     [graphden.test-infra.installed-stock :as installed]
-    [graphden.test-infra.ui-operation-api :as ui-api]))
+    [graphden.test-infra.ui-operation-api :as ui-api]
+    [graphden.versioning.storage.core :as vs]))
 
 
 (use-fixtures :once (ga/fixture (ns-name *ns*)) editor-inputs/fixture)
@@ -190,7 +191,13 @@
       (sp/create-entity storage :ns {:name home-name})
       (tenancy/install-personal-namespace-fn!
         (constantly {:namespace-path home-name :source :fixture :isolated? false}))
-      (editor-inputs/install! ctx [{:name :editor-root :namespace home-name :parent :app.ui-config/editor-root}])
+      (binding [tenancy/*current-principal* {:authenticated? true}]
+        (let [parent {:name :editor-root :namespace "app.ui-config" :input-format 2
+                      :installed {:id (ids/fn-id "app.ui-config" :editor-root)
+                                  :graph (get-in ctx [:stock-source :graph-fingerprint])}}
+              child {:name :editor-root :namespace home-name :input-format 2 :installed-parent parent}
+              written (packages/sync-graph-bundle! storage [child] ctx)]
+          (recheck/record-imported-fn-types! ctx (vs/current-branch-id storage) written)))
       (epoch/seed-watermark! storage)
       (let [result (ui-api/export-current ctx request)
             descriptor (some (fn [value]

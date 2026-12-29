@@ -7,6 +7,7 @@
    `graph_rows_route_test`."
   (:require
     [cheshire.core :as json]
+    [clojure.edn :as edn]
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.auth.provider :as auth]
@@ -17,10 +18,13 @@
     [graphden.executor.registry.core :as registry-core]
     [graphden.executor.test-setup :as setup]
     [graphden.packages.records :as records]
+    [graphden.packages.records.wire :as wire]
+    [graphden.packages.registry-fixture :as registry]
     [graphden.storage.postgres.graph-epoch :as epoch]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as br]
     [graphden.system.branch-router.epoch :as br-epoch]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.shared-bootstrap :as sb]
     [graphden.versioning.storage.core :as vs]
     [org.httpkit.server :as hk]))
@@ -29,10 +33,21 @@
 (def ^:dynamic *router* nil)
 (def ^:dynamic *storage* nil)
 (def ^:dynamic *ctx* nil)
+(def ^:dynamic *claims* nil)
 
 
 (def ^:private test-auth-token "import-graph-test-token-xyz")
 (def ^:private auth-headers {"authorization" (str "Bearer " test-auth-token)})
+
+
+(defn- stock-claims
+  [router]
+  (let [response (br/dispatch router {:request-method :get :uri "/api/export/graph" :headers auth-headers})
+        export (edn/read-string {:readers wire/wire-readers} (str (:body response)))
+        claims (filterv :installed (:fns export))]
+    (is (= 200 (:status response)))
+    (is (seq claims))
+    claims))
 
 
 (use-fixtures :once
@@ -43,17 +58,25 @@
     (let [pkgs ["core" "web" "app" "registry" "mcp"]
           _ (reset! registry-core/*rich-types-override*
                     (sb/ensure-swept-rich-types! pkgs))
-          {:keys [ctx storage]}
+          {:keys [ctx storage] :as bootstrap}
           (setup/bootstrap-crud-graph-from-golden!* "graphden.integration.import-graph-route-test" pkgs
-                                                    {:auth-provider (auth/single-token-provider test-auth-token)})
+                                                    {:pool-size 4 :auth-provider (auth/single-token-provider test-auth-token)})
           router (setup/application-router ctx
                                            {:optional-handler-fn-names ["_registry-ring-response"]})]
       (try
-        (binding [*router* router
+        (binding [br/*active-router-override* (atom router)
+                  registry/*bootstrap* bootstrap
+                  *router* router
                   *storage* storage
-                  *ctx* ctx]
+                  *ctx* ctx
+                  *claims* (delay (stock-claims router))]
           (t))
         (finally (sp/close storage))))))
+
+
+(defn- text-definition
+  [path label value]
+  {:namespace path :name label :parent :core.strings/str-trim :bind {:string [:value value]}})
 
 
 (defn- import!
@@ -103,7 +126,7 @@
 
 (deftest import-creates-the-branch-and-applies-the-bundle
   (let [branch (str "imp/apply-" (subs (str (random-uuid)) 0 8))
-        bundle "[{:name :imp-a :namespace \"imp.demo\" :parent :add :args {:nums [40 2]}}]"
+        bundle "[{:name :imp-a :namespace \"imp.demo\" :parent :core.strings/str-trim :bind {:string [:value \"40 2\"]}}]"
         {:keys [status json]} (import! (str "target=" branch "&create=true") bundle)]
     (testing "the import creates the branch and lands the fn on it"
       (is (= 200 status) (pr-str json))
@@ -121,12 +144,10 @@
 
 (deftest import-skips-platform-owned-defs
   (let [branch (str "imp/owned-" (subs (str (random-uuid)) 0 8))
-        bundle (str "[{:name :add :namespace \"core.arithmetic\" :parent :const :args {:value 1}}"
-                    " {:name :imp-own :namespace \"imp.demo\" :parent :add :args {:nums [1 2]}}]")
+        bundle (pr-str (conj @*claims* (text-definition "imp.demo" :imp-own "3")))
         {:keys [status json]} (import! (str "target=" branch "&create=true") bundle)]
     (is (= 200 status) (pr-str json))
-    (is (= ["add"] (:skipped-owned json))
-        "the package-synced def is skipped + reported, not silently rewritten")
+    (is (= (count @*claims*) (count (:skipped-owned json))))
     (is (= 1 (count (:fn-ids json))) "the user's own def still lands")))
 
 
@@ -137,9 +158,9 @@
   ;; was skipped with the platform's `:port` — and, with prune, tombstoned.
   ;; Ownership is the deterministic (namespace, name) id.
   (let [branch (str "imp/bare-" (subs (str (random-uuid)) 0 8))
-        bundle (str "[{:name :port :namespace \"core.refinements\" :parent :const :args {:value 1}}"
-                    " {:name :port :namespace \"imp.user\" :parent :const :args {:value 8080}}"
-                    " {:name :imp-other :namespace \"imp.user\" :parent :add :args {:nums [1]}}]")
+        bundle (pr-str (conj @*claims*
+                             (text-definition "imp.user" :port "8080")
+                             (text-definition "imp.user" :imp-other "1")))
         {:keys [status json]} (import! (str "target=" branch "&create=true") bundle)
         live-on-branch? (fn [id]
                           (let [b (first (sp/query-entities (:base-storage *storage*)
@@ -147,7 +168,7 @@
                             (some? (sp/read-entity (vs/switch-branch *storage* (:id b))
                                                    :fn (parse-uuid (str id))))))]
     (is (= 200 status) (pr-str json))
-    (is (= ["port"] (:skipped-owned json)) "only the platform's own `:port` is skipped")
+    (is (= (count @*claims*) (count (:skipped-owned json))))
     (is (= 2 (count (:fn-ids json))))
     (testing "a pruning re-import keeps it"
       (let [{again :json} (import! (str "target=" branch "&prune=true") bundle)]
@@ -157,9 +178,9 @@
 
 (deftest import-prune-gives-snapshot-semantics
   (let [branch (str "imp/prune-" (subs (str (random-uuid)) 0 8))
-        both (str "[{:name :imp-keep :namespace \"imp.snap\" :parent :add :args {:nums [1]}}"
-                  " {:name :imp-drop :namespace \"imp.snap\" :parent :add :args {:nums [2]}}]")
-        only-keep "[{:name :imp-keep :namespace \"imp.snap\" :parent :add :args {:nums [1]}}]"]
+        both (str "[{:name :imp-keep :namespace \"imp.snap\" :parent :core.strings/str-trim :bind {:string [:value \"1\"]}}"
+                  " {:name :imp-drop :namespace \"imp.snap\" :parent :core.strings/str-trim :bind {:string [:value \"2\"]}}]")
+        only-keep "[{:name :imp-keep :namespace \"imp.snap\" :parent :core.strings/str-trim :bind {:string [:value \"1\"]}}]"]
     (import! (str "target=" branch "&create=true") both)
     (is (= #{"imp-keep" "imp-drop"}
            (into #{} (filter #{"imp-keep" "imp-drop"}) (branch-fn-names branch))))
@@ -182,15 +203,15 @@
   ;; onto main, fork a child, then import a smaller snapshot with prune onto
   ;; the child — the fn that lives only on the parent must vanish on the child.
   (let [_ (import! "target=main"
-                   (str "[{:name :inh-keep :namespace \"imp.inh\" :parent :add :args {:nums [1]}}"
-                        " {:name :inh-gone :namespace \"imp.inh\" :parent :add :args {:nums [2]}}]"))
+                   (str "[{:name :inh-keep :namespace \"imp.inh\" :parent :core.strings/str-trim :bind {:string [:value \"1\"]}}"
+                        " {:name :inh-gone :namespace \"imp.inh\" :parent :core.strings/str-trim :bind {:string [:value \"2\"]}}]"))
         child (str "imp/inh-" (subs (str (random-uuid)) 0 8))]
     (import! (str "target=" child "&create=true") "[]")   ; fork child off main, add nothing
     (is (contains? (branch-fn-names child) "inh-gone")
         "the child inherits both fns from main")
     (testing "prune on the child tombstones the inherited fn absent from the snapshot"
       (let [{:keys [json]} (import! (str "target=" child "&prune=true")
-                                    "[{:name :inh-keep :namespace \"imp.inh\" :parent :add :args {:nums [1]}}]")]
+                                    "[{:name :inh-keep :namespace \"imp.inh\" :parent :core.strings/str-trim :bind {:string [:value \"1\"]}}]")]
         (is (= ["inh-gone"] (get-in json [:pruned :pruned])) (pr-str json))
         (is (not (contains? (branch-fn-names child) "inh-gone"))
             "the inherited fn is hidden on the child (tombstone), not a silent no-op")
@@ -202,9 +223,9 @@
 
 (deftest import-prune-keeps-referenced-fns-loud
   (let [branch (str "imp/ref-" (subs (str (random-uuid)) 0 8))
-        both (str "[{:name :imp-leaf :namespace \"imp.refs\" :parent :add :args {:nums [1]}}"
-                  " {:name :imp-user :namespace \"imp.refs\" :parent :add :args {:nums [:imp-leaf]}}]")
-        only-user "[{:name :imp-user :namespace \"imp.refs\" :parent :add :args {:nums [:imp-leaf]}}]"]
+        both (str "[{:name :imp-leaf :namespace \"imp.refs\" :parent :core.strings/str-trim :bind {:string [:value \"1\"]}}"
+                  " {:name :imp-user :namespace \"imp.refs\" :parent :core.strings/str-upper :bind {:string [:ref :imp.refs/imp-leaf]}}]")
+        only-user "[{:name :imp-user :namespace \"imp.refs\" :parent :core.strings/str-upper :bind {:string [:ref :imp.refs/imp-leaf]}}]"]
     (import! (str "target=" branch "&create=true") both)
     (testing "a snapshot that drops a still-referenced fn KEEPS it and reports"
       (let [{:keys [json]} (import! (str "target=" branch "&prune=true") only-user)]
@@ -218,7 +239,7 @@
   ;; uuid-v5(ns,name). Importing that bundle back must ADOPT the local
   ;; random-id row onto the deterministic id — not land a same-name twin.
   (let [branch (str "imp/adopt-" (subs (str (random-uuid)) 0 8))
-        seed "[{:name :adopt-seed :namespace \"imp.adopt\" :parent :add :args {:nums [1]}}]"
+        seed "[{:name :adopt-seed :namespace \"imp.adopt\" :parent :core.strings/str-trim :bind {:string [:value \"1\"]}}]"
         _ (import! (str "target=" branch "&create=true") seed)
         branch-row (first (sp/query-entities (:base-storage *storage*)
                                              :branch {:name branch}))
@@ -227,7 +248,7 @@
         editor-row (sp/create-entity on-branch :fn {:id (random-uuid)
                                                     :name "adoptee"
                                                     :namespace-id ns-id})
-        bundle "[{:name :adoptee :namespace \"imp.adopt\" :parent :add :args {:nums [7]}}]"
+        bundle "[{:name :adoptee :namespace \"imp.adopt\" :type {:label :text}}]"
         {:keys [json]} (import! (str "target=" branch) bundle)]
     (is (= ["adoptee"] (:adopted json)) (pr-str json))
     (let [rows (sp/query-entities on-branch :fn {:name "adoptee"})]
@@ -263,7 +284,7 @@
   ;; materializes + pins it locally.
   (let [row {:name "acme.rp" :version "1.0.0" :ns-root "acme.rp"
              :fns [{:name :rp-hello :namespace "acme.rp"
-                    :parent :const :args {:value "hi"}}]
+                    :parent :core.strings/str-trim :bind {:string [:value "hi"]}}]
              :dependencies [] :package-dependencies []
              :secrets [] :content-hash "rp-hash"}
         seen (atom [])
@@ -318,7 +339,7 @@
   (let [mk-row (fn [v]
                  {:name "acme.rp3" :version v :ns-root "acme.rp3"
                   :fns [{:name (keyword (str "rp3-" (str/replace v "." "-")))
-                         :namespace "acme.rp3" :parent :const :args {:value v}}]
+                         :namespace "acme.rp3" :parent :core.strings/str-trim :bind {:string [:value v]}}]
                   :dependencies [] :package-dependencies []
                   :secrets [] :content-hash (str "h-" v)})
         seen (atom [])
@@ -362,7 +383,7 @@
   "Execute a registry fn-def by name (the remote dials are graph
    compositions over `:http-request` now)."
   [fn-name args]
-  (exec/execute-by-name *ctx* fn-name args))
+  (registry/run-named fn-name args))
 
 
 (deftest remote-fetch-ssrf-guarded-in-restricted-ctx
@@ -433,11 +454,9 @@
   ;; old `:parse-edn` (default readers) such a bundle read as nil → the whole
   ;; import 400'd "body-not-a-bundle". The wire readers must decode the tag.
   (let [branch (str "imp/wire-" (subs (str (random-uuid)) 0 8))
-        ;; A root-ns ref (`#graphden/ref "/wt-root"` → :/wt-root) to a root
-        ;; fn defined in the SAME bundle — exercises the reader AND resolves.
-        bundle (str "[{:name :wt-root :parent :const :args {:value 7}}"
-                    " {:name :wt-user :namespace \"wt.demo\" :parent :add"
-                    "  :args {:nums [#graphden/ref \"/wt-root\"]}}]")
+        bundle (str "[{:name :wt-root :namespace \"wt.demo\" :parent :core.strings/str-trim :bind {:string [:value \"hello\"]}}"
+                    " {:name :wt-user :namespace \"wt.demo\" :parent :core.strings/str-upper"
+                    "  :bind {:string [:ref #graphden/ref \"wt.demo/wt-root\"]}}]")
         {:keys [status json]} (import! (str "target=" branch "&create=true") bundle)]
     (is (not= "body-not-a-bundle" (:reason json))
         "the #graphden/ref bundle is parsed, not rejected as unreadable")
@@ -453,8 +472,8 @@
             br/*active-router-override* (atom *router*)]
     (br-epoch/seed-watermark! *storage*)
     (let [branch (str "imp/epoch-" (random-uuid))
-          both "[{:name :keep :namespace \"imp.epoch\" :parent :const :args {:value 1}} {:name :drop :namespace \"imp.epoch\" :parent :const :args {:value 2}}]"
-          only-keep "[{:name :keep :namespace \"imp.epoch\" :parent :const :args {:value 3}}]"
+          both "[{:name :keep :namespace \"imp.epoch\" :parent :core.logic/const :bind {:value [:value 1]}} {:name :drop :namespace \"imp.epoch\" :parent :core.logic/const :bind {:value [:value 2]}}]"
+          only-keep "[{:name :keep :namespace \"imp.epoch\" :parent :core.logic/const :bind {:value [:value 3]}}]"
           child-ctx (atom nil)]
       (doseq [[query bundle] [[(str "target=" branch "&create=true") both]
                               [(str "target=" branch "&prune=true") only-keep]]]
@@ -470,8 +489,8 @@
           (is (= after (br-epoch/validated-watermark)) "no grace expiry or full heal is needed")
           (is (nil? (components/assert-current-policy! *storage*)))
           (if-let [child @child-ctx]
-            (do (is (= 3 (exec/execute child (records/fn-id "imp.epoch" :keep) {})))
-                (is (thrown? Exception (exec/execute child (records/fn-id "imp.epoch" :drop) {}))
+            (do (is (= 3 (installed/execute-branch-local child (records/fn-id "imp.epoch" :keep) {})))
+                (is (thrown? Exception (installed/execute-branch-local child (records/fn-id "imp.epoch" :drop) {}))
                     "a cached descendant no longer executes the pruned closure"))
             (let [child (br-epoch/call-with-published-write!
                           *storage*
@@ -480,8 +499,8 @@
                                                                                               :branch {:name branch})))}))
                   child (br/ctx-for *router* (:id child))]
               (reset! child-ctx child)
-              (is (= 1 (exec/execute child (records/fn-id "imp.epoch" :keep) {})))
-              (is (= 2 (exec/execute child (records/fn-id "imp.epoch" :drop) {}))))))))))
+              (is (= 1 (installed/execute-branch-local child (records/fn-id "imp.epoch" :keep) {})))
+              (is (= 2 (installed/execute-branch-local child (records/fn-id "imp.epoch" :drop) {}))))))))))
 
 
 (deftest import-branch-create-does-not-certify-argument-writes-or-failed-create

@@ -155,6 +155,19 @@
           [other-columns json-columns])))))
 
 
+(defn- computation-types
+  "Local results of the same authored computation may have fresh type
+   variables in each occurrence. Compare their binder structure without
+   changing the checked type, external cells or input obligations."
+  [expressions]
+  (reduce-kv
+    (fn [result address {:keys [op type memo-type]}]
+      (if (and (= :invoke op) (nil? memo-type) (types/type-any? types/type-var? type))
+        (assoc result address (variables/canonical-value-binders type))
+        result))
+    {} expressions))
+
+
 (defn with-lookup-types
   "Normalize the checked collection type once per lookup in the compiled
    plan. Callback items share the type, while each frame supplies its values."
@@ -166,9 +179,11 @@
                           {:keys [memo-type type]} (get expressions address)]
                       (assoc result address (variables/canonical-value-binders (or memo-type type))))
                     result))
-                {} scopes)]
+                {} scopes)
+        computations (computation-types expressions)]
     (cond-> plan
-      (seq types) (assoc ::lookup-types types))))
+      (seq types) (assoc ::lookup-types types)
+      (seq computations) (assoc ::computation-types computations))))
 
 
 (defn- empty-lookup-fallback
@@ -297,7 +312,9 @@
                                     (and (= :invoke op) projected-root-writer? (nil? invocation-key))) [::writer-cell type (get cells address)]
                                 (= :invoke op)
                                 (if (inside? anchor (first address))
-                                  (cond-> [:computation binding-id target-id type (arguments anchor scope)]
+                                  (cond-> [:computation binding-id target-id
+                                           (get (::computation-types ir) address type)
+                                           (arguments anchor scope)]
                                     (get-in ir [:scopes scope :delayed-list?]) (conj :delayed-list))
                                   [:cell type (get cells address)])
                                 (contains? input-sources address) [:cell type (get input-sources address)]

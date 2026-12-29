@@ -789,3 +789,21 @@
     (is (not (shared? (assoc-in fixture [:ir :expressions copy :type] :any))))
     (is (not (shared? (assoc-in fixture [:ir :value-obligations copy] [type]))))
     (is (not (shared? (assoc-in fixture [:ir :expressions copy :nil-when-absent?] true))))))
+
+
+(deftest local-computations-compare-result-binders-without-changing-their-inputs
+  (let [root (random-uuid)
+        scopes (repeatedly 4 #(vector root [(random-uuid)]))
+        binding-id (random-uuid)
+        target (random-uuid)
+        invocation (fn [[owner path :as scope] type]
+                     [[scope [:value]] {:op :invoke :type type :scope [owner (conj path binding-id)]
+                                        :binding-id binding-id :target-id target}])
+        expressions (into {} (map invocation scopes
+                                  '[[:map a a] [:map b b] [:map b c] [:map :text :text]]))
+        model (update (frame expressions (zipmap scopes (repeat {:value [:value]}))) :ir memo/with-lookup-types)
+        [left right independent concrete] (map (memo/scope-keys model) scopes)]
+    (is (= left right))
+    (is (not= left independent))
+    (is (not= left concrete))
+    (is (= expressions (get-in model [:ir :expressions])))))

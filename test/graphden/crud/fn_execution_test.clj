@@ -745,6 +745,27 @@
                 (:status (tc/with-org "acme" (run (assoc c :allowed-effects #{})))))))))
 
 
+(deftest stored-check-persists-only-success-and-enforces-effects
+  (let [storage (create-full-storage)
+        calls (atom 0)
+        impl (fn [_ _]
+               (cr/record-effect! :time)
+               (swap! calls inc)
+               1042)
+        {:keys [composed]} (install-function! storage "check-clock" "check-clock-child" {} :int #{:time} impl)
+        ctx (execution-context storage)
+        allowed (fn-exec/apply-check ctx composed 10000)
+        denied (fn-exec/apply-check (assoc ctx :allowed-effects #{}) composed 10000)
+        row (some->> (:execution-id allowed) parse-uuid (sp/read-entity storage :fn-execution))]
+    (is (= {:status :succeeded :result true :declared-effects #{:time}}
+           (select-keys allowed [:status :result :declared-effects])))
+    (is (true? (:result row)))
+    (is (= ["time"] (:runtime-effects row)))
+    (is (= :failed (:status denied)))
+    (is (= "forbidden-effect" (some-> denied :error-data :type keyword clojure.core/name)))
+    (is (= 1 @calls))))
+
+
 (deftest checked-structured-run-persists-and-gates-effects
   (let [storage (create-full-storage)
         calls (atom 0)

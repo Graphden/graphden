@@ -164,10 +164,10 @@
 
 
 (defn- submit-stored-target
-  [ctx parsed stored-row]
+  [ctx parsed stored-row build-plan]
   (if stored-row
     (or (type-error-rejection (request/require-storage ctx) stored-row)
-        (let [plan (try (structured/plan ctx (:id stored-row) (:args parsed))
+        (let [plan (try (build-plan ctx (:id stored-row) (:args parsed))
                         (catch clojure.lang.ExceptionInfo error (structured/rejection error)))]
           (if (= :rejected (:status plan)) plan
               (apply-execute* ctx parsed stored-row plan))))
@@ -192,10 +192,19 @@
      writing a row."
   ([ctx parsed]
    (let [row (lookup/resolve-fn (request/require-storage ctx) parsed)]
-     (or (authorization-rejection ctx row) (submit-stored-target ctx parsed row))))
+     (or (authorization-rejection ctx row) (submit-stored-target ctx parsed row structured/plan))))
   ([ctx parsed fn-row]
    (or (authorization-rejection ctx fn-row)
-       (submit-stored-target ctx parsed (stored-target ctx fn-row)))))
+       (submit-stored-target ctx parsed (stored-target ctx fn-row) structured/plan))))
+
+
+(defn apply-check
+  "Run a persisted no-argument check. No parsed HTTP field selects this mode."
+  [ctx fn-row timeout-ms]
+  (or (authorization-rejection ctx fn-row)
+      (submit-stored-target ctx {:fn-id (:id fn-row) :args {} :timeout-ms timeout-ms :persist? true}
+                            (stored-target ctx fn-row)
+                            (fn [current id _] (structured/check-plan current id)))))
 
 
 (defn- execution-plan*

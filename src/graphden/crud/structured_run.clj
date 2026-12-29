@@ -518,16 +518,16 @@
           args refs))
 
 
-(defn plan
+(defn- execution-plan
   "Reauthorize the frozen source when a queued run reaches its worker.
    A changed branch closure must be submitted again under its new contract."
-  [ctx root args]
+  [ctx root args prepare-target]
   (source/with-snapshot
     (:storage ctx)
     (fn [storage authorize!]
       (let [ctx (assoc ctx :storage storage)
             {:keys [frozen invocation roots refs public]} (invocation-input ctx storage authorize! root args)
-            {:keys [invoke surface targets] :as prepared} (prepare ctx invocation root)
+            {:keys [invoke surface targets] :as prepared} (prepare-target ctx invocation root)
             formats (input/call-with-types invocation #(wire-values/argument-formats surface))
             clean-args (fn [sent] (wire-values/decode-arguments formats (remaining-args (if (nil? sent) {} sent) refs)))
             supplied (clean-args args)
@@ -547,3 +547,38 @@
                                (authorize-dependencies! (assoc run-ctx :storage current) targets)))
                            (executor/with-fresh-call-cache #(invoke (clean-args args) run-ctx)))
                          (mapv :name (get-in surface [:root :fields]))))))))
+
+
+(defn plan
+  [ctx root args]
+  (execution-plan ctx root args prepare))
+
+
+(defn- prepare-check
+  "No argument or result crosses a transport boundary. Check all JVM
+   signatures and dependency permissions, then discard the internal result
+   before persistence. Only successful completion is observable."
+  [ctx frozen root]
+  (let [{:keys [analysis targets invoke]} (checked-input ctx frozen root)
+        surface (:public-input analysis)
+        signatures (map :signature (vals (:scopes analysis)))]
+    ;; Passing a callable through a collection can leave aggregate execution
+    ;; unknown. This closed invocation has no caller-supplied callables. Check
+    ;; each implementation in the frozen graph, including callback bodies.
+    (doseq [{:keys [signature signature-source]} (vals (:scopes analysis))]
+      (let [native (:root-entry signature-source)]
+        (check-jvm-signature! native)
+        (check-jvm-signature! (if (= :unknown (:execution signature))
+                                (assoc signature :execution (:execution native))
+                                signature))))
+    {:surface surface :targets targets :free-slots (free-slots surface)
+     :declared-effects (into #{} (mapcat :effects) signatures)
+     :invoke (fn [args run-ctx]
+               (invoke args run-ctx)
+               true)}))
+
+
+(defn check-plan
+  "Execute a no-argument assertion under the ordinary snapshot and effect policy."
+  [ctx root]
+  (execution-plan ctx root {} prepare-check))

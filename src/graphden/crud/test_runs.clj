@@ -11,7 +11,7 @@
 
    Three faces, all branch-scoped through the request ctx:
    - `run-selected-tests!` — execute explicit test IDs sequentially through
-     `fn-execution/apply-execute` (the standard pipeline: effect
+     `fn-execution/apply-check` (the standard pipeline: effect
      gating, redaction, caps, persistence) and collect per-test
      outcomes. Sequential on purpose: a burst of N parallel submits
      would eat the per-org execution slots that interactive runs share.
@@ -170,9 +170,7 @@
       {:status :not-runnable
        :error (str "test has unbound args: "
                    (str/join ", " (sort (map name (keys blocking)))))}
-      (-> (fn-exec/apply-execute ctx {:fn-id (:id fn-row) :args {}
-                                      :timeout-ms timeout-ms :persist? true}
-                                 fn-row)
+      (-> (fn-exec/apply-check ctx fn-row timeout-ms)
           (select-keys [:status :execution-id :error :error-data])))))
 
 

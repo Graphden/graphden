@@ -9,7 +9,8 @@
     [graphden.packages.records.ids :as ids]
     [graphden.storage.bounded-query :as bounded]
     [graphden.storage.grouped-read :as grouped]
-    [graphden.storage.protocol.core :as sp]))
+    [graphden.storage.protocol.core :as sp]
+    [graphden.tenancy.context :as tenancy]))
 
 
 (defn- fixture-storage
@@ -859,3 +860,25 @@
       (is (= graph (source/collect-manifest storage root (constantly nil) graph)))
       (is (= [[:read :fn root]] @calls)
           "An ordinary validator still performs its own fresh metadata check"))))
+
+
+(deftest snapshot-batches-isolate-owners-identities-and-hidden-candidates
+  (let [storage (Object.)
+        calls (atom [])
+        fetch (fn [ids]
+                (swap! calls conj (set ids))
+                (mapv #(hash-map :fn-id % :id [:binding %]) ids))
+        batch (fn [ids f] (#'source/snapshot-batch storage :input-binding ids :fn-id f))
+        hidden #(with-meta (fetch %) {::sp/candidate-count 3})]
+    (with-bindings {#'source/*snapshot-reads* {:fixed storage :principal tenancy/*current-principal*
+                                               :thread (Thread/currentThread)
+                                               :batches (volatile! {}) :weight (volatile! 0)}}
+      (is (= 2 (count (batch #{1 2} fetch))))
+      (is (= #{2 3} (set (map :fn-id (batch [2 3] fetch)))))
+      (is (= [#{1 2} #{3}] @calls))
+      (is (empty? (#'source/snapshot-batch storage :input-binding [1] :id (constantly []))))
+      (is (= 4 (::sp/candidate-count (meta (batch [1 4] hidden)))))
+      (is (= 3 (::sp/candidate-count (meta (batch [4] hidden)))))
+      (binding [tenancy/*current-principal* {:id (random-uuid)}]
+        (is (empty? (batch [1] (constantly [])))))
+      (is (= [#{1 2} #{3} #{4} #{4}] @calls)))))

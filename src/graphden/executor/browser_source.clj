@@ -46,6 +46,14 @@
 (def ^:private batch-size 64)
 
 
+(defn- source-budget
+  "Bound physical query candidates and descriptor reads independently.
+   Structured declarations have an input type and fields in addition to
+   the owner's own membership and binding rows."
+  []
+  (atom 0 :meta {::descriptor-rows (atom 0)}))
+
+
 (def ^:dynamic ^:private *prefetched* nil)
 (def ^:dynamic ^:private *identity-hints* nil)
 
@@ -63,6 +71,35 @@
       (prepare rows))))
 
 
+(def ^:dynamic ^:private *snapshot-reads* nil)
+
+
+(defn- snapshot-batch
+  "Reuse complete owner groups only within one read transaction and principal.
+   A bounded query with hidden candidates cannot be split into owner costs.
+   Return those rows with their original charge and never cache that batch."
+  [storage entity ids group-key fetch]
+  (let [{:keys [fixed principal thread batches weight]} *snapshot-reads*]
+    (if (and (identical? storage fixed)
+             (identical? thread (Thread/currentThread))
+             (identical? principal tenancy/*current-principal*))
+      (let [bucket [entity group-key]
+            known (get @batches bucket)
+            ids (distinct (seq ids))
+            missing (into [] (remove #(contains? known %)) ids)
+            fresh (if (seq missing) (fetch missing) [])
+            extra (- (::sp/candidate-count (meta fresh) (count fresh)) (count fresh))
+            cost (+ (count missing) (count fresh))]
+        (when (and (seq missing) (zero? extra) (<= (+ @weight cost) (* 4 max-rows)))
+          (let [groups (group-by group-key fresh)]
+            (vswap! weight + cost)
+            (vswap! batches update bucket
+                    #(reduce (fn [m id] (assoc m id (get groups id []))) % missing))))
+        (let [rows (into (vec fresh) (mapcat #(get known %)) ids)]
+          (with-meta rows {::sp/candidate-count (+ (count rows) extra)})))
+      (fetch ids))))
+
+
 (defn- read-rows
   [storage entity ids]
   (check-snapshot!)
@@ -75,7 +112,7 @@
                            #(binding [*prefetched* nil] (read-rows storage entity %)))
     :else
     (if (satisfies? sp/StorageBatchCRUD storage)
-      (vals (sp/read-entities storage entity ids))
+      (snapshot-batch storage entity ids :id #(vec (vals (sp/read-entities storage entity %))))
       (keep #(sp/read-entity storage entity %) ids))))
 
 
@@ -86,12 +123,16 @@
     (reject! :bounded-storage-unsupported))
   (try
     (let [remaining (- max-rows @budget)
-          result (if (= entity :input-binding)
-                   (input-view/authorized-bindings storage (:fn-id where) remaining)
+          result (if (and (#{:fn-slot :input-binding} entity) (coll? (:fn-id where)) (= #{:fn-id} (set (keys where))))
+                   (snapshot-batch storage entity (:fn-id where) :fn-id
+                                   #(if (= entity :input-binding)
+                                      (input-view/authorized-bindings storage % remaining)
+                                      (sp/query-bounded-entities storage entity {:fn-id %} remaining)))
                    (sp/query-bounded-entities storage entity where remaining))
-          rows (vec result)]
-      (when (> (count rows) remaining) (reject! :source-row-limit))
-      (swap! budget + (or (::sp/candidate-count (meta result)) (count rows)))
+          rows (vec result)
+          cost (max (count rows) (::sp/candidate-count (meta result) 0))]
+      (when (> cost remaining) (reject! :source-row-limit))
+      (swap! budget + cost)
       rows)
     (catch clojure.lang.ExceptionInfo error
       (case (:type (ex-data error))
@@ -230,7 +271,7 @@
     (browser-input/collect *installed-inputs* fns authorize!
                            (fn [entity row-ids]
                              (let [rows (vec (read-rows storage entity row-ids))]
-                               (when (> (swap! budget + (count rows)) max-rows) (reject! :source-row-limit))
+                               (when (> (swap! (or (::descriptor-rows (meta budget)) budget) + (count rows)) max-rows) (reject! :source-row-limit))
                                (when (= :fn entity) (prepare-authorizations! authorize! rows))
                                rows))
                            #(limited-query storage %1 {:fn-id (vec %2)} budget))
@@ -243,7 +284,7 @@
    Callers must supply an immutable storage/policy pair; HTTP code uses
    `with-snapshot`, not a live context's whole-graph cache."
   [storage roots authorize! manifest? server? & [budget metadata-frontier? read-expressions]]
-  (let [budget (or budget (atom 0))]
+  (let [budget (or budget (source-budget))]
     (loop [pending (set roots)
            seen #{}
            graph {:fns [] :slots [] :fn-slots [] :bindings [] :list-items []}]
@@ -341,7 +382,7 @@
    and decorated snapshot storage remain mandatory."
   [storage ids authorize!]
   (let [ids (set ids)
-        budget (atom 0)]
+        budget (source-budget)]
     (when (> (count ids) max-functions) (reject! :source-function-limit))
     (reduce
       (fn [graph batch]
@@ -371,7 +412,7 @@
 
 (defn- collect-hinted-closure
   [storage roots authorize! graph-hint]
-  (let [budget (atom 0)
+  (let [budget (source-budget)
         prepared (try
                    (let [read! #(read-rows storage %1 %2)
                          query! #(limited-query storage %1 %2 budget)]
@@ -464,7 +505,7 @@
                                                  (dissoc % :ref-fn-id) %) bindings)
                                          (mapcat #(get items-by-binding (:id %)) bindings)))) max-functions)]
         (when reachable
-          (let [budget (atom 0)
+          (let [budget (source-budget)
                 checked-authorize (fn [row & [permission]]
                                     (if permission
                                       (authorize! row permission)
@@ -705,8 +746,14 @@
    storage do not cover input types, scoped bindings or constructors."
   [ctx storage f]
   (if-let [installed (installed-catalog ctx)]
-    (binding [*installed-inputs* installed]
-      (ordinary-snapshot storage f))
+    (ordinary-snapshot
+      storage
+      (fn [fixed authorize!]
+        (binding [*installed-inputs* installed
+                  *snapshot-reads* {:fixed fixed :principal tenancy/*current-principal*
+                                    :thread (Thread/currentThread)
+                                    :batches (volatile! {}) :weight (volatile! 0)}]
+          (f fixed authorize!))))
     (with-snapshot storage f)))
 
 

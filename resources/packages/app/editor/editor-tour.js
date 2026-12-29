@@ -11,8 +11,7 @@
 // to create is tracked (step :creates) and offered for deletion at the end
 // (soft-deletes — nothing is unrecoverable).
 //
-// State survives reloads in localStorage (the create-fn flow re-runs
-// initGraph, not a page reload, but a mid-lesson F5 must not lose the tour).
+// State survives reloads in localStorage, including F5 during a step.
 //
 // Spotlight / popover GEOMETRY is editor-tour-spot.js,
 // the end-of-lesson dialogs are editor-tour-end.js (both load right after

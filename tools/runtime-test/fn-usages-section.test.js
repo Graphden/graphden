@@ -104,7 +104,8 @@ function fixture() {
   {
     const f = fixture();
     await f.reply({usages: [row('z', '_a'), row('b', 'Beta'), row('a', 'alpha'), row('x', '_z')]});
-    assert.deepEqual(f.host.querySelectorAll('.gd-insp-usage-name').map(el => el.textContent), ['alpha', 'Beta', '_a', '_z']);
+    assert.deepEqual(f.host.querySelectorAll('.gd-insp-usage-name').map(el => el.textContent), ['_a', '_z', 'alpha', 'Beta'],
+      'sort by case-insensitive name without inferring visibility from underscores');
   }
   {
     const f = fixture();

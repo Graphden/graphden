@@ -234,7 +234,9 @@ window.resolveFnByName = resolveFnByName;
 // fetch was superseded before it landed (its rows are then dropped).
 async function ensureSubtreeFor(fnId) {
   if (!fnId) return false;
-  if (_subtreeRootId === fnId && Array.isArray(graphData?.bindings)) return true;
+  // The root is published only after its input view is installed. Replacing
+  // that view on Run would invalidate the open card's editing controls.
+  if (_subtreeRootId === fnId) return true;
   if (_subtreeFetchInFlight.has(fnId)) return _subtreeFetchInFlight.get(fnId);
   const epoch = ++_subtreeEpoch;
   const resetEpoch = _subtreeResetEpoch;

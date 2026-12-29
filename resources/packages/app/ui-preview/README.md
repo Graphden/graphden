@@ -333,8 +333,8 @@ Used-by section and scoped style rules through ordinary typed
 `usages` surface from typed inputs; each surface retains its own state and
 empty renderer host. Used-by graphs deduplicate `(kind, fn, slot)`, group and
 sort callers, fold anonymous rows, cap each group at 20 named rows and filter
-the rendered rows when more than 30 usages are present. Public names sort
-before private names, with case-insensitive name order and stable identity ties. The
+the rendered rows when more than 30 usages are present. Names sort case-insensitively with stable
+identity ties. A leading underscore has no special visibility meaning. The
 server still authorizes the usages API; the browser receives only its visible
 metadata and validates navigation against that response. A legacy personal
 Inspector that provides only chrome keeps its customized header and tabs;

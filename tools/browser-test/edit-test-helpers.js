@@ -51,11 +51,11 @@ async function waitForServerHealthy(deadlineMs = 60000) {
       // a REAL compiled-path read, so this gate only opens once the
       // server is genuinely serving, and the per-assertion bounds after
       // it measure UI work, not compile queues.
-      const h = await fetch(BASE + '/health', {signal: AbortSignal.timeout(2000)});
+      const h = await fetch(BASE + '/health', {signal: AbortSignal.timeout(5000)});
       if (h.ok) {
-        const api = await fetch(BASE + '/api/graph/entities?scope=index', {
+        const api = await fetch(BASE + '/api/graph/entities?scope=tree', {
           headers: requestAuthHeaders(),
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(15000),
         });
         if (api.ok) return;
       }

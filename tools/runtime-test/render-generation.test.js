@@ -58,7 +58,7 @@ function bootMain() {
                      bindings: [{ id: 'b-' + rootId, 'fn-id': rootId }], 'list-items': [] }));
   };
   const state = () => vm.runInContext('({root: _subtreeRootId, bindings: graphData.bindings.map((b) => b.id)})', ctx);
-  return { ctx, answer, state };
+  return { ctx, answer, state, pending };
 }
 
 function bootRender() {
@@ -84,6 +84,19 @@ function bootRender() {
 }
 
 (async () => {
+  console.log(' opening Run preserves the input view referenced by the card');
+  {
+    const m = bootMain();
+    const initial = m.ctx.ensureSubtreeFor('A');
+    const input = {status: 'available', fields: []};
+    m.pending.shift().resolve(json({fns: [{id: 'A', 'structured-input': input}], slots: [], 'fn-slots': []}));
+    assert(await initial, 'the selected subtree is installed');
+    const run = m.ctx.ensureSubtreeFor('A');
+    assert(m.pending.length === 0, 'Run reuses the installed subtree');
+    if (m.pending.length) m.answer('A');
+    assert(await run && m.ctx.gdStructuredInputFor('A') === input, 'the open disclosure remains current');
+  }
+
   console.log(' ensureSubtreeFor: A then B, A answers last → B\'s rows stay');
   {
     const m = bootMain();

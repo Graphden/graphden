@@ -27,7 +27,7 @@ async function openDisclosure(button, key = 'Space') {
 }
 
 async function bindInput(page, reach, path, title, value) {
-  await page.getByRole('button', {name: 'Bind ' + path, exact: true}).press('Enter');
+  await page.getByRole('button', {name: 'Bind ' + path, exact: true, disabled: false}).press('Enter');
   if (reach) await reach(title);
   const dialog = page.getByRole('dialog', {name: 'Bind ' + path});
   if (value === null) await dialog.getByRole('checkbox', {name: 'Use null'}).check();
@@ -199,6 +199,8 @@ async function exerciseScopedEdit(page, sampleCard, owner) {
   assert.equal(await form.getByRole('textbox', {name: 'name', exact: true}).count(), 0);
   const args = {profile: {profile: {nickname: 'Renamed Ada'}}, style: {suffix: 'team', callback: {mark: '!'}}};
   assert.equal(await runWithArgs(page, form, owner, args), 'Hello Renamed Ada! · team');
+  // The open disclosure must remain editable after Run without a reload.
+  await form.getByRole('button', {name: 'Run', exact: true, disabled: false}).waitFor();
   const bindingId = await bindInput(page, null, path, null, 'Scoped name');
   const before = (await readInput(page, owner)).occupied.find(row => row['binding-id'] === bindingId);
   assert.deepEqual(before.path, path.split('.'));
@@ -289,7 +291,7 @@ async function exerciseWhole(page, reach, sampleCard, sample, branch) {
 }
 
 async function bindFunction(page, reach, path, title, name, expectedId) {
-  await page.getByRole('button', {name: 'Bind ' + path, exact: true}).press('Enter');
+  await page.getByRole('button', {name: 'Bind ' + path, exact: true, disabled: false}).press('Enter');
   await reach(title);
   const dialog = page.getByRole('dialog', {name: 'Bind ' + path, exact: true});
   await dialog.getByRole('button', {name: 'Choose function'}).press('Enter');

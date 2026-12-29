@@ -19,7 +19,6 @@
     [cheshire.core :as cheshire]
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.crud.type-check :as tc]
     [graphden.crud.types-api :as ta]
     [graphden.executor.context :as exec-ctx]
     [graphden.executor.registry.core :as registry]
@@ -27,7 +26,7 @@
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.test-infra.graph-harness :as gh :refer [*graph*]]
-    [graphden.types.check :as check]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.types.core :as types]))
 
 
@@ -37,22 +36,39 @@
 
 
 (defn- post-via
-  "POST `body` to `fn-name` via the executor — same path the production
-   handler reaches. Returns the parsed JSON response body."
+  "Run the mounted route so every nested request input receives its declared value."
   [fn-name body]
-  (let [response (setup/via-graph
-                   *graph*
-                   fn-name
-                   {:uri (str "/api/" (name fn-name))
-                    :request-method :post
-                    :headers {"content-type" "application/json"}
-                    :body (cheshire/generate-string body)})]
+  (let [[route path] ({:types-compatible-handler [:api-types-compatible "/compatible"]
+                       :types-compatible-many-handler [:api-types-compatible-many "/compatible-many"]
+                       :types-candidates-handler [:api-types-candidates "/candidates"]
+                       :types-usages-handler [:api-types-usages "/usages"]} fn-name)
+        response (gh/dispatch route path fn-name
+                              {:uri (str "/api/types" path)
+                               :request-method :post
+                               :headers {"content-type" "application/json"}
+                               :body (cheshire/generate-string body)})]
     (cheshire/parse-string (:body response) true)))
 
 
 ;; =============================================================================
 ;; /api/types/candidates — Phase 5 HOF translation regression coverage
 ;; =============================================================================
+
+(defn- checked-contract
+  [label]
+  (let [root (get (:all-name->id *graph*) label)
+        prepared (installed/prepare (:ctx *graph*) root)
+        routes (::installed/routes prepared)
+        fields (for [[path route] routes
+                     :when (and (= :input-field (:kind route)) (:whole-bindable? route))]
+                 [(peek path) (:type route)])]
+    (assoc (::installed/signature prepared) :domains (set fields))))
+
+
+(defn- run-repeated
+  [label counts args]
+  (installed/execute-repeated (:ctx *graph*) (get (:all-name->id *graph*) label) counts args))
+
 
 (deftest candidate-fit-graph-test
   (doseq [[expected arity fit]
@@ -67,25 +83,22 @@
            [:fn-ref 5 :exact]
            [:text 0 :exact]
            [:text 2 :captures]]]
-    (is (= fit (gh/exec-name :candidate-fit {:expected expected :arity arity}))
+    (is (= fit (run-repeated :candidate-fit {:arity 2 :expected 3} {:expected expected :arity arity}))
         (str expected " / " arity))))
 
 
 (deftest candidate-fit-stored-contract-test
-  (let [{:keys [storage all-name->id]} *graph*]
-    (doseq [nm [:_candidate-fit-args :_candidate-fit-expected-arity
-                :_candidate-fit-arity :_candidate-fit-identity?
-                :_candidate-fit-exact? :_candidate-fit-captures?
-                :candidate-fit]]
-      (let [id (get all-name->id nm)]
-        (is (some? (tc/reconstruct-fn-def storage id)))
-        (is (nil? (tc/type-check-fn-after-mutation! storage id)) (str nm))))
-    (let [rich (registry/rich-type-of-id (get all-name->id :candidate-fit))]
-      (is (= (update-vals {:expected :type-expression :arity :non-negative-int}
-                          types/resolve-alias)
-             (:args rich)))
-      (is (= #{} (:effects rich)))
-      (is (types/subtype? (:return rich) :keyword)))))
+  (doseq [nm [:_candidate-fit-args :_candidate-fit-expected-arity
+              :_candidate-fit-arity :_candidate-fit-identity?
+              :_candidate-fit-exact? :_candidate-fit-captures?
+              :candidate-fit]]
+    (is (some? (:return (checked-contract nm))) (str nm)))
+  (let [rich (checked-contract :candidate-fit)]
+    (is (= (set (update-vals {:expected :type-expression :arity :non-negative-int}
+                             types/resolve-alias))
+           (:domains rich)))
+    (is (= #{} (:effects rich)))
+    (is (types/subtype? (:return rich) :keyword))))
 
 
 (deftest types-candidates-expected-any-returns-non-empty-test
@@ -385,11 +398,11 @@
       (with-redefs [ta/type-name-entries (fn [_] (swap! reads inc) entries)]
         (is (= [{:name "a/same" :kind "refinement"}
                 {:name "int" :kind "primitive"}]
-               (gh/exec-name :compatible-type-names {:expected :int})))
+               (run-repeated :compatible-type-names {:expected 1} {:expected :int})))
         (is (= 1 @reads) "one acquisition, never one query per candidate")
         (is (= (mapv #(dissoc % :type-ref) entries)
                (gh/exec-name :type-name-kinds {})))
-        (is (= [] (gh/exec-name :compatible-type-names {:expected :bool})))))))
+        (is (= [] (run-repeated :compatible-type-names {:expected 1} {:expected :bool})))))))
 
 
 (deftest rich-type-wire-projection-preserves-unknown-fields-test
@@ -418,16 +431,10 @@
 
 (defn- check-stored-type-policies!
   []
-  (let [{:keys [storage all-name->id]} *graph*]
-    ;; Dependency order matters: ordinary golden clones intentionally do not
-    ;; run the package sweep. Check the persisted definitions, not source copies.
-    (doseq [nm [:_type-name-wire-row :_type-name-compatible?
-                :_type-name-compatible-entries :type-name-kinds
-                :compatible-type-names :_rich-type-wire-entry :api-rich-types]]
-      (let [id (get all-name->id nm)]
-        (is (some? (tc/reconstruct-fn-def storage id)) (str nm " is composed"))
-        (is (nil? (tc/type-check-fn-after-mutation! storage id))
-            (str nm " checks after storage reconstruction"))))))
+  (doseq [nm [:_type-name-wire-row :_type-name-compatible?
+              :_type-name-compatible-entries :type-name-kinds
+              :compatible-type-names :_rich-type-wire-entry :api-rich-types]]
+    (is (some? (:return (checked-contract nm))) (str nm))))
 
 
 (deftest stored-type-policies-have-precise-contracts-test
@@ -437,8 +444,8 @@
            [:compatible-type-names {:expected :type-expression}
             [:list {:name :text :kind :text}]]
            [:api-rich-types {} :keyword-map]]]
-    (let [rich (registry/rich-type-of-id (get (:all-name->id *graph*) nm))]
-      (is (= (update-vals args types/resolve-alias) (:args rich))
+    (let [rich (checked-contract nm)]
+      (is (= (set (update-vals args types/resolve-alias)) (:domains rich))
           (str nm " exposes only its public inputs"))
       (is (types/subtype? (:return rich) return) (str nm " retains its public return"))
       (is (= #{:db} (:effects rich)) (str nm " retains scoped-read effects")))))
@@ -446,14 +453,10 @@
 
 (deftest secret-expected-cannot-enter-plain-picker-test
   (check-stored-type-policies!)
-  (let [source (keyword (gh/uniq "secret-picker-expected"))
-        consumer (keyword (gh/uniq "secret-picker-selection"))]
-    (registry/record-rich-types! source
-                                 {:args {} :return-type [:secret :type-expression]})
-    (is (thrown? clojure.lang.ExceptionInfo
-          (check/check-fn-def! {:name consumer :parent :compatible-type-names
-                                :args {:expected {:ref source}}}))
-        "A secret cannot be bound to the public picker input")))
+  (let [domains (:domains (checked-contract :compatible-type-names))]
+    (is (= #{:expected} (set (map first domains))))
+    (doseq [[field domain] domains]
+      (is (not (types/subtype? [:secret :type-expression] domain)) (str field)))))
 
 
 (deftest picker-identity-and-acl-survive-the-complete-graph-test
@@ -486,7 +489,7 @@
         (types/register-type-alias! (keyword (:name left) stem) [:refine :text [:not= ""]])
         (types/register-type-alias! (keyword (:name hidden) stem) [:refine :int [:>= 1]])
         (let [all (gh/exec-name :type-name-kinds {})
-              compatible (gh/exec-name :compatible-type-names {:expected :int})
+              compatible (run-repeated :compatible-type-names {:expected 1} {:expected :int})
               fixture-rows #(filterv (fn [row] (str/includes? (:name row) stem)) %)]
           (is (= [{:name root-name :kind "refinement"}
                   {:name left-name :kind "refinement"}]
@@ -520,7 +523,7 @@
             "Execution mismatch: requires Browser + JVM; callback has no proven runtime."]
            [[:fn {} :int #{} #{:browser-main}] [:fn {} :int #{} [:execution-var 'execution]]
             "Execution mismatch: requires Browser; callback has inferred execution (not yet proven)."]]]
-    (let [actual (gh/exec-name :describe-type-mismatch {:expected expected :candidate candidate})]
+    (let [actual (run-repeated :describe-type-mismatch {:expected 16 :candidate 15} {:expected expected :candidate candidate})]
       (is (= message actual) (str expected " / " candidate)))))
 
 
@@ -570,39 +573,36 @@
 
 (defn- check-stored-type-presentation!
   []
-  (let [{:keys [storage all-name->id]} *graph*]
-    (doseq [nm [:_candidate-ns-id :_candidate-ns-present? :_candidate-ns-all-rows
-                :_candidate-ns-rows :_candidate-ns-paths :_candidate-ns-path
-                :_candidate-ns-has-path? :_candidate-ns-id-text :_candidate-ns-id-value
-                :_candidate-ns-named-value :_candidate-ns-value :_candidate-ns-key
-                :_candidate-ns-keys :_candidate-ns-values :fn-ns-index
-                :_type-profile-browser? :_type-profile-jvm? :_type-profile-label
-                :_type-execution-is-unknown? :_type-execution-is-known? :_type-execution-profile-values
-                :_type-execution-empty? :_type-profile-labels :_type-profile-labels-sorted
-                :_type-profile-labels-joined :_type-execution-known-label :_type-execution-label
-                :_mismatch-execution-signatures :_mismatch-execution-labels
-                :_mismatch-expected-text :_mismatch-expected-refined? :_mismatch-expected-primitive?
-                :_mismatch-expected-fn? :_mismatch-expected-constraint :_mismatch-expected-execution
-                :_mismatch-expected-constraint-text :_mismatch-candidate-text :_mismatch-candidate-refined?
-                :_mismatch-candidate-primitive? :_mismatch-candidate-fn? :_mismatch-candidate-constraint
-                :_mismatch-candidate-execution :_mismatch-candidate-constraint-text :_mismatch-expected-any?
-                :_mismatch-candidate-any? :_mismatch-candidate-any-text :_mismatch-candidate-unrefined?
-                :_mismatch-missing-refinement? :_mismatch-missing-refinement-text :_mismatch-constraints-differ?
-                :_mismatch-different-refinement? :_mismatch-different-refinement-text :_mismatch-primitive-pair?
-                :_mismatch-primitive-text :_mismatch-execution-compatible? :_mismatch-execution-incompatible?
-                :_mismatch-execution-pair? :_mismatch-execution-text :_mismatch-callable-pair?
-                :_mismatch-callable-text :_mismatch-generic-text :describe-type-mismatch]]
-      (let [id (get all-name->id nm)]
-        (is (some? (tc/reconstruct-fn-def storage id)))
-        (is (nil? (tc/type-check-fn-after-mutation! storage id)) (str nm))))
-    (doseq [[nm args effects result]
-            [[:fn-ns-index {} #{:db} [:map :uuid :keyword-map]]
-             [:describe-type-mismatch {:expected :type-expression :candidate :type-expression}
-              #{} :text]]]
-      (let [rich (registry/rich-type-of-id (get all-name->id nm))]
-        (is (= (update-vals args types/resolve-alias) (:args rich)) (str nm))
-        (is (= effects (:effects rich)) (str nm))
-        (is (types/subtype? (:return rich) result) (str nm))))))
+  (doseq [nm [:_candidate-ns-id :_candidate-ns-present? :_candidate-ns-all-rows
+              :_candidate-ns-rows :_candidate-ns-paths :_candidate-ns-path
+              :_candidate-ns-has-path? :_candidate-ns-id-text :_candidate-ns-id-value
+              :_candidate-ns-named-value :_candidate-ns-value :_candidate-ns-key
+              :_candidate-ns-keys :_candidate-ns-values :fn-ns-index
+              :_type-profile-browser? :_type-profile-jvm? :_type-profile-label
+              :_type-execution-is-unknown? :_type-execution-is-known? :_type-execution-profile-values
+              :_type-execution-empty? :_type-profile-labels :_type-profile-labels-sorted
+              :_type-profile-labels-joined :_type-execution-known-label :_type-execution-label
+              :_mismatch-execution-signatures :_mismatch-execution-labels
+              :_mismatch-expected-text :_mismatch-expected-refined? :_mismatch-expected-primitive?
+              :_mismatch-expected-fn? :_mismatch-expected-constraint :_mismatch-expected-execution
+              :_mismatch-expected-constraint-text :_mismatch-candidate-text :_mismatch-candidate-refined?
+              :_mismatch-candidate-primitive? :_mismatch-candidate-fn? :_mismatch-candidate-constraint
+              :_mismatch-candidate-execution :_mismatch-candidate-constraint-text :_mismatch-expected-any?
+              :_mismatch-candidate-any? :_mismatch-candidate-any-text :_mismatch-candidate-unrefined?
+              :_mismatch-missing-refinement? :_mismatch-missing-refinement-text :_mismatch-constraints-differ?
+              :_mismatch-different-refinement? :_mismatch-different-refinement-text :_mismatch-primitive-pair?
+              :_mismatch-primitive-text :_mismatch-execution-compatible? :_mismatch-execution-incompatible?
+              :_mismatch-execution-pair? :_mismatch-execution-text :_mismatch-callable-pair?
+              :_mismatch-callable-text :_mismatch-generic-text :describe-type-mismatch]]
+    (is (some? (:return (checked-contract nm))) (str nm)))
+  (doseq [[nm args effects result]
+          [[:fn-ns-index {} #{:db} [:map :uuid :keyword-map]]
+           [:describe-type-mismatch {:expected :type-expression :candidate :type-expression}
+            #{} :text]]]
+    (let [rich (checked-contract nm)]
+      (is (= (set (update-vals args types/resolve-alias)) (:domains rich)) (str nm))
+      (is (= effects (:effects rich)) (str nm))
+      (is (types/subtype? (:return rich) result) (str nm)))))
 
 
 (deftest migrated-type-presentation-stored-contract-test
@@ -611,14 +611,10 @@
 
 (deftest mismatch-secret-ingress-is-rejected-test
   (check-stored-type-presentation!)
-  (let [source (keyword (gh/uniq "secret-mismatch-input"))]
-    (registry/record-rich-types! source {:args {} :return-type [:secret :type-expression]})
-    (doseq [slot [:expected :candidate]]
-      (is (thrown? clojure.lang.ExceptionInfo
-            (check/check-fn-def! {:name (keyword (gh/uniq "secret-mismatch"))
-                                  :parent :describe-type-mismatch
-                                  :args (assoc {:expected {:value :int} :candidate {:value :text}}
-                                               slot {:ref source})}))))))
+  (let [domains (:domains (checked-contract :describe-type-mismatch))]
+    (is (= #{:expected :candidate} (set (map first domains))))
+    (doseq [[field domain] domains]
+      (is (not (types/subtype? [:secret :type-expression] domain)) (str field)))))
 
 
 (deftest namespace-index-empty-and-pathless-parity-test

@@ -185,13 +185,20 @@
   (zipmap/closed-record-fields analysis expressions scopes scope (record-type analysis scope)))
 
 
+(defn- decoded-field?
+  "Raw record fields may retain missing or malformed decoder results until
+   validation. Narrower consumers still enforce their own field types."
+  [declared field-type]
+  (or (= declared field-type) (= :any field-type)))
+
+
 (defn- decoded-position?
   [analysis expressions scopes address declared]
   (let [[[root path]] address]
     (when (seq path)
       (let [producer [root (pop path)]
             type (record-type analysis producer)]
-        (some (fn [[field operand]] (and (= operand address) (= declared (type field))))
+        (some (fn [[field operand]] (and (= operand address) (decoded-field? declared (type field))))
               (record-operands analysis expressions scopes producer))))))
 
 
@@ -380,7 +387,7 @@
               decoded (->DecodedType)
               checks (when (types/subtype? declared element)
                        (mapv (fn [[field operand]]
-                               (if (and (= declared (type field)) (decoded? analysis expressions scopes operand declared))
+                               (if (and (decoded-field? declared (type field)) (decoded? analysis expressions scopes operand declared))
                                  decoded
                                  element))
                              operands))]

@@ -118,14 +118,17 @@
   ;; `:jsonb`. `_`-prefixed — internal to one handler triple each.
   ;; ---------------------------------------------------------------------
 
+  ;; Parsed fields still contain unvalidated values, including nil for
+  ;; absent keys. Presence guards run before the typed consumers check
+  ;; each expression. Successful responses retain :type-expression.
   {:name :_types-compatible-parsed-shape
    :description "Output of `:_types-compatible-parsed` — the two type expressions to subtype-check."
-   :type {:expected :type-expression
-          :candidate :type-expression}}
+   :type {:expected :any
+          :candidate :any}}
 
   {:name :_types-candidates-parsed-shape
    :description "Output of `:_types-candidates-parsed` — the target type plus optional effect-set / name-prefix filters. `:allowed-effects` and `:name-prefix` are nullable (caller may omit either) — `:_types-candidates-apply` treats nil as 'no filter'."
-   :type {:expected :type-expression
+   :type {:expected :any
           :allowed-effects [:union :null [:set [:union :keyword :null]]]
           :name-prefix :nullable-text}}
 

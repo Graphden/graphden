@@ -24,16 +24,15 @@
       (and (or (vector? v) (set? v)) (every? literal? v))))
 
 
-(defn declaration
+(defn- direct-initializer
   "Use the frozen row itself as the identity of this version. A caller's
    override, a reference or a resolver cannot establish a persistent cell."
-  [analysis declarations bindings expressions scope implementation]
+  [analysis declarations bindings scope implementation]
   (let [node (get-in analysis [:scopes (second scope)])
         target (:fn-id node)
         address [scope [initial]]
         bound (get-in node [:bindings address])
         row (get bindings (:binding-id bound))
-        value (:value row)
         root (:root-entry implementation)]
     (when (and (domain/native? analysis {scope implementation} scope cell {:initial-value :any} :any #{})
                (not-any? implementation [:record-constructor? :generated-list :compile-delayed-list])
@@ -43,13 +42,34 @@
                (= target (get-in declarations [target :id]) (:origin-fn-id bound) (:fn-id row))
                (= (ids/binding-id target initial) (:binding-id bound) (:id row))
                (= #{address} (set (keys (:bindings node))))
-               (= [[] [initial] "value" true nil]
-                  ((juxt :scope-path :target-path :expression-kind :value-present :resolver-fn-id) row))
-               (literal? value)
-               (= :literal (get-in bound [:reference :mode]))
-               (= {:kind :value :value value} (:expression bound))
-               (= {:op :literal :value value :type :any} (get expressions address)))
+               (= [[] [initial] nil] ((juxt :scope-path :target-path :resolver-fn-id) row)))
       row)))
+
+
+(defn declaration
+  "Bake only literal initializers. A checked value reference runs through the
+   normal frame so each top-level invocation gets a fresh cell."
+  [analysis declarations bindings expressions scope implementation]
+  (when-let [row (direct-initializer analysis declarations bindings scope implementation)]
+    (let [address [scope [initial]]
+          bound (get-in analysis [:scopes (second scope) :bindings address])
+          expression (get expressions address)
+          value (:value row)
+          target (:ref-fn-id row)]
+      (cond
+        (and (= "value" (:expression-kind row)) (:value-present row)
+             (literal? value)
+             (= :literal (get-in bound [:reference :mode]))
+             (= {:kind :value :value value} (:expression bound))
+             (= {:op :literal :value value :type :any} expression))
+        row
+
+        (and (= "ref" (:expression-kind row)) (false? (:value-present row))
+             (uuid? target) (= :value (get-in bound [:reference :mode]))
+             (= {:kind :ref :fn-id target} (:expression bound))
+             (= :invoke (:op expression)) (= (:id row) (:binding-id expression))
+             (= target (:target-id expression)))
+        ::per-call))))
 
 
 (defn bake

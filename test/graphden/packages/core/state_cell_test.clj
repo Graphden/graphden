@@ -27,7 +27,8 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
-    [graphden.test-infra.exec-harness :as eh :refer [*context*]]))
+    [graphden.test-infra.exec-harness :as eh :refer [*context*]]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (use-fixtures :once
@@ -45,26 +46,27 @@
     ;; (both pushes AND the read) resolves to the SAME atom instance —
     ;; exactly the `:try`-journal idiom.
     (eh/sync!
-      [{:name :t-journal :parent :atom :args {:initial-value {:value []}}}
-       {:name :t-push-1 :parent :swap-conj :args {:a :t-journal :value {:value 1}}}
-       {:name :t-push-2 :parent :swap-conj :args {:a :t-journal :value {:value 2}}}
-       {:name :t-journal-read :parent :deref :args {:a :t-journal}}
-       {:name :t-journal-run :parent :do
-        :args {:steps [:t-push-1 :t-push-2 :t-journal-read]}}])
-    (is (= [1 2] (exec/execute *context* (eh/fn-id "t-journal-run") {}))
+      [{:name :t-journal :parent :core.concurrency/atom :bind {:initial-value [:value []]}}
+       {:name :t-push-1 :parent :core.concurrency/swap-conj :bind {:a [:ref :t-journal] [:func :value] [:value 1]}}
+       {:name :t-push-2 :parent :core.concurrency/swap-conj :bind {:a [:ref :t-journal] [:func :value] [:value 2]}}
+       {:name :t-journal-read :parent :core.concurrency/deref :bind {:a [:ref :t-journal]}}
+       {:name :t-journal-run :parent :core.concurrency/do
+        :bind {:steps [:list-builder {:tail :append-only :items [[:ref :t-push-1] [:ref :t-push-2] [:ref :t-journal-read]]}]}}])
+    (is (= [1 2] (installed/execute-branch-local *context* (eh/fn-id "t-journal-run") {}))
         "both captured values landed on the shared atom, in order")))
 
 
 (deftest atom-is-fresh-per-execute
   (testing "an `:atom` does NOT persist across calls — each execute starts []"
     (eh/sync!
-      [{:name :t-a2 :parent :atom :args {:initial-value {:value []}}}
-       {:name :t-a2-push :parent :swap-conj :args {:a :t-a2 :value {:value 1}}}
-       {:name :t-a2-read :parent :deref :args {:a :t-a2}}
-       {:name :t-a2-run :parent :do :args {:steps [:t-a2-push :t-a2-read]}}])
-    (let [id (eh/fn-id "t-a2-run")]
-      (is (= [1] (exec/execute *context* id {})) "call 1 → [1]")
-      (is (= [1] (exec/execute *context* id {})) "call 2 → still [1] (fresh atom)"))))
+      [{:name :t-a2 :parent :core.concurrency/atom :bind {:initial-value [:value []]}}
+       {:name :t-a2-push :parent :core.concurrency/swap-conj :bind {:a [:ref :t-a2] [:func :value] [:value 1]}}
+       {:name :t-a2-read :parent :core.concurrency/deref :bind {:a [:ref :t-a2]}}
+       {:name :t-a2-run :parent :core.concurrency/do :bind {:steps [:list-builder {:tail :append-only :items [[:ref :t-a2-push] [:ref :t-a2-read]]}]}}])
+    (let [id (eh/fn-id "t-a2-run")
+          prepared (installed/prepare-branch-local *context* id)]
+      (is (= [1] (exec/execute-with-named-args prepared id {})) "call 1 → [1]")
+      (is (= [1] (exec/execute-with-named-args prepared id {})) "call 2 → still [1] (fresh atom)"))))
 
 
 ;; ============================================================================
@@ -74,30 +76,32 @@
 (deftest cell-persists-across-executes
   (testing "a `:cell` accumulates across separate `execute` calls"
     (eh/sync!
-      [{:name :t-cell :parent :cell :args {:initial-value {:value []}}}
-       {:name :t-cell-push :parent :swap-conj :args {:a :t-cell :value {:value 1}}}
-       {:name :t-cell-deref :parent :deref :args {:a :t-cell}}
-       {:name :t-cell-count :parent :count :args {:coll :t-cell-deref}}
-       {:name :t-cell-run :parent :do :args {:steps [:t-cell-push :t-cell-count]}}])
-    (let [id (eh/fn-id "t-cell-run")]
+      [{:name :t-cell :parent :core.concurrency/cell :bind {:initial-value [:value []]}}
+       {:name :t-cell-push :parent :core.concurrency/swap-conj :bind {:a [:ref :t-cell] [:func :value] [:value 1]}}
+       {:name :t-cell-deref :parent :core.concurrency/deref :bind {:a [:ref :t-cell]}}
+       {:name :t-cell-count :parent :core.collections/count :bind {:coll [:ref :t-cell-deref]}}
+       {:name :t-cell-run :parent :core.concurrency/do :bind {:steps [:list-builder {:tail :append-only :items [[:ref :t-cell-push] [:ref :t-cell-count]]}]}}])
+    (let [id (eh/fn-id "t-cell-run")
+          prepared (installed/prepare-branch-local *context* id)]
       ;; Same baked atom every call → the vector grows 1 → 2 → 3.
-      (is (= 1 (exec/execute *context* id {})) "call 1 → count 1")
-      (is (= 2 (exec/execute *context* id {})) "call 2 → count 2 (cell persisted)")
-      (is (= 3 (exec/execute *context* id {})) "call 3 → count 3"))))
+      (is (= 1 (exec/execute-with-named-args prepared id {})) "call 1 → count 1")
+      (is (= 2 (exec/execute-with-named-args prepared id {})) "call 2 → count 2 (cell persisted)")
+      (is (= 3 (exec/execute-with-named-args prepared id {})) "call 3 → count 3"))))
 
 
 (deftest cell-refs-resolve-to-the-same-instance
   (testing "two fn-defs referencing one `:cell` see the same atom"
     (eh/sync!
-      [{:name :t-cell-b :parent :cell :args {:initial-value {:value []}}}
-       {:name :t-cb-push :parent :swap-conj :args {:a :t-cell-b :value {:value 9}}}
-       {:name :t-cb-read :parent :deref :args {:a :t-cell-b}}
-       {:name :t-cb-run :parent :do :args {:steps [:t-cb-push :t-cb-read]}}])
-    (let [id (eh/fn-id "t-cb-run")]
-      (exec/execute *context* id {})
+      [{:name :t-cell-b :parent :core.concurrency/cell :bind {:initial-value [:value []]}}
+       {:name :t-cb-push :parent :core.concurrency/swap-conj :bind {:a [:ref :t-cell-b] [:func :value] [:value 9]}}
+       {:name :t-cb-read :parent :core.concurrency/deref :bind {:a [:ref :t-cell-b]}}
+       {:name :t-cb-run :parent :core.concurrency/do :bind {:steps [:list-builder {:tail :append-only :items [[:ref :t-cb-push] [:ref :t-cb-read]]}]}}])
+    (let [id (eh/fn-id "t-cb-run")
+          prepared (installed/prepare-branch-local *context* id)]
+      (exec/execute-with-named-args prepared id {})
       ;; A second run reads what the first wrote, through a DIFFERENT
       ;; deref fn-def — proving `:t-cell-b` is one shared instance.
-      (is (= [9 9] (exec/execute *context* id {}))
+      (is (= [9 9] (exec/execute-with-named-args prepared id {}))
           "the deref ref and the push ref share one baked atom"))))
 
 
@@ -109,14 +113,15 @@
 (deftest cell-with-ref-initial-value-degrades-to-per-call
   (testing "a `:cell` whose `:initial-value` is a fn-ref compiles fine but is NOT persistent"
     (eh/sync!
-      [{:name :_t-seed-vec :parent :const :args {:value {:value []}}}
-       {:name :t-ref-cell :parent :cell :args {:initial-value :_t-seed-vec}}
-       {:name :t-rc-push :parent :swap-conj :args {:a :t-ref-cell :value {:value 1}}}
-       {:name :t-rc-read :parent :deref :args {:a :t-ref-cell}}
-       {:name :t-rc-run :parent :do :args {:steps [:t-rc-push :t-rc-read]}}])
-    (let [id (eh/fn-id "t-rc-run")]
+      [{:name :_t-seed-vec :parent :core.logic/const :bind {:value [:value []]}}
+       {:name :t-ref-cell :parent :core.concurrency/cell :bind {:initial-value [:ref :_t-seed-vec]}}
+       {:name :t-rc-push :parent :core.concurrency/swap-conj :bind {:a [:ref :t-ref-cell] [:func :value] [:value 1]}}
+       {:name :t-rc-read :parent :core.concurrency/deref :bind {:a [:ref :t-ref-cell]}}
+       {:name :t-rc-run :parent :core.concurrency/do :bind {:steps [:list-builder {:tail :append-only :items [[:ref :t-rc-push] [:ref :t-rc-read]]}]}}])
+    (let [id (eh/fn-id "t-rc-run")
+          prepared (installed/prepare-branch-local *context* id)]
       ;; No compile error (graceful degradation — the ref can't be baked),
       ;; and a fresh atom each call, exactly like `:atom`.
-      (is (= [1] (exec/execute *context* id {})) "call 1 → [1]")
-      (is (= [1] (exec/execute *context* id {}))
+      (is (= [1] (exec/execute-with-named-args prepared id {})) "call 1 → [1]")
+      (is (= [1] (exec/execute-with-named-args prepared id {}))
           "call 2 → still [1]: a ref initial-value forfeits persistence"))))

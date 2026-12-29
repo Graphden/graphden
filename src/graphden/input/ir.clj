@@ -3359,7 +3359,7 @@
     (if (cell/required? native)
       (if-let [row (when compile-cells?
                      (cell/declaration analysis (::declarations analysis) (::input-bindings analysis) expressions scope native))]
-        (assoc native ::cell/declaration row)
+        (if (= ::cell/per-call row) native (assoc native ::cell/declaration row))
         (reject! :compile-time-value-compilation-required {:scope scope}))
       native)))
 

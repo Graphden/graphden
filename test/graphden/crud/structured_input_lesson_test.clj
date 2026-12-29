@@ -10,6 +10,7 @@
     [graphden.executor.compile-runtime :as executor]
     [graphden.executor.interface :as exec]
     [graphden.executor.runtime :as runtime]
+    [graphden.executor.test-setup :as setup]
     [graphden.input.access :as access]
     [graphden.input.compile :as compile]
     [graphden.input.read-view :as view]
@@ -18,7 +19,8 @@
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as router]
     [graphden.test-infra.browser-loopback :as browser]
-    [graphden.test-infra.golden-app :as golden]))
+    [graphden.test-infra.golden-app :as golden]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (use-fixtures :once (golden/fixture (ns-name *ns*)))
@@ -127,13 +129,12 @@
 (deftest bind-name-then-run-through-the-checked-named-closure-test
   (let [storage (:storage golden/*bootstrap*)
         lesson (some #(when (= "structured-input" (:slug %)) %)
-                     (:lessons (golden/exec-handler :_tour-lessons {})))
+                     (:lessons (installed/execute (:ctx golden/*bootstrap*) (golden/fn-id :_tour-lessons) {})))
         {:keys [root] :as fixture} (binding [access/*offline?* true]
                                      (seed-lesson! storage (parse-uuid (:template-id lesson))))
         token (str (random-uuid))
-        ctx (exec/create-context {:storage storage :auth-provider (auth/single-token-provider token)})
-        _ (executor/rebuild! ctx)
-        app (router/create-router ctx "_app-ring-response")
+        ctx (assoc (:ctx golden/*bootstrap*) :auth-provider (auth/single-token-provider token))
+        app (setup/application-router ctx)
         allow? (atom true)
         handler (lesson-handler (assoc ctx :execute-guard
                                        (fn [_ id]

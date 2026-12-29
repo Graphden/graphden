@@ -143,13 +143,12 @@
   ;; see create-entity's note.
   (shield/run!
     (fn []
-      (when (= entity-type :fn)
-        ;; A `:fn` write (rename / reparent / return-type / delete) can
-        ;; stale a recorded type-check diagnostic for that fn on this
-        ;; branch — drop the entry; the next post-mutation check
-        ;; re-records it if the fn is still broken.
-        (when-let [id (:id entity-data)]
-          (diag/clear-fn! (vcore/current-branch-id storage) id)))
+      ;; Changing a binding can repair a diagnostic on its owner.
+      (when-let [id (case entity-type
+                      :fn (:id entity-data)
+                      :input-binding (:fn-id entity-data)
+                      nil)]
+        (diag/clear-fn! (vcore/current-branch-id storage) id))
       ;; The cache holds slot rows, and a `:slot` write now invalidates nothing
       ;; (see `affected-fn-ids`) — so splice the single row rather than let a reader
       ;; of the whole graph miss it.
@@ -161,7 +160,10 @@
         ;; (`bb perf` prints it under a breached budget): `nil` seeds is a
         ;; full clear outright, and a seeded write on a COLD ctx (no
         ;; compiled registry to patch) lands there too.
-        (exec-ctx/invalidate-graph-cache! ctx seeds [entity-type (vec (sort (keys entity-data)))])
+        (let [reason [entity-type (vec (sort (keys entity-data)))]]
+          (if (and (= :input-binding entity-type) (not (contains? entity-data :ids)))
+            (exec-ctx/invalidate-graph-cache! ctx seeds reason {:binding-only? true})
+            (exec-ctx/invalidate-graph-cache! ctx seeds reason)))
         ;; The write is visible from every branch that inherits from the one
         ;; we wrote on, and each of those may have its own cached compiled
         ;; registry on this pod. Sweep them too — `invalidate-graph-cache!`

@@ -366,3 +366,15 @@
     (is (every? #(= #{:fn-id :targets} (set (keys %))) (:input-edges graph)))
     (doseq [index [(deps/index-graph graph) (lookups/build-lookups graph)]]
       (is (= #{target resolver override descriptor} (deps/forward-deps-of owner index))))))
+
+
+(deftest binding-only-invalidation-keeps-cold-aliases-without-reading-the-entire-graph
+  (let [refreshes (atom 0)
+        id (random-uuid)
+        c {:storage ::unavailable :compiled-registry (atom nil) :invalidation-count (atom 0)}]
+    (with-redefs [runtime/refresh-type-registries-from-storage! (fn [_] (swap! refreshes inc))]
+      (ctx/invalidate-graph-cache! c #{id} nil {:binding-only? true})
+      (is (= 1 @(:invalidation-count c)))
+      (is (zero? @refreshes))
+      (ctx/invalidate-graph-cache! c #{id})
+      (is (= 1 @refreshes)))))

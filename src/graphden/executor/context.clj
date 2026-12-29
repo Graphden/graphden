@@ -197,12 +197,12 @@
      graph. At 4137 fns (2026-07) that cost 49.8 s, against 14 ms either
      side; a cold compile is ~5 s at 6.5k fns today, still 300× a read.
 
-   Both paths re-register type-aliases from storage so newly-created
-   types are resolvable to the type-checker without a server
-   restart."
+   New type declarations refresh the alias registry. A binding-only
+   mutation cannot introduce type aliases and leaves a cold graph cold."
   ([ctx] (invalidate-graph-cache! ctx nil nil))
   ([ctx changed-fn-ids] (invalidate-graph-cache! ctx changed-fn-ids nil))
-  ([ctx changed-fn-ids reason]
+  ([ctx changed-fn-ids reason] (invalidate-graph-cache! ctx changed-fn-ids reason {}))
+  ([ctx changed-fn-ids reason {:keys [binding-only?]}]
    ;; Serialize the whole invalidation body on the per-context lock —
    ;; both branches (full clear / delta recompile) write to a cluster
    ;; of related atoms in sequence, and two concurrent callers that
@@ -285,7 +285,8 @@
                           ;; stripped test ctx without the machinery — nothing to
                           ;; serve stale, so clear and let the gate compile once.
                           (when holder (reset! holder nil))))
-                      (cr/refresh-type-registries-from-storage! ctx)))))]
+                      (when-not (and binding-only? (seq changed-fn-ids))
+                        (cr/refresh-type-registries-from-storage! ctx))))))]
      ;; An EMPTY (but non-nil) seed set is an ANSWER, not a shrug: the caller
      ;; knows this write cannot have changed any compiled closure — a `:slot`
      ;; nothing exposes yet, a `:ns` no closure can reach (see

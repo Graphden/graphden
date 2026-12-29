@@ -215,7 +215,9 @@
   "Publish a successful committed input mutation as a function invalidation."
   [ctx storage owner result]
   (try
-    (entities/publish-write! ctx storage :fn owner)
+    (if-let [binding-id (:binding-id result)]
+      (entities/publish-write! ctx storage :input-binding {:id binding-id :fn-id (:id owner) :org-id (:org-id owner)})
+      (entities/publish-write! ctx storage :fn owner))
     (when (or (:stock-source ctx) (:stock-application-source ctx))
       (recheck/record-imported-fn-types! (assoc ctx :storage storage) (vs/current-branch-id storage) [(:id owner)]))
     result

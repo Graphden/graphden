@@ -1,4 +1,4 @@
-(ns ^{:cost :heavy} graphden.packages.export-graph-test
+(ns ^:serial ^{:cost :heavy} graphden.packages.export-graph-test
   "The exporter against a LIVE graph — the storage adapter
    (`export/export-graph`) and the `:export-graph` / `:export-namespace`
    bundle fn-defs over a golden clone. The pure round-trip layer is
@@ -70,6 +70,7 @@
 
 
 (deftest export-graph-bundle-shape
+  ;; The export counter replaces a process-wide Var. Run apart from other exporters.
   (let [reads (atom 0)
         export structured/export-whole-definitions
         bundle (with-redefs [structured/export-whole-definitions

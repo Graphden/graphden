@@ -165,9 +165,11 @@
                                                             (when (or (= branch main) @child-ready?)
                                                               {:handler (handlers branch)}))
                                     #'br/run-entry (fn [entry req] ((:handler entry) req))
-                                    #'br/cached-entry (fn [_ branch]
+                                    #'br/cached-entry (fn [r branch]
                                                         (swap! builds conj [branch (tenancy/current-org) tenancy/*current-principal*])
-                                                        {:ctx {:prepared-ring (atom nil)}})
+                                                        (let [entry {:ctx {:prepared-ring (atom nil)}}]
+                                                          (swap! (:handlers r) assoc branch entry)
+                                                          entry))
                                     #'prepared/current! (fn [_]
                                                           (reset! child-ready? true)
                                                           (when revoke? (reset! authenticated? false)))}

@@ -140,16 +140,8 @@
 
 
 ;; ============================================================================
-;; Stage-2 pre-flight rejections — the `:_execute-validation` graph `:cond`.
-;;
-;; These migrated here from `graphden.crud.fn-execution-test` when the
-;; Clojure `validate-execute` mirror was deleted: validation now lives
-;; ONLY in the graph, so the rejection logic can only be exercised
-;; against a fully bootstrapped package graph (this fixture) driven
-;; through the real POST /api/execute path (`br/dispatch`). Values in
-;; the JSON body come back as strings (keyword → name over the wire);
-;; the rejection SHAPE + `:reason` match the pre-deletion Clojure
-;; version exactly (verified guard-by-guard, no divergence).
+;; Dispatch real requests through the package graph so both transport
+;; validation and structured field validation use the public HTTP envelope.
 ;; ============================================================================
 
 (defn- reject-body
@@ -206,30 +198,28 @@
 
 
 (deftest execute-rejects-unknown-arg
-  (testing "arg name not matching any free slot → :unknown-arg"
-    (let [body (reject-body {:fn-name "add"
-                             :args {:not-a-real-slot 42}
-                             :timeout-ms 1000})]
-      (is (= "unknown-arg" (get-in body [:error-data :reason])))
-      (is (some #{"not-a-real-slot"} (get-in body [:error-data :unknown]))))))
+  (let [body (reject-body {:fn-name "add"
+                           :args {:not-a-real-slot 42}
+                           :timeout-ms 1000})]
+    (is (= {:reason "invalid-structured-arguments" :code "unknown-input-field"}
+           (:error-data body)))))
 
 
 (deftest execute-rejects-malformed-ref
-  ;; Regression: an arg shaped {:ref "not-a-uuid"} parsed to nil and
-  ;; slipped through, so `add` summed an empty list to 0. Reject early
-  ;; with a clean :malformed-ref instead.
-  (testing "non-UUID inside :ref → :malformed-ref naming the arg"
-    (let [body (reject-body {:fn-name "add"
-                             :args {:nums {:ref "not-a-uuid"}}
-                             :timeout-ms 1000})]
-      (is (= "malformed-ref" (get-in body [:error-data :reason])))
-      (is (= "nums" (get-in body [:error-data :malformed 0 :arg])))
-      (is (= "not-a-uuid" (get-in body [:error-data :malformed 0 :raw-ref])))))
-  (testing "blank string inside :ref → :malformed-ref"
-    (let [body (reject-body {:fn-name "add"
-                             :args {:nums {:ref ""}}
-                             :timeout-ms 1000})]
-      (is (= "malformed-ref" (get-in body [:error-data :reason]))))))
+  (testing "Only a callable field interprets a reference as a function ID"
+    (doseq [raw ["not-a-uuid" ""]]
+      (let [body (reject-body {:fn-name "call"
+                               :args {:func {:ref raw} :arg 1}
+                               :timeout-ms 1000})]
+        (is (= {:reason "invalid-structured-arguments" :code "invalid-reference-argument"}
+               (:error-data body))))))
+  (testing "A map in a numeric list field cannot silently become an empty sum"
+    (let [body (parse-body (json-post "/api/execute" {:fn-name "add"
+                                                      :args {:nums {:ref "not-a-uuid"}}
+                                                      :timeout-ms 1000}))]
+      (is (= "failed" (:status body)))
+      (is (= "execution-error/type-mismatch" (get-in body [:error-data :type])))
+      (is (not (contains? body :result))))))
 
 
 (deftest execute-rejects-already-running-as-service

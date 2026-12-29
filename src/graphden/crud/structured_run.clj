@@ -243,6 +243,27 @@
              (do (authorize-dependencies! ctx (cons parent (keep :ref-fn-id writers))) true))))))
 
 
+(defn- public-leaves
+  [analysis]
+  (remove :fields (tree-seq :fields :fields (get-in analysis [:public-input :root]))))
+
+
+(defn- reference-leaf?
+  [{:keys [kind type address]}]
+  (and (= :input-field kind) address (types/fn-type? type) (= #{} (types/fn-effects type))))
+
+
+(defn- inspect-input
+  "Open callback slots can be inspected before they have a runtime validator.
+   Only compiled inputs can proceed to an invocation."
+  [ctx frozen root]
+  (let [{:keys [analysis] :as prepared}
+        (authorize-input ctx (compile/prepare-boot-stored (:base-fns ctx) frozen root))]
+    (if (and (= :checked (:status analysis)) (some reference-leaf? (public-leaves analysis)))
+      {:analysis analysis}
+      (assoc-in (compile/compile-prepared prepared) [:analysis :compiled-input?] true))))
+
+
 (defn- public-surface
   [ctx storage root authorize!]
   (authorize-dependencies! ctx [root])
@@ -251,7 +272,7 @@
                            (when-not (and (= :stored-input-function-limit (:code (ex-data error)))
                                           (closed-declaration? ctx (view/collect-declaration storage root authorize!) root))
                              (throw error))))]
-    (get-in (checked-input ctx frozen root) [:analysis :public-input])))
+    (get-in (inspect-input ctx frozen root) [:analysis :public-input])))
 
 
 (defn- project-public-input
@@ -369,31 +390,18 @@
       (catch clojure.lang.ExceptionInfo error (rejection error) nil))))
 
 
-(defn- public-leaves
-  [analysis]
-  (remove :fields (tree-seq :fields :fields (get-in analysis [:public-input :root]))))
-
-
-(defn- reference-leaf?
-  [{:keys [kind type address]}]
-  (and (= :input-field kind) address (types/fn-type? type) (= #{} (types/fn-effects type))))
-
-
 (defn editor-input
   "Inspect open callable fields before building validators for JSON execution."
   [ctx frozen root]
   (try
     (authorize-dependencies! ctx [root])
-    (let [{:keys [analysis] :as prepared}
-          (authorize-input ctx (compile/prepare-boot-stored (:base-fns ctx) frozen root))]
-      (if (some reference-leaf? (public-leaves analysis))
-        {:analysis analysis :runnable nil}
-        (let [compiled (assoc-in (compile/compile-prepared prepared) [:analysis :compiled-input?] true)
-              runnable (try
-                         (let [run (prepare-run frozen compiled)]
-                           {:free-slots (:free-slots run) :graph-hash (source-hash frozen)})
-                         (catch clojure.lang.ExceptionInfo error (rejection error) nil))]
-          {:analysis (:analysis compiled) :runnable runnable})))
+    (let [{:keys [analysis invoke] :as prepared} (inspect-input ctx frozen root)
+          runnable (when invoke
+                     (try
+                       (let [run (prepare-run frozen prepared)]
+                         {:free-slots (:free-slots run) :graph-hash (source-hash frozen)})
+                       (catch clojure.lang.ExceptionInfo error (rejection error) nil)))]
+      {:analysis analysis :runnable runnable})
     (catch clojure.lang.ExceptionInfo error (rejection error) nil)))
 
 

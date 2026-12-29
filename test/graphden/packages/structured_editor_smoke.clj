@@ -138,7 +138,12 @@
                                    expected (keys (json/parse-string (slurp (io/resource "packages/app/tour/structured-lessons.json"))))]
                                (is (= 200 status))
                                (is (seq expected))
-                               (is (= (set expected) (set (keys (get offered "structured-templates"))))))
+                               (is (= (set expected) (set (keys (get offered "structured-templates")))))
+                               (doseq [id (distinct (vals (get offered "structured-templates")))]
+                                 (let [uri (str "/partials/row-actions?context=root-row&show-open=false&fn-id=" id)
+                                       response (request origin token :get uri {})]
+                                   (is (= 200 (:status response)))
+                                   (is (str/includes? (:body response) "data-action=\"extend-fn\"")))))
                              (check-picker! origin token)
                              (check-editor! origin token (:storage ctx))
                              (check-series! origin token (:storage ctx))

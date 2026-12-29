@@ -24,6 +24,7 @@
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry-core]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.route-mounts :as mounts]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as br]
     [graphden.test-infra.shared-bootstrap :as sb]
@@ -32,6 +33,7 @@
 
 (def ^:dynamic *router* nil)
 (def ^:dynamic *ctx* nil)
+(def ^:dynamic *handlers* nil)
 (def ^:private test-auth-token "optional-dispatch-test-token")
 (def ^:private auth-headers {"authorization" (str "Bearer " test-auth-token)})
 
@@ -62,11 +64,17 @@
                                                     {:auth-provider (auth/single-token-provider test-auth-token)})
           ;; The production wiring: the branch-router serves the optional
           ;; packages' per-branch handlers alongside the main handler.
-          router (setup/application-router ctx
-                                           {:optional-handler-fn-names ["_registry-ring-response"
-                                                                        "_mcp-ring-response"]})]
+          handlers (atom {})
+          prepare (fn [branch-ctx id]
+                    (let [handler (mounts/prepare-stock-application branch-ctx id)]
+                      (swap! handlers assoc id handler)
+                      handler))
+          router (br/create-router ctx "_app-ring-response"
+                                   {:prepare-ring prepare
+                                    :optional-handler-fn-names ["_registry-ring-response"
+                                                                "_mcp-ring-response"]})]
       (try
-        (binding [*router* router *ctx* ctx] (t))
+        (binding [*router* router *ctx* ctx *handlers* handlers] (t))
         (finally (sp/close storage))))))
 
 
@@ -127,10 +135,13 @@
 (deftest optional-routers-preserve-a-nullable-miss
   (let [request {:request-method :get :uri "/version" :headers auth-headers}]
     (doseq [handler [:_registry-ring-response :_mcp-ring-response]]
-      (let [return (:return (registry-core/rich-type-of handler))]
+      (let [return (:return (registry-core/rich-type-of handler))
+            [row] (sp/query-entities (:storage *ctx*) :fn {:name (name handler)})
+            serve (get @*handlers* (:id row))]
         (is (types/subtype? :null return))
         (is (types/subtype? :ring-response-shape return))
-        (is (nil? (exec/execute-by-name *ctx* (name handler) {:request request})))))
+        (is (fn? serve))
+        (is (nil? (serve request)))))
     (is (= 200 (:status (br/dispatch *router* request))))))
 
 

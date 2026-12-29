@@ -7,9 +7,9 @@
     [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.editor.config-preparation :as preparation]
-    [graphden.executor.interface :as exec]
     [graphden.packages.records.ids :as ids]
-    [graphden.test-infra.golden-app :as ga]))
+    [graphden.test-infra.golden-app :as ga]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (use-fixtures :once (ga/fixture (ns-name *ns*)))
@@ -64,7 +64,7 @@
                   (fn [_ _]
                     (throw (ex-info "PRIVATE exception detail"
                                     (assoc data :source "PRIVATE source" :id (random-uuid)))))]
-      (let [native (exec/execute-with-named-args
+      (let [native (installed/execute-with-named-args
                      (:ctx ga/*bootstrap*)
                      (ids/fn-id "app.ui-components" :_editor-configuration-prepare-outcome)
                      {:input {}})

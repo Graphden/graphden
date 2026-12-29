@@ -41,6 +41,24 @@
            (rejection #(prepare (assoc-in analysis [:scopes nested :signature :effects] #{:db}) result))))))
 
 
+(deftest closed-pure-run-keeps-heterogeneous-intermediates-inside-the-jvm
+  (let [part [(random-uuid)]
+        signature {:execution #{:jvm-server} :effects #{} :return :text}
+        analysis {:public-input {:root {:type {}}}
+                  :scopes {[] {:signature signature :configured-contract {:type {}}}
+                           part {:signature (assoc signature :return [:list :any])
+                                 :configured-contract {:type {:items [:list :any]}}}}}
+        prepare (fn [model value]
+                  (#'run/prepare-run {} {:analysis model :invoke (constantly value)}))]
+    (is (= "joined" ((:invoke (prepare analysis "joined")) {} {})))
+    (is (thrown? clojure.lang.ExceptionInfo ((:invoke (prepare analysis (Object.))) {} {})))
+    (doseq [unsafe [(assoc-in analysis [:public-input :root :type] {:items [:list :any]})
+                    (assoc-in analysis [:scopes part :signature :effects] #{:db})
+                    (assoc-in analysis [:scopes part :signature :execution] #{:browser})
+                    (assoc-in analysis [:scopes [] :signature :return] :any)]]
+      (is (thrown? clojure.lang.ExceptionInfo (prepare unsafe "joined"))))))
+
+
 (deftest uuid-results-keep-their-declared-type
   (let [id (random-uuid)]
     (is (= id (#'run/project-result :uuid id)))

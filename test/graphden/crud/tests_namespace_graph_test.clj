@@ -21,6 +21,7 @@
     [graphden.crud.test-runs :as test-runs]
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
+    [graphden.test-infra.graph-harness :as gh]
     [graphden.test-infra.test-api :as test-api]))
 
 
@@ -84,7 +85,7 @@
     (testing "a satisfied :assert-eq is a pass"
       (is (= :succeeded (:status (get by-name "addition-sums-its-arguments")))
           (str "2 + 3 = 5 must pass: " (pr-str (get by-name "addition-sums-its-arguments"))))
-      (is (= :succeeded (:status (get by-name "str-concatenates-its-parts")))))
+      (is (= :succeeded (:status (get by-name "str-concatenates-its-parts"))) (pr-str by-name)))
 
     (testing "a satisfied :assert is a pass"
       (is (= :succeeded (:status (get by-name "empty-list-is-empty")))))
@@ -128,13 +129,14 @@
 
 
 (defn- inspector-request
-  [handler path method fn-id]
-  (setup/via-graph *graph* handler
-                   {:uri path
-                    :query-string (str "fn-id=" fn-id)
-                    :query-params {"fn-id" (str fn-id)}
-                    :request-method method
-                    :headers {}}))
+  [route handler path method fn-id]
+  (binding [gh/*graph* *graph*]
+    (gh/via-route route handler
+                  {:uri path
+                   :query-string (str "fn-id=" fn-id)
+                   :query-params {"fn-id" (str fn-id)}
+                   :request-method method
+                   :headers {}})))
 
 
 (deftest inspector-test-section-renders-and-runs-test
@@ -149,7 +151,7 @@
         add-id (:id (first (sp/query-entities storage :fn {:name "add"})))]
     (is (some? failing) "examples.tests has the intentionally failing test")
     (testing "a test fn's Bindings detail carries the Test section with its action"
-      (let [response (inspector-request :_partial-inspector-detail-handler
+      (let [response (inspector-request :partial-inspector-detail :_partial-inspector-detail-handler
                                         "/partials/inspector-detail" :get (:id failing))
             body (str (:body response))]
         (is (= 200 (:status response)))
@@ -160,7 +162,7 @@
         (is (or (str/includes? body "test-stale") (str/includes? body "test-failed")))
         (is (not (str/includes? body "test-passed")))))
     (testing "POST /partials/inspector-test/run renders the section from the run — failed, with the assertion"
-      (let [response (inspector-request :_partial-inspector-test-run-handler
+      (let [response (inspector-request :partial-inspector-test-run :_partial-inspector-test-run-handler
                                         "/partials/inspector-test/run" :post (:id failing))
             body (str (:body response))]
         (is (= 200 (:status response)))
@@ -169,7 +171,7 @@
         (is (str/includes? (str/lower-case body) "assert")
             (str "the assertion's message renders in the section: " body))))
     (testing "a fn that is not a test gets only the hidden swap target"
-      (let [body (str (:body (inspector-request :_partial-inspector-detail-handler
+      (let [body (str (:body (inspector-request :partial-inspector-detail :_partial-inspector-detail-handler
                                                 "/partials/inspector-detail" :get add-id)))]
         (is (str/includes? body "gd-insp-test"))
         (is (not (str/includes? body "tests-run-one")))))))

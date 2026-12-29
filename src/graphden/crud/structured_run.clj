@@ -206,7 +206,10 @@
       (cond
         (and closed? (= [:map :any :any] result)) (validator/checked-type result)
         (and (types/list-type? result) (empty? (:closures analysis))) (values/contract result)
-        (types/record-type? result) (projected-field (validator/checked-type result))))))
+        (types/record-type? result) (projected-field (validator/checked-type result))
+        ;; A closed pure composition may consume heterogeneous values inside
+        ;; the JVM. Only its checked result crosses the wire.
+        (and closed? (empty? (:closures analysis))) (values/contract result)))))
 
 
 (defn- direct-writer?

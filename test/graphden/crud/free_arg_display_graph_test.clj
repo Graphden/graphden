@@ -42,25 +42,19 @@
   (is (= {:entries [] :via-names {}} (run/free-arg-facts {} nil))))
 
 
-(deftest captures-display-the-target-name-and-bound-inputs-disappear-test
-  (let [{:keys [ctx storage]} *graph*]
-    (setup/sync-and-invalidate!
-      ctx storage
-      [{:name :free-policy-reader :parent :get :lambda-params [:item]
-        :args {:coll {:as :context :type :keyword-map}
-               :key {:as :item :type :keyword} :default nil}}
-       {:name :free-policy-root :parent :map
-        :args {:func :free-policy-reader :coll []}}
-       {:name :free-policy-bound :parent :free-policy-root
-        :args {:context {:value {}}}}])
-    (let [rows (display (ids/fn-id nil :free-policy-root))
-          [row] rows]
-      (is (= 1 (count rows)))
-      (is (= :context (:name row)))
-      (is (true? (:captured? row)))
-      (is (false? (:optional? row)))
-      (is (= "free-policy-reader" (:via row))))
-    (is (= [] (display (ids/fn-id nil :free-policy-bound))))))
+(deftest editor-shows-the-public-name-and-omits-bound-inputs-test
+  (let [{:keys [ctx storage]} *graph*
+        floor (ids/fn-id "core.arithmetic" :floor)
+        number (ids/slot-id floor :number)
+        exposed (:id (setup/create-composed-fn! storage "free-policy-root" floor))
+        bound (:id (setup/create-composed-fn! storage "free-policy-bound" floor))]
+    (setup/create-input! storage exposed [number] {:public-name "amount" :value-present false})
+    (setup/create-input! storage bound [number] {:expression-kind "value" :value-present true :value 4})
+    (is (= {:amount number} (run/public-free-slots ctx exposed)))
+    (is (= [{:name :amount :slot-id number :optional? false :captured? false :via nil}]
+           (display exposed)))
+    (is (= {} (run/public-free-slots ctx bound)))
+    (is (= [] (display bound)))))
 
 
 (deftest display-joins-one-fact-batch-with-explicit-false-flags-test

@@ -13,6 +13,7 @@
     [graphden.input.artifact-edn :as artifact]
     [graphden.input.fresh-stock :as fresh]
     [graphden.input.stock-source :as installed]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-lessons :as lessons]
     [graphden.storage.postgres.core :as pg]
@@ -132,6 +133,12 @@
       (ig/init-key :exec/api-routes-js-cache {:context ctx :branch-router branch-router})
       (browser/with-server handler
                            (fn [origin]
+                             (let [{:keys [status body]} (request origin token :get "/api/tour" {})
+                                   offered (json/parse-string body)
+                                   expected (keys (json/parse-string (slurp (io/resource "packages/app/tour/structured-lessons.json"))))]
+                               (is (= 200 status))
+                               (is (seq expected))
+                               (is (= (set expected) (set (keys (get offered "structured-templates"))))))
                              (check-picker! origin token)
                              (check-editor! origin token (:storage ctx))
                              (check-series! origin token (:storage ctx))
@@ -182,7 +189,9 @@
     (try
       (with-open [writer (io/writer file :encoding "UTF-8")]
         (artifact/write-one! writer (:receipt extended)))
-      (boot! storage release (str file) (:digest extended))
+      ;; The deployed server starts without the installer process's ownership registry.
+      (with-redefs-fn {#'owned/owned-ids (atom #{}) #'owned/owned-impls (atom {})}
+        #(boot! storage release (str file) (:digest extended)))
       (finally (io/delete-file file)))))
 
 

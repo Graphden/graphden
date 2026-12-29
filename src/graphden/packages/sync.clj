@@ -333,9 +333,12 @@
   (let [primitives (check-package-base-declarations! packages)
         _ (primitive/check-implementations! primitives base-fn-defs nil)
         {:keys [all-name->id base-fns] :as info} (register-package-base-runtime! packages nil)
-        {:keys [native-signatures]} (registry-core/prepare-native-declarations!
-                                      base-fn-defs all-name->id
-                                      (checked-package-native-declarations primitives base-fns))]
+        {:keys [native-signatures records]} (registry-core/prepare-native-declarations!
+                                              base-fn-defs all-name->id
+                                              (checked-package-native-declarations primitives base-fns))]
+    ;; A separate installer JVM may have written these anonymous record types.
+    ;; Only the trusted declarations can confer package ownership at boot.
+    (owned/record-owned-ids! (keep #(when (= :fn (:kind %)) (:id %)) records))
     (with-package-native-metadata info packages primitives native-signatures)))
 
 

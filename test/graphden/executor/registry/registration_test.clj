@@ -6,6 +6,7 @@
     [graphden.executor.registry.core :as core]
     [graphden.executor.registry.interface :as registry]
     [graphden.executor.test-setup :as setup]
+    [graphden.packages.loader :as loader]
     [graphden.schema.graph.schema :as gds]
     [graphden.schema.malli.core :as mds]
     [graphden.storage.postgres.core :as pg]
@@ -221,85 +222,13 @@
 
 
 (deftest initialize-with-base-fns-error-handling-test
-  (testing "closes storage on error during sync"
-    ;; This tests the catch block in initialize-with-base-fns!
-    ;; We need a storage that will fail during sync-defs-to-storage!
-    (let [storage (create-test-storage)
-          close-called (atom false)
-          ;; Wrap storage to track close and fail on specific operation
-          wrapped (reify
-                    sp/Storage
-                    (initialize [_ schema] (sp/initialize storage schema))
+  (let [closed (atom false)
+        storage (reify sp/Storage
+                  (initialize [_ _] nil)
 
-                    (close
-                      [_]
-                      (reset! close-called true)
-                      (sp/close storage))
-
-
-                    sp/StorageCRUD
-
-                    (create-entity
-                      [_ entity-name data]
-                      ;; Fail on fn creation to trigger error path
-                      (if (= entity-name :fn)
-                        (throw (ex-info "Simulated failure" {:type :test-error}))
-                        (sp/create-entity storage entity-name data)))
-
-                    (read-entity
-                      [_ entity-name id]
-                      (sp/read-entity storage entity-name id))
-
-                    (update-entity
-                      [_ entity-name id data]
-                      (sp/update-entity storage entity-name id data))
-
-                    (delete-entity
-                      [_ entity-name id]
-                      (sp/delete-entity storage entity-name id))
-
-                    (query-entities
-                      [_ entity-name where]
-                      (sp/query-entities storage entity-name where))
-
-                    (query-entities
-                      [_ entity-name where opts]
-                      (sp/query-entities storage entity-name where opts))
-
-                    (query-latest-per-group
-                      [_ entity-name where group-cols]
-                      (sp/query-latest-per-group storage entity-name where group-cols))
-
-
-                    sp/StorageBatchCRUD
-
-                    (create-entities
-                      [_ entity-name data-seq]
-                      (sp/create-entities storage entity-name data-seq))
-
-                    (read-entities
-                      [_ entity-name ids]
-                      (sp/read-entities storage entity-name ids))
-
-                    (update-entities
-                      [_ entity-name data-seq]
-                      (sp/update-entities storage entity-name data-seq))
-
-                    (delete-entities
-                      [_ entity-name ids]
-                      (sp/delete-entities storage entity-name ids))
-
-                    (upsert-entities
-                      [_ entity-name data-seq]
-                      ;; Fail on fn upsert to trigger error path
-                      (if (= entity-name :fn)
-                        (throw (ex-info "Simulated failure" {:type :test-error}))
-                        (sp/upsert-entities storage entity-name data-seq)))
-
-                    (query-ref-many-owners
-                      [_ entity-name field-name target-id]
-                      (sp/query-ref-many-owners storage entity-name field-name target-id)))]
+                  (close [_] (reset! closed true)))]
+    (with-redefs [loader/load-packages (constantly {:base-fn-defs {} :fn-defs []})
+                  registry/sync-primitives! (fn [_] (throw (ex-info "Simulated failure" {:type :test-error})))]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Simulated failure"
-            (registry/initialize-with-base-fns! wrapped)))
-      ;; Verify close was called
-      (is @close-called))))
+            (registry/initialize-with-base-fns! storage)))
+      (is @closed))))

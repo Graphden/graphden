@@ -106,3 +106,37 @@
       (is (every? #(contains? (:fns graph) (ids/fn-id "project" %)) [:base :middle :result]))
       (is (seq (:bindings graph))))
     (is (= "graph" (invoke storage root)))))
+
+
+(deftest sync-resolves-qualified-references-across-imports
+  (let [storage (:storage *graph*)
+        target (text-step :source :core.strings/str-trim [:value " hello "])
+        caller (assoc (text-step :consumer :core.strings/str-upper [:ref :project/source]) :namespace "other")
+        id (ids/fn-id "other" :consumer)]
+    (publish! storage [target])
+    (is (some #{id} (publish! storage [caller])))
+    (is (= "HELLO" (invoke storage id)))
+    (is (= (ids/fn-id "project" :source)
+           (:ref-fn-id (first (sp/query-entities storage :input-binding {:fn-id id})))))))
+
+
+(deftest sync-orders-dependencies-and-rejects-cycles
+  (let [storage (:storage *graph*)
+        text #(text-step %1 :core.strings/str-upper %2)
+        source (text :first [:value "ordered"])
+        consumer (text :second [:ref :project/first])]
+    (publish! storage [consumer source])
+    (is (= "ORDERED" (invoke storage (ids/fn-id "project" :second))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (publish! storage [(text :a [:ref :project/b]) (text :b [:ref :project/a])])))
+    (doseq [label [:a :b]]
+      (is (nil? (sp/read-entity storage :fn (ids/fn-id "project" label)))))))
+
+
+(deftest sync-refuses-invalid-definitions-before-writing
+  (let [storage (:storage *graph*)
+        entry (text-step :invalid :core.strings/str-trim [:value "value"])]
+    (doseq [definitions [[entry entry] [(dissoc entry :name)] [(assoc entry :name "invalid")]
+                         [(assoc entry :bind [])] [(assoc entry :parent :project/missing)]]]
+      (is (thrown? clojure.lang.ExceptionInfo (publish! storage definitions)))
+      (is (nil? (sp/read-entity storage :fn (ids/fn-id "project" :invalid)))))))

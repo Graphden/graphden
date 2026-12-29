@@ -73,16 +73,25 @@
            [:binding :bindings] [:binding-list-item :list-items]]))
 
 
+(defn- projection-addresses
+  [installed external records]
+  (let [parents (into {} (map (juxt :id identity)) (:fns external))
+        owners (into {} (map (juxt :id identity)) (filter #(= :fn (:kind %)) records))
+        addresses (projections/public-addresses installed parents owners)]
+    (assoc addresses ::captures/external
+           (captures/external-aliases installed external parents owners records addresses))))
+
+
 (defn declare-records
   "Declare fresh inputs against the authorized external graph for components and configurations."
   [records external]
   (if-let [installed source/*installed-inputs*]
     (let [declared (projections/declare-inputs records (partial editor-types/declaration? installed))
-          parents (into {} (map (juxt :id identity)) (:fns external))
           owners (into {} (map (juxt :id identity)) (filter #(= :fn (:kind %)) declared))]
       (when-not (every? #(or (editor-types/declaration? installed %) (browser-input/inherited? installed %)) (vals owners))
         (refuse! :type-source-mismatch))
-      (vary-meta (captures/resolve-receivers installed owners declared) assoc ::addresses (projections/public-addresses installed parents owners)))
+      (let [records (captures/resolve-receivers installed owners declared)]
+        (vary-meta records assoc ::addresses (projection-addresses installed external records))))
     (refuse! :invalid-template-source)))
 
 
@@ -212,10 +221,7 @@
       (snapshot/validate-source! captured id policy))
     (let [records (if normalize-records (normalize-records initial-records external) initial-records)
           records (if (and source/*installed-inputs* (some #(= :fn-slot (:kind %)) records))
-                    (vary-meta records assoc ::addresses
-                               (projections/public-addresses source/*installed-inputs*
-                                                             (into {} (map (juxt :id identity)) (:fns external))
-                                                             (into {} (map (juxt :id identity)) (filter #(= :fn (:kind %)) records))))
+                    (vary-meta records assoc ::addresses (projection-addresses source/*installed-inputs* external records))
                     records)
           expected (or (expected-source/canonical-graph storage (bundle/graph records))
                        (refuse! :expected-source-unavailable))]

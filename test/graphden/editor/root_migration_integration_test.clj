@@ -17,13 +17,19 @@
     [graphden.versioning.storage.core :as versioned]))
 
 
-(use-fixtures :once (ga/fixture (ns-name *ns*)) editor-inputs/fixture)
+(defn- with-installed-source
+  [run]
+  (binding [source/*installed-inputs* (source/installed-catalog (:ctx ga/*bootstrap*))]
+    (run)))
+
+
+(use-fixtures :once (ga/fixture (ns-name *ns*)) editor-inputs/fixture with-installed-source)
 
 
 (defn- current-configuration-revision
   [ctx storage]
-  (:revision (source/with-snapshot
-               storage #(resolution/capture %1 %2 (snapshot/capture-context-policy ctx)))))
+  (:revision (source/with-context-snapshot ctx
+                                           storage #(resolution/capture %1 %2 (snapshot/capture-context-policy ctx)))))
 
 
 (defn- undo-command
@@ -50,8 +56,8 @@
       (tenancy/install-personal-namespace-fn!
         (constantly {:namespace-path home-name :source :fixture :isolated? false}))
       (epoch/seed-watermark! storage)
-      (let [before (source/with-snapshot
-                     storage #(resolution/capture %1 %2 (snapshot/capture-context-policy ctx)))
+      (let [before (source/with-context-snapshot ctx
+                                                 storage #(resolution/capture %1 %2 (snapshot/capture-context-policy ctx)))
             policy (snapshot/capture-context-policy ctx)
             authorize! (tenancy/browser-source-policy storage)]
         (is (= resolution/default-root-id
@@ -194,8 +200,8 @@
       (let [first-preview (migration/preview! ctx {})
             first-root (:id (migration/apply! ctx (:request first-preview)))]
         (epoch/seed-watermark! storage)
-        (let [current (source/with-snapshot
-                        storage #(resolution/capture %1 %2 (snapshot/capture-context-policy ctx)))
+        (let [current (source/with-context-snapshot ctx
+                                                    storage #(resolution/capture %1 %2 (snapshot/capture-context-policy ctx)))
               selected (activation/personalize!
                          ctx {:component "fn-picker"
                               :expected-preference {:present false :value nil}
@@ -240,8 +246,8 @@
       (let [preview (migration/preview! ctx {})
             original-root (:id (migration/apply! ctx (:request preview)))]
         (epoch/seed-watermark! storage)
-        (let [before (source/with-snapshot
-                       storage #(resolution/capture %1 %2 (snapshot/capture-context-policy ctx)))
+        (let [before (source/with-context-snapshot ctx
+                                                   storage #(resolution/capture %1 %2 (snapshot/capture-context-policy ctx)))
               preview (activation/preview!
                         ctx {:operation "personalize"
                              :command {:component "fn-picker"
@@ -294,8 +300,8 @@
                                        :expected-configuration-revision
                                        (current-configuration-revision ctx storage)})]
           (epoch/seed-watermark! storage)
-          (let [before (source/with-snapshot
-                         storage #(resolution/capture %1 %2 (snapshot/capture-context-policy ctx)))
+          (let [before (source/with-context-snapshot ctx
+                                                     storage #(resolution/capture %1 %2 (snapshot/capture-context-policy ctx)))
                 preview (activation/preview!
                           ctx {:operation "activate"
                                :command {:selection-id (:id first-activation)
@@ -338,8 +344,8 @@
                   (catch clojure.lang.ExceptionInfo error (:reason (ex-data error))))))
       (is (= root (select-keys (sp/read-entity storage :fn (:id root))
                                [:id :name :namespace-id])))
-      (let [current (source/with-snapshot
-                      storage #(resolution/capture %1 %2 (snapshot/capture-context-policy ctx)))
+      (let [current (source/with-context-snapshot ctx
+                                                  storage #(resolution/capture %1 %2 (snapshot/capture-context-policy ctx)))
             selected (activation/personalize!
                        ctx {:component "fn-picker" :expected-preference {:present false :value nil}
                             :expected-configuration-revision (:revision current)})]
@@ -360,7 +366,7 @@
         (constantly {:namespace-path home-name :source :fixture :isolated? false}))
       (epoch/seed-watermark! storage)
       (let [policy (snapshot/capture-context-policy ctx)
-            current (source/with-snapshot storage #(resolution/capture %1 %2 policy))
+            current (source/with-context-snapshot ctx storage #(resolution/capture %1 %2 policy))
             authored (activation/personalize!
                        ctx {:component "fn-picker" :expected-preference {:present false :value nil}
                             :expected-configuration-revision (:revision current)})
@@ -404,8 +410,8 @@
         (constantly {:namespace-path home-name :source :fixture :isolated? false}))
       (epoch/seed-watermark! storage)
       (let [preview (migration/preview! ctx {})
-            current (source/with-snapshot
-                      storage #(resolution/capture %1 %2 (snapshot/capture-context-policy ctx)))
+            current (source/with-context-snapshot ctx
+                                                  storage #(resolution/capture %1 %2 (snapshot/capture-context-policy ctx)))
             _ (activation/personalize!
                 ctx {:component "fn-picker" :expected-preference {:present false :value nil}
                      :expected-configuration-revision (:revision current)})]

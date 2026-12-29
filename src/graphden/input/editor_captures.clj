@@ -51,15 +51,38 @@
       (:org-id owner) (assoc :org-id (:org-id owner)))))
 
 
+(defn external-aliases
+  "A wrapper may bind a nested alias from the authorized source graph.
+   Already declared fields still use their inherited membership."
+  [installed external parents owners records addresses]
+  (let [members (set (map :slot-id (:fn-slots external)))
+        aliases (into #{} (keep (fn [{:keys [id source-slot-id]}]
+                                  (when (and (members id) (uuid? source-slot-id)) id)))
+                      (:slots external))
+        inherited? (fn [id slot]
+                     (loop [id id seen #{}]
+                       (when (seen id) (reject!))
+                       (when-let [row (or (parents id) (get-in installed [:fns id]))]
+                         (or (some #(= slot (:slot-id %)) (get-in installed [:members (:input-type-fn-id row)]))
+                             (recur (first (:parent-ids row)) (conj seen id))))))]
+    (into #{} (for [{:keys [kind fn-id slot-id ref-fn-id value-present]} records
+                    :when (and (= :binding kind) (or ref-fn-id value-present) (aliases slot-id))
+                    :let [base (first (:parent-ids (owners fn-id)))]
+                    :when (and (parents base) (not (inherited? base slot-id))
+                               (not (some #{slot-id} (vals (addresses fn-id)))))]
+                [fn-id slot-id]))))
+
+
 (defn links
-  [owners groups]
+  [owners groups external]
   (let [fields (into #{} (keep #(when (:source-slot-id %) (:id %))) (:slot groups))
         origins (into {} (map (juxt :slot-id :fn-id)) (:fn-slot groups))
         by-owner (group-by :fn-id (:fn-slot groups))]
     (for [{:keys [id fn-id slot-id ref-fn-id value-present]} (:binding groups)
-          :when (and (fields slot-id) (not= fn-id (origins slot-id)))
+          :when (or (and (fields slot-id) (not= fn-id (origins slot-id)))
+                    (and (contains? external [fn-id slot-id]) (not (fields slot-id)) (empty? (by-owner fn-id))))
           :let [owner (owners fn-id)]]
-      (do (when-not (and owner (owners (origins slot-id)) (or ref-fn-id value-present)
+      (do (when-not (and owner (or (contains? external [fn-id slot-id]) (owners (origins slot-id))) (or ref-fn-id value-present)
                          (= id (ids/binding-id fn-id slot-id)) (empty? (by-owner fn-id)))
             (reject!))
           (member owner slot-id 0)))))

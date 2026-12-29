@@ -182,7 +182,8 @@
                     :projection-path [public] :projection-scope-path []}
         installed {:fns {parent {:id parent :input-type-fn-id type-id}}
                    :members {type-id [{:slot-id public}]}
-                   :bindings {parent [projection (assoc projection :scope-path [(random-uuid)])]}}
+                   :bindings {parent [projection (assoc projection :scope-path [(random-uuid)])
+                                      (assoc projection :target-path [public])]}}
         parent-row {:id callback :parent-ids [parent] :input-type-fn-id type-id}
         [row] (projections/declare-inputs [{:kind :fn :id owner :namespace-id home :parent-ids [callback]}])
         edge {:kind :binding :id (random-uuid) :fn-id owner :slot-id internal :value-present false :ref-fn-id target}
@@ -193,6 +194,9 @@
         recover #(projections/collect {owner row} % (constantly nil)
                                       (fn [_ _] (:fn rows)) (constantly []) (paths installed))]
     (is (= [[public]] (mapv :target-path inputs)))
+    (let [direct (assoc edge :slot-id public :id (ids/binding-id owner public))
+          stored (projections/storage-rows (assoc groups :binding [direct]) (paths installed))]
+      (is (= [(dissoc direct :kind)] (:bindings (recover (filter #(= :input-binding (:kind %)) stored))))))
     (is (= [(dissoc edge :kind)] (:bindings (recover inputs))))
     (is (thrown? clojure.lang.ExceptionInfo (recover [(assoc (first inputs) :target-path [internal])])))
     (is (= {} (get (paths (assoc-in installed [:bindings parent 0 :target-path] [(random-uuid)])) owner)))))

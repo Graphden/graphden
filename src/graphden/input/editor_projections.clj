@@ -21,14 +21,15 @@
 
 
 (defn- routes
-  "Only a single destination shared by every occurrence of an exposed
-   argument is reversible. Never use display names to infer an address."
+  "Ignore identity projections. Only a single distinct destination of
+   an exposed argument is reversible. Never use display names to infer an address."
   [installed parent]
   (let [pinned (:fns installed)
         [base] (:parent-ids parent)
         origin (or (pinned (:id parent))
                    (when (and (= [base] (:parent-ids parent))
-                              (= (:input-type-fn-id parent) (:input-type-fn-id (pinned base))))
+                              (or (= (:input-type-fn-id parent) (:input-type-fn-id (pinned base)))
+                                  (= (:input-type-fn-id parent) (:id (descriptor parent)))))
                      (pinned base)))
         public (set (map :slot-id (get-in installed [:members (:input-type-fn-id origin)])))
         paths (group-by :projection-path
@@ -36,7 +37,7 @@
                                       (seq (:scope-path %)) (empty? (:projection-scope-path %)))
                                 (get-in installed [:bindings (:id origin)])))
         pairs (for [[[source :as path] uses] paths
-                    :let [targets (set (map :target-path uses))
+                    :let [targets (disj (set (map :target-path uses)) path)
                           [destination] (first targets)]
                     :when (and (= 1 (count path)) (public source)
                                (= #{[destination]} targets) (uuid? destination) (not (public destination)))]
@@ -129,7 +130,7 @@
      (into [] cat
            [(map #(assoc (descriptor %) :kind :fn) (vals owners))
             (:slot groups)
-            (captures/links owners groups)
+            (captures/links owners groups (::captures/external addresses))
             (::inherited addresses)
             (map #(migration/input-membership-record (owners (:fn-id %)) %) (:fn-slot groups))
             (map (fn [edge]
@@ -137,7 +138,9 @@
                          field (:slot-id edge)
                          paths (get addresses (:fn-id edge))
                          source (some (fn [[source target]] (when (= target field) source)) paths)]
-                     (when (contains? paths field) (reject!))
+                     (when (and (contains? paths field)
+                                (not= (:id edge) (ids/binding-id (:fn-id edge) field)))
+                       (reject!))
                      (cond-> row source (assoc :target-path [source]))))
                  operations)]))))
 
@@ -176,7 +179,11 @@
                             (let [field (first (:target-path edge))
                                   paths (get addresses (:fn-id edge))]
                               (when (or (not= 1 (count (:target-path edge))) (some #{field} (vals paths))) (reject!))
-                              (assoc edge :target-path [(get paths field field)])))
+                              ;; Both direct and projected uses store the public path.
+                              ;; The binding identity preserves the compiler destination.
+                              (if (= (:id edge) (ids/binding-id (:fn-id edge) field))
+                                edge
+                                (assoc edge :target-path [(get paths field field)]))))
                           inputs)
           operations (mapv (fn [edge]
                              (assoc (select-keys edge [:id :fn-id :org-id :value-present :value :ref-fn-id :type-override-fn-id])

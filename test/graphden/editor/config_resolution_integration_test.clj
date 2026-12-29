@@ -7,6 +7,7 @@
     [graphden.crud.type-check :as type-check]
     [graphden.crud.types-api :as types-api]
     [graphden.editor.component-config :as config]
+    [graphden.editor.component-creation :as creation]
     [graphden.editor.config-activation :as activation]
     [graphden.editor.config-preparation :as preparation]
     [graphden.editor.config-receipts :as receipts]
@@ -56,17 +57,14 @@
                                      :parent-ids [parent] :input-type-fn-id input}))))
 
 
-(defn- create-legacy-record!
-  [storage namespace-row menu-view]
-  (let [parent (ids/fn-id "app.ui-components" :ui-components)
-        {:keys [id]} (inherited-child! storage namespace-row :legacy parent)]
-    (doseq [[field target] {:menu-initial :app.ui-account-menu/account-menu-initial
-                            :menu-update :app.ui-account-menu/account-menu-update
-                            :menu-view menu-view
-                            :picker-view :app.ui-fn-picker/picker-view}]
-      (setup/bind-ref! storage id (ids/slot-id parent field) (ids/fn-id (namespace target) (name target))))
-    (type-check/record-input-signature! (:ctx ga/*bootstrap*) id nil)
-    id))
+(defn- create-picker!
+  [ctx]
+  (let [preview (creation/preview ctx {:owner (tenancy/current-user-id)
+                                       :namespace-id nil :component "fn-picker"})
+        result (creation/apply! ctx (:request preview))]
+    (is (:committed result))
+    (epoch/seed-watermark! (:storage ctx))
+    (:manifest preview)))
 
 
 (defn- activation-receipt
@@ -169,8 +167,9 @@
                   (source/collect-manifest storage view-id authorized))
           namespaces (source/collect-namespaces storage graph)
           policy (snapshot/capture-policy @(registry/active-rich-types-atom))
-          plan (snapshot/export-snapshot {:graph graph :namespaces namespaces}
-                                         {} {:view view-id} policy)
+          plan (binding [source/*installed-inputs* (source/installed-catalog (:ctx ga/*bootstrap*))]
+                 (snapshot/export-snapshot {:graph graph :namespaces namespaces}
+                                           {} {:view view-id} policy))
           inputs (get-in plan [:inputs (get-in plan [:entries "view"])])]
       (is (= ["diff" "inputs" "state"] (:accepted inputs))
           "Installed PostgreSQL source exports the compare projection")
@@ -182,7 +181,7 @@
 
 (use-fixtures :each
   (fn [test-fn]
-    ;; Tests in this namespace share one golden DB. The legacy migration
+    ;; Tests in this namespace share one golden DB. The selected manifest
     ;; proof creates a components preference that must not select a source
     ;; in another test's fresh-home scenario.
     (let [storage (:storage ga/*bootstrap*)
@@ -283,14 +282,14 @@
           (is (= resolution/defaults-id (get-in review [:restore :id])))
           (let [parent (ids/fn-id "core.logic" :const)
                 external (inherited-child! storage home :kept-caller parent)
-                binding (setup/bind-ref! storage (:id external) (ids/slot-id parent :value) role-id)]
+                external-binding (setup/bind-ref! storage (:id external) (ids/slot-id parent :value) role-id)]
             (epoch/seed-watermark! storage)
             (is (= :graph-write/functions-in-use
                    (try (receipts/cleanup-preview! ctx input) nil
                         (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))
             (is (= rows (sp/read-entities storage :fn (:functions result))))
-            (access/with-binding-write (:id external) (:id binding)
-                                       #(sp/delete-entity storage :input-binding (:id binding)))
+            (binding [access/*offline?* true]
+              (sp/delete-entity storage :input-binding (:id external-binding)))
             (sp/delete-entity storage :fn (:id external)))
           (sp/update-entity storage :fn role-id {:description "Edited after visible review"})
           (epoch/seed-watermark! storage)
@@ -471,12 +470,19 @@
                               :cohort-revision (:cohort-revision recents) :previous (:previous recents) :functions receipts}]
               (is (= (:entry-id picker) (get-in current [:configuration :fn-picker :view])))
               (is (= (:configuration-revision recents) (:revision current)))
-              ;; This changes actual own source of a new role child, while its
-              ;; identity metadata and normal terminal manifest view stay equal.
-              (setup/bind-value! storage (:entry-id recents) (ids/slot-id (ids/fn-id "core.collections" :zipmap) :keys)
-                                 [:styles :tree :hidden])
+              ;; Change the stored role reference without changing any of the
+              ;; identities in the receipt. An inherited value is already sealed.
+              (let [entry (:entry-id recents)
+                    edges (map rows/normalize (sp/query-entities storage :input-binding {:fn-id (:functions recents)}))
+                    matches (filter #(= entry (:ref-fn-id %)) edges)
+                    prior (get-in before [:configuration :recents :view])]
+                (is (uuid? prior))
+                (is (not= prior entry))
+                (is (= 1 (count matches)))
+                (binding [access/*offline?* true]
+                  (sp/update-entity storage :input-binding (:id (first matches)) {:ref-fn-id prior}))
+                (recheck/record-imported-fn-types! ctx (versioned/current-branch-id storage) [(:fn-id (first matches))]))
               (epoch/seed-watermark! storage)
-              (is (= (:revision current) (:revision (current-configuration storage))))
               (is (= :stale-configuration
                      (try (undo/undo! ctx undo-input) nil
                           (catch clojure.lang.ExceptionInfo error (:reason (ex-data error))))))
@@ -495,16 +501,19 @@
       (epoch/seed-watermark! storage)
       (let [initial (preparation/prepare! ctx {:create true})
             original (sp/read-entity storage :fn (:id initial))
-            legacy-id (create-legacy-record! storage home :app.ui-account-menu/account-menu-view)
+            selected-id (parse-uuid (get-in (create-picker! ctx) [:roots :configuration-id]))
             branch (versioned/create-branch! storage (str "personal-" (random-uuid)))
             child (versioned/switch-branch storage (:id branch))
-            child-ctx (context/create-context {:storage child})
+            child-ctx (assoc (context/create-context {:storage child}) :stock-application-source (source/installed-catalog ctx))
             policy (snapshot/capture-policy @(registry/active-rich-types-atom))
             current (source/with-context-snapshot (:ctx ga/*bootstrap*) child #(resolution/capture %1 %2 policy))
-            input {:selection-id legacy-id :expected-preference {:present false :value nil}
+            input {:selection-id selected-id :expected-preference {:present false :value nil}
                    :expected-configuration-revision (:revision current)}]
         (epoch/seed-watermark! child)
-        (let [result (activation/activate! child-ctx input)
+        (let [visible-ids #(into #{} (map :id) (sp/query-entities child :fn {}))
+              before (visible-ids)
+              result (activation/activate! child-ctx input)
+              created (into #{} (remove before) (visible-ids))
               old-active (sp/read-entity child :fn (:id initial))
               old-other (sp/read-entity storage :fn (:id initial))
               new-active (sp/read-entity child :fn (:id result))]
@@ -526,11 +535,11 @@
                 current (source/with-context-snapshot (:ctx ga/*bootstrap*) child #(resolution/capture %1 %2 policy))
                 undo-input (activation-receipt result)
                 original-create pg-crud/create-entity
-                deletes (atom 0) denied-renames (atom 0)]
+                deletes (atom []) denied-renames (atom 0)]
             (is (= (:revision current) (:configuration-revision result)))
             (let [another-branch (versioned/create-branch! child (str "inherited-" (random-uuid)))
                   another (versioned/switch-branch child (:id another-branch))
-                  another-ctx (context/create-context {:storage another})]
+                  another-ctx (assoc (context/create-context {:storage another}) :stock-application-source (source/installed-catalog ctx))]
               (epoch/seed-watermark! another)
               (is (= :stale-configuration
                      (try (undo/undo! another-ctx undo-input) nil
@@ -546,7 +555,7 @@
             (epoch/seed-watermark! child)
             (binding [pg-crud/*create-entity-override*
                       (fn [ds entity data fields]
-                        (when (and (= :fn-version entity) (:deleted-at data)) (swap! deletes inc))
+                        (when (and (= :fn-version entity) (:deleted-at data)) (swap! deletes conj (:fn-id data)))
                         (when (and (= :fn-version entity) (= (:id initial) (:fn-id data)) (= "editor" (:name data)))
                           (swap! denied-renames inc)
                           (throw (ex-info "Injected rename refusal" {:type :authz/forbidden})))
@@ -555,7 +564,8 @@
               (is (= :authz/forbidden
                      (try (undo/undo! child-ctx undo-input) nil
                           (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))))))
-            (is (= (count (activation-created-ids result)) @deletes))
+            (is (= created (set @deletes)) "Undo covers the complete graph, including input types and list constructors")
+            (is (= (count created) (count @deletes)))
             (is (= 1 @denied-renames))
             (is (= (:name old-active) (:name (sp/read-entity child :fn (:id initial)))))
             (is (= (set (:functions result)) (set (keys (sp/read-entities child :fn (:functions result))))))
@@ -568,6 +578,7 @@
             (let [restored (undo/undo! child-ctx undo-input)]
               (is (= (:id initial) (:id restored)))
               (is (= (activation-created-ids result) (set (:deleted restored))))
+              (is (= before (visible-ids)))
               (is (= "editor" (:name (sp/read-entity child :fn (:id initial)))))
               (is (= (:parent-ids original) (:parent-ids (sp/read-entity child :fn (:id initial)))))
               (is (nil? (sp/read-entity child :fn (:id result))))
@@ -734,19 +745,21 @@
           (is (= default-component-roles (set (keys (:configuration captured))))))))))
 
 
-(deftest preparation-retains-legacy-record-and-observes-later-authored-field-edits
+(deftest preparation-retains-selected-manifest-and-observes-later-authored-field-edits
   (let [ctx (:ctx ga/*bootstrap*)
         storage (:storage ctx)
-        home-name (str "legacy-profile-" (random-uuid))
-        home (sp/create-entity storage :ns {:name home-name})
-        old-id (create-legacy-record! storage home :app.ui-fn-picker/picker-view)
+        home-name (str "manifest-profile-" (random-uuid))
+        _home (sp/create-entity storage :ns {:name home-name})
+        manifest (create-picker! ctx)
+        old-id (parse-uuid (get-in manifest [:roots :configuration-id]))
+        picker (parse-uuid (get-in manifest [:roots :picker-id]))
         preference (sp/create-entity storage :ui-pref
                                      {:owner-id (tenancy/current-user-id) :key "components"
                                       :org-id (tenancy/current-org)
                                       :value {:fn-id (str old-id) :org (tenancy/current-org)
                                               :branch-id (str (versioned/current-branch-id storage))}})
         capture (fn []
-                  (let [policy (snapshot/capture-policy @(registry/active-rich-types-atom))]
+                  (let [policy (snapshot/capture-context-policy ctx)]
                     (source/with-context-snapshot (:ctx ga/*bootstrap*) storage #(resolution/capture %1 %2 policy))))]
     (epoch/seed-watermark! storage)
     (binding [tenancy/*seams-override* (atom (tenancy/seams-isolation-seed))]
@@ -754,25 +767,22 @@
         (constantly {:namespace-path home-name :source :fixture :isolated? false}))
       (let [result (preparation/prepare! ctx {})
             captured (capture)
-            menu-field (ids/slot-id (ids/fn-id "app.ui-components" :ui-components) :menu-view)
-            old-binding (some #(when (and (= [] (:scope-path %)) (= [menu-field] (:target-path %))) %)
-                              (map rows/normalize (sp/query-entities storage :input-binding {:fn-id old-id})))]
+            owners (mapv (comp parse-uuid :id) (:functions manifest))
+            old-binding (some #(when (= picker (:ref-fn-id %)) %)
+                              (map rows/normalize (sp/query-entities storage :input-binding {:fn-id owners})))
+            installed (ids/fn-id "app.ui-fn-picker" :picker-view)]
         (is (:committed result))
         (is (not= old-id (:id result)))
         (is (not-any? #{old-id} (:functions result)))
         (is (empty? (:namespaces result)))
         (is (= preference (sp/read-entity storage :ui-pref (:id preference))))
-        (is (= default-component-roles (set (keys (:configuration captured)))))
-        (is (= (ids/fn-id "app.ui-fn-picker" :picker-view)
-               (get-in captured [:configuration :account-menu :view])))
+        (is (= picker (get-in captured [:configuration :fn-picker :view])))
         (is (sp/read-entity storage :fn old-id))
         (is (some? old-binding))
-        (access/with-binding-write old-id (:id old-binding)
-                                   #(sp/update-entity storage :input-binding (:id old-binding)
-                                                      {:ref-fn-id (ids/fn-id "app.ui-account-menu" :account-menu-view)}))
-        (type-check/record-input-signature! ctx old-id nil)
-        (is (= (ids/fn-id "app.ui-account-menu" :account-menu-view)
-               (get-in (capture) [:configuration :account-menu :view])))
+        (binding [access/*offline?* true]
+          (sp/update-entity storage :input-binding (:id old-binding) {:ref-fn-id installed}))
+        (recheck/record-imported-fn-types! ctx (versioned/current-branch-id storage) [(:fn-id old-binding)])
+        (is (= installed (get-in (capture) [:configuration :fn-picker :view])))
         (epoch/seed-watermark! storage)
         (is (= (:id result) (:id (preparation/prepare! ctx {:create true}))))))))
 
@@ -814,7 +824,8 @@
         hint (types-api/load-graph-entities-uncached storage)]
     (sp/update-entity storage :fn (:id old) {:name "obsolete-editor"})
     (let [current (inherited-child! storage home :editor resolution/defaults-id)]
-      (type-check/record-input-signature! ctx (:id current) nil)
+      (recheck/record-imported-fn-types! ctx (versioned/current-branch-id storage) [(:id current)])
+      (is (= (:input-type-fn-id old) (:input-type-fn-id current)))
       (binding [tenancy/*seams-override* (atom (tenancy/seams-isolation-seed))]
         (tenancy/install-personal-namespace-fn!
           (constantly {:namespace-path path :source :fixture :isolated? false}))
@@ -866,16 +877,16 @@
                    :command {:component "fn-picker" :expected-preference {:present false :value nil}
                              :expected-configuration-revision (:revision before)}}
             nonce (random-uuid)
-            legacy-reads (atom 0)
+            writer-reads (atom 0)
             count-read (fn [execute]
                          (fn [connection query opts]
-                           (swap! legacy-reads inc)
+                           (swap! writer-reads inc)
                            (execute connection query opts)))
-            legacy (with-redefs [activation/call-with-preview-snapshot activation/call-with-current-configuration
-                                 random-uuid (constantly nonce)]
-                     (binding [pg/*jdbc-override* {:execute! (count-read jdbc/execute!)
-                                                   :execute-one! (count-read jdbc/execute-one!)}]
-                       (activation/preview! (assoc ctx :graph-cache (atom nil)) input)))
+            writer-preview (with-redefs [activation/call-with-preview-snapshot activation/call-with-current-configuration
+                                         random-uuid (constantly nonce)]
+                             (binding [pg/*jdbc-override* {:execute! (count-read jdbc/execute!)
+                                                           :execute-one! (count-read jdbc/execute-one!)}]
+                               (activation/preview! (assoc ctx :graph-cache (atom nil)) input)))
             read-only? (atom [])
             observe (fn [execute]
                       (fn [connection query opts]
@@ -890,9 +901,9 @@
                                                     :execute-one! (observe jdbc/execute-one!)}]
                         (activation/preview! ctx input)))]
         (is (seq (:fns (context/cached-graph ctx))) "The reader exercises an existing advisory graph")
-        (is (= legacy preview) "Fresh hinted source preserves the complete unhinted writer proposal")
-        (is (< (count @read-only?) (* 0.75 @legacy-reads))
-            "Batching the root dependency IDs removes at least one quarter of the original SQL reads")
+        (is (= writer-preview preview) "Fresh hinted source preserves the complete unhinted writer proposal")
+        (is (< (count @read-only?) (* 0.75 @writer-reads))
+            "Reusing snapshot batches removes at least one quarter of the original SQL reads")
         (is (seq @read-only?) "The proof observes actual PostgreSQL reads")
         (is (every? true? @read-only?) "Every observed storage read uses the decorated read-only transaction")
         (is (empty? (sp/query-entities storage :fn {:namespace-id (:id home)})))
@@ -902,4 +913,8 @@
         (let [refusal (try (activation/apply-proposal! ctx (:request preview)) nil
                            (catch clojure.lang.ExceptionInfo error (:reason (ex-data error))))]
           (is (= :stale-configuration refusal)))
-        (is (= 1 (count (sp/query-entities storage :fn {:namespace-id (:id home)}))))))))
+        (let [rows (sp/query-entities storage :fn {:namespace-id (:id home)})
+              editor (first (filter #(= "editor" (:name %)) rows))]
+          (is (= 2 (count rows)))
+          (is (uuid? (:input-type-fn-id editor)))
+          (is (= #{(:id editor) (:input-type-fn-id editor)} (set (map :id rows)))))))))

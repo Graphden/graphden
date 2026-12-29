@@ -69,11 +69,20 @@
                                 :when (contains? binding-keys [id placeholder])]
                             [[id placeholder] (inherited-slot-id index parent-id slot-name)]))))
               (filter #(= :fn (:kind %)) records))
-        resolved (mapv (fn [row]
-                         (if (and (= :binding (:kind row))
-                                  (contains? replacements [(:fn-id row) (:slot-id row)]))
-                           (assoc row :slot-id (get replacements [(:fn-id row) (:slot-id row)]))
-                           row)) records)
+        links (into {} (map (fn [[[owner placeholder] field]]
+                              [(ids/binding-id owner placeholder) (ids/binding-id owner field)])) replacements)
+        resolved (mapv (fn [{:keys [kind id fn-id slot-id binding-id position] :as row}]
+                         (cond
+                           (and (= :binding kind) (contains? replacements [fn-id slot-id]))
+                           (do
+                             (when-not (= id (ids/binding-id fn-id slot-id)) (refuse!))
+                             (assoc row :id (links id) :slot-id (replacements [fn-id slot-id])))
+
+                           (and (= :binding-list-item kind) (links binding-id))
+                           (let [link (links binding-id)]
+                             (assoc row :binding-id link :id (ids/binding-list-item-id link position)))
+
+                           :else row)) records)
         valid-slots (into (set (keys (:slot-map index)))
                           (map :id) (filter #(= :slot (:kind %)) records))]
     (when-not (every? #(contains? valid-slots (:slot-id %))

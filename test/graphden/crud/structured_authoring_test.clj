@@ -33,11 +33,6 @@
 (def ^:private app-packages ["core" "web" "app" "registry" "mcp"])
 
 
-(use-fixtures :once
-  setup/ensure-build-hashes-fixture
-  (golden/fixture (ns-name *ns*) app-packages))
-
-
 (defn- request
   [origin token method uri {:keys [content-type query-string body headers]}]
   (let [response @(http/request {:method method :url (str origin uri (when query-string (str "?" query-string)))
@@ -138,12 +133,18 @@
           (is (>= (:status (extend-native app token "closed-profile-child" parent)) 400))
           (finally (reset! seams initial))))
       (is (empty? (sp/query-entities storage :fn {:name "closed-profile-child"})))
-      (let [branch (vs/current-branch-id storage)]
-        (sp/update-entity storage :branch branch {:require-merge? true})
+      (let [branch (vs/current-branch-id storage)
+            protect! (fn [flag]
+                       (let [response (request app token :post (str "/api/branches/" branch "/protect")
+                                               {:content-type "application/json"
+                                                :body (json/generate-string {:require-merge flag})})]
+                         (is (= 200 (:status response)))
+                         (is (= flag (:require-merge? (sp/read-entity storage :branch branch))))))]
+        (protect! true)
         (try
           (is (not (:extend-available (subtree app token parent))))
           (is (>= (:http (command app token "preview" action)) 400))
-          (finally (sp/update-entity storage :branch branch {:require-merge? false})))))))
+          (finally (protect! false)))))))
 
 
 (def ^:private uppercase (ids/fn-id "reftext.upper" :reference-uppercase))
@@ -608,11 +609,15 @@
         (is (= "Inherited path" (run-profile-name origin token child {:email "e"})))))))
 
 
-(deftest ordinary-extend-and-named-input-commands
+(def ^:dynamic *application* nil)
+
+
+(defn- with-application
+  [tests]
   (let [storage (:storage golden/*bootstrap*)
         {:keys [base-fns] :as bootstrap} (installed/install-extensions!
                                            golden/*bootstrap* app-packages
-                                           [lesson/admission uppercase-admission closed/admission contact/admission profile-ref-admission])
+                                           [lesson/admission uppercase-admission closed/admission contact/admission profile-ref-admission optional/admission])
         token (str (random-uuid))
         denied (atom nil)
         guard (fn [_ id] (when (= id @denied) (throw (ex-info "Denied" {:type :authz/forbidden}))))
@@ -627,18 +632,35 @@
                     (executor/with-fresh-call-cache #(update (router/dispatch app req) :headers update-keys name))))
         stop (server/run-server handler {:ip "127.0.0.1" :port 0})]
     (try
-      (let [origin (str "http://127.0.0.1:" (:local-port (meta stop)))]
-        (exercise-commands! origin token storage seams)
-        (exercise-reference! origin token storage seams denied)
-        (exercise-callable-field! origin handler token storage ctx app)
-        (mcp/exercise! request origin token storage)
-        (exercise-whole-record! origin token storage)
-        (exercise-whole-reference! origin token storage)
-        (exercise-pair! origin token storage)
-        (exercise-local-input-contract! origin token storage)
-        (when (= "1" (System/getenv "GD_STRUCTURED_INPUT_PLAYWRIGHT"))
-          (exercise-reference-picker! origin handler token storage ctx app)))
+      (binding [*application* {:origin (str "http://127.0.0.1:" (:local-port (meta stop)))
+                               :handler handler :token token :storage storage :ctx ctx :app app
+                               :seams seams :denied denied :publish! (:publish! bootstrap)}]
+        (tests))
       (finally (stop)))))
+
+
+(use-fixtures :once
+  setup/ensure-build-hashes-fixture
+  (golden/fixture (ns-name *ns*) app-packages)
+  with-application)
+
+
+(deftest mcp-branch-authoring
+  (let [{:keys [origin token storage]} *application*]
+    (mcp/exercise! request origin token storage)))
+
+
+(deftest ordinary-extend-and-named-input-commands
+  (let [{:keys [origin handler token storage ctx app seams denied]} *application*]
+    (exercise-commands! origin token storage seams)
+    (exercise-reference! origin token storage seams denied)
+    (exercise-callable-field! origin handler token storage ctx app)
+    (exercise-whole-record! origin token storage)
+    (exercise-whole-reference! origin token storage)
+    (exercise-pair! origin token storage)
+    (exercise-local-input-contract! origin token storage)
+    (when (= "1" (System/getenv "GD_STRUCTURED_INPUT_PLAYWRIGHT"))
+      (exercise-reference-picker! origin handler token storage ctx app))))
 
 
 (defn- exercise-optional!
@@ -685,27 +707,18 @@
 
 
 (deftest optional-field-remains-bindable-after-defaulted-run
-  (let [storage (:storage golden/*bootstrap*)
-        {:keys [base-fns] sync! :publish! :as bootstrap} (installed/install-extensions! golden/*bootstrap* app-packages [optional/admission])
+  (let [{:keys [origin handler token storage ctx app publish!]} *application*
         input (migration/derived-id :input-type optional/root)
         slot (ids/slot-id optional/root :label)
         member (migration/derived-id :membership optional/root (ids/fn-slot-id optional/root slot))
         versions #(resolution/resolve-version-ids (vs/unwrap storage) %1 %2 (vs/current-branch-id storage))
         snapshot #(hash-map :owners (versions :fn [optional/root input]) :membership (versions :fn-slot [member])
                             :field (select-keys (sp/read-entity storage :slot slot) [:id :type-fn-id :required]))
-        before (snapshot)
-        token (str (random-uuid))
-        runtime (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})
-        ctx (installed/bind-context runtime storage bootstrap)
-        router (setup/application-router ctx)
-        handler (bound-fn [req] (update (router/dispatch router req) :headers update-keys name))
-        stop (server/run-server handler {:ip "127.0.0.1" :port 0})]
-    (try
-      (is (= #{optional/root input} (set (keys (:owners before)))))
-      (is (= #{member} (set (keys (:membership before)))))
-      (is (= {:id slot :type-fn-id (ids/fn-id "core.refinements" :nullable-text) :required false} (:field before)))
-      (is (= {:value "automatic"} (:input-default (sp/read-entity storage :fn-slot member))))
-      (exercise-optional! (str "http://127.0.0.1:" (:local-port (meta stop))) handler token storage ctx router)
-      (sync!)
-      (is (= before (snapshot)))
-      (finally (stop)))))
+        before (snapshot)]
+    (is (= #{optional/root input} (set (keys (:owners before)))))
+    (is (= #{member} (set (keys (:membership before)))))
+    (is (= {:id slot :type-fn-id (ids/fn-id "core.refinements" :nullable-text) :required false} (:field before)))
+    (is (= {:value "automatic"} (:input-default (sp/read-entity storage :fn-slot member))))
+    (exercise-optional! origin handler token storage ctx app)
+    (publish!)
+    (is (= before (snapshot)))))

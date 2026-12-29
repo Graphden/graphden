@@ -30,8 +30,12 @@
 (defn exercise!
   [request origin token storage]
   (let [branch-name "mcp-structured-input-proof"
-        branch (vs/create-branch! storage branch-name)
-        target (vs/switch-branch storage (:id branch))
+        response (request origin token :post "/api/branches"
+                          {:content-type "application/json" :body (json/generate-string {:name branch-name})})
+        result (json/parse-string (:body response) true)
+        _ (is (true? (:ok result)) (pr-str result))
+        branch-id (parse-uuid (get-in result [:branch :id]))
+        target (vs/switch-branch storage branch-id)
         name "mcp-profile-config"
         created (request origin token :post "/api/entities/fn"
                          {:content-type "application/x-www-form-urlencoded"
@@ -52,7 +56,7 @@
           matches (filter #(= branch-name (:name %)) rows)]
       (is (true? (:ok result)))
       (is (= (:count result) (count rows)))
-      (is (= [(str (:id branch))] (mapv :id matches))))
+      (is (= [(str branch-id)] (mapv :id matches))))
     (let [guide (slurp (io/resource "packages/mcp/mcp/ai-context.md"))
           example (second (re-find #"(?s)```clojure\n(.*?)\n```" guide))
           id (ids/fn-id "demo.labels" :greeting)

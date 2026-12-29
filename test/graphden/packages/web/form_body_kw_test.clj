@@ -12,7 +12,8 @@
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.storage.protocol.postgres-test-helpers :as pth]
-    [graphden.test-infra.graph-harness :as gh]))
+    [graphden.test-infra.graph-harness :as gh]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (def ^:dynamic *container* nil)
@@ -21,6 +22,13 @@
 (use-fixtures :once
   (pth/create-container-fixture #'*container*)
   (gh/graph-fixture (str (ns-name *ns*))))
+
+
+(defn- parse
+  [label {:keys [request]}]
+  (let [{:keys [ctx all-name->id]} gh/*graph*]
+    (installed/execute-repeated ctx (all-name->id label) {:request 3}
+                                {:request (installed/ring-request (merge {:uri "/" :request-method :post} request))})))
 
 
 (defn- form-req
@@ -32,20 +40,20 @@
 (deftest parse-form-body-kw-produces-keyword-keys-test
   (testing "urlencoded body → KEYWORD-keyed map (so `:get {:key {:value :field}}` reads it)"
     (is (= {:subject "alice" :capability "read"}
-           (gh/exec-name :parse-form-body-kw
-                         {:request (form-req "subject=alice&capability=read")}))))
+           (parse :parse-form-body-kw
+                  {:request (form-req "subject=alice&capability=read")}))))
   (testing "the raw string variant yields STRING keys — the contrast that motivates -kw"
     (is (= {"subject" "alice" "capability" "read"}
-           (gh/exec-name :parse-form-body
-                         {:request (form-req "subject=alice&capability=read")}))))
+           (parse :parse-form-body
+                  {:request (form-req "subject=alice&capability=read")}))))
   (testing "wrong content-type → {} (guard #2), regardless of body"
     (is (= {}
-           (gh/exec-name :parse-form-body-kw
-                         {:request {:body "subject=alice"
-                                    :headers {"content-type" "text/plain"}}}))))
+           (parse :parse-form-body-kw
+                  {:request {:body "subject=alice"
+                             :headers {"content-type" "text/plain"}}}))))
   (testing "missing body → {}"
     (is (= {}
-           (gh/exec-name :parse-form-body-kw {:request {:headers {}}})))))
+           (parse :parse-form-body-kw {:request {:headers {}}})))))
 
 
 (deftest repeated-key-collapses-to-last-test
@@ -59,8 +67,8 @@
            (gh/exec-name :form-decode {:string "content=a&content=b"}))))
   (testing "and through the keyword parser too"
     (is (= {:path "x" :content "b"}
-           (gh/exec-name :parse-form-body-kw
-                         {:request (form-req "path=x&content=a&content=b")}))))
+           (parse :parse-form-body-kw
+                  {:request (form-req "path=x&content=a&content=b")}))))
   (testing "a body without any `=` decodes to {} (bare-string guard)"
     (is (= {} (gh/exec-name :form-decode {:string "justtext"}))))
   (testing "percent encoding, blank values and string keys survive graph normalization"

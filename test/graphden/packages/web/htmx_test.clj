@@ -4,11 +4,13 @@
    interactivity layer for tenant pages. Pins the composed shapes so
    renames / parent-swaps fail loudly."
   (:require
+    [clojure.edn :as edn]
+    [clojure.java.io :as io]
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.composition.interface :as fn-composition]
     [graphden.storage.protocol.postgres-test-helpers :as pth]
-    [graphden.test-infra.graph-harness :as gh]))
+    [graphden.test-infra.graph-harness :as gh]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (def ^:dynamic *container* nil)
@@ -122,90 +124,21 @@
 ;; the asset handler above proves the served body.
 
 
-;; =============================================================================
-;; Lesson 14 pins — the tutorial's fn-defs, synced VERBATIM through the
-;; real declarative sync and executed. If a vocabulary rename breaks
-;; the lesson, this fails before the lesson goes stale.
-;; =============================================================================
-
-(def ^:private lesson-26-defs
-  [{:name :clock-fragment
-    :parent :wrap-element
-    :args {:tag "p"
-           :content {:parent :to-str
-                     :args {:value {:parent :current-time-ms
-                                    :args {}}}}}}
-   {:name :clock-fragment-route
-    :parent :fragment-route
-    :args {:path "/fragments/clock"
-           :fragment :clock-fragment}}
-   {:name :clock-page-body
-    :parent :stack
-    :args {:children
-           [{:parent :heading
-             :args {:level 2 :content "Server clock"}}
-            {:parent :button
-             :args {:label "Refresh"
-                    :attrs {:parent :hx-get-attrs
-                            :args {:url "/fragments/clock"
-                                   :target "#clock-out"}}}}
-            {:parent :card
-             :args {:children ["press Refresh"]
-                    :attrs {:value {:id "clock-out"}}}}]}}
-   {:name :vote-fragment
-    :parent :wrap-element
-    :args {:tag "p"
-           :content {:parent :str
-                     :args {:parts
-                            ["you voted: "
-                             {:parent :get
-                              :args {:coll {:parent :parse-form-body
-                                            :args {:request {:as :request}}}
-                                     :key "choice"
-                                     :default "nothing"}}]}}}}
-   {:name :vote-fragment-handler
-    :lambda-params [:request]
-    :parent :html-fragment-handler
-    :args {:fragment :vote-fragment}}
-   {:name :vote-fragment-route
-    :parent :post-route
-    :args {:path "/fragments/vote"
-           :handler :vote-fragment-handler}}
-   ;; — the lesson's SSE section —
-   {:name :sse-clock-handler
-    :lambda-params [:request]
-    :parent :sse-fragment-handler
-    :args {:fragment :clock-fragment
-           :interval-ms 5000
-           :wake-on-writes true}}
-   {:name :sse-clock-route
-    :parent :get-route
-    :args {:path "/streams/clock"
-           :handler :sse-clock-handler}}
-   {:name :sse-clock-panel
-    :parent :card
-    :args {:children ["connecting…"]
-           :attrs {:parent :sse-connect-attrs
-                   :args {:url "/streams/clock"}}}}])
+(deftest tutorial-fragment-bindings-match-installed-examples
+  (let [lesson (slurp "docs/tutorial/14-htmx-fragments.md")
+        [route post stream :as samples] (mapv (comp edn/read-string second)
+                                              (re-seq #"(?s)```edn\n(.*?)\n```" lesson))
+        module (edn/read-string (slurp (io/resource "packages/app/contact-demo/fns.edn")))
+        bindings (into {} (map (juxt :name :bind)) (:fns module))]
+    (is (= 3 (count samples)))
+    (is (= route (bindings :demo-contact-clock)))
+    (is (= stream (bindings :_contact-demo-clock-handler)))
+    (is (every? #(= :value (first %)) (vals post)))
+    (is (= {:hx-post "/x" :hx-target "#t" :hx-swap "outerHTML" :hx-trigger "load"}
+           (gh/exec-name :hx-post-attrs (update-vals post second))))))
 
 
-(deftest lesson-26-defs-sync-verbatim-test
-  ;; The bootstrap ctx snapshots its compiled registry, so post-sync
-  ;; fns can't execute HERE — runtime behaviour is pinned by the
-  ;; template-level tests above (each lesson composition is those
-  ;; templates with execute-time args). What THIS pins is the lesson's
-  ;; literal EDN: names, refs, types and lambda-params all resolve
-  ;; through the real declarative sync — the paste-correctness bar.
-  (let [{:keys [storage]} gh/*graph*
-        ids (fn-composition/sync-fns-to-storage! storage lesson-26-defs)]
-    (is (every? ids [:clock-fragment :clock-fragment-route :clock-page-body
-                     :vote-fragment :vote-fragment-handler
-                     :vote-fragment-route :sse-clock-handler :sse-clock-route
-                     :sse-clock-panel])
-        "every lesson fn-def synced and got an id")))
-
-
-(deftest lesson-26-compositions-behave-test
+(deftest fragment-compositions-behave-test
   ;; The lesson's runtime claims, exercised through the SAME templates
   ;; with execute-time args (the harness path page-test uses).
   (testing "the refresh button — :button over :hx-get-attrs"
@@ -220,7 +153,8 @@
       (is (= "Refresh" label))))
   (testing "the POST-fragment form read — :parse-form-body over the ring request"
     (is (= "htmx"
-           (get (gh/exec-name :parse-form-body
-                              {:request (gh/form-req "/fragments/vote"
-                                                     "choice=htmx")})
+           (get (installed/execute-repeated
+                  (:ctx gh/*graph*) (get-in gh/*graph* [:all-name->id :parse-form-body])
+                  {:request 3}
+                  {:request (installed/ring-request (gh/form-req "/fragments/vote" "choice=htmx"))})
                 "choice")))))

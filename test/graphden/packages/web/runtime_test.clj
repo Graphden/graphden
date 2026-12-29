@@ -26,16 +26,11 @@
            (gh/exec-name :dispatch-action {:action "run-fn"})))))
 
 
-(deftest dispatch-action-passes-blank-action-through-test
-  (testing ":non-blank-text gate is type-check-time only — at runtime the blank string flows through to `:data-action`"
-    ;; The slot type `:non-blank-text` is a refinement that
-    ;; sync-time type-check uses to reject literal "" bindings,
-    ;; but the executor itself doesn't enforce refinements on
-    ;; runtime-supplied values. Documenting this here so a future
-    ;; reader doesn't mistake the absence of a runtime guard for
-    ;; a bug.
-    (is (= {:data-action ""}
-           (gh/exec-name :dispatch-action {:action ""})))))
+(deftest dispatch-action-rejects-blank-action-test
+  (let [error (try (gh/exec-name :dispatch-action {:action ""})
+                   (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+    (is (= :execution-error/type-mismatch (:type error)))
+    (is (= :refinement-mismatch (get-in error [:errors 0 :code])))))
 
 
 (deftest dispatch-action-composes-via-assoc-test

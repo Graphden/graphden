@@ -173,13 +173,13 @@
 (deftest wrap-custom-script-emits-script-hiccup-test
   (testing "<script>body</script> with no attrs (script content is raw JS)"
     (is (= [:script {} "alert('hello world')"]
-           (gh/exec-name :wrap-custom-script {:body "alert('hello world')"})))))
+           (gh/exec-name :wrap-custom-script {:content "alert('hello world')"})))))
 
 
 (deftest wrap-custom-script-accepts-empty-body-test
   (testing "empty body is valid (JS no-op); :js-source has no narrowing constraint"
     (is (= [:script {} ""]
-           (gh/exec-name :wrap-custom-script {:body ""})))))
+           (gh/exec-name :wrap-custom-script {:content ""})))))
 
 
 ;; =============================================================================
@@ -284,7 +284,7 @@
     (is (= "body { margin: 0; }"
            (gh/exec-name :custom-stylesheet {:body "body { margin: 0; }"}))))
   (testing "wrap-custom-style renders an inline <style> hiccup"
-    (let [styled (gh/exec-name :wrap-custom-style {:body ".x { color: red; }"})]
+    (let [styled (gh/exec-name :wrap-custom-style {:content ".x { color: red; }"})]
       (is (= :style (first styled)))
       (is (some #(= ".x { color: red; }" (str %)) (flatten [styled]))))))
 

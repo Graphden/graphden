@@ -466,6 +466,8 @@
         key (memo/scope-keys call)]
     (is (= [:cell :any (get-in call [:cells address])] (get-in key [scope :value])))
     (is (not= key (memo/scope-keys (assoc-in call [:cells address] (delay :another)))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (memo/scope-keys (assoc-in call [:ir :value-obligations address] [[:list :any] :jsonb]))))
     (is (false? (realized? deferred)))))
 
 

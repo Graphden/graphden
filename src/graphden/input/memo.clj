@@ -364,7 +364,8 @@
                                         (and (= :supplied op) (= :any type) (contains? supplied address)
                                              ;; Keep journals, exceptions and deferred sequences local to the call.
                                              (or (instance? clojure.lang.Atom known) (instance? Exception known)
-                                                 (= LazySeq (class known)))
+                                                 (and (= LazySeq (class known))
+                                                      (every? #{:any} (get-in ir [:value-obligations address]))))
                                              (get cells address))
                                         (and (= :supplied op) (contains? (:record-parameter-leaves ir) address)
                                              (contains? supplied address) (get cells address)

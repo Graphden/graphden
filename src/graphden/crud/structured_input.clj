@@ -417,11 +417,11 @@
 
 (defn- direct-fields
   [ctx root]
-  (let [declared (if (seq (get-in ctx [:fns root :parent-ids]))
-                   (:contract (inheritance/declared-view ctx root))
-                   (descriptor/resolve-contract ctx root))
+  (let [inherited (when (seq (get-in ctx [:fns root :parent-ids]))
+                    (inheritance/declared-view ctx root))
+        declared (or (:contract inherited) (descriptor/resolve-contract ctx root))
         owned (filter #(= root (:fn-id %)) (vals (:bindings ctx)))
-        by-address (rows/state owned)
+        by-address (rows/state (or (:bindings inherited) owned))
         aliases (for [row owned :when (and (:public-name row) (empty? (:scope-path row)))]
                   (assoc (rows/normalize row) :origin-fn-id root))
         contract (if (seq aliases)
@@ -430,7 +430,11 @@
     (letfn [(visit
               [node path names]
               (let [binding-id (:binding-id (get by-address [[root []] path]))
-                    row (own-command-row root (get-in ctx [:bindings binding-id]))]
+                    raw (get-in ctx [:bindings binding-id])
+                    ;; Inherited wires are display-only. Retain the original
+                    ;; owner for command checks and never expose its row ID.
+                    row (when (and raw (or (= root (:fn-id raw)) (:ref-fn-id raw)))
+                          (own-command-row (:fn-id raw) raw))]
                 (cond
                   (or (nil? (:type node)) (concealed-container? (:type node))) []
                   binding-id
@@ -453,8 +457,13 @@
     (source/with-snapshot
       storage
       (fn [snapshot authorize!]
-        (let [ctx (read-view/collect-declaration snapshot root authorize!)]
-          (context/call-with-types ctx #(direct-fields ctx root)))))
+        (let [ctx (read-view/collect-declaration snapshot root authorize!)
+              fields (context/call-with-types ctx #(direct-fields ctx root))
+              direct (into #{} (keep #(when (and (= root (:fn-id %)) (empty? (:scope-path %))) (:ref-fn-id %))) (vals (:bindings ctx)))
+              inherited (into #{} (comp (keep :ref-fn-id) (remove direct)) fields)]
+          (when (seq inherited)
+            (read-view/authorized-functions snapshot inherited authorize!))
+          fields)))
     (catch clojure.lang.ExceptionInfo error
       (case (:type (ex-data error))
         (:authz/forbidden :input/unresolved-contract :input/invalid-binding :input/invalid-row

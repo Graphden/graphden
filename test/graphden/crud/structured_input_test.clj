@@ -10,6 +10,7 @@
     [graphden.executor.browser-source :as source]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.inheritance :as inheritance]
     [graphden.input.read-view :as read-view]
     [graphden.packages.records.ids :as ids]))
 
@@ -342,3 +343,26 @@
           (configure ctx (assoc command :policy {:type-override-fn-id (ids/primitive-fn-id :int)}))))
     (doseq [invalid [{:required false} {:terminal "true"} {:resolver-fn-id id} {:type-override-fn-id "wrong"}]]
       (is (thrown? clojure.lang.ExceptionInfo (#'metadata/normalize-policy invalid))))))
+
+
+(deftest inherited-wires-require-authorized-targets-without-granting-edit-access
+  (let [[owner parent field target id] (repeatedly 5 random-uuid)
+        row {:id id :fn-id parent :scope-path [] :target-path [field]
+             :expression-kind "ref" :ref-fn-id target}
+        graph (context/build-context {:fns {owner {:id owner :parent-ids [parent]}}
+                                      :bindings {id row}})
+        declaration {:contract {:type {:x :text} :fields [{:id field :name :x :type :text}]}
+                     :bindings [(assoc row :fn-id owner :origin-fn-id parent)]}
+        seen (atom nil)]
+    (with-redefs [source/with-snapshot (fn [_ f] (f :snapshot identity))
+                  read-view/collect-declaration (constantly graph)
+                  inheritance/declared-view (constantly declaration)
+                  read-view/authorized-functions (fn [storage targets _]
+                                                   (reset! seen [storage targets])
+                                                   (throw (ex-info "Hidden" {:type :authz/forbidden})))]
+      (is (empty? (structured/direct-inputs :storage owner)))
+      (is (= [:snapshot #{target}] @seen))
+      (is (nil? (structured/own-command-row owner row)))
+      (with-redefs [read-view/authorized-functions (constantly {target {:id target}})]
+        (is (= [{:label "x" :target-path [field] :kind "ref" :ref-fn-id target}]
+               (structured/direct-inputs :storage owner)))))))

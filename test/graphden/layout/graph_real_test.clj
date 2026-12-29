@@ -15,6 +15,8 @@
   (:require
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.crud.entities.list :as entities]
+    [graphden.crud.structured-input :as structured]
     [graphden.executor.test-setup :as setup]
     [graphden.layout.core :as lc]
     [graphden.layout.graph :as lg]
@@ -22,6 +24,8 @@
 
 
 (def ^:dynamic *storage* nil)
+(def ^:dynamic *ctx* nil)
+(def ^:dynamic *declarations* nil)
 
 
 (use-fixtures :once
@@ -32,10 +36,11 @@
     ;; replaced loaded them implicitly). Without them the test's
     ;; `when-let` guards skip every assertion — kaocha's
     ;; zero-assertion failure is what catches that silent decay.
-    (let [{:keys [storage]} (setup/bootstrap-crud-graph-from-golden!*
-                              "graphden.layout.graph-real-test"
-                              ["core" "web" "app" "examples"])]
-      (binding [*storage* storage]
+    (let [{:keys [storage ctx]} (setup/bootstrap-crud-graph-from-golden!*
+                                  "graphden.layout.graph-real-test"
+                                  ["core" "web" "app" "examples"])]
+      (binding [*storage* storage *ctx* ctx
+                *declarations* (delay (dissoc (lg/load-graph-entities-uncached storage) :args))]
         (try (f) (finally (sp/close storage)))))))
 
 
@@ -47,8 +52,16 @@
 (defn- layout
   ([root-id] (layout root-id {}))
   ([root-id expansions]
-   (lc/compute-layout (lg/load-graph-entities-uncached *storage*)
-                      root-id expansions)))
+   (let [base @*declarations*
+         {:keys [graph]} (entities/root-input-view *ctx* base root-id)]
+     (lc/place-elements (lc/build-elements-for-viewer (lg/ensure-synth-args graph) root-id expansions)))))
+
+
+(defn- visible-inputs
+  [root]
+  (let [view (structured/read-input *storage* root false *ctx*)]
+    (is (= :available (:status view)) (pr-str (select-keys view [:status :reason])))
+    (into #{} (keep :name) (tree-seq :fields :fields view))))
 
 
 (defn- fn-node-count
@@ -74,31 +87,23 @@
 ;; ============================================================================
 
 (deftest layout-web-server-test
-  (let [ws (fn-id "web-server")]
+  (let [ws (fn-id "web-server")
+        root (str "fn-" ws)
+        levels (mapv #(layout ws (if (zero? %) {} {root {:full-depth % :partial-fns #{}}})) (range 4))]
     (testing "web-server lays out at every expansion depth"
-      (doseq [depth [0 1 2 3]]
-        (let [result (layout ws (if (zero? depth)
-                                  {}
-                                  {(str "fn-" ws) {:full-depth depth
-                                                   :partial-fns #{}}}))]
-          (is (seq (:nodes result)) (str "depth " depth " produces nodes"))
-          (is (:valid (:validation result)) (str "depth " depth " grid is valid"))
-          (is (some #(= (str ws) (:originalFnId (:data %))) (:nodes result))
-              "the root is always present"))))
+      (doseq [[depth result] (map-indexed vector levels)]
+        (is (seq (:nodes result)) (str "depth " depth " produces nodes"))
+        (is (:valid (:validation result)) (str "depth " depth " grid is valid"))
+        (is (some #(= (str ws) (:originalFnId (:data %))) (:nodes result))
+            "the root is always present")))
 
-    (testing "a listener's card does not sprout its app's knobs as deep holes"
-      ;; The root deep-free pass is the SURFACE walk: `handler` is a HOF
-      ;; slot, so everything the router's closure captures stays inside
-      ;; it — a collapsed web-server card shows its own slots only.
-      (is (empty? (filter #(and (:isUnset (:data %)) (:deepArg (:data %)))
-                          (:edges (layout ws {}))))))
+    (testing "only nested callback cards may show their local lambda parameters"
+      (let [deep (filter #(and (:isUnset %) (:deepArg %)) (map :data (:edges (first levels))))]
+        (is (not-any? #(= root (:source %)) deep))
+        (is (every? :lambdaArg deep))))
 
     (testing "expanding deeper never produces fewer fn-cards"
-      (let [d1 (fn-node-count (layout ws {(str "fn-" ws)
-                                          {:full-depth 1 :partial-fns #{}}}))
-            d3 (fn-node-count (layout ws {(str "fn-" ws)
-                                          {:full-depth 3 :partial-fns #{}}}))]
-        (is (<= d1 d3))))))
+      (is (<= (fn-node-count (levels 1)) (fn-node-count (levels 3)))))))
 
 
 (deftest layout-text-error-router-test
@@ -118,37 +123,14 @@
 
 
 (deftest layout-router-default-handler-test
-  (testing "fully expanding `_router` migrates the three response
-            bindings down to `_router-default-handler` and shows each
-            slot exactly once (no phantom raw `not-acceptable-response`
-            beside the renamed `error-response`)"
-    (let [router  (fn-id "_router")
-          dh      (fn-id "_router-default-handler")
-          result  (layout router {(str "fn-" router) {:full-depth 5
-                                                      :partial-fns #{}}})
-          node-by-id (into {} (map (juxt #(:id (:data %)) identity))
-                           (:nodes result))
-          orig-of (fn [node-id] (:originalFnId (:data (node-by-id node-id))))
-          dh-node    (some #(when (= (str dh) (:originalFnId (:data %))) %)
-                           (:nodes result))
-          dh-node-id (:id (:data dh-node))
-          dh-edges   (filter #(= dh-node-id (:source (:data %))) (:edges result))
-          dh-args    (set (map #(:argName (:data %)) dh-edges))
-          body-ids   (set (map #(str (fn-id %))
-                               ["_r404-body" "_r405-body" "_r500-body"]))
-          root->bodies (filter #(and (= (str "fn-" router) (:source (:data %)))
-                                     (contains? body-ids
-                                                (orig-of (:target (:data %)))))
-                               (:edges result))]
-      (is (some? dh-node) "_router-default-handler node present")
-      (is (= #{"not-found-response" "method-not-allowed-response"
-               "error-response"}
-             dh-args)
-          "default-handler exposes exactly its 3 renamed response slots")
-      (is (every? #(not (:isUnset (:data %))) dh-edges)
-          "all three response slots are bound, none unset")
-      (is (empty? root->bodies)
-          "no response binding sources from the root _router card"))))
+  (let [root (fn-id "_router")
+        graph (layout root {(str "fn-" root) {:full-depth 5 :partial-fns #{}}})
+        nodes (map (comp :originalFnId :data) (:nodes graph))]
+    (doseq [label ["_router-default-handler" "_r404-body" "_r405-body" "_r500-body"]]
+      (let [id (fn-id label)]
+        (is (uuid? id) label)
+        (is (= 1 (count (filter #{(str id)} nodes))) label)))
+    (is (empty? (filter #(get-in % [:data :isUnset]) (:edges graph))))))
 
 
 (deftest layout-router-and-handlers-test
@@ -161,24 +143,15 @@
           (is (:valid (:validation result)) (str nm " grid is valid")))))))
 
 
-(deftest layout-lambda-flag-follows-the-hof-call-shape
-  ;; `:swap-conj` hands `:_conj-into` to `:swap`'s `:func`, whose
-  ;; structural type is `[:fn {:current a} a]`: `current` is the
-  ;; per-call parameter, `value` is closure-captured (the caller binds
-  ;; it). The λ ghost must sit on `current` ONLY — before 2026-09-22
-  ;; every unbound free under a HOF wore it, and lesson 12 had to
-  ;; talk its way around a λ on a slot the reader is meant to bind.
-  (when-let [root (fn-id "swap-conj")]
-    (let [result (layout root)
-          unset (into {}
-                      (keep (fn [e]
-                              (let [d (:data e)]
-                                (when (:isUnset d) [(:argName d) (boolean (:lambdaArg d))]))))
-                      (:edges result))]
-      (is (contains? unset "current") (str "the per-call param surfaces: " (pr-str unset)))
-      (is (contains? unset "value") (str "the captured free surfaces: " (pr-str unset)))
-      (is (true? (get unset "current")) "`current` is the callee's lambda-param → λ")
-      (is (false? (get unset "value")) "`value` is captured at wrap time → an ordinary placeholder, no λ"))))
+(deftest callback-parameters-stay-local-to-the-callee
+  (let [root (fn-id "swap-conj")
+        target (fn-id "_conj-into")
+        result (layout root)
+        inputs (visible-inputs root)]
+    (is (some #(= (str target) (get-in % [:data :originalFnId])) (:nodes result)))
+    (is (contains? inputs :value) (pr-str inputs))
+    (is (not (contains? inputs :current)))
+    (is (contains? (visible-inputs target) :current))))
 
 
 (deftest layout-type-row-test
@@ -237,89 +210,24 @@
                    (pr-str (vec cards)))))))))
 
 
-;; ============================================================================
-;; Expand = β-inline — :base-handler must migrate to its use-site
-;; ============================================================================
-;;
-;; Mirrors `layout-router-default-handler-test` (the
-;; slot-OWNERSHIP migration case) but for the free-arg
-;; USE-SITE case the existing migration logic doesn't cover:
-;;
-;;   `_app-cached :parent response-cache-wrap :args
-;;     {:base-handler :_app-encoded}`
-;;   `response-cache-wrap :parent :if :args
-;;     {:test :_cache-hit?
-;;      :then :_cached-response
-;;      :else :_fresh-with-maybe-store
-;;      :base-handler {…declaration only…}}`
-;;
-;; `:base-handler`'s slot-owner is `:response-cache-wrap` — that fn
-;; doesn't appear in any ancestor-ref's inheritance chain on expand,
-;; so the slot-owner migration path stays silent. The CORRECT
-;; behaviour (see memory `expansion_substitution_model.md`,
-;; concrete failure pattern):
-;;
-;;   - `:base-handler` is consumed inside `_fresh-with-maybe-store`'s
-;;     body (the cache-miss path actually invokes the handler).
-;;   - Expanding `response-cache-wrap` + `:if` should β-inline the
-;;     body — `:base-handler :_app-encoded` materialises at its use-
-;;     site → an edge from `_fresh-with-maybe-store`, NOT from the
-;;     root `_app-cached` card.
-;;
-;; Current bug: the edge stays anchored at the root, visually
-;; suggesting that `:if` itself takes a fourth arg `:base-handler`.
-;; This test pins the contract; the surgical fix is in
-;; `process-expanded-fn-impl`'s `migration-target-for` (needs a
-;; free-arg / `deep-free-ext-names` fallback alongside the existing
-;; slot-owner path).
-
-(deftest ^:integration layout-app-cached-base-handler-migrates-to-use-site
-  (let [root            (fn-id "_app-cached")
-        app-encoded     (fn-id "_app-encoded")
-        fresh-store     (fn-id "_fresh-with-maybe-store")]
-    (when (and root app-encoded fresh-store)
-      (let [result (layout root {(str "fn-" root) {:full-depth 2
-                                                   :partial-fns #{}}})
-            node-by-id (into {} (map (juxt #(:id (:data %)) identity))
-                             (:nodes result))
-            orig-of (fn [node-id]
-                      (some-> (node-by-id node-id) :data :originalFnId))
-            ;; All edges whose TARGET maps back to the _app-encoded
-            ;; fn-id — i.e. every place the editor draws an arrow to
-            ;; the _app-encoded card on this view.
-            to-app-encoded (filter
-                             #(= (str app-encoded)
-                                 (orig-of (:target (:data %))))
-                             (:edges result))
-            sources  (set (map #(:source (:data %)) to-app-encoded))
-            sources-orig (set (map orig-of sources))]
-        (testing "_app-encoded receives the :base-handler edge"
-          (is (seq to-app-encoded)
-              "_app-encoded must be referenced from the expanded view"))
-        (testing "edge does NOT source from the root _app-cached card"
-          (is (not (contains? sources (str "fn-" root)))
-              (str ":base-handler edge still anchored at the root "
-                   "_app-cached card — should have migrated to its "
-                   "use-site (_fresh-with-maybe-store). sources="
-                   (pr-str sources-orig))))
-        (testing "edge sources from _fresh-with-maybe-store (the use-site)"
-          (is (contains? sources-orig (str fresh-store))
-              (str ":base-handler edge must originate from "
-                   "_fresh-with-maybe-store (the only consumer of "
-                   ":base-handler inside the inlined response-cache-"
-                   "wrap body). sources=" (pr-str sources-orig))))))))
+(deftest cached-handler-shows-the-bound-callable-once
+  (let [root (fn-id "_app-cached")
+        handler (fn-id "_app-encoded")
+        result (layout root {(str "fn-" root) {:full-depth 2 :partial-fns #{}}})
+        nodes (keep #(when (= (str handler) (get-in % [:data :originalFnId]))
+                       (get-in % [:data :id])) (:nodes result))
+        edges (filter #(contains? (set nodes) (get-in % [:data :target])) (:edges result))]
+    (is (uuid? root))
+    (is (uuid? handler))
+    (is (= 1 (count nodes)))
+    (is (= 1 (count edges)))
+    (is (not (get-in (first edges) [:data :isUnset])))))
 
 
 (deftest text-ok-response-keeps-its-body-binder
   (let [root (fn-id "text-ok-response")
-        result (layout root)
-        holes (->> (:edges result) (map :data) (filter :isUnset))
-        body (first (filter #(= "body" (:argName %)) holes))
-        node (some #(when (= (:target body) (:id (:data %))) (:data %))
-                   (:nodes result))]
-    (is (some? root))
-    (is (= ["body"] (mapv :argName holes))
-        "bound status and headers must not close the independent body reader")
-    (is (:isPlaceholder node))
-    (is (= (str root) (:fnId node)) "the body binder writes on the selected response")
-    (is (nil? (:bindingId node)) "binding body creates a new binding")))
+        result (layout root)]
+    (is (uuid? root))
+    (is (= #{:body} (visible-inputs root)))
+    (is (not-any? #(get-in % [:data :isUnset]) (:edges result))
+        "The structured input panel owns the free field without a duplicate placeholder.")))

@@ -1078,14 +1078,16 @@
     (is (= [true nil] (invoke closure {(fixture/address :root [] :root [:x]) nil} {})))))
 
 
-(deftest unsupported-input-cache-shapes-refuse-without-consuming-them
+(deftest deferred-inputs-keep-call-identity-without-consuming-them
   (let [reads (atom 0)
         definitions {:root {:input {:x :any} :return :any}}
         {:keys [closure]} (compiled definitions {:root echo})
-        value (lazy-seq (swap! reads inc) [1])
-        error (try (invoke closure {(fixture/address :root [] :root [:x]) value} {})
-                   (catch clojure.lang.ExceptionInfo e e))]
-    (is (= :opaque-input-key-required (:code (ex-data error))))
+        run #(invoke closure {(fixture/address :root [] :root [:x]) %} {})
+        first-value (lazy-seq (swap! reads inc) [1])
+        second-value (lazy-seq (swap! reads inc) [2])]
+    (is (identical? first-value (run first-value)))
+    (is (identical? second-value (run second-value)))
+    (is (= :opaque-input-key-required (rejection-code #(run {:nested first-value}))))
     (is (zero? @reads))))
 
 

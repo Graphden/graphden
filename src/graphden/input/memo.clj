@@ -406,13 +406,21 @@
               (let [key (arguments scope scope)
                     boundary (if (contains? (::request-scopes ir) scope) root-request-key invocation-key)]
                 (if boundary [boundary key] key)))]
-      (fn [scope]
-        (locking field-keys
-          (if-let [entry (find @field-keys scope)]
-            (val entry)
-            (let [key (key-for scope)]
-              (vswap! field-keys assoc scope key)
-              key)))))))
+      (fn
+        ;; A callback result can keep its frame alive after the call. Drop
+        ;; traversal indexes, never the executor's single-fire memo or the
+        ;; opaque host identities needed to reconstruct the same keys.
+        ([]
+         (locking field-keys
+           (vreset! result {})
+           (vreset! field-keys {})))
+        ([scope]
+         (locking field-keys
+           (if-let [entry (find @field-keys scope)]
+             (val entry)
+             (let [key (key-for scope)]
+               (vswap! field-keys assoc scope key)
+               key))))))))
 
 
 (defn scope-keys

@@ -198,7 +198,12 @@
           ;; pass the existing cell validator even if the predicate ignores it.
           (when-let [cell (::callback-input/entry-cell plan)]
             (deref (get-in local [:cells cell])))
-          (if parent (invoke-scope local scope ctx) (invoke-frame local scope ctx)))))))
+          (if parent
+            (try
+              (invoke-scope local scope ctx)
+              (finally
+                (when-let [release! (:input-keys local)] (release!))))
+            (invoke-frame local scope ctx)))))))
 
 
 (defn- fallback-record

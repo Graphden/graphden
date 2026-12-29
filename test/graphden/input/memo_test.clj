@@ -750,6 +750,22 @@
     (is (nil? (#'frames/opaque-callback-cells (dissoc plan :fix-step?) supplied)))))
 
 
+(deftest callback-key-rebuild-preserves-identity-after-release
+  (let [scope [(random-uuid) []]
+        address [scope [:items]]
+        model (assoc (frame {address {:op :supplied :type [:list [:map :keyword :any]]}}
+                            {scope {:items [:items]}})
+                     :supplied {address (vec (repeat 4000 {:title "entry"}))}
+                     :invocation-key (Object.))
+        reader (memo/scope-key-reader model)
+        key (reader scope)]
+    (is (identical? key (reader scope)))
+    (reader)
+    (is (not (identical? key (reader scope))))
+    (is (= key (reader scope)))
+    (is (not= key ((memo/scope-key-reader (assoc model :invocation-key (Object.))) scope)))))
+
+
 (deftest large-data-uses-only-frame-local-keys
   (let [scope [(random-uuid) []]
         address [scope [:items]]

@@ -139,6 +139,33 @@
                           :entries (mapv (partial declaration targets paths) entries)})))
 
 
+(defn relocate-declarations
+  "Copy a single EDN module to a destination namespace using the same
+   reference and type checks as a registry import. A name in a literal
+   never participates in relocation."
+  [definitions]
+  (let [source (:source-namespace (first definitions))
+        destination (:namespace (first definitions))
+        names (set (map :name definitions))
+        qualify #(if (contains? names %) (keyword source (name %)) %)
+        pairs #(mapv vec (sort-by (comp pr-str key) %))
+        wire (fn [entry]
+               (cond-> (-> entry (dissoc :source-namespace) (assoc :namespace source))
+                 (:input entry)
+                 (-> (assoc :input-format 2)
+                     (transform-types #(nominal/encode-variables
+                                         (nominal/walk-type % qualify (constantly nil) 0)))
+                     (update :bind pairs))
+                 (:configure entry) (update :configure pairs)))]
+    (when-not (and (valid-path? source) (valid-path? destination)
+                   (every? #(and (= source (:source-namespace %)) (= destination (:namespace %))
+                                 (not (contains? % :input-format))
+                                 (or (not (contains? % :bind)) (map? (:bind %)))
+                                 (or (not (contains? % :configure)) (map? (:configure %)))) definitions))
+      (reject! :mixed-registry-bundle))
+    (registry-source (mapv wire definitions) (constantly destination))))
+
+
 (defn module?
   [source]
   (instance? RegistryModule source))

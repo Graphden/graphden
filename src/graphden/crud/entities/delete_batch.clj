@@ -136,7 +136,9 @@
           ;; Keep actual decorated per-identity authorization and branch/merge
           ;; guards. A no-op/refusal after validation rolls back the WHOLE set.
           (when-not (sp/delete-entity storage :fn id)
-            (refuse! :authz/forbidden)))))
+            (refuse! :authz/forbidden)))
+        (doseq [row (vals rows)]
+          (input-refs/retire-input! storage row))))
     {:rows rows
      :result {:deleted (filterv ids (mapv :id receipts))
               :already-absent (filterv #(not (contains? ids %)) (mapv :id receipts))}}))

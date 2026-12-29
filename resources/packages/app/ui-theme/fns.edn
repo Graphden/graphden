@@ -86,6 +86,17 @@
   {:name :_ui-theme-create-source :parent :get
    :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
    :bind {:default [:value []], :coll [:ref :app.ui-theme/_anon-e3fb148c733ccce6], :key [:value :fns]}}
+  {:name :_ui-theme-source-namespace :parent :get
+   :input {:coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
+   :bind {:default [:value nil], :coll [:ref :app.ui-theme/_anon-e3fb148c733ccce6], :key [:value :namespace]}}
+  {:name :_ui-theme-source-declaration :parent :assoc
+   :lambda-params [:item]
+   :input {:item {:type [:map :keyword :any], :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:value [:ref :app.ui-theme/_ui-theme-source-namespace], :map [:project [:item]], :key [:value :source-namespace]}
+   :configure {[:map] {:type :core.refinements/keyword-map}}}
+  {:name :_ui-theme-source-declarations :parent :map
+   :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
+   :bind {:coll [:ref :app.ui-theme/_ui-theme-create-source], :func [:ref :app.ui-theme/_ui-theme-source-declaration]}}
   {:name :_ui-theme-create-definition :parent :assoc
    :lambda-params [:item]
    :input {:item {:type [:map :keyword :any], :description nil, :required false}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :destination {:type :text, :description nil, :required false}, :value {:type :any, :description "Value to write.", :required true}}
@@ -94,7 +105,7 @@
    :alias-order [:item :destination]}
   {:name :_ui-theme-create-definitions :parent :map
    :input {:func {:type [:fn {:item a} b :any :unknown], :description "Callable applied to each item; may be effectful (effects propagate).", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to map over. nil → empty seq (Clojure semantics).", :required true}}
-   :bind {:coll [:ref :app.ui-theme/_ui-theme-create-source], :func [:ref :app.ui-theme/_ui-theme-create-definition]}}
+   :bind {:coll [:ref :app.ui-theme/_ui-theme-source-declarations], :func [:ref :app.ui-theme/_ui-theme-create-definition]}}
   {:name :_ui-theme-create-sync :parent :sync-fn-defs-branch!
    :input {:branch-id {:type :uuid, :description "Target branch — never the request's own.", :required true}, :fn-defs {:type :sequence, :description "Parsed fn-def maps, exactly the fns.edn shape.", :required true}}
    :bind {:branch-id [:ref :storage.branches/current-branch-id], :fn-defs [:ref :app.ui-theme/_ui-theme-create-definitions]}

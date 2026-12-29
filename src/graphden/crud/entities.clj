@@ -273,18 +273,21 @@
         (binding [vcore/*tombstone-delete?* true]
           (if (and (= et :fn) (vcore/versioned-storage? storage))
             (writer/with-write [storage :graph]
-                               (when-let [row (sp/read-entity storage :fn id)]
-                                 (writer/assert-write-authorized! storage :fn row id)
-                                 ;; The row can change after the HTTP preflight. Recheck under
-                                 ;; the writer lock so only the atomic secret flow can delete it.
-                                 (let [[parent & others] (:parent-ids row)]
-                                   (when (and parent (empty? others)
-                                              (or (authoring/secret-field ctx parent)
-                                                  (contains? (registry/fn-ids-with-tag :secret-shape) parent)))
-                                     (throw (ex-info "Use DELETE /api/secrets for a secret function."
-                                                     {:type :graph-write/secret-delete}))))
-                                 (input-refs/assert-unused! storage #{id}))
-                               (sp/delete-entity storage :fn id))
+                               (if-let [row (sp/read-entity storage :fn id)]
+                                 (do (writer/assert-write-authorized! storage :fn row id)
+                                     ;; The row can change after the HTTP preflight. Recheck under
+                                     ;; the writer lock so only the atomic secret flow can delete it.
+                                     (let [[parent & others] (:parent-ids row)]
+                                       (when (and parent (empty? others)
+                                                  (or (authoring/secret-field ctx parent)
+                                                      (contains? (registry/fn-ids-with-tag :secret-shape) parent)))
+                                         (throw (ex-info "Use DELETE /api/secrets for a secret function."
+                                                         {:type :graph-write/secret-delete}))))
+                                     (input-refs/assert-unused! storage #{id})
+                                     (when (sp/delete-entity storage :fn id)
+                                       (input-refs/retire-input! storage row)
+                                       true))
+                                 (sp/delete-entity storage :fn id)))
             (sp/delete-entity storage et id)))
         ;; rich-types-registry entry survives the storage delete unless
         ;; we explicitly drop it. Without this the registry grows

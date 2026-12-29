@@ -81,3 +81,20 @@
         parsed (first (:entries (relocate [owner callee])))]
     (is (= '[:list item] (get-in parsed [:input :xs :type])))
     (is (= marker (get-in parsed [:input :xs :default])))))
+
+
+(deftest copied-module-preserves-literals-and-rebases-local-references
+  (let [copy #(-> % (dissoc :input-format)
+                  (assoc :source-namespace "demo" :namespace "copy")
+                  (update :bind (partial into {})))
+        caller (copy entry)
+        target (copy callee)
+        [result] (:entries (registry/relocate-declarations [caller target]))]
+    (is (= :core.logic/if (:parent result)))
+    (is (= [:ref :copy/callee] (get-in result [:bind :then])))
+    (is (= [:value :demo/callee] (get-in result [:bind :else])))
+    (doseq [changed [(dissoc caller :source-namespace)
+                     (assoc caller :namespace "other")
+                     (assoc caller :bind [])
+                     (assoc-in caller [:bind :then] [:ref :demo/missing])]]
+      (is (thrown? clojure.lang.ExceptionInfo (registry/relocate-declarations [changed target]))))))

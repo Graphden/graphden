@@ -2,7 +2,9 @@
   "Reference checks shared by individual and exact-receipt function deletion."
   (:require
     [graphden.input.authority :as authority]
+    [graphden.input.migration :as migration]
     [graphden.input.references :as references]
+    [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.versioning.storage.core :as versioned]))
@@ -34,3 +36,20 @@
   [storage ids]
   (when (referenced? storage ids)
     (throw (ex-info "A structured input still uses this function" {:type :graph-write/functions-in-use}))))
+
+
+(defn retire-input!
+  "Inside the writer, after tombstoning the owner, retire only its own
+   generated input. An inherited or shared declaration must remain live."
+  [storage {:keys [input-type-fn-id namespace-id org-id] :as owner}]
+  (when (and input-type-fn-id (= input-type-fn-id (:id (migration/input-type-record owner))))
+    (when-let [row (sp/read-entity storage :fn input-type-fn-id)]
+      (when (and (nil? (:name row)) (empty? (:parent-ids row))
+                 (= namespace-id (:namespace-id row)) (= org-id (:org-id row))
+                 (not (referenced? storage #{input-type-fn-id}))
+                 (empty? (sp/query-entities storage :slot {:type-fn-id input-type-fn-id}))
+                 (not-any? #(seq (sp/query-entities storage :fn {% input-type-fn-id}))
+                           [:return-type-fn-id :base-fn-id :element-fn-id]))
+        (writer/assert-write-authorized! storage :fn row input-type-fn-id)
+        (when-not (sp/delete-entity storage :fn input-type-fn-id)
+          (deny!))))))

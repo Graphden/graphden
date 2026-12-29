@@ -362,8 +362,9 @@
                                     (or (and (= :supplied op) (contains? supplied address) (get cells address)
                                              (= :oversized shape))
                                         (and (= :supplied op) (= :any type) (contains? supplied address)
-                                             ;; Both journals and caught exceptions belong to one invocation.
-                                             (or (instance? clojure.lang.Atom known) (instance? Exception known))
+                                             ;; Keep journals, exceptions and deferred sequences local to the call.
+                                             (or (instance? clojure.lang.Atom known) (instance? Exception known)
+                                                 (= LazySeq (class known)))
                                              (get cells address))
                                         (and (= :supplied op) (contains? (:record-parameter-leaves ir) address)
                                              (contains? supplied address) (get cells address)

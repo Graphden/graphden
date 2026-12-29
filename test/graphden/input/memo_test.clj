@@ -457,6 +457,18 @@
     (is (not-any? realized? (vals (:cells model))))))
 
 
+(deftest deferred-input-keeps-its-invocation-key-without-realizing-the-sequence
+  (let [scope [(random-uuid) []]
+        address [scope [:value]]
+        deferred (lazy-seq (throw (Exception. "forced")))
+        call (assoc (frame {address {:op :supplied :type :any}} {scope {:value [:value]}})
+                    :supplied {address deferred})
+        key (memo/scope-keys call)]
+    (is (= [:cell :any (get-in call [:cells address])] (get-in key [scope :value])))
+    (is (not= key (memo/scope-keys (assoc-in call [:cells address] (delay :another)))))
+    (is (false? (realized? deferred)))))
+
+
 (deftest deferred-list-items-use-the-invocation-cell-without-realizing-pairs
   (let [scope [(random-uuid) []]
         address [scope [:items]]

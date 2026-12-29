@@ -27,6 +27,12 @@
 ;; Page templates — :html-page-rendered / :html-page-handler / :html-page-route
 ;; =============================================================================
 
+(defn- page-route
+  [{:keys [path] :as page}]
+  (gh/exec-name :html-page-route
+                (assoc-in {:path path} [:items :item-1 :value :handler :body] (dissoc page :path))))
+
+
 (deftest html-page-rendered-returns-text-test
   (testing ":html-page-rendered returns an HTML text string with the page body inside <body>"
     (let [html (gh/exec-name :html-page-rendered
@@ -41,16 +47,16 @@
 
 (deftest html-page-handler-returns-ring-response-test
   (testing ":html-page-handler returns a Ring response — 200, text/html, body wraps the hiccup"
-    (let [handler-route (gh/exec-name :html-page-route
-                                      {:path "/x"
-                                       :title "X"
-                                       :body [:p "ok"]
-                                       :head []
-                                       :scripts []})
+    (let [handler-route (page-route
+                          {:path "/x"
+                           :title "X"
+                           :body [:p "ok"]
+                           :head []
+                           :scripts []})
           handler (get-in (second handler-route) ["get" "handler"])
           response (handler {:request-method :get :uri "/x" :headers {}})]
       (is (= 200 (:status response)))
-      (is (str/starts-with? (or (get-in response [:headers :Content-Type]) "")
+      (is (str/starts-with? (or (get-in response [:headers "Content-Type"]) "")
                             "text/html"))
       (is (str/includes? (:body response) "<p>ok</p>")
           ":body slot renders into <body>"))))
@@ -58,12 +64,12 @@
 
 (deftest html-page-route-yields-reitit-entry-test
   (testing ":html-page-route returns the [<path> {<method> {<handler>}}] tuple reitit consumes"
-    (let [entry (gh/exec-name :html-page-route
-                              {:path "/about"
-                               :title "About"
-                               :body [:div "about"]
-                               :head []
-                               :scripts []})
+    (let [entry (page-route
+                  {:path "/about"
+                   :title "About"
+                   :body [:div "about"]
+                   :head []
+                   :scripts []})
           [path by-method] (vec entry)]
       (is (= "/about" path))
       (is (contains? by-method "get"))
@@ -88,12 +94,12 @@
 
 (deftest html-page-route-with-runtime-scripts-includes-both-script-tags-test
   (testing "binding :scripts :graphden-runtime-scripts lands both <script> tags in the rendered HTML"
-    (let [route (gh/exec-name :html-page-route
-                              {:path "/x"
-                               :title "X"
-                               :body [:div "hi"]
-                               :head []
-                               :scripts (gh/exec-name :graphden-runtime-scripts {})})
+    (let [route (page-route
+                  {:path "/x"
+                   :title "X"
+                   :body [:div "hi"]
+                   :head []
+                   :scripts (gh/exec-name :graphden-runtime-scripts {})})
           handler (get-in (second route) ["get" "handler"])
           html (:body (handler {:request-method :get :uri "/x" :headers {}}))]
       (is (re-find #"<script src=\"/assets/graphden-runtime\.js\?v=[0-9a-f]+\">" html)
@@ -121,12 +127,12 @@
 
 (deftest html-page-route-with-page-head-includes-stylesheet-link-test
   (testing "binding :head :graphden-page-head lands the <link rel=stylesheet> in <head>"
-    (let [route (gh/exec-name :html-page-route
-                              {:path "/y"
-                               :title "Y"
-                               :body [:div "hi"]
-                               :head (gh/exec-name :graphden-page-head {})
-                               :scripts []})
+    (let [route (page-route
+                  {:path "/y"
+                   :title "Y"
+                   :body [:div "hi"]
+                   :head (gh/exec-name :graphden-page-head {})
+                   :scripts []})
           handler (get-in (second route) ["get" "handler"])
           html (:body (handler {:request-method :get :uri "/y" :headers {}}))]
       (is (re-find #"<head>.*<link href=\"/assets/graphden-components\.css\?v=[0-9a-f]+\" rel=\"stylesheet\""

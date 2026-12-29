@@ -81,15 +81,15 @@
     (is (= 401 (:status (get-graph-rows {"authorization" "Bearer nope"}))))))
 
 
-(deftest graph-rows-serves-the-five-tables-over-edn
+(deftest graph-rows-serves-the-four-tables-over-edn
   (let [resp (get-graph-rows {"authorization" (str "Bearer " test-auth-token)})]
     (is (= 200 (:status resp)))
     (let [rows (parse-rows resp)]
-      (testing "the bundle is exactly the five graph tables"
-        (is (= #{:fns :slots :fn-slots :bindings :list-items} (set (keys rows)))))
+      (testing "the bundle is exactly the four graph tables"
+        (is (= #{:fns :slots :fn-slots :input-bindings} (set (keys rows)))))
       (testing "it carries the platform fns a BYO executor compiles from"
         (is (some #(= "add" (:name %)) (:fns rows)))
-        (is (pos? (count (:bindings rows))))))))
+        (is (pos? (count (:input-bindings rows))))))))
 
 
 (deftest graph-rows-pins-to-the-requested-branch

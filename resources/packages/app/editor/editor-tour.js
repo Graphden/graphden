@@ -181,6 +181,7 @@ function _tourRenderStep() {
   const step = _tourStep();
   if (!lesson || !step) return;
   const { pop } = _tourEnsureEls();
+  _tourBeginResultCheck(step.check);
   const isManual = !step.check || step.check.kind === 'manual';
   let view;
   try {

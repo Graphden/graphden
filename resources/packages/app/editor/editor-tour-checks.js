@@ -166,6 +166,17 @@ function _tourCreatedGraphView(name) {
     && view.name === row.name && view['namespace-id'] === row['namespace-id'])) || null;
 }
 
+// A run submitted before a step opened may finish while that step is
+// visible. Compare the submission identity, even for equal result values.
+const _tourPriorRuns = new WeakMap();
+
+function _tourBeginResultCheck(check) {
+  if (check?.kind !== 'result-value' || !Object.hasOwn(check, 'name')) return;
+  const host = document.querySelector('.execute-popover.visible .execute-result-host');
+  if (host?.gdExecutionGeneration) _tourPriorRuns.set(check, host.gdExecutionGeneration);
+  else _tourPriorRuns.delete(check);
+}
+
 function _tourCheckPasses(check) {
   if (!check || check.kind === 'manual') return false;
   try {
@@ -453,6 +464,7 @@ function _tourCheckPasses(check) {
           const fn = _tourFnForCheck(check);
           const host = document.querySelector('.execute-popover.visible .execute-result-host');
           if (!fn || fn.id !== selectedFnId || host?.gdExecutionFnId !== fn.id) return false;
+          if (_tourPriorRuns.has(check) && _tourPriorRuns.get(check) === host.gdExecutionGeneration) return false;
         }
         const raw = document.querySelector(
           '.execute-popover.visible .execute-result-host .execute-result-raw pre');

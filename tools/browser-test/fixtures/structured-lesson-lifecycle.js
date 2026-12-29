@@ -45,9 +45,13 @@ async function bindInput(page, reach, path, title, value) {
 }
 
 async function runWithArgs(page, form, fnId, expectedArgs) {
+  // The execute response precedes result rendering. Keyboard presses on a
+  // disabled button are discarded while the previous result is loading.
+  const run = form.getByRole('button', {name: 'Run', exact: true, disabled: false});
+  await run.waitFor({state: 'visible'});
   const [response] = await Promise.all([
     page.waitForResponse(res => new URL(res.url()).pathname === '/api/execute' && res.request().method() === 'POST'),
-    form.getByRole('button', {name: 'Run', exact: true}).press('Enter'),
+    run.press('Enter'),
   ]);
   const body = response.request().postDataJSON();
   assert.equal(body['fn-id'], fnId);
@@ -456,6 +460,10 @@ async function exercise() {
     // Search and namespace rows can both display the exact same function.
     await page.locator(`#entity-list .entity-item[data-fn-id="${templateId}"]:visible`).first().click();
     await reach(lesson.extend);
+    // The title responds to selection before the editor has installed the
+    // selected subtree and enabled the root card's actions.
+    await page.waitForFunction(id => selectedFnId === id && graphTypesReady()
+      && graphRenderReady() && gdGraphEditsReady(), templateId);
 
     const template = page.locator(`.node-overlay[data-fn-name="${templateName}"] .ancestor-line[data-level="0"]`);
     await template.locator('button.more-actions-trigger').click();

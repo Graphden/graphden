@@ -33,7 +33,7 @@ function test(name, fn) {
 
 // One sandbox per case: the checks read script-scope globals, so the state
 // under test IS the context.
-function checkIn(state, check) {
+function checkIn(state, check, beforeCheck) {
   const labels = state.edgeLabels || [];
   const domHits = state.dom || {};
   // `state.overlays` — canvas cards by fn name: `{name: [nodeId, …]}`, each
@@ -78,6 +78,7 @@ function checkIn(state, check) {
     },
   });
   vm.runInContext(source, ctx);
+  beforeCheck?.(ctx);
   return ctx._tourCheckPasses(check);
 }
 
@@ -545,6 +546,13 @@ test('a named result-value requires the selected execution and compares record f
   const state = {selectedFnId: fn.id, lookups: {fnMap: new Map([[fn.id, fn]])},
     dom: {[pane]: true, [host]: {gdExecutionFnId: fn.id},
       [raw]: {textContent: '{"profile":{"ids":["42","7"],"name":"Ada"}}'}}};
+  state.dom[host].gdExecutionGeneration = {};
+  assert(!checkIn(state, check, ctx => ctx._tourBeginResultCheck(check)),
+    'the previous run cannot complete a later step with an identical result');
+  assert(checkIn(state, check, ctx => {
+    ctx._tourBeginResultCheck(check);
+    state.dom[host].gdExecutionGeneration = {};
+  }), 'a fresh run can produce the same result');
   assert(checkIn(state, check), 'field order has no effect on record equality');
   assert(!checkIn({...state, selectedFnId: 'other'}, check), 'selection must match the named function');
   state.dom[host].gdExecutionFnId = 'other';

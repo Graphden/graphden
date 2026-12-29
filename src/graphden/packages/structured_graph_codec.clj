@@ -179,26 +179,6 @@
             (map binding-record (concat (by-owner builder) operands)))))
 
 
-(defn- recover-operands
-  "Reconstruct projections only when the adapter and its argument replay
-   exactly. A regular reference to the same native function stays a ref."
-  [{:keys [owner contract bindings]} records]
-  (let [children (into {}
-                       (keep (fn [{:keys [id fn-id ref-fn-id]}]
-                               (when (and (= owner fn-id) (= lists/concat-operand ref-fn-id))
-                                 (when-let [child (bindings (migration/derived-id :public-html-operand id))]
-                                   [id (binding-record child)])))) records)
-        original (mapv (fn [{:keys [id scope-path target-path] :as row}]
-                         (if-let [child (children id)]
-                           (assoc child :id id :scope-path scope-path :target-path target-path)
-                           row)) records)
-        installed (into records (vals children))
-        order #(sort-by (juxt :kind :id) %)]
-    (when-not (migration/same-edn? (order installed) (order (lists/expand-public-operands original owner contract)))
-      (reject! :list-declaration-mismatch))
-    [original installed]))
-
-
 (defn- list-chain
   "Each continuation belongs to an ancestor in the same single-parent
    lineage. Replaying all rows proves the tail addresses and any seal."
@@ -213,21 +193,19 @@
                              (let [receipt (get-in fns [(:ref-fn-id entry) :constraint])]
                                (and (vector? receipt) (= 8 (count receipt))))) edges))
       (reject! :unsupported-export-list))
-    (let [[records installed] (recover-operands ctx (vec (mapcat (partial list-rows ctx) edges)))
+    (let [records (vec (mapcat (partial list-rows ctx) edges))
           chain (lists/recover-chain contributors target field type-names records)]
-      (assoc chain :records installed))))
+      (assoc chain :records records))))
 
 
 (defn- migrated-target?
-  [fields {:keys [target-id return-id list-type nominal-element? element-id]} {:keys [id name type required]}]
+  [fields {:keys [target-id return-id list-type nominal-element?]} {:keys [id name type required]}]
   (let [old (fields target-id)]
     (and (= return-id (ids/primitive-fn-id :sequence) (:type-fn-id old))
          (true? (:required old)) (false? required) (= name (keyword (:name old)))
          (or (and (= id (migration/derived-id :paired-list-port target-id))
                   (= type [:union :null list-type]))
-             (and (= id (migration/derived-id :public-html-field target-id))
-                  (= type :any)
-                  nominal-element? (= element-id (ids/fn-id "web.html" :hiccup-node)))))))
+             (and (uuid? id) (not= id target-id) nominal-element? (= type :any))))))
 
 
 (defn- partial-list-item
@@ -308,9 +286,15 @@
 
 
 (defn- scoped-list-target?
-  [row origin]
+  [{:keys [fields]} row origin]
   (and (seq (:scope-path row)) origin
-       (= (:target-path row) [(migration/derived-id :public-html-field (:target-id origin))])))
+       (= (:id row) (:binding-id origin))
+       (= (:fn-id row) (:owner-id origin))
+       (= 1 (count (:target-path row)))
+       (or (= (:target-path row) [(:target-id origin)])
+           (let [source (fields (:target-id origin))
+                 target (fields (first (:target-path row)))]
+             (and (true? (:required source)) (false? (:required target)) (= (:name source) (:name target)))))))
 
 
 (defn- list-uses
@@ -319,7 +303,7 @@
     (fn [uses {:keys [ref-fn-id scope-path target-path] :as row}]
       (if-let [origin (and ref-fn-id (receipt/parsed-origin ctx (get-in fns [ref-fn-id :constraint])))]
         (let [path (if (empty? scope-path) target-path [(:target-id origin)])]
-          (if (and (not (scoped-list-target? row origin)) (or (empty? scope-path) (not= path target-path)))
+          (if (and (not (scoped-list-target? ctx row origin)) (or (empty? scope-path) (not= path target-path)))
             (do
               (when (contains? uses path) (reject! :unsupported-export-list))
               (assoc uses path (if-let [item (partial-list-item ctx origin)]
@@ -333,14 +317,14 @@
 (defn- verify-lists!
   "Module syntax infers a new list identity. The installed receipt also
    records the original edge UUID and the rich list type erased by its FK."
-  [uses parsed contract]
+  [uses parsed]
   (when-not (= (set (keys uses)) (set (keys (:list-builders parsed))))
     (reject! :export-list-drift))
   (doseq [[path {:keys [records field type-names archive]}] uses]
     (let [fragments (get-in parsed [:list-builders path :fragments])
           {:keys [binding-id owner-id]} (peek fragments)
           generated (lists/materialize-chain fragments field type-names)
-          regenerated (cond-> (lists/expand-public-operands generated owner-id contract)
+          regenerated (cond-> generated
                         archive (lists/retarget-edge owner-id binding-id (:slot archive) (first path)))
           ordered #(sort-by (juxt :kind :id) %)]
       (when-not (migration/same-edn? (ordered records) (ordered regenerated))
@@ -646,12 +630,12 @@
    {:keys [expression-kind scope-path target-path projection-scope-path projection-path ref-fn-id value type-override-fn-id] :as row}]
   (let [{path :public-path :keys [edges field-owner] :as target} (occurrence ctx scope-path target-path)
         origin (when ref-fn-id (receipt/parsed-origin ctx (get-in ctx [:fns ref-fn-id :constraint])))
-        list-proof (when (scoped-list-target? row origin)
+        list-proof (when (scoped-list-target? ctx row origin)
                      (let [child (call-contract ctx field-owner target-path)
                            usage (list-use (assoc ctx :contract child) (assoc row :scope-path []) origin)]
                        (when-not (and (empty? (:history usage)) (every? #(= :ref (first %)) (get-in usage [:form 1 :items])))
                          (reject! :unsupported-export-list))
-                       (assoc usage :target-id (:target-id origin))))
+                       (assoc usage :target-id (:target-id origin) :active-target (first target-path))))
         donor (when (seq projection-scope-path) (occurrence ctx projection-scope-path projection-path))
         nested? (boolean (next edges))
         expression (case expression-kind
@@ -770,7 +754,7 @@
     (when-not (migration/same-edn? source emitted) (reject! :export-source-drift))
     (when-not (migration/same-edn? (:binding-domains context) (:binding-domains actual))
       (reject! :export-binding-drift))
-    (verify-lists! uses actual (:contract context))
+    (verify-lists! uses actual)
     (let [records (filterv #(and (= :input-binding (:kind %)) (= (:fn-id context) (:fn-id %))) (:records parsed))]
       (same-bindings! owned records)
       records)))

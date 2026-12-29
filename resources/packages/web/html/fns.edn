@@ -323,8 +323,9 @@
   {:name :_html-head-children
    :description "Full head children — base elements (charset/viewport/title) followed by the user-supplied head-elements list."
    :parent :concat
-   :input {:colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}, :head {:type :any, :description nil, :required false, :default nil}}
-   :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.html/_html-head-base] [:project [:head] {:description "Additional `<head>` hiccup elements.", :required false}]]}]}}
+   :input {:colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}, :head {:type :any, :description "Additional `<head>` hiccup elements.", :required false, :default nil}}
+   :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.html/_html-head-base] [:ref :core.collections/concat-operand]]}]
+          [:colls :item-1 :value] [:project [:head]]}}
 
   {:name :_html-body-children-head
    :description "Single-element list wrapping the user's `:body` — head of the `<body>` children sequence so scripts concat after it. The whole assembled page is normalised at the top via `:html-page` so we don't need a per-body normalize step here."
@@ -335,8 +336,9 @@
   {:name :_html-body-children
    :description "Full `<body>` children — the normalized body element followed by the user-supplied scripts list."
    :parent :concat
-   :input {:scripts {:type :any, :description nil, :required false, :default nil}, :colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}}
-   :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.html/_html-body-children-head] [:project [:scripts] {:description "`<script>` hiccup elements appended at end of body.", :required false}]]}]}}
+   :input {:scripts {:type :any, :description "`<script>` hiccup elements appended at end of body.", :required false, :default nil}, :colls {:type [:list [:list :any]], :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref.", :required true}}
+   :bind {:colls [:list-builder {:tail :append-only, :items [[:ref :web.html/_html-body-children-head] [:ref :core.collections/concat-operand]]}]
+          [:colls :item-1 :value] [:project [:scripts]]}}
 
   {:name :_html-doc-attrs
    :description "{:lang \"en\"} attrs map for the `<html>` root."

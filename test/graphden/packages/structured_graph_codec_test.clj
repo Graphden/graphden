@@ -1639,14 +1639,14 @@
 (deftest scoped-list-input-replays-the-original-positions
   (let [origin (builder/origin source field)
         edge (:binding-id origin)
-        slot (migration/derived-id :public-html-field field)
+        slot (random-uuid)
         form [:list-builder {:tail :append-only :items [[:ref :target]]}]
         names {:target root}
         descriptor {:type [:list :any] :type-id (ids/primitive-fn-id :sequence)}
         fragment (merge origin (builder/parse-fragment edge form names source) {:explicit-binding? true})
         records (lists/retarget-edge (lists/materialize-chain [fragment] descriptor {}) source edge field slot)
         certificate {:row {:id edge :ref-fn-id (:builder-id origin) :target-path [slot]}
-                     :scoped-list {:field descriptor :target-id field :form form :records records :type-names {}}}
+                     :scoped-list {:field descriptor :active-target slot :target-id field :form form :records records :type-names {}}}
         parse #(#'scoped/scoped-list-records {:fn-id source :name->id names ::scoped/installed-contract identity} % [:page :head] form)]
     (is (= (dec (count records)) (count (parse certificate))))
     (doseq [changed [(assoc-in certificate [:row :target-path] [field])

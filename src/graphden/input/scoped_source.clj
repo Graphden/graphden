@@ -175,7 +175,8 @@
         fragment (merge origin {:explicit-binding? true} (builder/parse-fragment edge form name->id fn-id))
         order #(sort-by (juxt :kind :id) %)]
     (when-not (and (::installed-contract ctx) (= edge (:binding-id origin)) (= (:ref-fn-id row) (:builder-id origin))
-                   (= [(migration/derived-id :public-html-field target-id)] (:target-path row))
+                   (uuid? (:active-target scoped-list))
+                   (= [(:active-target scoped-list)] (:target-path row))
                    (every? #(= :ref (:kind %)) (:items fragment))
                    (migration/same-edn? form (:form scoped-list)))
       (reject! :scoped-origin-mismatch path))

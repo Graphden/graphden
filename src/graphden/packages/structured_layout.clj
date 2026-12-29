@@ -7,7 +7,6 @@
     [graphden.input.artifact-edn :as artifact]
     [graphden.input.context :as context]
     [graphden.input.list-constructor-receipt :as receipt]
-    [graphden.input.list-records :as lists]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
     [graphden.input.staged-module :as staged]
@@ -110,26 +109,17 @@
         (get (:items spec) (parse-long n))))))
 
 
-(def ^:private adapter-marker (Object.))
-
-
 (defn- expression
   [{:keys [constructors edges locations] :as index} {:keys [id fn-id scope-path target-path] :as row}]
   (let [port (label index (first target-path))
-        parent (edges (peek scope-path))
-        adapter (locations (peek scope-path))]
+        parent (edges (peek scope-path))]
     (cond
       (:public-root row)
       (let [path (conj (mapv #(label index (first (get-in locations [% :target-path]))) scope-path) port)]
         (get-in index [:definitions fn-id :public-names path]))
       (edges id) (source-form index row)
       (constructors fn-id) (item-form index (constructors fn-id) port)
-      (and parent (= fn-id (:owner-id parent)))
-      (let [form (item-form index parent port)]
-        (if (and (= :project (first form)) (locations (migration/derived-id :public-html-operand id)))
-          adapter-marker form))
-      (and adapter (= id (migration/derived-id :public-html-operand (:id adapter))))
-      (item-form index (edges (peek (:scope-path adapter))) (label index (first (:target-path adapter))))
+      (and parent (= fn-id (:owner-id parent))) (item-form index parent port)
       :else (source-form index row))))
 
 
@@ -144,7 +134,6 @@
       (cond
         (not occupied?)
         base
-        (identical? form adapter-marker) (assoc base :expression-kind "ref" :ref-fn-id lists/concat-operand)
         :else (case op
                 :value (assoc base :expression-kind "value" :value-present true :value value)
                 :project (assoc base :expression-kind "projection")

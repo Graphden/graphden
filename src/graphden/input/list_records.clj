@@ -188,33 +188,6 @@
     (assoc (builder/link-fragments fragments) :fragments fragments)))
 
 
-(def concat-operand (ids/fn-id "core.collections" :concat-operand))
-
-
-(defn expand-public-operands
-  "Optional HTML inputs feed concat through a native adapter. Its argument
-   keeps the projection and policy, under a deterministic child address."
-  [records owner contract]
-  (let [concat-field (ids/slot-id (ids/fn-id "core.collections" :concat) :colls)
-        use-id (ids/binding-id owner concat-field)
-        ports (into #{} (keep (fn [{:keys [id name type required]}]
-                                (when (and (= :any type) (false? required)
-                                           (= id (migration/derived-id :public-html-field (ids/slot-id owner name))))
-                                  id))) (:fields contract))]
-    (if (empty? ports)
-      records
-      (into []
-            (mapcat (fn [{:keys [id fn-id expression-kind projection-path scope-path] :as row}]
-                      (if (and (= owner fn-id) (= "projection" expression-kind) (= [use-id] scope-path)
-                               (= 1 (count projection-path)) (contains? ports (first projection-path)))
-                        [(-> row (dissoc :projection-path :projection-scope-path)
-                             (assoc :expression-kind "ref" :ref-fn-id concat-operand))
-                         (assoc row :id (migration/derived-id :public-html-operand id)
-                                :scope-path (conj scope-path id) :target-path [(ids/slot-id concat-operand :value)])]
-                        [row])))
-            records))))
-
-
 (defn retarget-edge
   "Move only the outer reference of a single migrated constructor.
    Operands and the constructor receipt retain their original identities."
@@ -250,7 +223,7 @@
         (reject! :positional-list-field-mismatch))
       (assoc (recover-chain (mapv :owner-id fragments) original-target descriptor names records)
              :field descriptor
-             :records (cond-> (expand-public-operands records fn-id contract) archive (retarget-edge fn-id (:binding-id origin) original-target target))))))
+             :records (cond-> records archive (retarget-edge fn-id (:binding-id origin) original-target target))))))
 
 
 (defn parse-contribution

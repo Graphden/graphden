@@ -4,7 +4,6 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.list-records :as list-records]
-    [graphden.input.migration :as migration]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -186,25 +185,6 @@
     (is (= :list-fragment-mismatch (reason #(reread (assoc-in contract [:fields 0 :id] target)))))
     (doseq [changed [{:fields []} (update contract :fields conj {:name :title :id target})]]
       (is (= :positional-list-field-mismatch (reason #(read-form changed)))))))
-
-
-(deftest optional-html-operands-preserve-the-projection-under-the-adapter
-  (let [owner (random-uuid)
-        field (migration/derived-id :public-html-field (ids/slot-id owner :head))
-        contract {:fields [{:id field :name :head :type :any :required false}]}
-        edge (ids/binding-id owner (ids/slot-id (ids/fn-id "core.collections" :concat) :colls))
-        item {:kind :input-binding :id (ids/binding-list-item-id edge 1) :fn-id owner
-              :target-path [(random-uuid)] :scope-path [edge] :value-present false
-              :expression-kind "projection" :projection-path [field] :projection-scope-path [] :required false}
-        [ref child] (list-records/expand-public-operands [item] owner contract)]
-    (let [unrelated (assoc item :scope-path [(random-uuid)])]
-      (is (= [unrelated] (list-records/expand-public-operands [unrelated] owner contract))))
-    (is (= (:id item) (:id ref)))
-    (is (= list-records/concat-operand (:ref-fn-id ref)))
-    (is (= [edge (:id item)] (:scope-path child)))
-    (is (= [field] (:projection-path child)))
-    (is (= (migration/derived-id :public-html-operand (:id item)) (:id child)))
-    (is (= [item] (list-records/expand-public-operands [item] owner (assoc-in contract [:fields 0 :id] edge))))))
 
 
 (deftest typed-list-references-require-an-exact-qualified-type-identity

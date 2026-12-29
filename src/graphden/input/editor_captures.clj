@@ -73,19 +73,30 @@
                 [fn-id slot-id]))))
 
 
+(defn- positions
+  "Persist the same order irrespective of query or source traversal order."
+  [slots]
+  (let [ordered (sort slots)]
+    (when-not (= (count ordered) (count (set ordered))) (reject!))
+    (zipmap ordered (range))))
+
+
 (defn links
   [owners groups external]
   (let [fields (into #{} (keep #(when (:source-slot-id %) (:id %))) (:slot groups))
         origins (into {} (map (juxt :slot-id :fn-id)) (:fn-slot groups))
-        by-owner (group-by :fn-id (:fn-slot groups))]
-    (for [{:keys [id fn-id slot-id ref-fn-id value-present]} (:binding groups)
-          :when (or (and (fields slot-id) (not= fn-id (origins slot-id)))
-                    (and (contains? external [fn-id slot-id]) (not (fields slot-id)) (empty? (by-owner fn-id))))
-          :let [owner (owners fn-id)]]
-      (do (when-not (and owner (or (contains? external [fn-id slot-id]) (owners (origins slot-id))) (or ref-fn-id value-present)
-                         (= id (ids/binding-id fn-id slot-id)) (empty? (by-owner fn-id)))
-            (reject!))
-          (member owner slot-id 0)))))
+        by-owner (group-by :fn-id (:fn-slot groups))
+        selected (for [{:keys [id fn-id slot-id ref-fn-id value-present]} (:binding groups)
+                       :when (or (and (fields slot-id) (not= fn-id (origins slot-id)))
+                                 (and (contains? external [fn-id slot-id]) (not (fields slot-id)) (empty? (by-owner fn-id))))]
+                   (do
+                     (when-not (and (owners fn-id) (or (contains? external [fn-id slot-id]) (owners (origins slot-id)))
+                                    (or ref-fn-id value-present) (= id (ids/binding-id fn-id slot-id)) (empty? (by-owner fn-id)))
+                       (reject!))
+                     [fn-id slot-id]))]
+    (for [[owner claims] (group-by first selected)
+          [slot position] (positions (map second claims))]
+      (member (owners owner) slot position))))
 
 
 (defn projected-members
@@ -96,8 +107,8 @@
     (when (seq shared)
       (let [ids (set (map :slot-id shared))
             fields (into {} (map (juxt :id identity)) (read! :slot ids))
-            edges (into {} (map (juxt :id identity)) inputs)]
-        (when-not (= (count shared) (count (set (map :fn-id shared)))) (reject!))
+            edges (into {} (map (juxt :id identity)) inputs)
+            order (update-vals (group-by :fn-id shared) #(positions (map :slot-id %)))]
         (doseq [{:keys [fn-id slot-id] :as link} shared
                 :let [owner (owners (by-type fn-id))
                       edge (edges (ids/binding-id (:id owner) slot-id))]]
@@ -105,7 +116,7 @@
                          (= (:id owner) (:fn-id edge)) (= [slot-id] (:target-path edge))
                          (#{"value" "ref"} (:expression-kind edge))
                          (not-any? #(= fn-id (:fn-id %)) direct)
-                         (= (member owner slot-id 0)
+                         (= (member owner slot-id (get-in order [fn-id slot-id]))
                             (assoc (into {} (remove (comp nil? val)) (dissoc link :author-id :author-label)) :kind :fn-slot)))
             (reject!)))))
     (mapv #(update % :fn-id by-type) direct)))

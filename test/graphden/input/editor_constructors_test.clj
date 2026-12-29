@@ -312,3 +312,23 @@
           catalog (constructors/native-constructors implementations)]
       (is (= {:reference 1 :lists 3} (frequencies (map :kind (vals catalog)))))
       (is (= 4 (count (constructors/native-list-fields implementations)))))))
+
+
+(deftest shared-captures-preserve-all-bound-fields-in-stable-order
+  (let [owner (random-uuid)
+        input (random-uuid)
+        owners {owner {:id owner :input-type-fn-id input}}
+        slots (sort [(random-uuid) (random-uuid)])
+        claims (mapv (fn [id] {:id (ids/binding-id owner id) :fn-id owner :slot-id id :value-present true}) slots)
+        external (set (map #(vector owner %) slots))
+        links #(vec (captures/links owners {:binding %} external))
+        stored (links claims)
+        edges (mapv #(assoc % :expression-kind "value" :target-path [(:slot-id %)]) claims)
+        project #(captures/projected-members owners {input owner} %1 %2
+                                             (fn [_ ids] (map (fn [id] {:id id :source-slot-id (random-uuid)}) ids)))]
+    (is (= stored (links (reverse claims))))
+    (is (= [0 1] (mapv :position (sort-by :slot-id stored))))
+    (is (= [] (project edges (reverse stored))))
+    (is (thrown? clojure.lang.ExceptionInfo (project (pop edges) stored)))
+    (is (thrown? clojure.lang.ExceptionInfo (project edges (assoc-in stored [1 :position] 0))))
+    (is (thrown? clojure.lang.ExceptionInfo (project edges (conj stored (first stored)))))))

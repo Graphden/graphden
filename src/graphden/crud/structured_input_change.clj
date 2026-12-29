@@ -141,6 +141,14 @@
     owner))
 
 
+(defn edit-in-transaction!
+  "Apply one edit under the importing writer's existing binding lock. The
+   enclosing transaction owns publication and rollback of all edited owners."
+  [ctx storage request]
+  (let [command (normalize-command :edit :preview request)]
+    (apply-plan! ctx storage :edit command)))
+
+
 (defn- retarget!
   [ctx storage {:keys [from] :as candidate}]
   (let [command (normalize-command :edit :preview (dissoc candidate :from))

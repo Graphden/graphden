@@ -149,6 +149,20 @@
         (is (empty? (:created-namespaces (meta retry))))
         (is (= ["Ada"] (mapv :value (sp/query-entities storage :input-binding {:fn-id bound}))))
         (is (empty? (sp/query-entities storage :input-binding {:fn-id free})))))
+    (testing "a graph update edits an existing binding without replacing its identity"
+      (let [current #(first (sp/query-entities storage :input-binding {:fn-id bound}))
+            before (current)
+            edited (assoc-in graph [1 :bind :profile :name] [:value "Bea"])
+            version #(resolution/resolve-version-ids (vs/unwrap storage) :input-binding [(:id before)] (vs/current-branch-id storage))]
+        (is (= #{bound free} (preflight edited)))
+        (is (= before (current)))
+        (is (= [label bound free] (install edited)))
+        (is (= [(:id before) "Bea"] ((juxt :id :value) (current))))
+        (let [after (version)]
+          (is (= [label bound free] (install edited)))
+          (is (= after (version)))
+          (is (thrown? clojure.lang.ExceptionInfo (install (assoc-in edited [1 :bind] {}))))
+          (is (= after (version))))))
     (testing "a type name claimed after preflight cannot trigger adoption or a duplicate"
       (let [next-graph (assoc-in graph [0 :name] :other)
             fresh (ids/fn-id "archive" :other)]

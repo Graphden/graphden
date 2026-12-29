@@ -2,7 +2,8 @@
   "Authenticated V2 bundle creation using the same Extend and input commands
    as the editor. Registry packages admit verified installed references, checked partial bindings and
    scalar literals on direct children of package primitives. Whole graphs carry checked
-   references and local input names. Replaying a different body is an error."
+   references and local input names. A graph may edit a matching binding.
+   Registry installs require an identical body."
   (:require
     [clojure.string :as str]
     [graphden.crud.structured-authoring :as authoring]
@@ -311,10 +312,15 @@
     (create-literal! storage row)))
 
 
+(defn- expression-matches?
+  [row current]
+  (and current (migration/same-edn? row (select-keys current (keys row)))))
+
+
 (defn- body-matches?
-  "Check every authored field against its exact stored identity and value.
-   A changed, missing or extra field makes the whole declaration incomplete."
-  [ctx frozen child expected actual]
+  "Graph preflight can admit edits at existing addresses. Registry installs
+   and the final postimage check also require each exact expression."
+  [ctx frozen child expected actual allow-edits?]
   (let [id (:id child)
         stored (get-in frozen [:fns id])]
     (and (= child (select-keys stored (keys child)))
@@ -327,7 +333,10 @@
                               (and raw (= row (select-keys (rows/normalize raw) (keys row)))
                                    (named-field? frozen graph row))
                               (let [current (structured/own-command-row id raw)]
-                                (and (= row (select-keys current (keys row)))
+                                (and (if allow-edits?
+                                       (let [address [:id :fn-id :scope-path :target-path]]
+                                         (and current (= (select-keys row address) (select-keys current address))))
+                                       (expression-matches? row current))
                                      (structured/editable-binding? frozen graph (:id row)))))))
                         expected))))))
 
@@ -345,9 +354,10 @@
 
 (defn- complete?
   ([ctx storage definitions owners path]
-   (complete? ctx storage definitions owners path registry-binding-row))
-  ([ctx storage definitions owners path binding-row]
-   (let [;; An installed alias without overrides has no local expression to
+   (complete? ctx storage definitions owners path false))
+  ([ctx storage definitions owners path graph?]
+   (let [binding-row (if graph? graph-binding-row registry-binding-row)
+         ;; An installed alias without overrides has no local expression to
          ;; compile. Its parent was verified by export-reference-subset.
          {aliases true bodies false} (group-by #(boolean (and (:installed-alias? %) (empty? (:bindings %)) (empty? (:names %)))) definitions)
          ids (mapv :fn-id bodies)
@@ -370,7 +380,7 @@
                            (or (not (:installed-alias? definition))
                                (and (plain-alias? (get owners fn-id)) (empty? (get-in frozen [:members fn-id]))))
                            (body-matches? ctx (view/collect-frozen fn-id indexed) (child-row namespace-id definition)
-                                          (into (if (:installed-alias? definition) bindings (mapv binding-row bindings)) names) (get by-owner fn-id)))))
+                                          (into (if (:installed-alias? definition) bindings (mapv binding-row bindings)) names) (get by-owner fn-id) graph?))))
                   bodies)))))
 
 
@@ -449,20 +459,38 @@
              :body-present (boolean (and all? (complete? ctx storage definitions owners (:namespace source))))}))))))
 
 
+(defn- edit-graph-bindings!
+  [ctx storage owner expected]
+  (let [frozen (bind/writable-context storage owner)]
+    (doseq [{:keys [id ref-fn-id value] :as row} expected
+            :let [current (structured/own-command-row owner (get-in frozen [:bindings id]))]
+            :when (not (expression-matches? row current))]
+      (when-not (and current (= (:target-path current) (:target-path row))
+                     (= (:scope-path current) (:scope-path row)))
+        (reject! :body-mismatch))
+      (change/edit-in-transaction! ctx storage
+                                   (merge {:fn-id owner :binding-id id}
+                                          (if ref-fn-id
+                                            {:ref-fn-id ref-fn-id}
+                                            {:value-format "tagged" :value (wire/encode-input-value value)}))))))
+
+
 (defn- install-definition!
   ([ctx storage namespace-id definition]
    (install-definition! ctx storage namespace-id definition false))
   ([ctx storage namespace-id {:keys [fn-id bindings names contract] :as definition} graph?]
    (let [child (child-row namespace-id definition)
          expected (mapv (if graph? graph-binding-row registry-binding-row) bindings)]
-     (when-not (sp/read-entity storage :fn fn-id)
-       (when-not (authoring/create! ctx storage (dissoc child :input-type-fn-id)) (reject! :creation-refused))
-       (doseq [row expected]
-         (create-graph-binding! ctx storage contract row))
-       (doseq [row names] (create-binding! storage :rename row)))
+     (if (sp/read-entity storage :fn fn-id)
+       (when (and graph? (seq expected)) (edit-graph-bindings! ctx storage fn-id expected))
+       (do
+         (when-not (authoring/create! ctx storage (dissoc child :input-type-fn-id)) (reject! :creation-refused))
+         (doseq [row expected]
+           (create-graph-binding! ctx storage contract row))
+         (doseq [row names] (create-binding! storage :rename row))))
      (let [frozen (bind/writable-context storage fn-id)
            actual (filter #(= fn-id (:fn-id %)) (vals (:bindings frozen)))]
-       (when-not (body-matches? ctx frozen child (into expected names) actual)
+       (when-not (body-matches? ctx frozen child (into expected names) actual false)
          (reject! :body-mismatch)))
      fn-id)))
 
@@ -594,7 +622,7 @@
             :when (nil? ref-fn-id)]
       (validator/validate! (:type (descriptor/node-at contract target-path)) value))
     (when (and (seq owners)
-               (not (complete? ctx storage (filterv #(contains? owners (:fn-id %)) definitions) owners path graph-binding-row)))
+               (not (complete? ctx storage (filterv #(contains? owners (:fn-id %)) definitions) owners path true)))
       (reject! :body-mismatch))
     definitions))
 

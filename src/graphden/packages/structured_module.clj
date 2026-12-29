@@ -7,6 +7,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.format :as format]
     [graphden.input.inheritance :as inheritance]
+    [graphden.input.list-builder :as builder]
     [graphden.input.list-records :as lists]
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
@@ -684,6 +685,27 @@
     (or (local owner) (when (and child (empty? more)) (local child)))))
 
 
+(defn- scoped-sequence
+  "Build a list on an unoccupied sequence field of an inherited call.
+   Keep the constructor declarations local and move only the outer edge."
+  [graph ctx {[[owner prefix] [target]] :address :as route} form]
+  (let [caller (:field-owner route)
+        field (or (descriptor/find-node ((::contract graph) caller) [target])
+                  (descriptor/node-at ((::inherited graph) caller) [target]))
+        origin (builder/origin owner target)
+        fragment (merge origin {:explicit-binding? true}
+                        (builder/parse-fragment (:binding-id origin) form (:name->id ctx) owner))
+        output {:type [:list :any] :type-id (ids/primitive-fn-id :sequence)}]
+    (when-not (and (= (:type-id output) (:type-id field))
+                   (#{:sequence [:list :any]} (:type field))
+                   (every? #(= :ref (:kind %)) (:items fragment)))
+      (reject! :unverified-scoped-input))
+    (let [[edge :as records] (lists/materialize-chain [fragment] output {})]
+      (assoc route :row (rows/normalize (assoc edge :scope-path prefix))
+             :scoped-list {:field output :target-id target :active-target target :form form
+                           :records records :type-names {}}))))
+
+
 (defn- scoped-route
   [graph {:keys [fn-id contract scope] :as ctx} path form]
   (let [[tag payload] (when (vector? form) form)
@@ -691,6 +713,7 @@
     (when-not (and (vector? form) (= 2 (count form))) (reject! :invalid-derived-scope))
     (let [row {:kind :input-binding :id (reduce ids/binding-id owner (concat prefix target)) :fn-id owner :scope-path prefix :target-path target :value-present false}]
       (case tag
+        :list-builder (scoped-sequence graph ctx route form)
         :project
         (if (and (vector? payload) (next payload))
           (callback-projection graph route row payload)

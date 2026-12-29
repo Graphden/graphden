@@ -5,18 +5,17 @@
 
    Pins the contract SERVICES.md § Startup steps documents — a run
    applies pending migrations in order and journals them, a re-run is
-   a no-op, a derived `{:append …}` list applies only the new tail,
+   a no-op, an extended list applies only the new tail,
    and a throwing migration rolls the WHOLE run back (one transaction,
    markers included)."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
-    [graphden.executor.registry.core :as registry]
     [graphden.storage.sql.pg :as pg]
-    [graphden.test-infra.exec-harness :as harness]))
+    [graphden.test-infra.exec-harness :as harness]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
-(use-fixtures :once (harness/exec-fixture (str (ns-name *ns*)) ["core" "storage"]))
+(use-fixtures :once (harness/exec-fixture (str (ns-name *ns*))))
 
 
 (defn- table-exists?
@@ -45,34 +44,57 @@
                       :order-by [:ordinal_position]})))
 
 
+(defn- migration
+  [label id ddl]
+  {:name label :parent :storage.pg/migration
+   :bind {[:body :test :coll :hsql :value :id] [:value id]
+          [:body :then :steps :item-0 :ddl] [:value ddl]
+          [:body :then :steps :item-1 :hsql :value :item :id] [:value id]}})
+
+
+(defn- steps
+  [items]
+  [:list-builder {:tail :append-only :items (mapv #(vector :ref %) items)}])
+
+
+(defn- migrator
+  [label items]
+  {:name label :parent :storage.pg/migrate
+   :bind {[:body :steps :item-2 :migrations] (steps items)}})
+
+
+(defn- execute!
+  [label]
+  (installed/execute-branch-local harness/*context* (harness/fn-id label) {}))
+
+
+(defn- signature
+  [label]
+  (::installed/signature (installed/prepare-branch-local harness/*context* (harness/fn-id label))))
+
+
 (deftest migrate-applies-once-in-order-and-extends-test
   (harness/sync!
-    [{:name :mt-001 :parent :migration
-      :args {:id "001-mt"
-             :ddl {:value {:create-table [:mt_demo :if-not-exists]
-                           :with-columns [[:id :int [:primary-key]]]}}}}
-     {:name :mt-002 :parent :migration
-      :args {:id "002-mt"
-             :ddl {:value {:alter-table :mt_demo :add-column [:name :text]}}}}
-     {:name :mt-run :parent :migrate :args {:migrations [:mt-001 :mt-002]}}
-     ;; The journal only grows: a derived list APPENDS the new migration.
-     {:name :mt-003 :parent :migration
-      :args {:id "003-mt"
-             :ddl {:value {:alter-table :mt_demo :add-column [:email :text]}}}}
-     {:name :mt-run-v2 :parent :mt-run :args {:migrations {:append [:mt-003]}}}])
+    [(migration :mt-001 "001-mt" {:create-table [:mt_demo :if-not-exists]
+                                  :with-columns [[:id :int [:primary-key]]]})
+     (migration :mt-002 "002-mt" {:alter-table :mt_demo :add-column [:name :text]})
+     (migrator :mt-run [:mt-001 :mt-002])
+     ;; The journal only grows: the next release appends the new migration.
+     (migration :mt-003 "003-mt" {:alter-table :mt_demo :add-column [:email :text]})
+     (migrator :mt-run-v2 [:mt-001 :mt-002 :mt-003])])
 
   (testing "the first run applies both, in order, and journals them"
-    (is (= 1 (exec/execute-by-name harness/*context* "mt-run" {}))
+    (is (= 1 (execute! "mt-run"))
         "the last migration's result — its marker insert count")
     (is (= ["001-mt" "002-mt"] (journal)))
     (is (= ["id" "name"] (columns "mt_demo"))))
 
   (testing "a second run is a no-op"
-    (is (nil? (exec/execute-by-name harness/*context* "mt-run" {})))
+    (is (nil? (execute! "mt-run")))
     (is (= ["001-mt" "002-mt"] (journal))))
 
   (testing "the appended migration is the only one that runs on the derived list"
-    (is (= 1 (exec/execute-by-name harness/*context* "mt-run-v2" {})))
+    (is (= 1 (execute! "mt-run-v2")))
     (is (= ["001-mt" "002-mt" "003-mt"] (journal)))
     (is (= ["id" "name" "email"] (columns "mt_demo")))))
 
@@ -83,42 +105,36 @@
   ;; marker) AND the migrator's `:db` — effects union through the
   ;; `:do` list items — and expose no start-blocking free args.
   (harness/sync!
-    [{:name :ms-001 :parent :migration
-      :args {:id "001-ms"
-             :ddl {:value {:create-table [:ms_demo :if-not-exists]
-                           :with-columns [[:id :int]]}}}}
-     {:name :ms-migrate :parent :migrate :args {:migrations [:ms-001]}}
+    [(migration :ms-001 "001-ms" {:create-table [:ms_demo :if-not-exists]
+                                  :with-columns [[:id :int]]})
+     (migrator :ms-migrate [:ms-001])
      ;; `:future` stands in for `:http-server` — same `:process` marker,
      ;; no port to bind in a test.
-     {:name :ms-listener :parent :future :args {:body :ms-001}}
-     {:name :ms-service :parent :do :args {:steps [:ms-migrate :ms-listener]}}
-     {:name :ms-t :parent :pg-tx :args {:body :ms-001}}])
+     {:name :ms-listener :parent :core.concurrency/future :bind {:body [:ref :ms-001]}}
+     {:name :ms-service :parent :core.concurrency/do :bind {:steps (steps [:ms-migrate :ms-listener])}}
+     {:name :ms-t :parent :storage.pg/pg-tx :bind {:body [:ref :ms-001]}}])
   ;; Effects union through the `:do` items. (The migrator's own
   ;; `:db :raw-sql` is asserted on `ms-t` below rather than on the
   ;; package-synced `:migrate`: the golden-clone harness registers
   ;; package fn-defs without their computed effects — a fixture
   ;; artefact; the real boot computes them, see /api/types.)
-  (let [info (registry/rich-type-of-id (harness/fn-id "ms-service"))]
+  (let [info (signature "ms-service")]
     (is (contains? (set (:effects info)) :process) "listener's :process reaches the :do")
     (is (empty? (:args info))
         "no free args — in particular `:if`'s `:else` must not leak out of `:migration`"))
   (is (= #{:db :raw-sql}
-         (set (:effects (registry/rich-type-of-id (harness/fn-id "ms-t")))))
+         (set (:effects (signature "ms-t"))))
       "a harness-synced :pg-tx derivative carries the db effects the migrator inherits"))
 
 
 (deftest migrate-rolls-back-the-whole-run-test
   (harness/sync!
-    [{:name :mr-001 :parent :migration
-      :args {:id "001-mr"
-             :ddl {:value {:create-table [:mr_demo :if-not-exists]
-                           :with-columns [[:id :int]]}}}}
-     {:name :mr-bad :parent :migration
-      :args {:id "002-mr"
-             :ddl {:value {:alter-table :mr_no_such_table :add-column [:x :int]}}}}
-     {:name :mr-run :parent :migrate :args {:migrations [:mr-001 :mr-bad]}}])
+    [(migration :mr-001 "001-mr" {:create-table [:mr_demo :if-not-exists]
+                                  :with-columns [[:id :int]]})
+     (migration :mr-bad "002-mr" {:alter-table :mr_no_such_table :add-column [:x :int]})
+     (migrator :mr-run [:mr-001 :mr-bad])])
 
-  (is (thrown? Exception (exec/execute-by-name harness/*context* "mr-run" {}))
+  (is (thrown? Exception (execute! "mr-run"))
       "the failing migration surfaces")
   (is (not (contains? (set (journal)) "001-mr"))
       "one transaction — the earlier migration's marker rolled back with it")

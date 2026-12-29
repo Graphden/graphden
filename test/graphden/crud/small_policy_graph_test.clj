@@ -6,7 +6,8 @@
     [graphden.services.endpoint :as endpoint]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
-    [graphden.test-infra.graph-harness :as gh]))
+    [graphden.test-infra.graph-harness :as gh]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (use-fixtures :once (setup/create-container-fixture)
@@ -26,7 +27,7 @@
                                     ["" 0 "0" "" ""]]]
     (is (= left (gh/exec-name :str-pad-left {:string s :length width :pad pad})))
     (is (= right (gh/exec-name :str-pad-right {:string s :length width :pad pad}))))
-  (is (= ["a" "b"] (vec (gh/exec-name :_uri-filtered-segments {:request {:uri "/a//b/"}}))))
+  (is (= ["a" "b"] (vec (gh/exec-name :_uri-filtered-segments {:request (installed/ring-request {:request-method :get :uri "/a//b/"})}))))
   (is (= "  x" (gh/exec-name :str-pad-left {:string "x" :length 3}))))
 
 

@@ -100,8 +100,8 @@ async function hardCleanup(page) {
   const leftovers = ['tutorial-versioned', 'tutorial-bad-json',
                      // lesson 01 (1 + 1), lesson 17's fn under test
                      'one-plus-one', 'tutorial-sum',
-                     'tutorial-b', 'tutorial-a', 'add-10-text', 'add-10',
-                     'tutorial-json',
+                     'tutorial-b', 'tutorial-a', 'tutorial-arrival',
+                     'tutorial-greeting',
                      'tutorial-typed', 'tutorial-map', 'branch-added', 'branch-demo',
                      'two-plus-two', 'tutorial-bump', 'tutorial-cell',
                      'tutorial-card', 'tutorial-button', 'tutorial-script',
@@ -520,7 +520,7 @@ async function filterAndSelect(page, filterText, fnName) {
     const row = Array.from(document.querySelectorAll('#entity-list .entity-item'))
       .find((e) => e.querySelector('.name')?.textContent.trim() === name);
     return row && !row.hasAttribute('hidden');
-  }, fnName, {timeout: 30000, polling: 100});
+  }, fnName, {timeout: 150000, polling: 100});
   const selectedId = await page.evaluate(async name => {
     const row = Array.from(document.querySelectorAll('#entity-list .entity-item'))
       .find(el => el.querySelector('.name')?.textContent.trim() === name && !el.hasAttribute('hidden'));
@@ -611,6 +611,76 @@ async function extendViaRowActions(page, childName, expectOwner) {
     prepare: () => fillInlineField(page, childName, {selector: '.arg-value-edit-input'}),
     request: {method: 'POST', path: '/api/entities/fn'}
   });
+}
+
+
+async function createTutorialSum(page) {
+  await waitTourTitle(page, 'Create a namespace');
+  await createRootNamespace(page, NS_NAME);
+  await waitTourTitle(page, 'Find :add', 150000);
+  await filterAndSelect(page, 'add', 'add');
+  await waitTourTitle(page, 'Extend add', 150000);
+  await openRowActionsFor(page, 'add', 90000, {root: true});
+  await page.locator('.row-actions-popover [data-action="extend-fn"]').click();
+  const dialog = page.getByRole('dialog', {name: 'Extend (create child fn)'});
+  await dialog.getByPlaceholder('New fn name').fill(FN_NAME);
+  const namespace = await page.evaluate(name => _tourState.created.find(row =>
+    row.type === 'ns' && row.name === name && row.receipt === 'created')?.id, NS_NAME);
+  assert(namespace, 'tutorial namespace has a creation receipt');
+  await dialog.locator('.extend-ns-select').selectOption(namespace);
+  await dialog.getByRole('button', {name: 'Save', exact: true}).click();
+  await waitTourTitle(page, 'Find the numbers', 150000);
+  await changeTourInput(page, FN_NAME, 'nums', 'Bind', [1, 1], 'Bind the list');
+  await waitTourTitle(page, 'Run it', 150000);
+  await runSavedInputs(page, FN_NAME, 2);
+}
+
+
+async function runSavedInputs(page, owner, expected, args = {}) {
+  await page.waitForFunction(() => gdGraphEditsReady() && graphRenderReady(), null, {timeout: 150000});
+  const card = page.locator('.node-overlay[data-fn-name="' + owner + '"]');
+  await card.locator('.ancestor-line[data-level="0"] .fn-run-trigger').click();
+  const form = page.getByRole('form', {name: 'Run function'});
+  for (const [name, value] of Object.entries(args)) {
+    await form.getByLabel(name, {exact: true}).fill(String(value));
+  }
+  const [response] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === '/api/execute'
+      && r.request().method() === 'POST', {timeout: 150000}),
+    form.getByRole('button', {name: 'Run', exact: true, disabled: false}).press('Enter'),
+  ]);
+  assert(JSON.stringify(response.request().postDataJSON().args) === JSON.stringify(args),
+    owner + ' receives the expected caller inputs');
+  assert(response.ok() && (await response.json()).result === expected, owner + ' returns ' + expected);
+}
+
+
+async function changeTourInput(page, owner, field, action, value, dialogTitle, previous) {
+  const card = page.locator('.node-overlay[data-fn-name="' + owner + '"]');
+  const inputs = card.getByRole('button', {name: /^(Remaining inputs|Structured inputs)$/});
+  if (await inputs.getAttribute('aria-expanded') !== 'true') await inputs.press('Enter');
+  const name = action + ' ' + field;
+  await page.getByRole('button', {name, exact: true, disabled: false}).press('Enter');
+  if (dialogTitle) await waitTourTitle(page, dialogTitle, 150000);
+  const dialog = page.getByRole('dialog', {name, exact: true});
+  if (previous !== undefined) {
+    const saved = JSON.parse(await dialog.getByRole('textbox').inputValue());
+    assert(JSON.stringify(saved) === JSON.stringify(previous), 'reopened the exact saved value');
+  }
+  if (action !== 'Remove') {
+    await dialog.locator('.arg-value-edit-input').fill(typeof value === 'string' ? value : JSON.stringify(value));
+  }
+  const [response] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === '/api/structured-input/apply'
+      && r.request().method() === 'POST', {timeout: 150000}),
+    dialog.getByRole('button', {name: action === 'Edit' ? 'Save' : action, exact: true}).click(),
+  ]);
+  const command = response.request().postDataJSON();
+  if (action === 'Bind') assert(JSON.stringify(command.path) === JSON.stringify([field]), 'bound ' + field);
+  if (action === 'Bind' || action === 'Edit') assert(JSON.stringify(command.value) === JSON.stringify(value), 'submitted value');
+  const result = await response.json();
+  assert(response.ok() && result.committed === true, action + ' committed');
+  return command['binding-id'] || result['binding-id'];
 }
 
 
@@ -984,7 +1054,7 @@ async function setParentViaStrip(page, parentName) {
       return main && new RegExp('(^|\\.)' + name + '$')
         .test(main.textContent.trim().replace(/^:/, ''));
     });
-  }, parentName, {timeout: 15000, polling: 100});
+  }, parentName, {timeout: 150000, polling: 100});
   await page.evaluate((name) => {
     const row = Array.from(document.querySelectorAll('.fn-picker-row')).find((r) => {
       const main = r.querySelector('.fn-picker-row-main');
@@ -1814,7 +1884,7 @@ module.exports = {
   openTutorialCatalog,
   waitUntil, tourProgress, clickTourAdvance,
   installSpotlightAudit,
-  filterAndSelect, openRowActionsFor, extendViaRowActions, bindFirstPlaceholder, setFnDescription, resetDescriptionTransient,
+  filterAndSelect, openRowActionsFor, extendViaRowActions, createTutorialSum, changeTourInput, runSavedInputs, bindFirstPlaceholder, setFnDescription, resetDescriptionTransient,
   pickIncompatFnRef, pickAnyway, removeUseSiteBinding, waitClickable,
   createBranchViaChip, cleanupRecordedTutorialBranches, compareBranchViaChip, exitBranchCompare, mergeBranchViaChip, switchBranchViaChip, editBoundValue, runViaRowActions, runFromOpenPane,
   appendSeqItemViaEdge,

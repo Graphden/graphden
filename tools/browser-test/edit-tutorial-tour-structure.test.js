@@ -13,14 +13,13 @@ const {chromium} = require('playwright');
 const {assert, newContext, api} = require('./edit-test-helpers');
 const {
   NS_NAME, FN_NAME, hardCleanup, closeTourBrowser, waitTourTitle, settleTourRing, clickTourButton,
-  filterAndSelect, extendViaRowActions, bindFirstPlaceholder,
-  pickIncompatFnRef, pickAnyway, removeUseSiteBinding,
-  createBranchViaChip, switchBranchViaChip, editBoundValue, runViaRowActions,
+  filterAndSelect, extendViaRowActions, changeTourInput, runSavedInputs,
+  createBranchViaChip, switchBranchViaChip, runViaRowActions,
   createRootNamespace, createFnInNamespace, setParentViaStrip,
   runWithEffectAck, finishAndDelete, tourWhere,
   bindOptionalArgChip, appendFnRefViaChip, createRecordType,
   clickTourAdvance, waitTourClosed, appendSeqItemViaEdge, bindSeqAnchorPlaceholder,
-  deleteBoundValue, setLambdaParamsViaInspector,
+  setLambdaParamsViaInspector,
 } = require('./tutorial-tour-helpers');
 
 (async () => {
@@ -32,7 +31,7 @@ const {
   try {
     await hardCleanup(page);
     const BASE = process.env.GRAPHDEN_URL || 'http://localhost:9002';
-    // ---------- Lesson 08 — types (mismatch explainer + diagnostic) ----------
+    // ---------- Lesson 08 — types (input constraints and record creation) ----------
     await page.goto(BASE + '/?tutorial=08');
     await waitTourTitle(page, 'Types are fn-rows too', 150000);
     assert(await clickTourButton(page, 'Next'), 'lesson 08 Next');
@@ -48,15 +47,21 @@ const {
     assert(await clickTourButton(page, 'Next'), 'lesson 08 chips Next');
     await waitTourTitle(page, 'Extend it');
     await extendViaRowActions(page, 'tutorial-typed', 'str-len');
-    // Selection gate — the "+" must be the CHILD's (see lesson 03's note).
-    await waitTourTitle(page, 'Ask for a fn the slot cannot take', 150000);
-    await pickIncompatFnRef(page, 'str-len');
-    await waitTourTitle(page, 'The server explains the mismatch', 150000);
-    await pickAnyway(page);
-    await waitTourTitle(page, 'A diagnostic, not a wall', 150000);
-    assert(await clickTourButton(page, 'Next'), 'lesson 08 diagnostic Next');
-    await waitTourTitle(page, 'Clear it');
-    await removeUseSiteBinding(page, 'str-len');
+    await waitTourTitle(page, 'Inspect the inherited field', 150000);
+    const card = page.locator('.node-overlay[data-fn-name="tutorial-typed"]');
+    const inputs = card.getByRole('button', {name: 'Remaining inputs', exact: true});
+    if (await inputs.getAttribute('aria-expanded') !== 'true') await inputs.press('Enter');
+    await page.getByRole('button', {name: 'Constraints string', exact: true, disabled: false}).press('Enter');
+    await waitTourTitle(page, 'Keep the declared type');
+    const policy = page.getByRole('dialog', {name: 'Constraints for string'});
+    const type = policy.getByRole('combobox', {name: 'Input type constraint'});
+    assert(await type.inputValue() === '', 'type constraint defaults to keeping the current type');
+    for (const name of ['Require this input', 'Seal against descendants']) {
+      assert(await policy.getByRole('checkbox', {name}).isVisible(), name + ' is available');
+    }
+    await policy.getByRole('button', {name: 'Cancel'}).click();
+    await waitTourTitle(page, 'Read the other constraints');
+    assert(await clickTourButton(page, 'Next'), 'lesson 08 constraints Next');
     // --- the "author your own type" arc ---
     // The filter still holds `str-len` from earlier in this lesson, and a
     // filtered tree hides every other row — including the namespace the
@@ -86,7 +91,7 @@ const {
       'a type-row has no parents');
     assert(typeFn.role === 'record',
       'the server classifies it as a record (got: ' + typeFn.role + ')');
-    await finishAndDelete(page);
+    await finishAndDelete(page, 150000);
     console.log('  lesson 08: walked + cleaned');
 
     // ---------- Lesson 04 — slots and bindings (two children, one slot) ----
@@ -98,9 +103,9 @@ const {
     await waitTourTitle(page, 'Make the first child', 150000);
     await extendViaRowActions(page, 'tutorial-a', 'str-upper');
     await waitTourTitle(page, 'Bind the inherited slot', 150000);
-    await bindFirstPlaceholder(page, 'alpha');
+    const aBinding = await changeTourInput(page, 'tutorial-a', 'string', 'Bind', 'alpha');
     await waitTourTitle(page, 'Run tutorial-a', 150000);
-    await runViaRowActions(page);
+    await runSavedInputs(page, 'tutorial-a', 'ALPHA');
     await waitTourTitle(page, 'ALPHA', 150000);
     assert(await page.waitForFunction(() => /ALPHA/.test(
       document.querySelector('.execute-result-host')?.textContent || ''), null,
@@ -112,47 +117,30 @@ const {
     await waitTourTitle(page, 'Make a second child', 150000);
     await extendViaRowActions(page, 'tutorial-b', 'str-upper');
     await waitTourTitle(page, 'Give it a different value', 150000);
-    await bindFirstPlaceholder(page, 'beta');
+    const bBinding = await changeTourInput(page, 'tutorial-b', 'string', 'Bind', 'beta');
     await waitTourTitle(page, 'Run tutorial-b', 150000);
-    await runViaRowActions(page);
+    await runSavedInputs(page, 'tutorial-b', 'BETA');
     await waitTourTitle(page, 'BETA', 150000);
     assert(await page.waitForFunction(() => /BETA/.test(
       document.querySelector('.execute-result-host')?.textContent || ''), null,
       {timeout: 60000, polling: 200}).then(() => true, () => false),
       'tutorial-b ran and the pane shows BETA');
     assert(await clickTourButton(page, 'Next'), 'lesson 04 BETA Next');
-    // Change, then take away (2026-09-20): the literal's popover edits the
-    // binding in place; its Delete drops the row and the + comes back.
+    assert(aBinding && bBinding && aBinding !== bBinding, 'the children own distinct bindings');
     await waitTourTitle(page, 'Change it', 150000);
-    await editBoundValue(page, 'gamma');
+    const edited = await changeTourInput(page, 'tutorial-b', 'string', 'Edit', 'gamma');
+    assert(edited === bBinding, 'editing preserves the binding identity');
+    await page.waitForFunction(() => gdGraphEditsReady(), null, {timeout: 150000});
+    await runSavedInputs(page, 'tutorial-b', 'GAMMA');
     await waitTourTitle(page, 'Take it away', 150000);
-    await deleteBoundValue(page);
+    const removed = await changeTourInput(page, 'tutorial-b', 'string', 'Remove');
+    assert(removed === bBinding, 'removed only the second binding');
     await waitTourTitle(page, 'One slot, two values', 150000);
-    assert(await page.waitForFunction(() => !!document.querySelector('.placeholder-binder'), null,
-      {timeout: 60000, polling: 200}).then(() => true, () => false),
-      'the + is back on tutorial-b\'s :string after Delete');
-    // The point of the lesson, asserted over the API — NOT over `lookups`,
-    // which only holds the subtree of the currently selected fn (tutorial-b
-    // at this point, so tutorial-a's bindings simply aren't loaded).
-    const bindingsOf = async (name) => {
-      const found = await api(page, 'GET',
-        '/api/graph/entities?scope=search&q=' + name);
-      const fn = (found.fns || []).find((f) => f.name === name);
-      if (!fn) return [];
-      const sub = await api(page, 'GET',
-        '/api/graph/entities?scope=subtree&root-id=' + fn.id);
-      return (sub.bindings || [])
-        .filter((b) => b['fn-id'] === fn.id)
-        .map((b) => ({slot: b['slot-id'], value: b.value}));
-    };
-    const twoChildren = {a: await bindingsOf('tutorial-a'),
-                         b: await bindingsOf('tutorial-b')};
-    assert(twoChildren.a.length === 1 && twoChildren.b.length === 0,
-      'tutorial-a keeps its one binding; tutorial-b\'s was deleted (got: '
-      + JSON.stringify(twoChildren) + ')');
-    assert(twoChildren.a[0].value === 'alpha',
-      'tutorial-a still holds alpha — the delete on tutorial-b touched no one else');
-    await finishAndDelete(page);
+    await filterAndSelect(page, 'tutorial-a', 'tutorial-a');
+    await runSavedInputs(page, 'tutorial-a', 'ALPHA');
+    assert(await page.evaluate(id => window.gdStructuredInputFor(selectedFnId)?.occupied
+      ?.some(field => field['binding-id'] === id), aBinding), 'the first binding is unchanged');
+    await finishAndDelete(page, 150000);
     console.log('  lesson 04: walked + cleaned');
 
     // ---------- Lesson 09 — higher-order functions ----------

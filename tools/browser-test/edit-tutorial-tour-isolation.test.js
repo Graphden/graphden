@@ -4,9 +4,8 @@
 const {chromium} = require('playwright');
 const {assert, newContext, api} = require('./edit-test-helpers');
 const {
-  NS_NAME, FN_NAME, hardCleanup, closeTourBrowser, waitTourTitle, clickTourButton,
-  bindFirstPlaceholder, runViaRowActions, appendSeqItemViaEdge,
-  createRootNamespace, createFnInNamespace, setParentViaStrip,
+  NS_NAME, hardCleanup, closeTourBrowser, waitTourTitle, clickTourButton,
+  createTutorialSum,
   tourTitle, tourWhere,
 } = require('./tutorial-tour-helpers');
 
@@ -70,22 +69,10 @@ const {
       + ' after ' + (Date.now() - isoT0) + 'ms');
 
     // The full lesson-01 walk, on the branch — the same real-UI steps
-    // the in-place suite drives, incl. the set-parent REPARENT that the
-    // 2026-08-26 cross-branch gate bug blocked.
+    // the in-place suite drives, including Extend and the stored list.
     await waitTourTitle(page, 'Welcome to the interactive tutorial', 150000);
     assert(await clickTourButton(page, 'Next'), 'welcome Next');
-    await waitTourTitle(page, 'Create a namespace');
-    await createRootNamespace(page, NS_NAME);
-    await waitTourTitle(page, 'Add a function', 150000);
-    await createFnInNamespace(page, NS_NAME, FN_NAME);
-    await waitTourTitle(page, 'Set the parent', 150000);
-    await setParentViaStrip(page, 'add');
-    await waitTourTitle(page, 'The first number', 150000);
-    await bindFirstPlaceholder(page, '1');
-    await waitTourTitle(page, 'And the second', 150000);
-    await appendSeqItemViaEdge(page, '1');
-    await waitTourTitle(page, 'Run it', 150000);
-    await runViaRowActions(page);
+    await createTutorialSum(page);
     await waitTourTitle(page, 'Two', 150000);
     assert(await clickTourButton(page, 'Next'), 'branch isolation: look-step Next');
     await waitTourTitle(page, "That's the whole loop", 150000);

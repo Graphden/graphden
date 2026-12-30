@@ -65,6 +65,12 @@ function _tourStructuredInputPath(check) {
 
   const samePath = candidate => Array.isArray(candidate) && candidate.length === path.length
     && path.every((name, index) => candidate[index] === name);
+  if (Object.hasOwn(check, 'policy')) {
+    if (!check.policy || !Object.keys(check.policy).length || !Array.isArray(input.policies)) return false;
+    const matches = input.policies.filter(row => samePath(row.path));
+    if (matches.length !== 1 || !Object.entries(check.policy).every(([key, value]) =>
+      ['required', 'terminal'].includes(key) && value === true && matches[0].policy?.[key] === true)) return false;
+  }
   const occupied = input.occupied.filter(field => samePath(field?.path));
   let remaining = input;
   for (const name of path) {
@@ -75,7 +81,7 @@ function _tourStructuredInputPath(check) {
     remaining = matches[0];
   }
   if (state === 'remaining') {
-    return !Object.hasOwn(check, 'version-id') && !occupied.length
+    return !Object.hasOwn(check, 'value') && !Object.hasOwn(check, 'version-id') && !occupied.length
       && remaining?.kind === 'input-field'
       && (check['record?'] === true ? Array.isArray(remaining.fields) : !Object.hasOwn(remaining, 'fields'))
       && remaining.type != null && samePath(remaining['bind-path']);
@@ -84,6 +90,12 @@ function _tourStructuredInputPath(check) {
   if (state !== 'occupied' || occupied.length !== 1
       || (expectedReferenceInputs ? remaining?.kind !== 'reference-inputs' : !!remaining)) return false;
   const field = occupied[0];
+  if (Object.hasOwn(check, 'value')) {
+    if (!Object.hasOwn(field, 'edit-value')) return false;
+    const value = field['edit-value-format'] === 'tagged'
+      ? structuredJsonDraft(field['edit-value'], field.type) : field['edit-value'];
+    if (value === undefined || !_tourJsonEquals(value, check.value)) return false;
+  }
   return field.type != null && typeof field['binding-id'] === 'string' && !!field['binding-id']
     && typeof field['version-id'] === 'string' && !!field['version-id']
     && (!Object.hasOwn(check, 'version-id') || field['version-id'] === check['version-id']);

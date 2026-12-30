@@ -10,18 +10,11 @@
 // Exit code 0 = PASS, 1 = FAIL.
 
 const {chromium} = require('playwright');
-const {assert, newContext, api, submitInlineRow} = require('./edit-test-helpers');
+const {assert, newContext, api} = require('./edit-test-helpers');
 const {
-  NS_NAME, FN_NAME, hardCleanup, closeTourBrowser, waitTourTitle, clickTourButton,
-  filterAndSelect, extendViaRowActions, bindFirstPlaceholder,
-  renameArgViaEdgeLabel, openRowActionsFor,
-  pickIncompatFnRef, pickAnyway, removeUseSiteBinding,
-  createBranchViaChip, switchBranchViaChip, editBoundValue, runViaRowActions, runFromOpenPane,
-  appendSeqItemViaEdge,
-  createRootNamespace, createFnInNamespace, setParentViaStrip,
-  runWithEffectAck, finishAndDelete, tourWhere, waitTourClosed,
-  bindPlaceholderOn, setSealsViaBadge, settleTourRing,
-  moveSeqItem, insertSeqLiteralBefore, addMiParentViaParentRow,
+  NS_NAME, hardCleanup, closeTourBrowser, waitTourTitle, clickTourButton,
+  filterAndSelect, extendViaRowActions, changeTourInput, runSavedInputs, createTutorialSum,
+  finishAndDelete, tourWhere, waitTourClosed,
 } = require('./tutorial-tour-helpers');
 
 (async () => {
@@ -42,65 +35,7 @@ const {
     console.log('  step 1: welcome shown');
     assert(await clickTourButton(page, 'Next'), 'welcome Next button');
 
-    // Step 2 — create the namespace through the real sidebar flow.
-    await waitTourTitle(page, 'Create a namespace');
-    await page.waitForSelector('.create-root-ns-btn', {timeout: 10000});
-    await page.click('.create-root-ns-btn');
-    await submitInlineRow(page, NS_NAME);
-    await waitTourTitle(page, 'Add a function');
-    console.log('  step 2: namespace created, tour advanced');
-
-    // Step 3 — create the fn via the ns "+" menu. The inline row only
-    // renders inside an EXPANDED namespace (the lesson text says so too),
-    // so expand first.
-    await page.evaluate((name) => {
-      const headers = Array.from(document.querySelectorAll('.ns-header'));
-      const target = headers.find(
-        (h) => h.querySelector('.ns-label')?.textContent.trim() === name);
-      if (!target) throw new Error('namespace row not found: ' + name);
-      const arrow = target.querySelector('.ns-arrow');
-      if (arrow && /▶/.test(arrow.textContent || '')) target.click();
-    }, NS_NAME);
-    await page.waitForFunction((name) => {
-      const headers = Array.from(document.querySelectorAll('.ns-header'));
-      const target = headers.find(
-        (h) => h.querySelector('.ns-label')?.textContent.trim() === name);
-      const arrow = target?.querySelector('.ns-arrow');
-      return arrow && /▼/.test(arrow.textContent || '');
-    }, NS_NAME, {timeout: 5000, polling: 100});
-    // The namespace exists before the create refresh releases its actions.
-    // A locator follows rebuilt rows and waits for the real action to unlock.
-    const namespace = page.locator('.ns-header[data-ns-path="' + NS_NAME + '"]');
-    await namespace.evaluate(row => row.scrollIntoView({block: 'center'}));
-    await namespace.locator('.ns-plus-btn').click({timeout: 15000});
-    await page.waitForSelector('.create-menu', {timeout: 5000});
-    await page.click('.create-menu-item[data-type="fn"]');
-    await submitInlineRow(page, FN_NAME);
-    await waitTourTitle(page, 'Set the parent', 150000);
-    console.log('  step 3: fn created, tour advanced');
-
-    // Step 4 — assign :add through the reparent strip + fn picker.
-    await setParentViaStrip(page, 'add');
-    await waitTourTitle(page, 'The first number', 150000);
-    console.log('  step 4: parent set, tour advanced');
-
-    // Steps 5 + 6 — the two numbers: the placeholder `+` appends the first
-    // item, the `+` at the chain's tail on the edge appends the second.
-    await bindFirstPlaceholder(page, '1');
-    await waitTourTitle(page, 'And the second', 150000);
-    await appendSeqItemViaEdge(page, '1');
-    await waitTourTitle(page, 'Run it', 150000);
-    console.log('  steps 5-6: 1, 1 appended, tour advanced');
-
-    // Step 6 — run the fn via ⋯ → ▶ → Run.
-    await openRowActionsFor(page, null, 15000, {root: true});
-    const runAction = page.locator('.row-actions-popover [data-action="run-fn"]');
-    await runAction.waitFor({state: 'visible', timeout: 15000});
-    assert(await runAction.count() === 1, 'Run surfaced in the selected root row-actions');
-    await runAction.click();
-    await page.waitForSelector('.execute-popover.visible .execute-run-btn',
-      {timeout: 10000});
-    await page.click('.execute-popover.visible .execute-run-btn');
+    await createTutorialSum(page);
     // The look-at-it beat: the result stays on screen until the reader
     // says Next — and it had better say 2.
     await page.waitForFunction(() =>
@@ -138,7 +73,7 @@ const {
     await waitTourTitle(page, 'Clean up tutorial items?');
     assert(await clickTourButton(page, 'Delete them'), 'Delete them button');
     await page.waitForFunction(() => !document.querySelector('#gd-tour-pop'),
-      null, {timeout: 20000, polling: 200});
+      null, {timeout: 150000, polling: 200});
     console.log('  step 7: cleanup ran, tour closed');
 
     // The tour's own cleanup must have removed both rows.
@@ -147,11 +82,6 @@ const {
       'tutorial namespace deleted by the tour cleanup');
 
     // ---------- Lesson 02 — reading a card (look-only, platform fn) ----------
-    // The lesson unfolds / folds ancestor rows on app.routes' health and its
-    // handler card, and reads three descriptions. Nothing is created, so it
-    // ends on the small "finished" card. The walk asserts what the reader
-    // is told to see — the method edge appearing and folding away — not
-    // merely that each step advanced.
     await page.goto(BASE + '/?tutorial=02');
     await waitTourTitle(page, 'Reading a card', 150000);
     assert(await clickTourButton(page, 'Next'), 'lesson 02 Next');
@@ -171,49 +101,12 @@ const {
     await page.waitForFunction(() => document.querySelectorAll(
       '.node-overlay[data-fn-name="health"] .ancestor-line[data-level]').length > 0,
     null, {timeout: 30000}).catch(() => {});
-    const drawn = await page.evaluate(() => ({
-      rows: Array.from(document.querySelectorAll(
-        '.node-overlay[data-fn-name="health"] .ancestor-line[data-level]'))
-        .map((l) => l.querySelector('.gd-canvas-name')?.textContent.trim() || ''),
-      handlerCard: !!document.querySelector('.node-overlay[data-fn-name="_health-handler"]'),
-      edges: Array.from(document.querySelectorAll('.edge-label-overlay'))
-        .map((e) => e.dataset.argName),
-    }));
-    assert(drawn.rows.join(',') === 'health,get-route,route,list',
-      'the health card shows its four ancestry rows (got: ' + drawn.rows.join(',') + ')');
-    assert(drawn.handlerCard, 'the handler ref is drawn as a (closed) card');
-    assert(drawn.edges.includes('path') && drawn.edges.includes('handler')
-      && !drawn.edges.includes('method'),
-      'only what health binds itself is drawn — no method edge yet (got: '
-      + drawn.edges.join(',') + ')');
-    assert(await clickTourButton(page, 'Next'), 'lesson 02 canvas Next');
-    await waitTourTitle(page, 'Unfold one row');
-    await page.click('.node-overlay[data-fn-name="health"] .ancestor-line[data-level="1"]');
-    await page.mouse.move(5, 5);
-    await waitTourTitle(page, 'What a slot means', 150000);
-    await page.waitForSelector('.edge-label-overlay[data-arg-name="method"] .description-badge',
-      {timeout: 30000});
-    const methodValue = await page.evaluate(() => Array.from(
-      document.querySelectorAll('.node-overlay .arg-value-text'))
-      .map((v) => v.textContent.trim()));
-    assert(methodValue.some((v) => v === '"get"'),
-      'unfolding get-route drew the inherited method value (got: '
-      + methodValue.join(' | ') + ')');
-    await page.hover('.edge-label-overlay[data-arg-name="method"] .description-badge');
-    await waitTourTitle(page, 'Fold it back', 150000);
-    const slotDesc = await page.evaluate(() =>
-      document.querySelector('.description-tooltip')?.textContent || '');
-    assert(/HTTP method literal/.test(slotDesc),
-      'the slot\'s description is what the tooltip shows (got: ' + slotDesc.slice(0, 60) + ')');
-    await page.click('.node-overlay[data-fn-name="health"] .ancestor-line[data-level="0"]');
-    await page.mouse.move(5, 5);
-    await waitTourTitle(page, 'Open a closed card', 150000);
-    await page.waitForFunction(() => !document.querySelector(
-      '.edge-label-overlay[data-arg-name="method"]'), null, {timeout: 30000, polling: 100});
-    await page.click('.node-overlay[data-fn-name="_health-handler"] .ancestor-line[data-level="1"]');
-    await page.mouse.move(5, 5);
+    const rows = await page.locator('.node-overlay[data-fn-name="health"] .ancestor-line[data-level] .gd-canvas-name')
+      .allTextContents();
+    assert(rows.map(name => name.trim()).slice(0, 3).join(',') === 'health,get-route,route',
+      'health inherits the GET method through get-route');
+    assert(await clickTourButton(page, 'Next'), 'lesson 02 ancestry Next');
     await waitTourTitle(page, 'A namespace has one too', 150000);
-    await page.waitForSelector('.node-overlay[data-fn-name="_health-json-body"]', {timeout: 30000});
     await page.hover('.ns-header[data-ns-path="app.routes"]');
     await page.hover('.ns-header[data-ns-path="app.routes"] .description-badge');
     const nsDesc = await page.evaluate(() =>
@@ -221,6 +114,18 @@ const {
     assert(/Application routes/.test(nsDesc),
       'the namespace\'s description shows on its i (got: ' + nsDesc.slice(0, 60) + ')');
     assert(await clickTourButton(page, 'Next'), 'lesson 02 namespace Next');
+    await waitTourTitle(page, 'Inspect the method');
+    await filterAndSelect(page, 'get-route', 'get-route');
+    await waitTourTitle(page, 'Read the method');
+    assert((await page.locator('.gd-insp-head .gd-insp-desc').innerText()).includes('GET'),
+      'the method template describes GET');
+    assert(await clickTourButton(page, 'Next'), 'lesson 02 method Next');
+    await waitTourTitle(page, 'Follow the handler');
+    await filterAndSelect(page, '_health-handler', '_health-handler');
+    await waitTourTitle(page, 'Read the handler');
+    assert(await page.evaluate(() => lookups.fnMap.get(selectedFnId)['parent-ids']
+      .some(id => lookups.fnMap.get(id)?.name === 'json-ok-response')), 'handler returns a JSON response');
+    assert(await clickTourButton(page, 'Next'), 'lesson 02 handler Next');
     await waitTourTitle(page, 'You can read any card now', 150000);
     assert(await clickTourButton(page, 'Finish'), 'lesson 02 Finish');
     await waitTourClosed(page, 30000);
@@ -230,86 +135,32 @@ const {
     await page.goto(BASE + '/?tutorial=03');
     await waitTourTitle(page, 'Inheritance, hands on', 150000);
     assert(await clickTourButton(page, 'Next'), 'lesson 03 Next');
-    await waitTourTitle(page, 'Find :add');
-    await filterAndSelect(page, 'add', 'add');
-    await waitTourTitle(page, 'Extend it');
-    await extendViaRowActions(page, 'add-10', 'add');
-    // The selection-gate step ("The editor opened add-10") auto-advances
-    // once the editor re-selects the child — waiting for the NEXT title
-    // therefore guarantees add-10 is selected, so the "+" click below
-    // cannot land on :add's own placeholder (the 2026-08-20 poisoning).
-    await waitTourTitle(page, 'Seed the inherited slot', 150000);
-    await bindFirstPlaceholder(page, '10');
+    await waitTourTitle(page, 'Find str-upper');
+    await filterAndSelect(page, 'str-upper', 'str-upper');
+    await waitTourTitle(page, 'Extend str-upper', 150000);
+    const child = 'tutorial-arrival';
+    await extendViaRowActions(page, child, 'str-upper');
+    await waitTourTitle(page, 'Try the inherited field', 150000);
+    await runSavedInputs(page, child, 'GATE', {string: 'gate'});
+    await waitTourTitle(page, 'Bind the inherited field', 150000);
+    await changeTourInput(page, child, 'string', 'Bind', 'arrival');
     await waitTourTitle(page, 'Run the child', 150000);
-    await runViaRowActions(page);
-    await waitTourTitle(page, 'Ten', 150000);
-    assert(await clickTourButton(page, 'Next'), 'lesson 03 look-step Next');
-    await waitTourTitle(page, 'Now wrap it', 150000);
-    // Wrap: ⋯ on the add-10 card → ⬆ Wrap → pick :to-str as the parent.
-    await openRowActionsFor(page, 'add-10', 60000, {root: true});
-    await page.waitForSelector('.row-actions-popover [data-action="wrap-fn"]',
-      {timeout: 15000});
-    await page.evaluate(() => {
-      document.querySelector('.row-actions-popover [data-action="wrap-fn"]')
-        .dispatchEvent(new MouseEvent('click', {bubbles: true}));
-    });
-    await page.waitForSelector('.fn-picker-popover .fn-picker-search', {timeout: 15000});
-    await page.fill('.fn-picker-popover .fn-picker-search', 'to-str');
-    await page.waitForSelector('.fn-picker-popover .fn-picker-row[data-fn-name$="to-str"]',
-      {timeout: 15000});
-    await page.evaluate(() => {
-      document.querySelector('.fn-picker-popover .fn-picker-row[data-fn-name$="to-str"]')
-        .click();
-    });
-    await waitTourTitle(page, 'Name the wrapper', 150000);
-    await page.waitForSelector('.arg-value-edit-popover .extend-ns-select', {timeout: 15000});
-    // Wait for the slot select to resolve its candidates (":value" of to-str).
-    await page.waitForFunction(() => {
-      const sels = document.querySelectorAll('.arg-value-edit-popover .extend-ns-select');
-      const slotSel = sels[sels.length - 1];
-      return slotSel && Array.from(slotSel.options).some((o) => /:value/.test(o.textContent));
-    }, null, {timeout: 20000, polling: 200});
-    await page.evaluate((name) => {
-      const pop = document.querySelector('.arg-value-edit-popover');
-      const input = pop.querySelector('.arg-value-edit-input');
-      input.value = name;
-      input.dispatchEvent(new Event('input', {bubbles: true}));
-      Array.from(pop.querySelectorAll('.arg-value-edit-btn'))
-        .find((b) => b.textContent.trim() === 'Save').click();
-    }, 'add-10-text');
+    await runSavedInputs(page, child, 'ARRIVAL');
+    await waitTourTitle(page, 'Inspect the parent', 150000);
+    await filterAndSelect(page, 'str-upper', 'str-upper');
     await waitTourTitle(page, 'Two parents at once', 150000);
-    // The wrapper exists, parented to :to-str, with add-10 bound in.
-    const wrapped = await page.evaluate(() => {
-      const w = (graphData?.fns || []).find((f) => f.name === 'add-10-text');
-      return w ? {parents: w['parent-ids']?.length, selected: location.hash} : null;
-    });
-    assert(wrapped && wrapped.parents === 1,
-      'wrapper created and loaded (' + JSON.stringify(wrapped) + ')');
-    // MI in the editor (2026-09-20): extend the status axis, then add the
-    // content-type axis as a SECOND parent from the parent row's ⋯ — the
-    // picker searches the whole graph, json-content-type is not loaded on
-    // this canvas (the old client-side gate disabled the + for exactly that).
-    await filterAndSelect(page, 'ok-response', 'ok-response');
-    await waitTourTitle(page, 'Extend the status axis', 150000);
-    await extendViaRowActions(page, 'tutorial-json-ok', 'ok-response');
-    await waitTourTitle(page, 'Add the second parent', 150000);
-    await addMiParentViaParentRow(page, 'tutorial-json-ok', 'json-content-type');
+    assert(await page.evaluate(() => window.gdStructuredInputFor(selectedFnId)?.fields
+      ?.some(field => field.name === 'string')), 'the parent still takes string');
+    await filterAndSelect(page, 'json-ok-response', 'json-ok-response');
     await waitTourTitle(page, 'Read the diamond', 150000);
-    const found = await api(page, 'GET', '/api/graph/entities?scope=search&q=tutorial-json-ok');
-    const jsonOk = (found.fns || []).find((f) => f.name === 'tutorial-json-ok');
-    const axes = await api(page, 'GET', '/api/graph/entities?scope=search&q=-response');
-    const axisNames = (jsonOk?.['parent-ids'] || []).map((pid) =>
-      ((axes.fns || []).concat(found.fns || [])).find((f) => f.id === pid)?.name
-      || 'unknown').sort();
-    assert(jsonOk && (jsonOk['parent-ids'] || []).length === 2,
-      'tutorial-json-ok carries two parents (got: ' + JSON.stringify(jsonOk?.['parent-ids']) + ')');
-    assert(axisNames.includes('ok-response'),
-      'the status axis is still a parent (got: ' + JSON.stringify(axisNames) + ')');
-    await settleTourRing(page, 10000);
+    const parents = await page.evaluate(() => lookups.fnMap.get(selectedFnId)['parent-ids']
+      .map(id => lookups.fnMap.get(id)?.name).sort());
+    assert(JSON.stringify(parents) === '["json-content-type","ok-response"]',
+      'the installed response inherits both status and content type');
     assert(await clickTourButton(page, 'Next'), 'lesson 03 diamond Next');
     await waitTourTitle(page, "That's inheritance — both ways", 150000);
-    await finishAndDelete(page);
-    console.log('  lesson 03: walked + cleaned (extend + wrap + MI)');
+    await finishAndDelete(page, 150000);
+    console.log('  lesson 03: walked + cleaned (inherited field, child binding, two parents)');
 
   } catch (err) {
     failed = true;

@@ -84,15 +84,18 @@ later use. [Lesson 09](09-higher-order-functions.md) explains the difference.
 You can also do this exercise independently on a scratch branch with
 editing enabled.
 
-1. Find `add` under `core.arithmetic` in the Explorer. Its input has
-   one field, `nums`, which accepts a list of numbers.
+1. Create a namespace named `tutorial` in the Explorer. Find `add` under
+   `core.arithmetic`. Its input has one field, `nums`, which accepts a
+   list of numbers.
 2. Choose **Extend** from its **⋯** menu. Name the child `one-plus-one`
-   and save it.
-3. On the child, open **Structured inputs**. Find `nums` under
-   **Remaining inputs**. Choose **Bind**, enter `[1, 1]` and confirm.
+   and save it in `tutorial`.
+3. On the child, open **Remaining inputs**. Choose **Bind** beside
+   `nums`, enter `[1, 1]` and confirm.
 4. Choose **Run** on the child and submit the form. Check that the
-   result is `2`. Under **Bound inputs**, choose **Edit** beside `nums`,
-   change it to `[1, 2]` and save. Run again to get `3`.
+   result is `2`.
+5. To try another sum, open **Structured inputs → Bound inputs**.
+   Choose **Edit** beside `nums`, change it to `[1, 2]` and save.
+   Run again to get `3`.
 
 In a direct child proposal, the first binding would be
 `:bind {:nums [:value [1 1]]}`. The editor accepts the list itself as JSON.

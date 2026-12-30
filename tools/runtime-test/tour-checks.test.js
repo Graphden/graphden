@@ -137,6 +137,27 @@ function withFn(extra) {
   }, extra || {});
 }
 
+test('a saved input step checks the committed value including order and explicit null', () => {
+  const editor = fs.readFileSync(path.join(__dirname, '..', '..', 'resources', 'packages',
+    'app', 'editor', 'editor-edit-structured-input.js'), 'utf8');
+  const field = {path: ['numbers'], type: ['list', 'numeric'], 'binding-id': 'b', 'version-id': 'v'};
+  const state = withFn({selectedFnId: FN.id, structuredInputFor: () =>
+    ({status: 'available', fields: [], occupied: [field]})});
+  const matches = value => checkIn(state, {kind: 'structured-input-path', name: FN.name,
+    path: field.path, state: 'occupied', value}, ctx => {
+    ctx.dereferenceType = type => type;
+    vm.runInContext(editor, ctx);
+  });
+  assert(!matches(null), 'an unavailable value is not a saved null');
+  field['edit-value'] = null;
+  assert(matches(null), 'a saved null is explicit');
+  field['edit-value'] = [1, 2];
+  assert(matches([1, 2]) && !matches([2, 1]), 'the order matters even when the sum is unchanged');
+  field['edit-value-format'] = 'tagged';
+  field['edit-value'] = ['vector', [['int', 2], ['int', 1]]];
+  assert(matches([2, 1]) && !matches([1, 2]), 'compare tagged lists using the editor value');
+});
+
 test('structured input checks observe the current checked root without changing its fields', () => {
   const path = Object.freeze(['profile', 'name']);
   const leaf = Object.freeze({kind: 'input-field', name: 'name', type: 'text', 'bind-path': path});
@@ -156,6 +177,13 @@ test('structured input checks observe the current checked root without changing 
   assert(JSON.stringify([projection, check]) === before, 'a negative check leaves the projected and requested paths intact');
 
   const bound = Object.freeze({...check, state: 'occupied', 'version-id': field['version-id']});
+  const sealed = {...bound, policy: {terminal: true}};
+  const policy = {path, policy: {terminal: true}};
+  projection = {...occupied, policies: [policy]};
+  assert(checkIn(state, sealed), 'a local seal on the checked field matches');
+  assert(!checkIn(state, {...bound, policy: {required: true}}), 'a seal does not imply required');
+  projection = {...occupied, policies: [{...policy, path: ['other']}]};
+  assert(!checkIn(state, sealed), 'a sibling seal does not satisfy the step');
   projection = occupied;
   assert(checkIn(state, bound), 'checked occupied path carries its current version');
   assert(!checkIn(state, check), 'an occupied field is no longer remaining');

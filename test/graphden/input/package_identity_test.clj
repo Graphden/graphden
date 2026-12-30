@@ -1,4 +1,4 @@
-(ns graphden.input.package-identity-test
+(ns ^:serial graphden.input.package-identity-test
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.package-identity :as package]

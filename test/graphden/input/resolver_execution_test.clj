@@ -1,4 +1,4 @@
-(ns graphden.input.resolver-execution-test
+(ns ^:serial graphden.input.resolver-execution-test
   (:require
     [clojure.edn :as edn]
     [clojure.test :refer [deftest is]]

@@ -1,4 +1,4 @@
-(ns graphden.input.stock-source-test
+(ns ^:serial graphden.input.stock-source-test
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.executor.browser-source :as source]

@@ -1,4 +1,4 @@
-(ns graphden.input.repeated-call-test
+(ns ^:serial graphden.input.repeated-call-test
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.guarded-lookup :as guarded]

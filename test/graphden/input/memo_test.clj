@@ -1,4 +1,4 @@
-(ns graphden.input.memo-test
+(ns ^:serial graphden.input.memo-test
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile-eager :as eager]

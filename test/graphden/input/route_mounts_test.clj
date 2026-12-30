@@ -1,4 +1,4 @@
-(ns graphden.input.route-mounts-test
+(ns ^:serial graphden.input.route-mounts-test
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile-eager :as eager]

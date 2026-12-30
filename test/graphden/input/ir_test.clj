@@ -1,4 +1,4 @@
-(ns graphden.input.ir-test
+(ns ^:serial graphden.input.ir-test
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.executor.runtime :as runtime]

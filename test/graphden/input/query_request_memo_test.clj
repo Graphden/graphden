@@ -1,4 +1,4 @@
-(ns graphden.input.query-request-memo-test
+(ns ^:serial graphden.input.query-request-memo-test
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.crud.entities :as entities]

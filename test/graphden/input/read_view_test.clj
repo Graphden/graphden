@@ -1,4 +1,4 @@
-(ns graphden.input.read-view-test
+(ns ^:serial graphden.input.read-view-test
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.callback-map :as callback-map]

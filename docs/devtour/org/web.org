@@ -235,13 +235,13 @@ Acquires the scoped picker rows with canonical namespace references kept separat
 :PROPERTIES:
 :CUSTOM_ID: web/all-rich-types
 :FILE: src/graphden/crud/types_api.clj
-:LINE: 835
+:LINE: 840
 :MINS: 1.1
 :END:
 
 Acquires the augmented, scoped [[file:glossary.org::#term/rich-types][rich-types registry]] snapshot. The graph's ~api-rich-types~ maps its wire projection over this single snapshot, removing metadata unused by the editor while preserving type fields.
 
-- source :: [[file:../../../src/graphden/crud/types_api.clj::(defn all-rich-types][src/graphden/crud/types_api.clj:835]]
+- source :: [[file:../../../src/graphden/crud/types_api.clj::(defn all-rich-types][src/graphden/crud/types_api.clj:840]]
 - same file :: [[file:web.org::#web/type-name-entries][type-name-entries]]
 - referenced from :: [[file:types.org::#types/record-rich-types!][record-rich-types!]]
 

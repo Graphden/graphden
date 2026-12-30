@@ -37,48 +37,51 @@ async function readInput(page, fnId, headers = {}) {
   return input;
 }
 
-// Create a private child. The caller can seed it before the first editor load.
+// These probes live in the root namespace. Resolve the created identity
+// there so the search result cap cannot hide a new child.
+async function withInputChild(page, parentId, run) {
+  const name = 'input-probe-' + require('node:crypto').randomUUID();
+  const created = await nodeApi('POST', '/api/entities/fn', new URLSearchParams({'parent-ids': parentId, name}).toString());
+  await created.text();
+  assert.ok(created.ok, 'create input probe');
+  const root = await api(page, 'GET', '/api/graph/entities?scope=namespace');
+  const matches = root.fns.filter(row => row.name === name && !row['namespace-id']);
+  assert.equal(matches.length, 1, 'unique probe identity');
+  const owner = matches[0].id;
+  try {
+    assert.deepEqual(matches[0]['parent-ids'], [parentId]);
+    return await run(owner);
+  } finally {
+    const deleted = await nodeApi('DELETE', '/api/entities/fn/' + owner);
+    await deleted.text();
+    assert.ok(deleted.ok, 'delete the exact input probe');
+  }
+}
+
 async function withInputProbe(parent, field, run) {
   const {chromium} = require('playwright');
   const {browser, page} = await newContext(chromium, {boot: false});
-  const name = 'input-probe-' + process.pid + '-' + Date.now().toString(36);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(120000);
-  let owner;
   try {
-    const search = async query => {
-      const result = await api(page, 'GET', '/api/graph/entities?scope=search&q=' + encodeURIComponent(query));
-      return result.fns.filter(row => row.name === query);
-    };
-    const [source] = await search(parent);
-    assert.ok(source, 'missing parent ' + parent);
-    const created = await nodeApi('POST', '/api/entities/fn', new URLSearchParams({'parent-ids': source.id, name}).toString());
-    assert.ok(created.ok, 'create input probe');
-    await created.text();
-    const matches = await search(name);
-    assert.equal(matches.length, 1, 'unique probe identity');
-    assert.deepEqual(matches[0]['parent-ids'], [source.id]);
-    owner = matches[0].id;
-    const input = await readInput(page, owner);
-    assert.ok(input.fields.some(item => item.name === field), 'missing inherited input ' + field);
-    const open = async () => {
-      await page.goto(BASE + '/#' + name, {waitUntil: 'domcontentloaded'});
-      await page.waitForFunction(id => window.gdStructuredInputFor?.(id)?.status === 'available'
-        && selectedFnId === id, owner);
-      await openInputs(page, owner);
-    };
-    await run(page, owner, open);
-    assert.deepEqual(errors, [], 'editor exceptions');
+    const data = await api(page, 'GET', '/api/graph/entities?scope=search&q=' + encodeURIComponent(parent));
+    const sources = data.fns.filter(row => row.name === parent && !row['parent-ids']?.length);
+    assert.equal(sources.length, 1, 'unique base function ' + parent);
+    await withInputChild(page, sources[0].id, async owner => {
+      const input = await readInput(page, owner);
+      assert.ok(input.fields.some(item => item.name === field), 'missing inherited input ' + field);
+      const open = async () => {
+        await page.goto(BASE + '/#fn:' + owner, {waitUntil: 'domcontentloaded'});
+        await page.waitForFunction(id => window.gdStructuredInputFor?.(id)?.status === 'available'
+          && selectedFnId === id, owner);
+        await openInputs(page, owner);
+      };
+      await run(page, owner, open);
+      assert.deepEqual(errors, [], 'editor exceptions');
+    });
   } finally {
-    try {
-      if (owner) {
-        const deleted = await nodeApi('DELETE', '/api/entities/fn/' + owner);
-        await deleted.text();
-        assert.ok(deleted.ok, 'delete the exact input probe');
-      }
-    }
-    finally { await browser.close(); }
+    await browser.close();
   }
 }
 
@@ -144,4 +147,4 @@ async function createLintPair(page, names) {
   return pair;
 }
 
-module.exports = {createLintPair, readInput, writeInput, withInputProbe, openInputs, submitInputDialog};
+module.exports = {createLintPair, withInputChild, readInput, writeInput, withInputProbe, openInputs, submitInputDialog};

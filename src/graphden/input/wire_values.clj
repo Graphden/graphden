@@ -81,18 +81,29 @@
         nil))))
 
 
+(defn- json-formats
+  "Opaque records may have no individual routes for their JSON fields."
+  [formats path t]
+  (cond
+    (= :jsonb t) (assoc formats path :jsonb)
+    (types/record-type? t) (reduce-kv (fn [acc k v] (json-formats acc (conj path k) v)) formats t)
+    :else formats))
+
+
 (defn argument-formats
   [surface]
-  (into {} (keep (fn [[path {:keys [kind type]}]]
-                   (when (= :input-field kind)
-                     (cond
-                       (scalar-modes type) [path :keyword]
-                       (tagged-map? type) [path :map]
-                       :else (when-let [kind (tagged-input-kind type)] [path kind])))))
+  (into (json-formats {} [] (types/resolve-alias (get-in surface [:root :type])))
+        (keep (fn [[path {:keys [kind type]}]]
+                (when (= :input-field kind)
+                  (cond
+                    (= :jsonb (types/resolve-alias type)) [path :jsonb]
+                    (scalar-modes type) [path :keyword]
+                    (tagged-map? type) [path :map]
+                    :else (when-let [kind (tagged-input-kind type)] [path kind])))))
         (:routes surface)))
 
 
-(defn decode-arguments
+(defn- decode-tagged-arguments
   [formats args]
   (reduce-kv (fn [value path bound-format]
                (let [literal (get-in value path)]
@@ -105,7 +116,7 @@
                        (throw (ex-info "Invalid structured list" {:type :input/invalid-wire-value})))
                      (assoc-in value path decoded))
 
-                   (or (= :list bound-format) (not (vector? literal))) value
+                   (or (#{:list :jsonb} bound-format) (not (vector? literal))) value
 
                    :else
                    (case bound-format
@@ -115,3 +126,32 @@
                        (assoc-in value path (decode-typed-literal literal))
                        value)))))
              args formats))
+
+
+(defn- json-data?
+  [value]
+  (cond
+    (vector? value) (every? json-data? value)
+    (map? value) (and (not (record? value))
+                      (every? #(or (string? %) (keyword? %)) (keys value))
+                      (= (count value) (count (into #{} (map #(if (keyword? %) (subs (str %) 1) %)) (keys value))))
+                      (every? json-data? (vals value)))
+    :else (or (nil? value) (boolean? value) (string? value) (number? value))))
+
+
+(defn decode-arguments
+  "Check plain JSON leaves after any enclosing tagged record has been decoded.
+   The wire encoder bounds depth, nodes, strings and numeric precision first."
+  [formats args]
+  (let [decoded (decode-tagged-arguments formats args)]
+    (doseq [[path kind] formats :when (= kind :jsonb)]
+      (let [value (get-in decoded path)]
+        (try
+          (wire/encode-input-value value)
+          (catch clojure.lang.ExceptionInfo error
+            (if (= :browser-plan/unsupported (:type (ex-data error)))
+              (throw (ex-info "Invalid JSON input" {:type :input/invalid-wire-value}))
+              (throw error))))
+        (when-not (json-data? value)
+          (throw (ex-info "Invalid JSON input" {:type :input/invalid-wire-value})))))
+    decoded))

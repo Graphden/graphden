@@ -35,12 +35,14 @@
 
 
 (defn- check-input-contract!
-  "Tagged sets can enter JVM Run as data. Keep the existing browser contract
+  "Plain JSON and tagged sets can enter JVM Run as data. Keep the browser contract
    for elements and results. Do not treat arbitrary collections as sets."
   [type]
   (let [t (validator/checked-type type)]
     (cond
-      (and (types/record-type? t) (types/type-any? types/set-type? t))
+      (= :jsonb t) nil
+
+      (and (types/record-type? t) (types/type-any? #(or (= :jsonb %) (types/set-type? %)) t))
       (run! check-input-contract! (vals t))
 
       (= :set (wire-values/tagged-input-kind t))

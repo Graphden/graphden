@@ -176,3 +176,21 @@
     (is (= {:rows [{:id id :ratio -0.125}]} decoded))
     (is (double? (get-in decoded [:rows 0 :ratio])))
     (is (= (:rows decoded) (wire/decode-typed-literal (:edit-value (wire/edit-literal nil (:rows decoded))))))))
+
+
+(deftest json-arguments-remain-plain-bounded-data
+  (let [formats (wire/argument-formats {:routes {[:options :payload] {:kind :input-field :type :jsonb}
+                                                 [:options] {:kind :input-field :type {:payload :jsonb}}}})
+        decode #(wire/decode-arguments formats {:options {:payload %}})]
+    (#'run/check-input-contract! {:options {:payload :jsonb}})
+    (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! {:payload :jsonb :other :any})))
+    (let [opaque (wire/argument-formats {:root {:type {:options {:payload :jsonb}}}})]
+      (is (thrown? clojure.lang.ExceptionInfo
+            (wire/decode-arguments opaque {:options {:payload (random-uuid)}}))))
+    (is (= :jsonb (get formats [:options :payload])))
+    (doseq [v [nil false "text" 42 1.25 ["keyword" nil "data"] {:ref "data" :nested [1 true]}]]
+      (is (= v (get-in (decode v) [:options :payload]))))
+    (doseq [v [[:not-json] (random-uuid) #{1} ##Inf {1 true} {:key 1 "key" 2} (nth (iterate vector nil) 200)]]
+      (is (thrown? clojure.lang.ExceptionInfo (decode v))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (wire/decode-arguments formats {:options (browser-wire/encode-input-value {:payload (random-uuid)})})))))

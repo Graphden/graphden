@@ -235,16 +235,34 @@ function _tourRenderStep() {
 
 // --- lifecycle ----------------------------------------------------------------
 
-// Is the step's target actually on screen? Same predicate `_tourPosition`
-// uses to decide between an anchored spotlight and a centered modal — a
-// zero-sized (collapsed rail) or off-screen element counts as invisible.
+// A collapsed sidebar and an open dialog can carry the same control.
+// Prefer an on-screen match, then a rendered one we can scroll into view.
+function _tourOnScreen(rect) {
+  return rect.width > 0 && rect.height > 0
+    && rect.bottom > 0 && rect.top < window.innerHeight
+    && rect.right > 0 && rect.left < window.innerWidth;
+}
+
+function _tourTargetElement(selector, visibleOnly = false) {
+  if (!selector) return null;
+  const first = document.querySelector(selector);
+  if (!first) return null;
+  let scrollable = null;
+  const matches = el => {
+    if (el.checkVisibility?.({visibilityProperty: true, opacityProperty: true}) === false) return false;
+    const rect = el.getBoundingClientRect();
+    if (!scrollable && rect.width > 0 && rect.height > 0) scrollable = el;
+    return _tourOnScreen(rect);
+  };
+  if (matches(first)) return first;
+  for (const el of document.querySelectorAll(selector)) {
+    if (el !== first && matches(el)) return el;
+  }
+  return visibleOnly ? null : scrollable;
+}
+
 function _tourTargetVisible(selector) {
-  const el = selector ? document.querySelector(selector) : null;
-  if (!el) return false;
-  const r = el.getBoundingClientRect();
-  return r.width > 0 && r.height > 0
-    && r.bottom > 0 && r.top < window.innerHeight
-    && r.right > 0 && r.left < window.innerWidth;
+  return !!_tourTargetElement(selector, true);
 }
 
 // A step whose action passes through transient UI (a ⋯ menu, the
@@ -288,7 +306,7 @@ function _tourWantedRowSel(step) {
 }
 
 function _tourSearchUpgrade(step, sel) {
-  const el = sel ? document.querySelector(sel) : null;
+  const el = _tourTargetElement(sel);
   if (el?.id !== 'search-input') return sel;
   const rowSel = _tourWantedRowSel(step);
   return (rowSel && _tourTargetVisible(rowSel)) ? rowSel : sel;
@@ -338,7 +356,7 @@ function _tourTick() {
   // when the spotlight advances to a deeper stage mid-step.
   const effSel = _tourEffTarget(step);
   if (effSel && _tourState._scrolledFor !== _tourState.step + ':' + effSel) {
-    const el = document.querySelector(effSel);
+    const el = _tourTargetElement(effSel);
     if (el && (!_tourTargetVisible(effSel) || _tourUnderSheet(effSel))) {
       _tourState._scrolledFor = _tourState.step + ':' + effSel;
       // A card on the canvas does not scroll — the canvas pans. Centre

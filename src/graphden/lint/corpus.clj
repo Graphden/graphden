@@ -38,13 +38,14 @@
 
 (defn registry-roots
   "Fn NAMES the reachability registry declares as entered from outside
-   the graph — `:roots` and `:registry-fns` (per src file) and
-   `:vocabulary`."
+   the graph — `:roots` and `:registry-fns` (per src file) plus
+   sibling package consumers in `:external` and documented `:vocabulary`."
   []
-  (let [{:keys [roots registry-fns vocabulary]} (edn/read-string (slurp registry-path))]
+  (let [{:keys [roots registry-fns external vocabulary]} (edn/read-string (slurp registry-path))]
     (-> #{}
         (into (mapcat val) roots)
         (into (mapcat val) registry-fns)
+        (into (mapcat val) external)
         (into (keys vocabulary)))))
 
 

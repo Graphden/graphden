@@ -102,7 +102,9 @@
    :storefront-item-found?
    :storefront-item-title
    :storefront-sitemap-urls
-   :http-server]}
+   :http-server]
+  "graphden-tenancy resources/packages/tenancy-admin/registration/fns.edn"
+  [:resolve-fn-rows]}
 
  :vocabulary
  {:_editor-handler "The editor root reader authorizes the installed handler and reads its root and selector edges directly."
@@ -189,6 +191,8 @@
   :paragraph "web.components starter vocabulary — lesson 10"
   :image "web.components starter vocabulary — lesson 10; graphden-cloud's landing composes it"
   :nav-bar "web.components starter vocabulary — lesson 10"
+  :swap-conj "Lesson 12 uses this atomic list update with a state cell."
+  :list-item "Lesson 10 pairs this HTML component with :unordered-list."
   :unordered-list "web.components starter vocabulary — lesson 10"
   :table-row "web.components starter vocabulary — lesson 10"
   :table-cell "web.components starter vocabulary — lesson 10"

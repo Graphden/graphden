@@ -100,7 +100,7 @@ test('search spotlight chooses one visible instance of a matching function', () 
   const pinned = '#entity-list .search-exact-section ' + item;
   const tree = '#entity-list ' + item + ':not(.search-exact-section *)';
   const visible = new Set([pinned, tree]);
-  document.querySelector = sel => sel === step.target ? {id: 'search-input'} : visible.has(sel)
+  document.querySelector = sel => sel === step.target ? {id: 'search-input', getBoundingClientRect: () => ({width: 80, height: 20, top: 5, bottom: 25, left: 0, right: 80})} : visible.has(sel)
     ? {getBoundingClientRect: () => ({width: 80, height: 20, top: 5, bottom: 25, left: 0, right: 80})} : null;
   assert(ctx._tourEffTarget(step) === pinned, 'the exact match takes precedence');
   const exact = {...step, check: {...step.check, 'fn-id': 'template'}};
@@ -112,6 +112,21 @@ test('search spotlight chooses one visible instance of a matching function', () 
   assert(ctx._tourEffTarget(step) === tree, 'a visible namespace row remains usable after scrolling');
   visible.clear();
   assert(ctx._tourEffTarget(step) === step.target, 'retain the filter when neither row is visible');
+});
+
+test('a hidden first match cannot steal the spotlight from another panel', () => {
+  const { ctx, document } = tourCtx();
+  const rect = {width: 20, height: 10, top: 8, bottom: 18, left: 10, right: 30};
+  const hidden = {checkVisibility: () => false, getBoundingClientRect: () => rect};
+  const below = {getBoundingClientRect: () => ({...rect, top: 8000, bottom: 8010})};
+  const shown = {getBoundingClientRect: () => rect};
+  const rows = [hidden, below, shown];
+  document.querySelector = () => rows[0];
+  document.querySelectorAll = () => rows;
+  assert(ctx._tourTargetElement('.field') === shown, 'ring the visible match');
+  rows.pop();
+  assert(!ctx._tourTargetVisible('.field'), 'do not advance to an invisible stage');
+  assert(ctx._tourTargetElement('.field') === below, 'scroll the rendered field');
 });
 
 test('_tourEffTarget follows the deepest visible stage, else :target', () => {

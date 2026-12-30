@@ -24,7 +24,7 @@ function harness() {
     requestAnimationFrame: cb => {frames.set(++nextFrame, cb); return nextFrame;},
     cancelAnimationFrame: id => frames.delete(id),
     _tourEls: {dim: layer(), spot: layer(), pop: layer()}, _tourState: {},
-    _tourStep: () => ({target: '#target', targets: ['#target']}), _tourEffTarget: () => '#target',
+    _tourTargetElement: () => target, _tourStep: () => ({target: '#target', targets: ['#target']}), _tourEffTarget: () => '#target',
   });
   vm.runInContext(fs.readFileSync(path.join(root, 'web/runtime/graphden-popover.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(root, 'app/editor/editor-tour-spot.js'), 'utf8'), ctx);

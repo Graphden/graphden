@@ -41,7 +41,7 @@ function _tourStartPositioning() {
       if (!_tourEls || !_tourState) return;
       _tourPosition();
       const sel = _tourEffTarget(_tourStep());
-      const target = sel ? document.querySelector(sel) : null;
+      const target = sel ? _tourTargetElement(sel) : null;
       const next = [target, target?.closest('#side-menu, #gd-operate-panels, #gd-shell-surface, #gd-inspector'), _tourEls.pop].filter(Boolean);
       if (next.length !== watched.length || next.some((el, i) => el !== watched[i])) {
         resize?.disconnect();
@@ -214,7 +214,7 @@ function _tourReserveForSheet(px) {
 // Is the target hidden UNDER the sheet? On a phone that is as unreachable as
 // below the fold, and the fix is the same one: scroll it into view.
 function _tourUnderSheet(selector) {
-  const el = selector ? document.querySelector(selector) : null;
+  const el = selector ? _tourTargetElement(selector) : null;
   if (!el || !_tourEls?.pop.classList.contains('gd-tour-visible')) return false;
   const r = el.getBoundingClientRect();
   const sheet = _tourEls.pop.getBoundingClientRect();
@@ -257,11 +257,9 @@ function _tourPosition() {
                        && pop.classList.contains('gd-tour-visible')
                        ? pop.offsetHeight : 0);
   const effSel = _tourEffTarget(step);
-  const target = effSel ? document.querySelector(effSel) : null;
+  const target = effSel ? _tourTargetElement(effSel) : null;
   const rect = target ? target.getBoundingClientRect() : null;
-  const visible = rect && rect.width > 0 && rect.height > 0
-    && rect.bottom > 0 && rect.top < window.innerHeight
-    && rect.right > 0 && rect.left < window.innerWidth;
+  const visible = rect && _tourOnScreen(rect);
   // Second half of the search-step fix (see _tourWantedRowSel): while the
   // ring still sits on the filter input — the wanted row not rendered yet —
   // the lit hole covers the input TOGETHER with the result list below it.
@@ -405,8 +403,8 @@ function _tourHoleRects(step, effSel) {
   if (effSel) sels.add(effSel);
   const rects = [];
   for (const sel of sels) {
-    if (!_tourTargetVisible(sel)) continue;
-    const el = document.querySelector(sel);
+    const el = _tourTargetElement(sel, true);
+    if (!el) continue;
     let r = el.getBoundingClientRect();
     if (el.id === 'search-input') r = _tourWithEntityList(r);
     else if (el.closest('#graph-container')) r = _tourWithCanvasNodes(r);

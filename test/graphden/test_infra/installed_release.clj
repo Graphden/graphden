@@ -12,6 +12,11 @@
   (:import
     (java.io
       File)
+    (java.nio.file
+      Files
+      Path)
+    (java.nio.file.attribute
+      FileAttribute)
     (org.testcontainers.containers
       BindMode
       GenericContainer)
@@ -59,10 +64,16 @@
     (try
       (let [storage (vs/->VersionedStorage db (get-in receipt [:catalog :branch]))
             extended (lessons/install! storage receipt digest release)
-            file (File/createTempFile "graphden-browser-lessons-" ".edn")]
+            dir (Path/.toFile (Files/createTempDirectory "graphden-browser-lessons-" (make-array FileAttribute 0)))
+            file (io/file dir "receipt.edn")]
+        (File/.deleteOnExit dir)
         (File/.deleteOnExit file)
         (with-open [writer (io/writer file :encoding "UTF-8")]
           (artifact/write-one! writer (:receipt extended)))
+        ;; Only the file is mounted. Keep the host directory private and
+        ;; allow the unprivileged container user to read the read-only mount.
+        (when-not (File/.setReadable file true false)
+          (throw (ex-info "Cannot make the browser receipt readable inside the executor" {})))
         {:receipt file :digest (:digest extended)})
       (finally (sp/close db)))))
 

@@ -90,11 +90,18 @@
     (select-keys (types/aliases-snapshot) names)))
 
 
+(defn load-verified-packages
+  "Match every release source to the classpath before linking its pinned
+   graph, checking signatures and loading native implementations."
+  [names {:keys [directory sha256]}]
+  (let [{:keys [payload files]} (layout/read-directory (io/file directory "modules"))]
+    (verify-sources! files)
+    (loader/load-structured-packages names payload sha256 files)))
+
+
 (defn install!
-  [db names {:keys [directory sha256 image-fingerprint installation-digest]}]
-  (let [{:keys [payload files]} (layout/read-directory (io/file directory "modules"))
-        _ (verify-sources! files)
-        packages (loader/load-structured-packages names payload sha256 files)
+  [db names {:keys [directory image-fingerprint installation-digest] :as manifest-entry}]
+  (let [packages (load-verified-packages names manifest-entry)
         image (read-edn (io/file directory "image.edn"))
         _ (fresh/install! db image image-fingerprint)
         storage (vs/wrap-with-versioning db "main")

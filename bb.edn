@@ -393,11 +393,8 @@
                 "(require 'graphden.input.module-test) (let [r (clojure.test/run-tests 'graphden.input.module-test)] (System/exit (+ (:fail r) (:error r))))")}
 
   type-sweep
-  {:doc "Type-check sweep over the first-party package corpus (no DB, ~1 min) — the SAME sweep production runs at boot, with the same allowlist gate (`graphden.types.check/allowed-type-check-failures`, empty: the corpus stays at zero). Every test fixture passes `:skip-type-check? true`, so until this check existed a corpus type regression surfaced only when a real instance booted — `bb wt up`, or the gate's e2e stack, minutes in. Runs in `bb ci`'s POST-TEST wave (not `bb lint`): the lint wave launches every check at once, and one more whole-corpus JVM there was what tipped a 12 GB dev host into killing children mid-run. Run it by hand (`bb type-sweep`, ~1 min) after touching fns.edn if you do not want to wait for `bb ci`."
-   ;; -Xmx700m: the sweep peaks at ~695 MB RSS (measured 2026-09-11); an
-   ;; uncapped JVM sizes its heap off total RAM and crowds whatever else
-   ;; is running.
-   :task (clojure "-J-Xmx700m -M:dev" "tools/type_sweep.clj")}
+  {:doc "Check the approved package sources and linked signatures without a database. Set GRAPHDEN_TEST_RELEASES to the release manifest. Defaults to the production package set."
+   :task (apply clojure "-J-Xmx2200m -M:dev" "tools/type_sweep.clj" *command-line-args*)}
 
   reachability
   {:doc "Graph reachability audit over the fns.edn corpus (no DB, ~40s): every composed fn-def must be reachable from a root (routes, services, the by-name registry in tools/graph-reachability.edn, tests, docs) or be listed there as vocabulary with a reason. Unreachable = dead code; fails the check."

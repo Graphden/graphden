@@ -338,10 +338,7 @@ function gdTourUIComponentStep(step) {
   if (step?.check?.action === 'personal-theme') return {...step, title: 'Inspect your existing theme input',
     body: 'This is your existing menu; the lesson did not create it and will not delete it. Inspect its theme input and shared dependencies. Keep your current values. Click Next to continue without changing them.',
     target: null, targets: [], check: {kind: 'manual'}};
-  if (step?.title === 'Shared helpers stay shared') return {...step,
-    body: 'Your existing menu retains its own inputs and shared dependencies. Filled ancestor bindings remain sealed. The lesson has not changed your graph or created a cleanup receipt.'};
-  if (step?.title === 'The boundary and cleanup') return {...step,
-    body: 'You inspected your existing graphs. The lesson created no graphs to delete and keeps your configuration. Graphs author presentation; the host retains DOM, account actions, search and storage. Click Finish.'};
+  if (step?.['inspection-body']) return {...step, body: step['inspection-body']};
   return step;
 }
 
@@ -368,9 +365,15 @@ function _tourPersonalComponentCheck(check) {
     && window.gdUIComponentRuntimeIdentity?.(check.component) === receipt.original.id;
   if (check.action === 'personal-open') return selectedFnId === entry;
   if (check.action === 'personal-theme') {
-    const binding = (graphData.bindings || []).find(row => row['fn-id'] === entry
-      && row.value?.accent === check.accent && row.value?.['canvas-background'] === check.background);
-    return !!binding && window.gdThemeTokenValue('--gd-flow') === check.accent
+    const input = window.gdStructuredInputFor?.(entry);
+    if (selectedFnId !== entry || input?.status !== 'available' || !Array.isArray(input.occupied)) return false;
+    const matches = input.occupied.filter(field => field.path?.length === 1 && field.path[0] === 'theme');
+    if (matches.length !== 1 || !matches[0]['binding-id'] || !matches[0]['version-id']) return false;
+    const field = matches[0];
+    const value = field['edit-value-format'] === 'tagged'
+      ? structuredJsonDraft(field['edit-value'], field.type) : field['edit-value'];
+    return value?.accent === check.accent && value?.['canvas-background'] === check.background
+      && window.gdThemeTokenValue('--gd-flow') === check.accent
       && window.gdThemeTokenValue('--bg') === check.background;
   }
   return false;

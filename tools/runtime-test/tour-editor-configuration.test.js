@@ -287,9 +287,13 @@ test('personal menu lesson requires its own receipt, binding and active tokens',
   const check = {action: 'personal-theme', component: 'account-menu', accent: '#7c3aed', background: '#f5f3ff'};
   const value = {accent: check.accent, 'canvas-background': check.background};
   f.ctx.gdThemeTokenValue = key => key === '--gd-flow' ? check.accent : check.background;
-  f.ctx.graphData = {bindings: [{'fn-id': 'shared-helper', value}]};
+  const theme = {path: ['theme'], 'binding-id': 'current', 'version-id': 'version', 'edit-value': value};
+  const inputs = new Map([['shared-helper', {status: 'available', occupied: [theme]}]]);
+  f.ctx.gdStructuredInputFor = id => inputs.get(id);
   assert.equal(f.ctx.gdTourUIComponentCheck(check), false, 'a shared helper does not prove an own capture');
-  f.ctx.graphData.bindings.push({'fn-id': 'child-1', value});
+  inputs.set('child-1', {status: 'available', occupied: [{...theme, path: ['other']}]});
+  assert.equal(f.ctx.gdTourUIComponentCheck(check), false);
+  inputs.set('child-1', {status: 'available', occupied: [theme]});
   assert.equal(f.ctx.gdTourUIComponentCheck(check), true);
   f.ctx.gdThemeTokenValue = () => '#ffffff';
   assert.equal(f.ctx.gdTourUIComponentCheck(check), false, 'saved source must also project actual tokens');

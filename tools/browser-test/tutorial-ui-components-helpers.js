@@ -116,67 +116,25 @@ async function reviewEditorConfigurationCleanup(page, timeout) {
 }
 
 async function bindPersonalMenuTheme(page, entry, accent, background) {
-  const bound = await page.waitForFunction(entry => {
-    if (!gdGraphEditsReady() || typeof _singleEditableIncomingArg !== 'function' || !gv.ready() || graph.animating) return false;
-    for (const overlay of document.querySelectorAll('.node-overlay[data-original-fn-id]')) {
-      const arg = _singleEditableIncomingArg(overlay.dataset.nodeId);
-      const trigger = overlay.querySelector('.ancestor-line[data-level="0"] button.more-actions-trigger');
-      if (arg?.['fn-id'] === entry && arg.name === 'theme' && arg['binding-id'] && trigger) {
-        return {nodeId: overlay.dataset.nodeId, bindingId: arg['binding-id']};
-      }
-    }
-    return false;
-  }, entry, {timeout: 30000});
-  const {nodeId, bindingId} = await bound.jsonValue();
-  await bound.dispose();
-  await page.evaluate(({nodeId, bindingId}) => {
-    const overlay = document.querySelector('.node-overlay[data-node-id="' + CSS.escape(nodeId) + '"]');
-    const arg = overlay && _singleEditableIncomingArg(nodeId);
-    const trigger = overlay?.querySelector('.ancestor-line[data-level="0"] button.more-actions-trigger');
-    if (!trigger || arg?.['binding-id'] !== bindingId) throw new Error('Theme binding owner changed');
-    trigger.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
-  }, {nodeId, bindingId});
-  const remove = page.locator('.row-actions-popover [data-binding-id="' + bindingId
-    + '"] [data-action="remove-use-site-binding"]');
-  await remove.waitFor({state: 'visible'});
-  await remove.evaluate(button => button.dispatchEvent(new MouseEvent('click', {bubbles: true})));
-  await page.waitForFunction(entry => [...document.querySelectorAll('.placeholder-binder[data-arg-name="theme"]')]
-    .some(el => el.dataset.fnName === lookups.fnMap.get(entry)?.name), entry);
-  const selector = await page.evaluate(entry => {
-    const el = [...document.querySelectorAll('.placeholder-binder[data-arg-name="theme"]')]
-      .find(el => el.dataset.fnName === lookups.fnMap.get(entry)?.name);
-    return '.placeholder-binder[data-node-id="' + CSS.escape(el.dataset.nodeId) + '"]';
-  }, entry);
-  const binder = page.locator(selector);
-  await binder.waitFor({state: 'visible'});
-  assert(await binder.evaluate((el, id) => el.dataset.fnName === lookups.fnMap.get(id)?.name, entry),
-    'the free input binder belongs to the personal view root');
-  await binder.click();
-  await page.getByRole('button', {name: 'Bind literal', exact: true}).click();
-  const form = page.locator('.arg-value-edit-popover');
-  try {
-    await form.locator('[data-form-field][data-field-path="accent"]').waitFor({state: 'visible', timeout: 60000});
-  } catch (error) {
-    const fields = await form.evaluate(el => [...el.querySelectorAll('[data-form-field], [data-form-widget]')]
-      .map(field => ({tag: field.tagName, kind: field.getAttribute('data-field-kind'),
-        path: field.getAttribute('data-field-path'), widget: field.getAttribute('data-form-widget'),
-        visible: !!field.getClientRects().length}))).catch(() => []);
-    console.error(JSON.stringify({diagnostic: 'personal-theme-form-fields', fields}));
-    throw error;
-  }
-  assert(await form.locator('input[type="color"]').count() === 2,
-    'the inherited theme record retains both canonical color widgets');
-  await form.locator('[data-form-field][data-field-path="accent"]').fill(accent);
-  await form.locator('[data-form-field][data-field-path="canvas-background"]').fill(background);
-  const save = form.getByRole('button', {name: 'Save', exact: true});
-  await save.scrollIntoViewIfNeeded();
-  assert(await save.evaluate(button => {
-    const rect = button.getBoundingClientRect();
-    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-    return !button.disabled && (hit === button || button.contains(hit));
-  }), 'the loaded theme form leaves Save reachable in the viewport');
-  await save.click();
-  await form.waitFor({state: 'detached'});
+  const card = page.locator('.node-overlay[data-node-id="fn-' + entry + '"]');
+  const inputs = card.getByRole('button', {name: 'Structured inputs', exact: true});
+  if (await inputs.getAttribute('aria-expanded') !== 'true') await inputs.press('Enter');
+  const bindingId = await page.evaluate(id => window.gdStructuredInputFor(id)?.occupied?.find(
+    field => field.path.length === 1 && field.path[0] === 'theme' && field['edit-ref']?.id)?.['binding-id'], entry);
+  assert(bindingId, 'the personal menu owns a reference at theme');
+  await page.getByRole('button', {name: 'Edit theme', exact: true, disabled: false}).click();
+  const dialog = page.getByRole('dialog', {name: 'Edit theme', exact: true});
+  await dialog.getByRole('button', {name: 'Use a value', exact: true}).click();
+  await dialog.getByLabel('New value for theme', {exact: true})
+    .fill(JSON.stringify({accent, 'canvas-background': background}));
+  const [response] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === '/api/structured-input/apply'
+      && r.request().method() === 'POST', {timeout: 150000}),
+    dialog.getByRole('button', {name: 'Save', exact: true}).click(),
+  ]);
+  assert(response.request().postDataJSON()['binding-id'] === bindingId
+    && response.ok() && (await response.json()).committed, 'one edit replaces the exact theme reference');
+  await dialog.waitFor({state: 'detached'});
 }
 
 async function walkUIComponentsLesson(page, {onReceipt = async () => {}, onStagedReceipt = async () => {}, cleanupOnly = false, settleComponents} = {}) {

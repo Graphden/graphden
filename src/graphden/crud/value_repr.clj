@@ -25,6 +25,7 @@
      shape-based panes; the bounded preview batch memoizes failed renders."
   (:require
     [graphden.crud.request :as request]
+    [graphden.crud.structured-run :as structured]
     [graphden.crud.type-check :as type-check]
     [graphden.crud.value-form :as value-form]
     [graphden.executor.compile.renames :as renames]
@@ -154,3 +155,41 @@
                                r))))]
               {:node node :repr repr}))
           (:nodes elements))))
+
+
+(defn- render-group
+  [ctx [target entries]]
+  (try
+    (let [values (mapv (fn [[_ value]] {:value value}) entries)
+          rendered (structured/execute-presentations ctx target values)]
+      (zipmap entries (map sanitize/sanitize-hiccup rendered)))
+    (catch Exception _ {})))
+
+
+(defn with-input-previews
+  "Render only literals already exposed for editing. Resolve registered
+   renderers once per field type and run each in a bounded batch."
+  [ctx view]
+  (let [key-of (juxt :type :edit-value)
+        entries (into [] (comp (filter #(and (string? (:edit-value %))
+                                             (types/refine-type? (:type %))
+                                             (valid-literal? (:type %) (:edit-value %))))
+                               (map key-of) (distinct) (take 64))
+                      (:occupied view))]
+    (if (empty? entries)
+      view
+      (try
+        (let [registry (value-form/registry-pairs ctx "_value-inline-repr-registry")
+              types (vec (distinct (map first entries)))
+              queries (mapv (fn [t] {:dispatch {:registry registry :type-expr t}}) types)
+              targets (zipmap types (when (seq registry)
+                                      (structured/execute-presentations ctx "form-registry-selector" queries)))
+              groups (dissoc (group-by (comp targets first) entries) nil)
+              previews (into {} (mapcat (partial render-group ctx)) groups)]
+          (update view :occupied
+                  (fn [fields]
+                    (mapv (fn [field]
+                            (if-let [preview (get previews (key-of field))]
+                              (assoc field :literal-repr preview)
+                              field)) fields))))
+        (catch Exception _ view)))))

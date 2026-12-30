@@ -4,6 +4,7 @@
     [graphden.crud.fn-execution.lookup :as lookup]
     [graphden.crud.structured-run :as run]
     [graphden.crud.value-form :as forms]
+    [graphden.crud.value-repr :as repr]
     [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.input.compile :as compile]
@@ -93,3 +94,25 @@
                                                (throw (ex-info "Other error"
                                                                {:type :input/compile-rejected :code :other})))]
         (is (nil? (run/editor-input ctx {} root)))))))
+
+
+(deftest visible-literal-previews-share-the-renderer-and-omit-unverified-values
+  (let [t [:refine :text [:matches "^test.*"]]
+        field {:type t :edit-value "test1"}
+        other (assoc field :edit-value "test2")
+        invalid (assoc field :edit-value "invalid")
+        hidden {:type t}
+        view {:occupied [field field other invalid hidden]}
+        calls (atom [])]
+    (with-redefs [forms/registry-pairs (fn [_ _] [[t "preview"]])
+                  run/execute-presentations (fn [_ target args]
+                                              (swap! calls conj [target (count args)])
+                                              (if (= target "preview")
+                                                (mapv #(vector :span (:value %)) args)
+                                                ["preview"]))]
+      (let [result (repr/with-input-previews {} view)]
+        (is (= [1 2] (mapv second @calls)))
+        (is (= [["span" {} "test1"] ["span" {} "test1"] ["span" {} "test2"] nil nil]
+               (mapv :literal-repr (:occupied result))))))
+    (with-redefs [forms/registry-pairs (fn [_ _] (throw (ex-info "Unavailable" {})))]
+      (is (= view (repr/with-input-previews {} view))))))

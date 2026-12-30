@@ -171,10 +171,10 @@
       (source/with-context-snapshot ctx storage prepare))))
 
 
-(defn- render-presentation
+(defn- render-presentations
   "Run an installed editor registry or renderer from the caller's authorized
    snapshot. These synchronous JVM calls retain their native result shape."
-  [ctx fn-name args snapshot]
+  [ctx fn-name inputs snapshot]
   (let [[root invoke]
         (snapshot
           (fn [storage authorize!]
@@ -188,13 +188,20 @@
                     {:keys [invoke analysis]} (checked-input current frozen root)]
                 (when (some #(seq (get-in % [:signature :effects])) (vals (:scopes analysis)))
                   (input/reject! :effectful-presentation {}))
-                [root invoke]))))]
-    (executor/execute (assoc ctx ::executor/named-root [root invoke] :allowed-effects #{}) root args)))
+                [root invoke]))))
+        current (assoc ctx ::executor/named-root [root invoke] :allowed-effects #{})]
+    (mapv #(executor/execute current root %) inputs)))
+
+
+(defn execute-presentations
+  "Compile a pure renderer once for a batch of values in one authorized snapshot."
+  [ctx fn-name inputs]
+  (render-presentations ctx fn-name inputs (partial source/with-snapshot (:storage ctx))))
 
 
 (defn execute-presentation
   [ctx fn-name args]
-  (render-presentation ctx fn-name args (partial source/with-snapshot (:storage ctx))))
+  (first (execute-presentations ctx fn-name [args])))
 
 
 (defn execute-server-presentation
@@ -208,7 +215,7 @@
     ;; Only the server selects the template. The installed snapshot checks
     ;; the release pin and the renderer forbids effects.
     (binding [tenancy/*current-principal* nil]
-      (render-presentation ctx fn-name args (partial stock/with-snapshot ctx)))
+      (first (render-presentations ctx fn-name [args] (partial stock/with-snapshot ctx))))
     (execute-presentation ctx fn-name args)))
 
 

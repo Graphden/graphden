@@ -341,6 +341,53 @@ function openInputPolicyPopover(anchorEl, {fnId, isCurrent}, {path, type}) {
   });
 }
 
+// Keep the checked structured value and version as the source of truth.
+// A late form may enhance an untouched editor, never replace a user's draft.
+async function installStructuredTextWidget(control, target, bindingId, modeButtons) {
+  const initial = structuredTextValue(control);
+  const payload = await fetchValueForm({'fn-id': target.fnId, 'binding-id': bindingId});
+  if (!payload?.form || payload.ok === false || !control.isConnected || control.readOnly
+      || !target.isCurrent() || structuredTextValue(control) !== initial) return;
+  const root = renderHiccup(payload.form);
+  if (!root?.querySelectorAll) return;
+  const fields = root.querySelectorAll('[data-form-field]');
+  const field = fields[0];
+  const widget = field?.closest('[data-form-widget]');
+  if (fields.length !== 1 || !widget || field.getAttribute('data-field-kind') !== 'text'
+      || !window.GraphdenFormWidgets?.[widget.dataset.formWidget]?.mount) return;
+  window.GraphdenFormWidgets[widget.dataset.formWidget].mount(widget, initial);
+  if (field.value !== initial) return;
+  const focused = document.activeElement === control;
+  const sync = () => {
+    control.value = field.value;
+    control.dispatchEvent(new Event('input', {bubbles: true}));
+  };
+  root.addEventListener('input', sync);
+  root.addEventListener('change', sync);
+  modeButtons.push(...root.querySelectorAll('input, select, button, textarea'));
+  control.after(root);
+  control.hidden = true;
+  if (focused) field.focus();
+}
+
+function structuredRefinementStatus(host, control, expectedType, kind) {
+  const status = document.createElement('span');
+  status.className = 'arg-value-edit-status';
+  status.setAttribute('role', 'status');
+  const validate = () => {
+    const {value, error} = readStructuredValue(control, kind);
+    const result = error ? {ok: false, message: error} : validateLiteralAgainstType(value, expectedType);
+    status.classList.toggle('ok', result.ok);
+    status.classList.toggle('err', !result.ok);
+    status.textContent = result.ok ? '✓ Valid' : result.message || 'Invalid value';
+    return result.ok ? null : status.textContent;
+  };
+  host.appendChild(status);
+  control.addEventListener('input', validate);
+  validate();
+  return validate;
+}
+
 function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {
   const {fnId, isCurrent} = target;
   const {path, type, bindingId, versionId, scalarModes} = field;
@@ -376,6 +423,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
   let formatControl;
   let nullOption;
   let scalar;
+  let validate;
   const reopen = (nextDraft) => {
     if (anchorEl.isConnected && isCurrent()) {
       openStructuredInputPopover(anchorEl, target, action, field, nextDraft);
@@ -439,6 +487,14 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
           updatePlaceholder();
         }
       }
+      if (!ref && !compound && !nullOption && !scalar && expectedType?.[0] === 'refine'
+          && typeof validateLiteralAgainstType === 'function') {
+        validate = structuredRefinementStatus(host, control, expectedType, valueKind);
+        if (bindingId && valueKind === 'text' && typeof fetchValueForm === 'function') {
+          void installStructuredTextWidget(control, target, bindingId, modeButtons)
+            .catch(() => { /* Keep the editable literal when a custom form cannot mount. */ });
+        }
+      }
       if (typeof openFnPicker === 'function') {
         const addButton = (caption, select) => {
           const button = document.createElement('button');
@@ -481,6 +537,8 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
       const previewEndpoint = API.api_structured_input_preview;
       const applyEndpoint = API.api_structured_input_apply;
       if (!previewEndpoint || !applyEndpoint) return {ok: false, error: 'Structured input editing is unavailable.'};
+      const invalid = validate?.();
+      if (invalid) return {ok: false, error: invalid};
       const command = {action, 'fn-id': fnId};
       if (action === 'bind' || rename) command.path = path;
       else if (bindingId && versionId) command['binding-id'] = bindingId;

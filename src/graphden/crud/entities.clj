@@ -32,6 +32,7 @@
     [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.type-check :as tc]
     [graphden.crud.validation :as validation]
+    [graphden.crud.value-repr :as value-repr]
     [graphden.executor.registry.core :as registry]
     [graphden.input.access :as input-access]
     [graphden.storage.graph-writer :as writer]
@@ -628,7 +629,19 @@
 (def concealed-export-rows     entity-list/concealed-export-rows)
 (def viewer-rich-entry         entity-list/viewer-rich-entry)
 (def viewer-rule-owner         entity-list/viewer-rule-owner)
-(def graph-subtree             entity-list/graph-subtree)
+
+
+(defn graph-subtree
+  [ctx root-id]
+  (let [graph (entity-list/graph-subtree ctx root-id)]
+    (update graph :fns
+            (fn [rows]
+              (mapv (fn [row]
+                      (if (and (= root-id (:id row)) (seq (get-in row [:structured-input :occupied])))
+                        (update row :structured-input (partial value-repr/with-input-previews ctx))
+                        row)) rows)))))
+
+
 (def graph-full                entity-list/graph-full)
 (def view-members              views/view-members)
 (def list-explorer-views       views/list-explorer-views)

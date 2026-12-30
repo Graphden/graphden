@@ -736,6 +736,16 @@ function appendOccupiedStructuredInputs(host, path, {inputDescriptor, ancestorTy
       const current = document.createElement('span');
       current.className = 'structured-bound-value';
       current.textContent = summary;
+      if (field['literal-repr']) {
+        const rendered = renderHiccup(field['literal-repr']);
+        if (rendered) {
+          const preview = document.createElement('span');
+          preview.className = 'arg-literal-preview';
+          preview.setAttribute('aria-hidden', 'true');
+          preview.appendChild(rendered);
+          current.prepend(preview);
+        }
+      }
       row.insertBefore(current, row.querySelector('.type-inline-child'));
     }
     appendStructuredInputAction(row, structuredBind, 'type', 'Recheck type', field);

@@ -3,7 +3,7 @@
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 const ERRORS = new Set(['Error', 'TypeError', 'SyntaxError', 'ReferenceError', 'RangeError', 'TimeoutError', 'AbortError']);
 const NETWORK = new Set(['net::ERR_ABORTED', 'net::ERR_CONNECTION_REFUSED', 'net::ERR_CONNECTION_RESET',
-  'net::ERR_NAME_NOT_RESOLVED', 'net::ERR_TIMED_OUT', 'ECONNRESET', 'ECONNREFUSED', 'UND_ERR_SOCKET']);
+  'net::ERR_NETWORK_CHANGED', 'net::ERR_NAME_NOT_RESOLVED', 'net::ERR_TIMED_OUT', 'ECONNRESET', 'ECONNREFUSED', 'UND_ERR_SOCKET']);
 const ROOTS = new Set(['entities', 'branches', 'packages', 'services', 'types', 'lint', 'secrets',
   'execute', 'executions', 'views', 'queues', 'accounts', 'sessions', 'publications']);
 function method(value) { return METHODS.has(value) ? value : 'UNKNOWN'; }

@@ -109,3 +109,8 @@ test('spotlight descriptions redact secret-region descendants without dropping o
   assert.equal(describe(node(false)).text, 'ordinary graph label');
   assert.equal(describe(node(false)).card, null, 'card identity never falls back to potentially secret owner text');
 });
+test('network interface changes are distinguishable without logging arbitrary failure text', () => {
+  const {safe} = fixture();
+  assert.equal(safe.networkKind('net::ERR_NETWORK_CHANGED'), 'net::ERR_NETWORK_CHANGED');
+  assert.equal(safe.networkKind('net::ERR_NETWORK_CHANGED ' + sentinel), 'network-error');
+});

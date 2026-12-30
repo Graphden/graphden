@@ -122,6 +122,39 @@
       (is (nil? (project candidate))))))
 
 
+(deftest deferred-callback-requires-a-resolved-closure-for-this-binding
+  (let [[root target id slot] (repeatedly 4 random-uuid)
+        address [[root []] [slot]]
+        expected [:fn {:event :text} :any :any :unknown]
+        callable [:fn {:event :text} :jsonb #{} #{:jvm-server}]
+        field {:id slot :type expected :name :callback}
+        row {:id id :fn-id root :scope-path [] :target-path [slot]
+             :expression-kind "ref" :value-present false :ref-fn-id target}
+        ctx (context/build-context {:bindings {id row}})
+        binding {:address address :origin-fn-id root :binding-id id :expected-type expected
+                 :expression {:kind :ref :fn-id target}
+                 :reference {:mode :graph-callable :actual-type [:fn {} :jsonb #{} #{:jvm-server}]
+                             :capture-resolved? true :callable-type callable}}
+        scope {:status :checked :bindings {address binding}
+               :proofs {address {:status :deferred :reason :runtime-type-obligation}}
+               :obligations [{:id [address :value-type :field-read] :expected-type expected}]}
+        graph {:fn-id root :compiled-input? true :closures {address {:callable-type callable}}
+               :scopes {[] scope [id] {:status :checked :fn-id target :signature {:return :jsonb}}}}
+        project #(#'structured/occupied-field ctx % (get-in % [:scopes []]) address [:callback] field field)
+        reference [:scopes [] :bindings address :reference]
+        hidden (assoc callable 2 [:secret :text])]
+    (is (= {:path [:callback] :type expected :binding-id id} (project graph)))
+    (doseq [candidate [(dissoc graph :closures)
+                       (assoc-in graph [:scopes [id] :fn-id] (random-uuid))
+                       (assoc-in graph (conj reference :capture-resolved?) false)
+                       (assoc-in graph (conj reference :callable-type) expected)
+                       (assoc-in graph [:scopes [id] :signature :return] :text)
+                       (-> graph
+                           (assoc-in (conj reference :callable-type) hidden)
+                           (assoc-in [:closures address :callable-type] hidden))]]
+      (is (nil? (project candidate))))))
+
+
 (deftest compiled-runtime-checks-support-editor-inputs
   (let [field {:kind :input-field :name :request :type :any :whole-bindable? true}
         graph {:status :checked :coverage {:recursive-availability true}

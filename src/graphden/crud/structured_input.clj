@@ -215,20 +215,29 @@
                 (throw error)))))))))
 
 
-(defn- compiled-value-reference?
-  "A deferred field read checks the computed value at runtime. The editor
-   can expose the reference itself when this exact child was compiled."
+(defn- compiled-reference?
+  "Expose an owned reference only when this use compiled the exact child.
+   A callback also requires the resolved closure at the same address."
   [graph scope address {:keys [id expression-kind ref-fn-id]}]
   (when (= "ref" expression-kind)
     (let [binding (get-in scope [:bindings address])
-          {:keys [mode actual-type]} (:reference binding)
+          {:keys [mode actual-type callable-type capture-resolved?]} (:reference binding)
           child (get-in graph [:scopes (conj (get-in address [0 1]) id)])]
       (and (= :checked (:status scope) (:status child))
-           (= :value mode) (= address (:address binding))
+           (= address (:address binding))
            (uuid? ref-fn-id) (= ref-fn-id (:fn-id child))
            (= {:kind :ref :fn-id ref-fn-id} (:expression binding))
-           (some? actual-type) (= actual-type (get-in child [:signature :return]))
-           (not (concealed-type? actual-type))
+           (some? actual-type) (not (concealed-type? actual-type))
+           (case mode
+             :value (= actual-type (get-in child [:signature :return]))
+             :graph-callable
+             (and (true? capture-resolved?)
+                  (= callable-type (get-in graph [:closures address :callable-type]))
+                  (types/fn-type? (:expected-type binding))
+                  (types/fn-type? actual-type) (types/fn-type? callable-type)
+                  (not (concealed-type? callable-type))
+                  (= (types/fn-ret actual-type) (get-in child [:signature :return])))
+             false)
            (some (fn [{:keys [id expected-type additional-types]}]
                    (and (= id [address :value-type :field-read])
                         (= expected-type (:expected-type binding))
@@ -249,7 +258,7 @@
                (or (= :checked status)
                    (and compiled-input? (= :deferred status) (= :runtime-type-obligation reason)
                         (or (checked-literal? scope address row expected-type)
-                            (compiled-value-reference? graph scope address row)))))
+                            (compiled-reference? graph scope address row)))))
       {:path path :type expected-type :binding-id binding-id})))
 
 

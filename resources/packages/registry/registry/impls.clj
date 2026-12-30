@@ -52,11 +52,21 @@
                            (partial structured/export-whole-definitions (assoc ctx :storage snapshot))))))
 
 
+(defbase xn-all-defs
+  []
+  (cr/record-effect! :db)
+  (export/namespace-headers (request/require-storage ctx)))
+
+
 (defbase structured-export-fn-defs
   "Encode structured bindings on the selected source definitions."
   [fn-defs]
   (cr/record-effect! :db)
-  (structured/export-definitions ctx fn-defs))
+  (browser-source/with-read-snapshot
+    (request/require-storage ctx)
+    (fn [snapshot]
+      (export/export-graph snapshot entities/apply-view-impl-filter
+                           (partial structured/export-selected-definitions (assoc ctx :storage snapshot) fn-defs)))))
 
 
 (defbase encode-unreadable-kws-fn
@@ -693,6 +703,7 @@
 
 (def impls
   {:graph-fn-defs {:impl graph-fn-defs :share-read? true}
+   :_xn-all-defs {:impl xn-all-defs :share-read? true}
    :_structured-export-fn-defs {:impl structured-export-fn-defs :taint-propagate? true}
    ;; taint-propagate: returns the parsed caller bundle (content passthrough),
    ;; same as core :parse-edn.

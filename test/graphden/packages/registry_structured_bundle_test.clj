@@ -114,8 +114,11 @@
       (is (= 2 (run :fork-package-fns {:fns (:fns source)})))
       (check-profile ctx forked)
       (testing "export reconstructs the nested authored bindings from the stored graph"
-        (let [unbound (mapv #(dissoc % :bind) definitions)
-              args {:fn-defs unbound}]
+        (let [headers (run :_xn-all-defs {})
+              selected (filterv #(= "people.records" (:namespace %)) headers)
+              args {:fn-defs selected}]
+          (is (= [{:namespace "people.records"}] selected))
+          (is (some #(= "people@1-0-0.records" (:namespace %)) headers))
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Authentication required"
                 (call ctx :_structured-export-fn-defs args)))
           (is (= definitions (run :_structured-export-fn-defs args)))))
@@ -199,6 +202,14 @@
         history #(sp/query-entities (vs/unwrap storage) :input-binding-version {:input-binding-id edge})
         before (winner edge)]
     (is (= "OLD" (invoke-profile ctx owner)))
+    (testing "an unrelated denied composition cannot block publication"
+      (let [guard (fn [_ id]
+                    (when (= id old-id)
+                      (throw (ex-info "Denied" {:type :authz/forbidden}))))
+            publish #(call (assoc ctx :execute-guard guard) :_structured-export-fn-defs
+                           {:fn-defs [{:namespace %}]})]
+        (is (thrown? clojure.lang.ExceptionInfo (publish "project")))
+        (is (= [:label] (mapv :name (publish "names@2-0-0"))))))
     (testing "owner-scoped reads cannot establish reverse reference completeness"
       (binding [tenancy/*seams-override* (atom (tenancy/seams-isolation-seed))]
         (tenancy/install-org-cap-fn! (constantly true))

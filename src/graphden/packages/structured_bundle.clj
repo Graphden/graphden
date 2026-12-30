@@ -795,22 +795,6 @@
         description (assoc :description description)))))
 
 
-(defn- export-owners
-  [storage definitions paths]
-  (let [wanted (set (map (juxt :namespace (comp clojure.core/name :name)) (filter (comp keyword? :name) definitions)))
-        wanted-paths (into #{} (map first) wanted)
-        namespaces (into [] (keep (fn [[id path]] (when (wanted-paths path) id))) paths)
-        names (vec (distinct (map second wanted)))]
-    (when (and (seq namespaces) (seq names))
-      (let [rows (sp/query-entities storage :fn {:namespace-id namespaces :name names})
-            by-name (group-by (fn [{:keys [name namespace-id]}] [(paths namespace-id) name]) rows)]
-        (into {}
-              (keep (fn [[key [owner & others :as matches]]]
-                      (when (and (wanted key) (some :input-type-fn-id matches))
-                        (if (seq others) (reject! :ambiguous-export-owner) [key (:id owner)]))))
-              by-name)))))
-
-
 (defn- export-children
   [{:keys [storage] :as ctx} definitions owners paths graph-owners]
   (assert-authenticated!)
@@ -930,33 +914,6 @@
                      (= selected definitions))
         (reject! :stock-body-mismatch))
       selected)))
-
-
-(defn export-definitions
-  "Keep authenticated package references when selecting a namespace from
-   a whole graph. Validate each selected identity against the installation
-   again. Authored children use the ordinary declaration writer's contract."
-  [ctx definitions]
-  (browser-source/with-read-snapshot
-    (:storage ctx)
-    (fn [storage]
-      (let [paths (ns-path/path-map (sp/query-entities storage :ns {}))
-            ctx (assoc ctx :storage storage)]
-        (condp some definitions
-          #(contains? % :installed) (export-reference-subset ctx paths definitions)
-          registry-entry?
-          (do
-            (when-not (:body-present (registry-module/facts ctx storage (registry-module/registry-source (vec definitions) nil)))
-              (reject! :body-mismatch))
-            definitions)
-          #(contains? % :installed-parent)
-          (do
-            (doseq [group (group-by :namespace definitions)] (reference-group ctx storage group))
-            definitions)
-          (let [owners (export-owners storage definitions paths)]
-            (if (seq owners)
-              (export-children ctx definitions owners paths nil)
-              definitions)))))))
 
 
 (defn verify-skipped-definitions!
@@ -1084,21 +1041,16 @@
       #{})))
 
 
-(defn export-whole-definitions
-  "Encode authorable structured children in an already authorized graph snapshot.
-   Resolve every composition header before returning the bundle."
-  [ctx definitions fn-rows paths]
-  (let [catalog (installed-source ctx)
-        definitions (if (:graph-fingerprint catalog)
-                      (export-installed ctx catalog definitions fn-rows paths)
-                      (export-stock-definitions ctx definitions fn-rows paths))
+(defn- export-compositions
+  [ctx catalog sources fn-rows paths registry-scope]
+  (let [definitions (if registry-scope (filterv #(registry-scope (:namespace %)) sources) sources)
         primitive-types (::owned/primitive-input-types (meta (:base-fns ctx)))
         candidates (filterv (fn [{:keys [id parent-ids input-type-fn-id]}]
                               (and input-type-fn-id (= 1 (count parent-ids))
                                    (= input-type-fn-id (get primitive-types (first parent-ids)))
                                    (not (owned/owned-fn-id? id))))
                             fn-rows)
-        copies (unbound-installed-aliases (:storage ctx) paths definitions candidates)
+        copies (unbound-installed-aliases (:storage ctx) paths sources candidates)
         authorable (remove (comp copies :id) candidates)
         graph-owners (into #{} (map :id) authorable)
         derived (filterv registry-module/derived-owner? fn-rows)
@@ -1110,7 +1062,7 @@
                            (and (composition? row) (not (graph-owners id)) (not (derived-ids id))
                                 (not (and (owned/owned-fn-id? id) (composition? (get-in catalog [:fns id]))))))
                          fn-rows)
-        alias-definitions (exported-aliases ctx catalog paths definitions aliases)
+        alias-definitions (exported-aliases ctx catalog paths sources aliases)
         visible-owners (group-by (fn [{:keys [namespace-id name]}] [(paths namespace-id) name]) authorable)
         compositions (into #{} (keep (fn [{:keys [parent-ids namespace-id name]}]
                                        (when (seq parent-ids) [(paths namespace-id) name]))) fn-rows)
@@ -1118,7 +1070,8 @@
         namespaces (group-by (comp first key) visible-owners)
         batches (mapcat #(partition-all 128 %) (vals namespaces))
         derived-definitions (into (or alias-definitions {}) (map (juxt definition-key identity)) derived-entries)
-        replacements (into derived-definitions (mapcat (partial export-whole-batch ctx paths definitions-by-name graph-owners)) batches)]
+        batch (partial export-whole-batch ctx paths definitions-by-name (when-not registry-scope graph-owners))
+        replacements (into derived-definitions (mapcat batch) batches)]
     (mapv (fn [definition]
             (let [key (definition-key definition)
                   body (get replacements key definition)]
@@ -1126,6 +1079,40 @@
                 (reject! :unsupported-export-owner))
               body))
           definitions)))
+
+
+(defn export-whole-definitions
+  "Encode every visible composition in an authorized graph snapshot."
+  [ctx definitions fn-rows paths]
+  (let [catalog (installed-source ctx)
+        definitions (if (:graph-fingerprint catalog)
+                      (export-installed ctx catalog definitions fn-rows paths)
+                      (export-stock-definitions ctx definitions fn-rows paths))]
+    (export-compositions ctx catalog definitions fn-rows paths nil)))
+
+
+(defn export-selected-definitions
+  "Resolve only selected compositions. Installed references still require the
+   full installation proof. The caller supplies headers, never body data."
+  [ctx headers definitions fn-rows paths]
+  (assert-authenticated!)
+  (when-not (every? #(and (map? %) (string? (:namespace %)) (seq (:namespace %))) headers)
+    (reject! :invalid-export-scope))
+  (let [selected (into #{} (map :namespace) headers)
+        catalog (installed-source ctx)
+        rows (filterv #(contains? selected (get paths (:namespace-id %))) fn-rows)
+        installed? (fn [{:keys [id name parent-ids namespace-id]}]
+                     (or (contains? (:fns catalog) id)
+                         (and name (seq parent-ids) (contains? (:fns catalog) (first parent-ids))
+                              (= id (ids/fn-id (paths namespace-id) (keyword name))))))
+        sources (cond
+                  (not (some installed? rows)) definitions
+                  (:graph-fingerprint catalog) (export-installed ctx catalog definitions fn-rows paths)
+                  :else (export-stock-definitions ctx definitions fn-rows paths))
+        encoded (export-compositions ctx catalog sources rows paths selected)]
+    (when (some :installed-parent encoded)
+      (doseq [group (group-by :namespace encoded)] (reference-group ctx (:storage ctx) group)))
+    encoded))
 
 
 (defn- replacement-map

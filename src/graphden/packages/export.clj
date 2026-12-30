@@ -244,6 +244,12 @@
   (ns-path/path-map (sp/query-entities storage :ns {})))
 
 
+(defn namespace-headers
+  "The registry graph selects the root and its descendants from visible paths."
+  [storage]
+  (mapv #(hash-map :namespace %) (sort (distinct (vals (ns-id->path-map storage))))))
+
+
 (defn read-graph
   "Fetch the graph for a remote executor as raw rows, keyed
    `{:fns :slots :fn-slots :input-bindings}`. VersionedStorage resolves

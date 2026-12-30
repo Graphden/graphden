@@ -160,7 +160,7 @@
     :sole-parent-tagged? :fn-return-type :_form-decode-raw :fn-stats-raw :fn-type-bound-effects
     :fork-package-fns
     :_free-arg-facts :free-arg-slot-map :free-memory :future :get :get-entity
-    :_execution-read-facts :get-in :graph-fn-defs :graph-rows :group-by :gt :gte :gzip-bytes
+    :_execution-read-facts :get-in :graph-fn-defs :_xn-all-defs :graph-rows :group-by :gt :gte :gzip-bytes
     :h-raw :heap-committed :heap-max :heap-used :hiccup
     :http-request :http-server :http-stop   :if :into
     :invalidate-after-write :invalidate-graph-cache :invoke :is-a?

@@ -468,14 +468,14 @@
 
   ;; ---------------------------------------------------------------------
   ;; :export-namespace — the publishable bundle as GRAPH composition
-  ;; (formerly one Clojure pipeline in packages/export.clj): whole-graph
-  ;; export → root filter → secret strip → dependency analysis → bundle.
+  ;; Filter visible namespace paths before reading any composition bodies.
   ;; ---------------------------------------------------------------------
 
-  {:input {}
-   :bind {}
-   :name :_xn-all-defs
-   :parent :graph-fn-defs}
+  {:name :_xn-all-defs
+   :description "One namespace header per visible path, for selecting an export scope."
+   :input {}
+   :return-type [:list :keyword-map]
+   :effects #{:db}}
 
   {:name :_xn-root-dot
    :description "`<root>.` — the child-namespace prefix."
@@ -505,14 +505,14 @@
    :bind {:values [:list-builder {:tail :append-only, :items [[:ref :app.registry/_xn-pred-exact?] [:ref :app.registry/_xn-pred-under?]]}]}}
 
   {:name :_xn-owned
-   :description "The subtree's own fn-defs."
+   :description "The namespace headers at or below the selected root."
    :parent :filter
    :input {:pred {:type [:fn {:item a} :bool #{} :unknown], :description "Pure predicate callable; items where `(pred item)` is truthy are kept.", :required true}, :coll {:type [:union :null [:list a]], :description "Collection to filter. nil → empty seq (Clojure semantics).", :required true}}
    :bind {:pred [:ref :app.registry/_xn-owned-pred], :coll [:ref :app.registry/_xn-all-defs]}
    :configure {[:coll] {:type :sequence}}}
 
   {:name :_structured-export-fn-defs
-   :description "Encode the selected definitions' structured input bindings under their current source permissions."
+   :description "Read and encode definitions from the selected namespace headers under current source permissions."
    :input {:fn-defs {:type [:list :keyword-map]}}
    :return-type [:list :keyword-map]
    :effects #{:db}}

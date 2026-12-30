@@ -216,7 +216,7 @@ async function _tourRestartMissing(state) {
     if (typeof switchToBranch === 'function') switchToBranch(null, {clearSelection: true});
     return false;
   }
-  const lesson = ((await _tourFetchLessons())?.lessons || []).find(l => l.id === state.lessonId);
+  const lesson = ((await _tourFetchLessons(state.lessonId))?.lessons || []).find(l => l.id === state.lessonId);
   if (!current() || !lesson) return false;
   let pending = state.restartPending;
   if (pending) {
@@ -323,7 +323,7 @@ async function _tourRestoreSession(saved, cleanup = false, nextLessonId = null,
     switchToBranch(branch, { clearSelection: true });
     return true;
   }
-  const lesson = ((await _tourFetchLessons())?.lessons || []).find((l) => l.id === saved.lessonId);
+  const lesson = ((await _tourFetchLessons(saved.lessonId))?.lessons || []).find((l) => l.id === saved.lessonId);
   if (_tourState !== state || !_tourStartCurrent(ticket)) return false;
   if (_tourState.phase === 'cleanup' || (lesson && saved.step >= lesson.steps.length)) {
     await _tourEnd(_tourState.nextLessonId);
@@ -358,7 +358,7 @@ function _tourKeepAndContinue(lessonId, branch) {
 // branch deletion = full rollback. Falls back to a plain in-place tour
 // when branch creation is unavailable (401/403/older deploys).
 async function startTutorialIsolated(lessonId, ticket = _tourStartTicket()) {
-  const lessons = await _tourFetchLessons();
+  const lessons = await _tourFetchLessons(lessonId);
   if (!_tourStartCurrent(ticket)) return false;
   if (!lessons) {
     if (typeof gdToast === 'function') gdToast('Tutorial unavailable on this deployment');
@@ -371,8 +371,9 @@ async function startTutorialIsolated(lessonId, ticket = _tourStartTicket()) {
   // scratch-branch isolation — double-wrapping broke its own "main
   // never saw it" beat and leaked the scratch branch.
   const lesson = (lessons.lessons || []).find((l) => l.id === lessonId);
-  const requiresSandbox = ['43', '44', '45', '46', '47'].includes(lessonId);
-  if (requiresSandbox && (!lesson || !onMain)) return false;
+  if (!lesson) return false;
+  const requiresSandbox = !!lesson['template-id'];
+  if (requiresSandbox && !onMain) return false;
   if (lesson?.requires === 'services'
       && !await _tourPrepareServiceLesson(lesson, () => _tourStartCurrent(ticket))) return false;
   if (lesson?.['in-place'] && !requiresSandbox) return startTutorial(lessonId, null, null, null, ticket);

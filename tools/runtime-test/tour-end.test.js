@@ -196,6 +196,20 @@ const finishedOn = (id, extra) => {
 };
 
 (async () => {
+  await test('direct starts check only the requested lesson and leave the full catalogue intact', async () => {
+    const {ctx} = makeWorld({state: null});
+    const seen = [];
+    ctx._tourScopeStructuredLesson = async payload => {
+      seen.push(payload.lessons.map(row => row.id).join(','));
+      return payload;
+    };
+    await ctx._tourFetchLessons('01');
+    await ctx._tourFetchLessons('missing');
+    await ctx._tourFetchLessons();
+    assert(seen[0] === '01' && seen[1] === '', 'no probes for unrelated templates');
+    assert(seen[2] === LESSONS.lessons.map(row => row.id).join(','), 'catalogue still checks every template');
+  });
+
   await test('a branch run offers the rollback, and parks the next lesson across it',
              async () => {
     const w = makeWorld({ state: finishedOn('01', { branch: 'tutorial-01-ab12' }) });

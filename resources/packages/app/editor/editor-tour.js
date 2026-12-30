@@ -674,7 +674,7 @@ function _tourCount(event, lessonId, step) {
 }
 
 
-async function _tourFetchLessons() {
+async function _tourFetchLessons(lessonId, {metadataOnly = false} = {}) {
   if (window.gdAccountsReady) await window.gdAccountsReady;
   if (typeof httpHostPublications === 'function' && window.gdHttpHostAvailable === null) {
     try { await httpHostPublications(); } catch (_) { window.gdHttpHostAvailable = false; }
@@ -692,22 +692,27 @@ async function _tourFetchLessons() {
       _tourLessons = payload;
       _tourLessonsScope = ticket;
     }
+    // Direct starts and resumes never need to validate unrelated templates.
+    const candidates = lessonId == null ? _tourLessons
+      : {..._tourLessons, lessons: _tourLessons.lessons.filter(item => item.id === lessonId)};
+    if (metadataOnly) return candidates;
     return typeof _tourScopeStructuredLesson === 'function'
-      ? await _tourScopeStructuredLesson(_tourLessons, () => _tourStartCurrent(ticket))
-      : _tourLessons;
+      ? await _tourScopeStructuredLesson(candidates, () => _tourStartCurrent(ticket))
+      : candidates;
   } catch (_) { return null; }
 }
 
 // Entry point — shell menu and ?tutorial=NN both land here.
 async function startTutorial(lessonId, resumeStep, resumeCreated, session, ticket = _tourStartTicket()) {
-  const lessons = await _tourFetchLessons();
+  const lessons = await _tourFetchLessons(lessonId);
   if (!_tourStartCurrent(ticket)) return false;
   if (!lessons) {
     if (typeof gdToast === 'function') gdToast('Tutorial unavailable on this deployment');
     return false;
   }
   const selected = (lessons.lessons || []).find((l) => l.id === lessonId);
-  if (['43', '44', '45', '46', '47'].includes(lessonId) && (!selected || typeof _tourStructuredBranchMatches !== 'function'
+  if (lessonId != null && !selected) return false;
+  if (selected?.['template-id'] && (typeof _tourStructuredBranchMatches !== 'function'
       || !_tourStructuredBranchMatches(session))) return false;
   const lesson = selected || (lessons.lessons || [])[0];
   if (!lesson) return false;
@@ -768,7 +773,9 @@ async function maybeStartTutorial() {
   if (requested) {
     // A 2-digit id ("01") or bare number ("1") both resolve.
     const id = requested.length === 1 ? '0' + requested : requested;
-    if (['43', '44', '45', '46', '47'].includes(id)) {
+    const metadata = await _tourFetchLessons(id, {metadataOnly: true});
+    if (!_tourStartCurrent(ticket) || !metadata?.lessons?.length) return false;
+    if (metadata.lessons[0]['template-id']) {
       const saved = _tourLoadState();
       if (saved?.lessonId) return saved.lessonId === id && _tourRestoreSession(saved, false, null, ticket);
       return startTutorialIsolated(id, ticket);
@@ -789,7 +796,7 @@ async function maybeStartTutorial() {
     if (!await _tourCheckSavedBranches(saved, ticket, branch)) return false;
     if (branch !== _tourSessionBranch()) {
       // Branch lessons explicitly ask for a reload onto another branch.
-      await _tourFetchLessons();
+      await _tourFetchLessons(saved.lessonId);
       if (await _tourExpectedBranch(saved, () => _tourStartCurrent(ticket) && !_tourState)
           !== _tourSessionBranch()
           || !_tourStartCurrent(ticket) || _tourState) return false;

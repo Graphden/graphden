@@ -58,6 +58,17 @@ async function run() {
   assert.equal(t.ctx._tourStructuredLessonProved(lesson), true);
   assert.equal(t.reads.at(-1), '/api/graph/entities?scope=subtree&root-id=' + template);
 
+  const twin = {...lesson, id: '99'};
+  const shared = {...payload, lessons: [lesson, twin],
+    'structured-templates': {'43': template, '99': template},
+    'structured-samples': {...samples, '99': {...samples['43'], child: 'another-child'}}};
+  const before = t.reads.length;
+  assert.strictEqual(await t.ctx._tourScopeStructuredLesson(shared, () => true), shared);
+  assert.equal(t.reads.length, before + 1, 'one subtree read per distinct template within a catalogue');
+  assert.equal(t.ctx._tourStructuredLessonProved(twin), true);
+  await t.ctx._tourScopeStructuredLesson(shared, () => true);
+  assert.equal(t.reads.length, before + 2, 'a new pass verifies the live graph again');
+
   const fresh = {id: '98', 'template-id': template};
   const alternate = {lessons: [fresh], 'structured-templates': {'98': template},
     'structured-samples': {'98': {child: 'exercise', fields: {title: {type: 'text', bind: true}}}}};

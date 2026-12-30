@@ -72,6 +72,7 @@ async function _tourScopeStructuredLesson(payload, current) {
   const lessons = payload?.lessons?.filter(item => item?.['template-id']);
   if (!lessons?.length) return payload;
   const saved = _tourState || _tourLoadState();
+  const reads = new Map();
   const offers = await Promise.all(lessons.map(lesson => {
     const samples = payload['structured-samples'];
     const sample = samples?.[lesson.id];
@@ -79,7 +80,7 @@ async function _tourScopeStructuredLesson(payload, current) {
     const refs = payload['structured-template-refs']?.[lesson.id];
     const required = sample['reference-roles'] || [];
     if (!required.every(role => refs?.[role]) || new Set(required.map(role => refs[role])).size !== required.length) return false;
-    return _tourStructuredAvailable(lesson, saved, current, payload['structured-templates']?.[lesson.id], samples);
+    return _tourStructuredAvailable(lesson, saved, current, payload['structured-templates']?.[lesson.id], samples, reads);
   }));
   const hidden = new Set();
   lessons.forEach((lesson, index) => {
@@ -96,7 +97,7 @@ function _tourStructuredLessonProved(lesson) {
   return _tourStartCurrent(structuredLessonProofs.get(lesson));
 }
 
-async function _tourStructuredAvailable(lesson, saved, current, templateId, samples) {
+async function _tourStructuredAvailable(lesson, saved, current, templateId, samples, reads = new Map()) {
   const sample = samples?.[lesson?.id];
   if (!sample || !templateId || lesson['template-id'] !== templateId || typeof isAuthenticated !== 'function' || !isAuthenticated()
       || !window.API?.api_graph_entities || !API.api_branches
@@ -111,11 +112,14 @@ async function _tourStructuredAvailable(lesson, saved, current, templateId, samp
   const id = child ? child.id : templateId;
   try {
     if (ownsBranch && (await _tourBranchStatus(saved, saved.sandboxBranch) !== 'available' || !current())) return false;
-    const response = await authFetch(API.api_graph_entities + '?scope=subtree&root-id=' + encodeURIComponent(id),
-      {cache: 'no-store'});
-    if (!response.ok || !current()) return false;
-    const data = await response.json();
-    if (!current()) return false;
+    // Share only the authorized JSON within this catalogue pass. Evaluate
+    // each lesson's input shape and current session independently.
+    if (!reads.has(id)) {
+      reads.set(id, authFetch(API.api_graph_entities + '?scope=subtree&root-id=' + encodeURIComponent(id),
+        {cache: 'no-store'}).then(response => response.ok && current() ? response.json() : null));
+    }
+    const data = await reads.get(id);
+    if (!data || !current()) return false;
     const row = data.fns?.find(item => item.id === id);
     const input = row?.['structured-input'];
     if (!_tourStructuredMatches(sample, input, !!child)) return false;

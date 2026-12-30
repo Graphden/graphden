@@ -237,6 +237,15 @@ function _tourPanelOf(target) {
 }
 
 
+// A tall panel may leave just under a full card on both sides. Fit the
+// wider gutter before scoring positions, retaining a readable text column.
+function _tourSideWidth(rect, height) {
+  const room = Math.floor(Math.max(rect.left, window.innerWidth - rect.right) - 12 - 16);
+  if (room < 280 || room >= 360) return '';
+  const vertical = Math.max(rect.top, window.innerHeight - rect.bottom);
+  return vertical >= height + 12 + 14 ? '' : room + 'px';
+}
+
 function _tourPosition() {
   if (!_tourEls || !_tourState) return;
   const step = _tourStep();
@@ -261,6 +270,9 @@ function _tourPosition() {
   // panel either way (_tourPanelOf), so nothing else moves.
   const spotRect = (visible && target.id === 'search-input')
     ? _tourWithEntityList(rect) : rect;
+
+  const width = visible && !narrow ? _tourSideWidth(spotRect, pop.offsetHeight || 180) : '';
+  if (pop.style.width !== width) pop.style.width = width;
 
   if (visible && narrow) {
     // A fixed inspector/popover cannot always scroll above a bottom sheet.
@@ -372,6 +384,7 @@ function _tourPosition() {
 // the end-of-lesson "Clean up?" card half off the left edge when the last
 // step pointed at the Explorer.
 function _tourCenterPop(pop) {
+  pop.style.width = '';
   pop.classList.add('gd-tour-centered');
   pop.style.left = '';
   pop.style.top = '';

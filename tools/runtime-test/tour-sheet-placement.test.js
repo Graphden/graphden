@@ -27,3 +27,14 @@ const desktop = ctx._tourPickSpot([{left: -50, top: -50}], 100, 100, null, []);
 assert.equal(desktop.left, 12);
 assert.equal(desktop.top, 12, 'desktop candidate margins retain their existing contract');
 console.log('PASS phone lesson placement: lower/upper controls, resize, overlap and desktop margins');
+
+viewport.innerWidth = 1400;
+viewport.innerHeight = 900;
+const panel = {left: 364, right: 1036, top: 81, bottom: 819};
+const width = ctx._tourSideWidth(panel, 185);
+assert.equal(width, '336px');
+const side = ctx._tourPickSpot([{left: panel.right + 16, top: panel.top}], parseInt(width, 10), 185, panel, []);
+assert.equal(ctx._tourOverlapArea(side.left, side.top, 336, 185, panel), 0);
+assert.equal(ctx._tourSideWidth({...panel, top: 240}, 185), '', 'use full width when the card fits above');
+assert.equal(ctx._tourSideWidth({...panel, right: 1400, left: 250}, 185), '', 'avoid a cramped text column');
+assert.equal(ctx._tourSideWidth({...panel, left: 450}, 185), '', 'full width fits in the left gutter');

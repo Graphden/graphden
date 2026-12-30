@@ -59,6 +59,11 @@
       route)))
 
 
+(defn- polymorphic?
+  [type]
+  (or (types/type-any? types/type-var? type) (types/has-execution-vars? type)))
+
+
 (defn- wire-node
   [editable-routes path {:keys [type fields result-type] :as node}]
   (when-not (or (concealed-type? result-type)
@@ -72,6 +77,7 @@
                  tagged (assoc :tagged-input-kind (name tagged))
                  (and (not fields) (wire-values/tagged-map? type)) (assoc :tagged-map-input? true)
                  bindable? (assoc :bind-path path :type type)
+                 (and bindable? (polymorphic? type)) (assoc :polymorphic? true)
                  renameable? (assoc :rename-path path))]
       (if fields
         (cond-> (assoc info :fields (into [] (keep #(wire-node editable-routes (conj path (:name %)) %)) fields))
@@ -393,6 +399,7 @@
                                                           (update :target-path rows/uuid-path)
                                                           (update :scope-path rows/uuid-path))))
                            modes (assoc :scalar-input-modes modes)
+                           (polymorphic? (:type field)) (assoc :polymorphic? true)
                            (used id) (assoc :has-scoped-bindings true)
                            (and (not (used id)) (= "value" (:expression-kind row)))
                            (merge (occupied-editor-literal graph row modes))

@@ -109,8 +109,15 @@ async function run() {
     ['/apply', {...edit, 'expected-state': 'preview', 'expected-version': 'version'}],
   ]);
 
+  const host = {appendChild() {}, insertBefore() {}};
+  for (const polymorphic of [ctx.structuredEditorField({path: field.path, type: 'element', 'polymorphic?': true}),
+    {path: field.path, type: ['list', 'element'], polymorphic: true}]) {
+    ctx.openStructuredInputPopover({isConnected: true}, target, 'bind', polymorphic);
+    popover.makeControl(host);
+    buttons.get('Choose function')();
+    assert.equal(picker.expectedType, null);
+  }
   ctx.openStructuredInputPopover({isConnected: true}, target, 'bind', {path: field.path, type: field.type});
-  const host = {appendChild() {}};
   popover.makeControl(host);
   buttons.get('Choose function')();
   assert.equal(picker.expectedType, 'text');

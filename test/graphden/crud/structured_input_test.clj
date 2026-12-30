@@ -459,3 +459,11 @@
     (is (thrown? clojure.lang.ExceptionInfo (check :any :text)))
     (is (thrown? clojure.lang.ExceptionInfo (check :fn-ref :any)))
     (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! {:item :fn-ref})))))
+
+
+(deftest picker-distinguishes-type-variables-from-literal-type-names
+  (let [field {:name :item :kind :input-field :whole-bindable? true}
+        project (fn [t] (#'structured/wire-node {[:item] field} [:item] (assoc field :type t)))]
+    (is (:polymorphic? (project 'element)))
+    (is (:polymorphic? (project '[:list element])))
+    (is (not (:polymorphic? (project :text))))))

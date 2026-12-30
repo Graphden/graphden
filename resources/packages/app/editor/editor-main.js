@@ -133,13 +133,22 @@ async function loadNamespaceFns(nsId) {
 }
 window.loadNamespaceFns = loadNamespaceFns;
 
+const _searchInFlight = new Map();
+
 // Server-side name search (filter box + pickers). Returns the matching light
 // fn rows (also merged into the cache so BY-ID reads see them).
 async function searchFns(q) {
   const needle = (q || '').trim();
   if (!needle) return { fns: [], truncated: false };
-  const authEpoch = _graphAuthEpoch;
-  const graphEpoch = _subtreeResetEpoch;
+  if (_searchInFlight.has(needle)) return _searchInFlight.get(needle);
+  const pending = fetchSearchRows(needle, _graphAuthEpoch, _subtreeResetEpoch);
+  _searchInFlight.set(needle, pending);
+  try { return await pending; } finally {
+    if (_searchInFlight.get(needle) === pending) _searchInFlight.delete(needle);
+  }
+}
+
+async function fetchSearchRows(needle, authEpoch, graphEpoch) {
   const r = await fetch(API.api_graph_entities + '?scope=search&q=' + encodeURIComponent(needle));
   if (authEpoch !== _graphAuthEpoch || graphEpoch !== _subtreeResetEpoch) return {fns: [], truncated: false};
   if (!r.ok) throw new Error('searchFns HTTP ' + r.status);
@@ -408,6 +417,7 @@ function resetGraphCaches() {
   _subtreeEpoch += 1;
   _subtreeResetEpoch += 1;
   _subtreeFetchInFlight.clear();
+  _searchInFlight.clear();
   _nsFetchInFlight.clear();
   _knownFns = new Map();
   _loadedNamespaceIds = new Set();

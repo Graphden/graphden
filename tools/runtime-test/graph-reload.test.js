@@ -538,6 +538,29 @@ function racingRoutes(ctxRef, typesBody) {
     assert(b.calls.href?.startsWith('/login?next='), 'clearing our rejected credential still opens the auth wall');
   }
 
+  {
+    const requests = [];
+    const {ctx} = boot({routes: () => new Promise(resolve => requests.push(resolve))});
+    const old = ctx.searchFns(' test ');
+    const same = ctx.searchFns('test');
+    assert(requests.length === 1, 'overlapping identical searches share one request');
+    vm.runInContext('resetGraphCaches()', ctx);
+    const fresh = ctx.searchFns('test');
+    assert(requests.length === 2, 'a graph reset starts a new search');
+    requests[0](json({fns: [{id: 'obsolete'}]}));
+    for (const result of await Promise.all([old, same])) assert(!result.fns.length, 'old search discarded');
+    const again = ctx.searchFns('test');
+    assert(requests.length === 2, 'stale completion preserves the current search');
+    requests[1](json({fns: [{id: 'current'}]}));
+    for (const result of await Promise.all([fresh, again])) assert(result.fns[0].id === 'current', 'fresh search');
+    const failed = ctx.searchFns('test');
+    requests[2](json({}, 500));
+    assert(await failed.then(() => false, () => true), 'search failure reaches caller');
+    const retry = ctx.searchFns('test');
+    requests[3](json({fns: []}));
+    assert(!(await retry).fns.length, 'failed search is retryable');
+  }
+
   console.log(' qualified lookups share namespace work and reject stale responses');
   {
     const urls = [];

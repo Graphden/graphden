@@ -217,14 +217,16 @@
 
 
 (deftest historical-candidates-and-live-relations-have-independent-bounds
-  (let [seen (atom [])
-        read! (fn [_ entity _ candidates]
+  (let [scope (Object.)
+        seen (atom [])
+        read! (fn [_ entity _ candidates actual-scope]
+                (is (identical? scope actual-scope))
                 (swap! seen conj [entity candidates])
                 ;; Three identities scanned, only one visible on this branch.
                 [[{:id (random-uuid)}] (- candidates 3)])
         frontier (fn [candidates relations]
                    (try
-                     (subvec (#'view/read-frontier nil #{} #{} candidates relations) 2)
+                     (subvec (#'view/read-frontier nil #{} #{} candidates relations scope) 2)
                      (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))]
     (with-redefs-fn {#'view/owned-rows read!}
       (fn []

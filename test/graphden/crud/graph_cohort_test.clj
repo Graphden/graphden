@@ -71,3 +71,18 @@
                         {:ids [id] :truncated? false}) false true)]
          (is (= 1 @acquisitions))
          (is (= "original" (:name (first (:fns out)))))))))
+
+
+(deftest namespace-reverse-counts-follow-the-selected-rows
+  (let [ids (vec (repeatedly 1025 random-uuid))
+        full (delay {})
+        env {:base {:fns (mapv (fn [id] {:id id :name "example"}) ids)}
+             :rev-index full :rich-snapshot (delay {}) :diag-counts (delay {}) :role-of identity}
+        project (fn [selected]
+                  (listing/project-graph-cohort {} (constantly {:ids selected :truncated? false}) false false))]
+    (with-env env
+      #(do
+         (is (= (pop ids) (mapv :id (:fns (project (pop ids))))))
+         (is (not (realized? full)))
+         (is (= ids (mapv :id (:fns (project ids)))))
+         (is (realized? full))))))

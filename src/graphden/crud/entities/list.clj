@@ -680,6 +680,10 @@
      :errors (visible-counts errors)}))
 
 
+;; Keep reverse queries bounded independently of the visible search cap.
+(def ^:private reverse-target-batch 1024)
+
+
 (defn project-graph-cohort
   "Run a pure data selector over one authorized snapshot, then annotate only
    its selected IDs. The callback cannot observe context, implementations,
@@ -708,10 +712,12 @@
       (throw (ex-info "Invalid graph selection"
                       {:type :crud/invalid-graph-selection})))
     ;; Reverse counts need incoming references only for returned rows.
-    ;; Keep the full projection for unbounded namespace listings.
+    ;; Most namespaces also fit a single reverse lookup. Use the actual
+    ;; selection size here without truncating larger namespace listings.
     (let [rev (cond
                 (empty? ids) {}
-                capped? (reverse-ref-index (types-api/usage-graph ctx apply-view-impl-filter visible {:count-targets (vec ids)}))
+                (<= (count ids) reverse-target-batch)
+                (reverse-ref-index (types-api/usage-graph ctx apply-view-impl-filter visible {:count-targets (vec ids)}))
                 :else @rev-index)
           projected (mapv (comp (partial light-fn-row rev) role-of by-id) ids)]
       (assoc (apply-view-impl-filter {:fns projected})

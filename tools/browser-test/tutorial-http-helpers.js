@@ -3,7 +3,7 @@
 const {assert} = require('./edit-test-helpers');
 const {
   waitTourTitle, clickTourButton, filterAndSelect, extendViaRowActions,
-  changeTourInput, openRowActionsFor,
+  changeTourInput, openRowActionsFor, openTutorialCatalog,
 } = require('./tutorial-tour-helpers');
 
 function trackPublications(page, {requestFactory = options => require('playwright').request.newContext(options)} = {}) {
@@ -108,8 +108,24 @@ async function stopPublication(page, name, external) {
   assert(response.status() === 404, 'same public URL stops executing after Stop');
 }
 
+async function startHttpLesson(page, base, lesson) {
+  if (!process.env.GRAPHDEN_REQUIRE_TOUR_BRANCH) {
+    await page.goto(base + '/?tutorial=' + lesson);
+    return;
+  }
+  // A direct tutorial link stays on the current branch. In the hosted
+  // editor the catalogue creates an owned workspace for the new handlers.
+  await page.goto(base + '/?branch=main');
+  await openTutorialCatalog(page);
+  await page.locator('[data-lesson-id="' + lesson + '"] .gd-tour-btn-primary').click();
+  await page.waitForFunction(id => typeof _tourState !== 'undefined'
+    && _tourState?.lessonId === id && _tourState.sandboxBranchId
+    && _tourState.sandboxBranch !== 'main' && _tourState.sandboxBranch === getCurrentBranchName(),
+  lesson, {timeout: 150000});
+}
+
 async function walkLesson35(page, base, finishAndDelete) {
-  await page.goto(base + '/?tutorial=35');
+  await startHttpLesson(page, base, '35');
   await waitTourTitle(page, 'One request, one execution', 150000);
   assert(await clickTourButton(page, 'Next'), 'lesson 35 introduction');
   const url = await createPublication(page, 'tutorial-http-answer', 'hello HTTP');
@@ -124,4 +140,4 @@ async function walkLesson35(page, base, finishAndDelete) {
   }
 }
 
-module.exports = {trackPublications, createPublication, openPublicResponse, stopPublication, walkLesson35};
+module.exports = {startHttpLesson, trackPublications, createPublication, openPublicResponse, stopPublication, walkLesson35};

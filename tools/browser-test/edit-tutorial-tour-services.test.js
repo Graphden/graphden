@@ -10,7 +10,7 @@ const {
   runWithEffectAck, changeTourInput, tourWhere,
 } = require('./tutorial-tour-helpers');
 const {
-  trackPublications, createPublication, openPublicResponse, stopPublication,
+  startHttpLesson, trackPublications, createPublication, openPublicResponse, stopPublication,
 } = require('./tutorial-http-helpers');
 
 (async () => {
@@ -21,7 +21,7 @@ const {
   const base = process.env.GRAPHDEN_URL || 'http://localhost:9002';
   try {
     await hardCleanup(page);
-    await page.goto(base + '/?tutorial=38');
+    await startHttpLesson(page, base, '38');
     await waitTourTitle(page, 'The graph keeps the identity', 150000);
     assert(await clickTourButton(page, 'Next'), 'lesson 38 introduction');
     const publishedUrl = await createPublication(page, 'tutorial-contract-answer', 'hello');
@@ -68,7 +68,7 @@ const {
   } finally {
     try { await cleanup(); }
     catch (error) { failed = true; console.error(error); }
-    await closeTourBrowser(browser, page, failed);
+    await closeTourBrowser(browser, page, failed, hardCleanup);
   }
   if (!failed) console.log('PASS: lesson 38 resolved, requested, edited, requested again, stopped and cleaned');
   process.exit(failed ? 1 : 0);

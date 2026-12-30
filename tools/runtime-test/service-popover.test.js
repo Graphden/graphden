@@ -250,6 +250,32 @@ const popover = (doc) => doc.querySelector('.service-popover');
       'explicit self-host capability skips an addon quota URL and opens platform services');
     assert(t.ctx.gdServicesManageable(), 'self-host services remain available');
   }
+  {
+    const t = boot();
+    tenant(t);
+    const ctx = t.ctx;
+    ctx.API.api_orgs_quota = '/api/orgs/quota';
+    ctx.isAuthenticated = () => true;
+    const badge = ctx.document.createElement('div');
+    badge.id = 'quota-usage-badge';
+    ctx.document.body.appendChild(badge);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../resources/packages/app/editor/editor-quota.js'), 'utf8'), ctx);
+    vm.runInContext('_tenantPlanTier = undefined', ctx);
+    const requests = [];
+    let generation = 1;
+    ctx.graphTypeGeneration = () => generation;
+    ctx.authFetch = () => new Promise(resolve => requests.push(resolve));
+    const first = Promise.all([ctx.primeTenantPlan(), ctx.refreshQuotaBadge()]);
+    assert(requests.length === 1, 'quota badge shares startup plan request');
+    generation++;
+    const second = ctx.refreshQuotaBadge();
+    assert(requests.length === 2, 'graph mutation needs fresh quota');
+    requests[1]({ok: true, json: async () => ({plan: 'dedicated', fns: {used: 3, max: 5}})});
+    await second;
+    requests[0]({ok: true, json: async () => ({plan: 'dedicated', fns: {used: 1, max: 5}})});
+    await first;
+    assert(badge.textContent === 'fns: 3 / 5', 'late startup usage cannot replace newer count');
+  }
   for (const consumer of ['dialog', 'list']) {
     const t = boot();
     const requests = tenant(t);

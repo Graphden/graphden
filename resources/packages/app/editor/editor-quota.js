@@ -7,7 +7,7 @@
 // (over-limit UX) still handles the exact-cap moment; this is the heads-up
 // BEFORE you get there. Refreshed by initGraph() after every graph mutation.
 //
-// Globals consumed: isAuthenticated, graphdenTenancyActive, authFetch, API.
+// Globals consumed: isAuthenticated, graphdenTenancyActive, readTenantQuota, tenantQuotaKey, API.
 
 function quotaBadgeEl() {
   let el = document.getElementById('quota-usage-badge');
@@ -24,7 +24,9 @@ function quotaBadgeEl() {
   return el;
 }
 
+let quotaBadgeRevision = 0;
 async function refreshQuotaBadge() {
+  const revision = ++quotaBadgeRevision;
   const el = quotaBadgeEl();
   if (!el) return;
   // Gate: authenticated tenant only, and only when window.API carries the
@@ -37,10 +39,11 @@ async function refreshQuotaBadge() {
     el.hidden = true;
     return;
   }
+  const key = tenantQuotaKey();
+  const current = () => revision === quotaBadgeRevision && key === tenantQuotaKey();
   try {
-    const resp = await authFetch(url);
-    if (!resp?.ok) { el.hidden = true; return; }
-    const q = await resp.json();
+    const q = await readTenantQuota();
+    if (!current()) return;
     const fns = q?.fns;
     if (!fns || fns.max == null) { el.hidden = true; return; } // uncapped plan
     const used = fns.used || 0;

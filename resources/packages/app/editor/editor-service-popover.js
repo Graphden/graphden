@@ -148,6 +148,28 @@ let _tenantPlanTier; // undefined = not primed; null = public/single-tenant; slu
 let _tenantPlanPending = null;
 let _tenantPlanSession = null;
 
+// Service routing and the Explorer badge read the same quota at startup.
+// Share only in-flight work. A new graph generation needs fresh usage.
+let pendingTenantQuota = null;
+function tenantQuotaKey() {
+  const generation = typeof graphTypeGeneration === 'function' ? graphTypeGeneration() : null;
+  return JSON.stringify([_serviceAuthEpoch, serviceSessionKey(), generation]);
+}
+function readTenantQuota() {
+  const key = tenantQuotaKey();
+  if (pendingTenantQuota?.key === key) return pendingTenantQuota.promise;
+  const entry = {key};
+  entry.promise = (async () => {
+    const response = await authFetch(API.api_orgs_quota, {method: 'GET'});
+    if (!response?.ok) throw new Error('Quota unavailable');
+    return response.json();
+  })().finally(() => {
+    if (pendingTenantQuota === entry) pendingTenantQuota = null;
+  });
+  pendingTenantQuota = entry;
+  return entry.promise;
+}
+
 function primeTenantPlan() {
   const session = serviceSessionKey();
   if (_tenantPlanTier !== undefined && _tenantPlanSession === session) return Promise.resolve(true);
@@ -168,9 +190,7 @@ async function readTenantPlan(request, epoch, session) {
   const selfHosted = typeof graphdenTenancyActive === 'function' && !graphdenTenancyActive();
   if (!selfHosted && typeof API === 'object' && typeof API.api_orgs_quota !== 'undefined') {
     try {
-      const r = await authFetch(API.api_orgs_quota, {method: 'GET'});
-      if (!r?.ok) return false;
-      tier = (await r.json())?.plan || null;
+      tier = (await readTenantQuota())?.plan || null;
     } catch (_) { return false; }
   }
   if (request !== _tenantPlanRequest || epoch !== _serviceAuthEpoch || session !== serviceSessionKey()) return false;
@@ -711,6 +731,7 @@ installPopoverDismiss({
 
 window.addEventListener?.('gd-auth-changed', () => {
   _serviceAuthEpoch++;
+  pendingTenantQuota = null;
   _serviceListPending = null;
   _serviceCacheRequest++;
   _tenantPlanRequest++;

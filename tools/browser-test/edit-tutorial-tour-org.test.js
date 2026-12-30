@@ -296,7 +296,14 @@ async function lesson18(page) {
   await waitTourTitle(page, 'Where usage shows', 30000);
   await openOperateSection(page, 'stats');
   await waitTourTitle(page, 'The fn ceiling', 60000);
-  // Two more prose steps, then the last one's button is Finish, not Next.
+  await page.getByRole('button', {name: 'Back to the editor', exact: true}).click();
+  await page.waitForSelector('#gd-operate[hidden]', {state: 'attached'});
+  await page.waitForSelector('#entity-list', {state: 'visible'});
+  await page.waitForFunction(() => {
+    const badge = document.querySelector('#quota-usage-badge:not([hidden])');
+    const target = document.querySelector(_tourEffTarget(_tourStep()));
+    return target === (badge || document.getElementById('entity-list'));
+  });
   await nextTimes(page, 2, 'lesson 37');
   await waitTourTitle(page, 'Reading your own tier', 30000);
   await finishTour(page, 'lesson 37');

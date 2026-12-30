@@ -15,7 +15,7 @@ const {
   NS_NAME, FN_NAME, hardCleanup, closeTourBrowser, waitTourTitle, settleTourRing, clickTourButton,
   filterAndSelect, extendViaRowActions, changeTourInput,
   pickIncompatFnRef, pickAnyway, removeUseSiteBinding, waitClickable,
-  createBranchViaChip, switchBranchViaChip, runViaRowActions,
+  createBranchViaChip, switchBranchViaChip,
   appendSeqItemViaEdge, bindFnRefPlaceholder,
   createRootNamespace, createFnInNamespace, setParentViaStrip,
   runWithEffectAck, finishAndDelete, tourTitle, tourWhere,

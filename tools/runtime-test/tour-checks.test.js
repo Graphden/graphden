@@ -540,7 +540,7 @@ test('input-value reads a control\'s LIVE value — what no selector can match',
 });
 
 test('required lesson item gate waits for exact visible value and tick', () => {
-  const selector = '.execute-popover.visible .execute-arg-form[data-slot-name="value"] [data-form-field]';
+  const selector = '.execute-popover.visible .execute-popover-body textarea[data-run-text]';
   const check = {kind: 'input-value', selector, value: 'tick'};
   assert(checkIn({}, check) === false, 'missing required value field cannot pass');
   assert(checkIn({dom: {[selector]: {value: ''}}}, check) === false, 'empty value cannot pass');

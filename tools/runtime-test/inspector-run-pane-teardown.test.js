@@ -70,7 +70,6 @@ function parseInto(doc, parent, html) {
     document: doc,
     lookups: { fnMap: new Map([['A', { id: 'A', name: 'a' }], ['B', { id: 'B', name: 'b' }]]) },
     isAuthenticated: () => true,
-    fetchValueForm: hang,
     authFetch: hang,
     fetch: hang,
     gdEscapeHtml: (s) => String(s),

@@ -5,49 +5,8 @@
 // execute popover header. Server owns the panel hiccup
 // (`/partials/execute-history?fn-id=…` returns the rows or empty
 // state). This module owns: fetch glue, post-swap binding of the
-// row-click expand handler + Repeat button, the `applyHistoryArgs`
-// form-refill flow, and the per-row result expansion (which still
-// reaches `renderResultBody` / `renderErrorPane` from
-// editor-execute-result.js).
-//
-// Reads the shared `argFormHosts` registry from editor-execute.js —
-// the editor JS bundle concatenates these scripts into one scope so
-// the `let` survives. No own state.
-
-
-async function applyHistoryArgs(_fnEntity, execId) {
-  try {
-    const r = await authFetch(API.api_execute_id(execId),
-                              { method: 'GET' });
-    if (!r.ok) return;
-    const row = await r.json();
-    const argsBySlot = {};
-    for (const a of (row.args || [])) {
-      // The row's slot-id matches the slot.id our form was opened
-      // against — look up by slot-id, then refill via fillFormValue.
-      if (a.value !== null && a.value !== undefined) {
-        argsBySlot[a['slot-id']] = a.value;
-      } else if (Array.isArray(a.items) && a.items.length > 0) {
-        // List-typed arg: the arg row's :value is nil (XOR), the
-        // sequence content lives in :items. Reconstruct the vector
-        // in :position order — get-execution already sort-by-position.
-        argsBySlot[a['slot-id']] = a.items.map(i => i.value);
-      }
-    }
-    // argFormHosts comes from editor-execute.js's closure — bundled
-    // into the same scope. Each host carries `:hostEl` + `:slotId`;
-    // we refill via the same `fillFormValue` helper the inline edit
-    // popovers use, against the form's `[data-form-root]` mount.
-    for (const ah of argFormHosts) {
-      const v = argsBySlot[ah.slotId];
-      if (v !== undefined) {
-        const root = ah.hostEl.querySelector('[data-form-root]') || ah.hostEl;
-        if (typeof fillFormValue === 'function') fillFormValue(root, v);
-      }
-    }
-  } catch (_) {}
-}
-
+// row expansion and Repeat. Only the current input form can supply
+// the reader that validates and restores a saved execution.
 
 // Build the per-row expand handler. The handler closes over the
 // popover's `resultHost` so clicking a row paints the full result /
@@ -121,14 +80,13 @@ function setHistorySecretsOnly(on) {
 // Post-swap action wiring — both selectors point at markers the
 // server fragment carries (`data-execution-id` on the row + the
 // Repeat button; `.execute-history-repeat-btn` for the click target).
-function bindHistoryActions(panel, fnEntity, resultHostEl, repeat) {
+function bindHistoryActions(panel, fnEntity, resultHostEl, opts) {
   const onExpand = makeRowExpander(resultHostEl);
   panel.querySelectorAll('.execute-history-repeat-btn').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();   // don't bubble to row-click expand
       const id = btn.getAttribute('data-execution-id');
-      if (repeat) await repeat(id);
-      else await applyHistoryArgs(fnEntity, id);
+      if (opts?.repeat) await opts.repeat(id);
     });
   });
   // "path" button (Debug P2) — only present on rows whose execution
@@ -177,8 +135,8 @@ function bindHistoryActions(panel, fnEntity, resultHostEl, repeat) {
       e.stopPropagation();
       const hash = btn.getAttribute('data-graph-hash') || '';
       setHistoryGraphHash(hash);
-      const fresh = await buildHistoryPanel(fnEntity, resultHostEl, { graphHash: hash });
-      panel.replaceWith(fresh);
+      const fresh = await buildHistoryPanel(fnEntity, resultHostEl, {...opts, graphHash: hash});
+      if (!opts?.isCurrent || opts.isCurrent()) panel.replaceWith(fresh);
     });
   });
   // "Secret flows" chip — re-fetch the panel narrowed to (or widened
@@ -189,17 +147,15 @@ function bindHistoryActions(panel, fnEntity, resultHostEl, repeat) {
       e.stopPropagation();
       const secrets = btn.getAttribute('data-secrets') !== '1';
       setHistorySecretsOnly(secrets);
-      const fresh = await buildHistoryPanel(fnEntity, resultHostEl, { secrets });
-      panel.replaceWith(fresh);
+      const fresh = await buildHistoryPanel(fnEntity, resultHostEl, {...opts, secrets});
+      if (!opts?.isCurrent || opts.isCurrent()) panel.replaceWith(fresh);
     });
   });
 }
 
 
 // Fetch the server-rendered panel hiccup, return a populated DOM
-// element ready for the caller to append. Signature matches the
-// legacy `buildHistoryPanel(fnEntity, resultHost) → element` so
-// editor-execute.js's call-sites stay untouched.
+// element ready for the caller to append.
 async function buildHistoryPanel(fnEntity, resultHostEl, opts) {
   const wrap = document.createElement('div');
   wrap.className = 'execute-history-host-wrap';
@@ -223,11 +179,11 @@ async function buildHistoryPanel(fnEntity, resultHostEl, opts) {
     const html = await r.text();
     if (opts?.isCurrent && !opts.isCurrent()) return wrap;
     wrap.innerHTML = html;
-    if (opts?.allowRepeat === false) {
+    if (!opts?.repeat) {
       for (const button of wrap.querySelectorAll('.execute-history-repeat-btn')) button.remove();
     }
     if (window.htmx?.process) window.htmx.process(wrap);
-    bindHistoryActions(wrap, fnEntity, resultHostEl, opts?.repeat);
+    bindHistoryActions(wrap, fnEntity, resultHostEl, opts);
     // A service fn's panel carries the «catch next request» block —
     // editor-debug.js polls it while a trap is armed.
     if (wrap.querySelector('.gd-run-trap') && typeof gdDebugTrapMounted === 'function') {

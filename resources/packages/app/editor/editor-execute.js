@@ -10,8 +10,7 @@
 // a run session is open — finishing the 2026-08 shell redesign that
 // already retired the Run surface in favour of "▶ action + inspector".
 //
-//   1. Mounts the checked residual input tree for v2, or loads a
-//      type-aware `/api/value-form` for each v1 free slot.
+//   1. Mounts the checked input tree for the selected function.
 //   2. Shows declared-effects chips when the fn isn't pure.
 //   3. On Run: POSTs `/api/execute`, then either renders the inline
 //      result OR (when the request flipped to async) starts a
@@ -32,16 +31,9 @@
 
 // graph-first-exception: the pane SHELL is server-rendered
 // (/partials/execute-popover) and mounted here; this file owns the
-// client-only run/poll/cancel state machine + /api/value-form widget
-// mounts, which have no server-side representation between requests.
+// client-side input controls and the run, poll and cancel state.
 
-// Per-mount state — wiped on every (re)mount. `argFormHosts` is
-// also read by editor-execute-history.js (Repeat re-fills these
-// widgets); the editor JS bundle concatenates the scripts so the
-// `let` is shared.
 let pollState = null;     // { execId, attempt, timer, cancelBtn }
-let argFormHosts = [];    // [{ slotName, slotId, hostEl, read }]
-
 
 // Ends the poll AND retires its Cancel: once the run is terminal (or the
 // pane is gone) there is nothing to cancel, and a Cancel left on screen with
@@ -56,60 +48,6 @@ function stopPolling() {
     delete btn.dataset.execId;
   }
   pollState = null;
-}
-
-
-// === Arg-form mounting =====================================================
-//
-// The popover shell (header / effects banner / per-arg rows / options
-// / action bar) ships from `GET /partials/execute-popover?fn-id=…` —
-// including the free-arg set, which the server derives via its own
-// `:free-arg-slot-map` (the former JS re-derivation of it lived here
-// and could drift). Each `[data-slot-id]` host in the shell gets its
-// `/api/value-form` widget mounted by `mountArgFormHost`.
-
-// Mount one arg's form into a server-rendered host. Returns a
-// `read()` closure that collectFormValue's the current input.
-async function mountArgFormHost(fnEntity, host, isCurrent = () => true) {
-  const slotId = host.dataset.slotId;
-  const slotName = host.dataset.slotName;
-  const payload = await fetchValueForm({ 'fn-id': fnEntity.id,
-                                         'slot-id': slotId });
-  if (!host.isConnected || !isCurrent()) return () => undefined;
-  host.textContent = '';
-  if (!payload || payload.ok === false) {
-    host.textContent = payload?.error || 'Could not load form for ' + slotName;
-    host.classList.add('execute-arg-form-error');
-  } else {
-    renderValueForm(host, payload, {autofocus: false});
-    // A widget with NO input at all (fn-typed slots and other
-    // non-enterable kinds) used to render as a silent empty bar —
-    // indistinguishable from "broken". Say what it is instead.
-    if (!host.querySelector('input, textarea, select, button')) {
-      const note = document.createElement('div');
-      note.className = 'execute-arg-form-note';
-      note.textContent = host.querySelector('[data-form-widget="secret-binding"]')
-        ? 'Secret — bind it on the card before running.'
-        : 'Not entered here — this argument is a function, '
-          + 'resolved from the graph at run time.';
-      host.appendChild(note);
-    }
-  }
-  return () => {
-    const root = host.querySelector('[data-form-root]') || host;
-    if (typeof collectFormValue !== 'function') return null;
-    const collected = collectFormValue(root);
-    // `collectFormValue` returns `{ok, value, errors}` — when the
-    // user's input fails type-validation, ok=false and value may be
-    // stale / undefined. We surface the value either way; the
-    // backend will reject if the unwrapped shape doesn't fit the
-    // slot type. (Front-end validation is a hint, not a gate.)
-    if (collected && typeof collected === 'object'
-        && 'value' in collected && 'ok' in collected) {
-      return collected.value;
-    }
-    return collected;
-  };
 }
 
 
@@ -470,7 +408,6 @@ async function gdMountRunPane(fnId, {autofocus = true, isCurrent = () => true, c
   const fnEntity = (typeof lookups !== 'undefined')
     ? lookups?.fnMap?.get(fnId) : null;
   if (!fnEntity) return;
-  if (typeof fetchValueForm !== 'function') return;  // value-form not loaded
   if (typeof isAuthenticated === 'function' && !isAuthenticated()) {
     // The runs list already shows its own sign-in note; an
     // unauthenticated form would only 401 on Run.
@@ -508,11 +445,8 @@ async function gdMountRunPane(fnId, {autofocus = true, isCurrent = () => true, c
   // renderInspTab) — by the time this runs, `host` is a fresh, empty node.
   host.textContent = '';
   host.appendChild(el);
-  argFormHosts = [];
 
-  // Shell ships from the server — header / effects banner / free-arg
-  // hosts / options / action bar / hosts, all derived from the fn row
-  // + rich-types registry + the backend's own free-arg-slot-map.
+  // The server supplies the shell, effect warnings and run options.
   let html;
   try {
     // Selection can render the inspector before the matching subtree
@@ -572,36 +506,20 @@ async function gdMountRunPane(fnId, {autofocus = true, isCurrent = () => true, c
   }
 
   const descriptor = window.gdStructuredInputFor?.(fnId);
-  const structured = descriptor != null || lookups?.fnMap?.get(fnId)?.['input-type-fn-id'] != null;
-  const structuredForm = structured
-    ? mountStructuredRunInputs(el.querySelector('.execute-popover-body'), descriptor, fnId) : null;
-  // Mount every v1 free-arg's value-form in parallel — sequential await
-  // would serialise the N HTTP roundtrips.
-  const hosts = structured ? [] : Array.from(el.querySelectorAll('.execute-arg-form[data-slot-id]'));
-  const readers = await Promise.all(
-    hosts.map((host) => mountArgFormHost(fnEntity, host, isCurrent)),
-  );
-  // Built locally and published only while this pane is still the live
-  // one: two overlapping mounts (A then B selected fast) used to push into
-  // the one global list, so B's Run could send A's values.
   if (!el.isConnected || !isCurrent()) return;
-  const formHosts = hosts.map((h, i) => ({ slotName: h.dataset.slotName,
-                                           slotId: h.dataset.slotId,
-                                           hostEl: h,
-                                           read: readers[i] }));
-  argFormHosts = formHosts;
+  const structuredForm = mountStructuredRunInputs(el.querySelector('.execute-popover-body'), descriptor, fnId);
 
   // Run is enabled iff no submit is in flight AND (when the fn declares
   // effects) the confirm box is ticked. One place decides, so the confirm
   // toggle cannot re-enable Run mid-submit.
   let submitting = false;
-  const structuredCurrent = () => !structured || window.gdStructuredInputFor?.(fnId) === descriptor;
+  const structuredCurrent = () => window.gdStructuredInputFor?.(fnId) === descriptor;
   const repeat = structuredForm ? makeStructuredRepeat(fnId, descriptor, structuredForm,
     () => el.isConnected && isCurrent() && structuredCurrent()) : null;
   const syncRunEnabled = () => {
     if (!runBtn) return;
     const unconfirmed = !!confirmCb && !confirmCb.checked;
-    runBtn.disabled = submitting || unconfirmed || (structured && (!structuredForm || !structuredCurrent()));
+    runBtn.disabled = submitting || unconfirmed || !structuredForm || !structuredCurrent();
     if (confirmCb) runBtn.title = unconfirmed ? 'Confirm side-effects acknowledgement first' : 'Run';
   };
 
@@ -647,7 +565,6 @@ async function gdMountRunPane(fnId, {autofocus = true, isCurrent = () => true, c
     runsHost.appendChild(renderSubmitSpinner('Loading runs…'));
     const panel = await buildHistoryPanel(fnEntity, resultHost, {
       signal: read?.signal,
-      allowRepeat: !structured || !!repeat,
       repeat,
       isCurrent: () => isCurrent() && generation === historyGeneration && (!read || read.current()),
     });
@@ -674,16 +591,8 @@ async function gdMountRunPane(fnId, {autofocus = true, isCurrent = () => true, c
       syncRunEnabled();
       return;
     }
-    const args = structured ? structuredForm?.read() : {};
+    const args = structuredForm?.read();
     if (!args) return;
-    if (!structured) {
-      for (const a of formHosts) {
-        const v = a.read();
-        if (v !== undefined && v !== null && v !== '') {
-          args[a.slotName] = v;
-        }
-      }
-    }
     submitting = true;
     syncRunEnabled();
     try {
@@ -710,9 +619,7 @@ async function gdMountRunPane(fnId, {autofocus = true, isCurrent = () => true, c
   // optional group's presence checkbox, a type selector or a reference picker.
   requestAnimationFrame(() => {
     if (!autofocus || !isCurrent() || !canFocus() || !el.isConnected) return;
-    const first = structured
-      ? focusableWithin(el.querySelector('.execute-popover-body'))[0] || confirmCb || runBtn
-      : el.querySelector('.execute-popover-body textarea, .execute-popover-body input:not([type=checkbox])');
+    const first = focusableWithin(el.querySelector('.execute-popover-body'))[0] || confirmCb || runBtn;
     if (!first) return;
     // A code field is CodeMirror-enhanced (editor-code.js) — the
     // textarea is hidden, focus its view instead.

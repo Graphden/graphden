@@ -5,8 +5,8 @@
 //     in flight, and restored afterwards — through the effects confirm gate);
 //   * the Cancel button a pending run reveals is hidden again once the run is
 //     terminal, with its exec id dropped;
-//   * two overlapping mounts (A selected, then B before A's arg forms landed)
-//     leave B's arg readers published — B's Run never sends A's values;
+//   * two overlapping mounts (A selected, then B before A's subtree landed)
+//     leave B's input controls active — B's Run never sends A's values;
 //   * a second Run while one is pending keeps the NEW run's Cancel armed;
 //   * a stale poll (the pane moved on to a newer run) writes nothing into
 //     the result host and never stops the newer run's poll — on the HTTP
@@ -35,9 +35,9 @@ function assert(cond, msg) {
   console.error('  ✗ ' + msg);
 }
 
-// The server's /partials/execute-popover shell, built by hand: one arg host
-// per slot, the (optional) effects confirm box, Run / Cancel, result host.
-function buildShell(doc, pane, { slots, effects }) {
+// The structured controls replace the body. The shell owns the effects
+// gate and options outside that body.
+function buildShell(doc, pane, {effects}) {
   const mk = (tag, cls, attrs) => {
     const e = doc.createElement(tag);
     if (cls) e.className = cls;
@@ -45,12 +45,9 @@ function buildShell(doc, pane, { slots, effects }) {
     return e;
   };
   const body = mk('div', 'execute-popover-body');
-  for (const s of slots) {
-    body.appendChild(mk('div', 'execute-arg-form', { 'data-slot-id': s, 'data-slot-name': s }));
-  }
-  if (effects) body.appendChild(mk('input', 'execute-confirm-checkbox', { type: 'checkbox' }));
-  body.appendChild(mk('input', 'execute-persist-checkbox', { type: 'checkbox' }));
   pane.appendChild(body);
+  if (effects) pane.appendChild(mk('input', 'execute-confirm-checkbox', {type: 'checkbox'}));
+  pane.appendChild(mk('input', 'execute-persist-checkbox', {type: 'checkbox'}));
   const run = mk('button', 'execute-run-btn');
   if (effects) run.disabled = true;
   pane.appendChild(run);
@@ -71,7 +68,11 @@ function boot({ effects = false } = {}) {
 
   const posts = [];
   const timers = [];
-  const formWaits = new Map();   // fnId → resolve() for its value-form
+  const histories = [];
+  const descriptors = new Map(['A', 'B'].map(id => [id, {
+    status: 'available', kind: 'input-record', 'run-available': true,
+    fields: [{kind: 'input-field', type: 'text', name: id === 'A' ? 'x' : 'y', required: true, 'required-now?': true}],
+  }]));
   let execResponse = () => ({ status: 'succeeded', 'execution-id': null, result: 1 });
   let pollStatus = 'pending';
 
@@ -85,22 +86,15 @@ function boot({ effects = false } = {}) {
            api_execute_id_cancel: (id) => '/api/execute/' + id + '/cancel' },
     lookups: { fnMap: new Map([['A', { id: 'A' }], ['B', { id: 'B' }]]) },
     isAuthenticated: () => true,
-    fetchValueForm: ({ 'fn-id': fnId }) => new Promise((resolve) => {
-      if (formWaits.has(fnId)) formWaits.get(fnId).push(resolve);
-      else formWaits.set(fnId, [resolve]);
-    }),
-    renderValueForm: (host, payload) => {
-      const input = doc.createElement('input');
-      input.setAttribute('data-form-root', '');
-      input.setAttribute('data-value', payload.value);
-      host.appendChild(input);
-    },
-    collectFormValue: (root) => ({ ok: true, value: root.getAttribute('data-value') }),
+    gdStructuredInputFor: id => descriptors.get(id),
     renderSubmitSpinner: () => doc.createElement('span'),
     renderErrorPane: () => { const e = doc.createElement('span'); e.className = 'err'; return e; },
     renderPendingPane: () => doc.createElement('span'),
     appendRuntimeEffectsStrip() {},
-    buildHistoryPanel: async () => doc.createElement('div'),
+    buildHistoryPanel: async (fn, _host, options) => {
+      histories.push({id: fn.id, options});
+      return doc.createElement('div');
+    },
     authFetchErrorMessage: () => 'err',
     requestAnimationFrame() {},
     setTimeout: (fn) => { timers.push(fn); return timers.length; },
@@ -132,19 +126,16 @@ function boot({ effects = false } = {}) {
       if (v === 'SHELL') buildShell(doc, this, ctx.__shell);
     },
   });
-  ctx.__shell = { slots: ['x'], effects };
-  const collectSlot = ctx.collectFormValue;
+  ctx.__shell = {effects};
   vm.runInContext(FORMS, ctx);
-  ctx.collectFormValue = collectSlot;
   vm.runInContext(fs.readFileSync(path.join(__dirname,
     '../../resources/packages/app/editor/editor-edit-structured-input.js'), 'utf8'), ctx);
   vm.runInContext(STRUCTURED, ctx);
   vm.runInContext(SRC, ctx);
   const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-  const resolveForm = (fnId, value) => formWaits.get(fnId).shift()({ ok: true, value });
   // A controllable response: `hold()` returns [promise, release(value)].
   const hold = () => { let release; const p = new Promise((r) => { release = r; }); return [p, release]; };
-  return { ctx, doc, posts, timers, flush, resolveForm, res, hold,
+  return { ctx, doc, posts, timers, flush, descriptors, histories, res, hold,
            setExec: (f) => { execResponse = f; }, setPoll: (s) => { pollStatus = s; } };
 }
 
@@ -345,16 +336,34 @@ function boot({ effects = false } = {}) {
     assert(t.posts.length === 2 && run.disabled, 'an obsolete descriptor cannot submit');
   }
 
-  console.log(' v2 without verified Run has no flat fallback');
-  {
-    const t = boot();
-    t.ctx.gdStructuredInputFor = () => ({kind: 'input-record', status: 'available', fields: []});
+  console.log(' Run and Repeat require an available, verified input record');
+  for (const descriptor of [
+    null, undefined,
+    {status: 'unavailable', kind: 'input-record', 'run-available': true, fields: []},
+    {status: 'available', kind: 'input-field', 'run-available': true, fields: []},
+    {status: 'available', kind: 'input-record', fields: []},
+    {status: 'available', kind: 'input-record', 'run-reference-paths': [], fields: []},
+  ]) {
+    const t = boot({effects: true});
+    t.descriptors.set('A', descriptor);
     await t.ctx.gdMountRunPane('A');
     const run = t.doc.querySelector('.execute-run-btn');
-    assert(run.disabled && !t.doc.querySelector('[data-slot-id]'), 'unavailable v2 hides the legacy fields and disables Run');
+    const confirm = t.doc.querySelector('.execute-confirm-checkbox');
+    confirm.checked = true;
+    confirm.dispatch('change');
+    assert(run.disabled && !t.doc.querySelector('[data-slot-id]'), 'confirmation cannot override unavailable inputs');
+    assert(!t.histories[0].options.repeat, 'unverified history has no Repeat');
     run.click();
     await t.flush();
-    assert(t.posts.length === 0, 'disabled v2 cannot submit');
+    assert(t.posts.length === 0, 'unverified inputs cannot submit');
+  }
+  {
+    const t = boot();
+    t.descriptors.get('A').fields = [];
+    await t.ctx.gdMountRunPane('A');
+    assert(t.doc.querySelector('.execute-no-args-note'), 'verified empty input record is ready');
+    await run(t, {status: 'succeeded', result: 1});
+    assert(JSON.stringify(t.posts[0].args) === '{}', 'zero-field function runs only with a verified record');
   }
 
   console.log(' optional groups can supply required records without leaf values');
@@ -460,10 +469,7 @@ function boot({ effects = false } = {}) {
   console.log(' summary Enter keeps native disclosure; text input Enter still submits');
   {
     const t = boot();
-    const p = t.ctx.gdMountRunPane('A');
-    await t.flush();
-    t.resolveForm('A', 'a-val');
-    await p;
+    await mountA(t);
     const pane = t.doc.querySelector('.execute-popover');
     const summary = t.doc.createElement('summary');
     const child = t.doc.createElement('span');
@@ -482,8 +488,13 @@ function boot({ effects = false } = {}) {
       assert(!prevented, 'native control Enter preserves browser default');
       assert(t.posts.length === 0, 'native control Enter never submits a run');
     }
-    const input = t.doc.createElement('input');
-    pane.appendChild(input);
+    const input = pane.querySelector('textarea[data-run-text]');
+    for (const event of [{shiftKey: true}, {isComposing: true}]) {
+      let prevented = false;
+      pane.dispatch('keydown', {key: 'Enter', target: input, ...event, preventDefault() { prevented = true; }});
+      await t.flush();
+      assert(!prevented && !t.posts.length, 'Shift+Enter and IME composition preserve the draft');
+    }
     let prevented = false;
     pane.dispatch('keydown', {key: 'Enter', target: input, preventDefault() { prevented = true; }});
     await t.flush();
@@ -492,13 +503,33 @@ function boot({ effects = false } = {}) {
     await t.flush();
   }
 
+  console.log(' focus and Enter target the active structured control');
+  {
+    const t = boot();
+    const frames = [];
+    t.ctx.requestAnimationFrame = fn => frames.push(fn);
+    t.ctx.focusableWithin = host => host.querySelectorAll('input');
+    t.descriptors.get('A').fields[0].type = 'int';
+    await t.ctx.gdMountRunPane('A');
+    const pane = t.doc.querySelector('.execute-popover');
+    const input = pane.querySelector('.execute-popover-body input');
+    let focused = 0;
+    input.focus = () => { focused++; };
+    frames.shift()();
+    assert(focused === 1, 'a visible, current pane focuses its first structured control once');
+    input.value = '7';
+    let prevented = false;
+    pane.dispatch('keydown', {key: 'Enter', target: input, preventDefault() { prevented = true; }});
+    await t.flush();
+    assert(prevented && t.posts.length === 1 && t.posts[0].args.x === 7, 'number input Enter submits a typed value once');
+    t.ctx.__releasePost();
+    await t.flush();
+  }
+
   console.log(' double click on Run submits once; Run comes back after');
   {
     const t = boot();
-    const p = t.ctx.gdMountRunPane('A');
-    await t.flush();
-    t.resolveForm('A', 'a-val');
-    await p;
+    await mountA(t);
     const run = t.doc.querySelector('.execute-run-btn');
     run.click();
     run.click();
@@ -513,10 +544,7 @@ function boot({ effects = false } = {}) {
   console.log(' effects gate: confirm box toggled mid-submit cannot re-enable Run');
   {
     const t = boot({ effects: true });
-    const p = t.ctx.gdMountRunPane('A');
-    await t.flush();
-    t.resolveForm('A', 'a-val');
-    await p;
+    await mountA(t);
     const run = t.doc.querySelector('.execute-run-btn');
     const cb = t.doc.querySelector('.execute-confirm-checkbox');
     cb.checked = true;
@@ -535,10 +563,7 @@ function boot({ effects = false } = {}) {
   {
     const t = boot();
     t.setExec(() => ({ status: 'pending', 'execution-id': 'e1' }));
-    const p = t.ctx.gdMountRunPane('A');
-    await t.flush();
-    t.resolveForm('A', 'a-val');
-    await p;
+    await mountA(t);
     const cancel = t.doc.querySelector('.execute-cancel-btn');
     t.doc.querySelector('.execute-run-btn').click();
     await t.flush();
@@ -552,34 +577,31 @@ function boot({ effects = false } = {}) {
     assert(cancel.dataset.execId === undefined, 'stale exec id dropped');
   }
 
-  console.log(' overlapping mounts: B\'s Run sends B\'s values');
+  console.log(' overlapping mounts keep the latest structured fields and history');
   {
     const t = boot();
+    const [wait, release] = t.hold();
+    t.ctx.ensureSubtreeFor = id => id === 'A' ? wait : true;
     const pa = t.ctx.gdMountRunPane('A');
     await t.flush();
-    const pb = t.ctx.gdMountRunPane('B');
-    await t.flush();
-    t.resolveForm('B', 'b-val');
-    await pb;
-    t.resolveForm('A', 'a-val');
+    const stale = t.doc.querySelector('.execute-popover');
+    await t.ctx.gdMountRunPane('B');
+    const field = t.doc.querySelector('textarea[data-run-text]');
+    field.value = 'b-val';
+    release(true);
     await pa;
-    t.doc.querySelector('.execute-run-btn').click();
-    await t.flush();
-    assert(t.posts.length === 1 && t.posts[0].args.x === 'b-val',
-      'posted B\'s value, got ' + JSON.stringify(t.posts.map((p) => p.args)));
+    assert(!stale.isConnected && !stale.querySelector('textarea'), 'late subtree never installs controls on A');
+    assert(t.doc.querySelector('textarea[data-run-text]') === field, 'B retains the same input and draft');
+    assert(t.histories.length === 1 && t.histories[0].id === 'B', 'only B owns a history panel');
+    await run(t, {status: 'succeeded', result: 1});
+    assert(t.posts.length === 1 && JSON.stringify(t.posts[0].args) === '{"y":"b-val"}',
+      'only the current form supplies inputs');
     assert(t.posts[0]['fn-id'] === 'B', 'ran B');
-    const published = vm.runInContext('argFormHosts', t.ctx);
-    assert(published.length === 1 && published[0].read() === 'b-val',
-      'the published readers are B\'s (' + published.length + ')');
   }
 
-  // Mount A, click Run with the exec response `resp`; resolves once the
-  // POST landed (the pending pane + poll are armed for pending responses).
   async function mountA(t) {
-    const p = t.ctx.gdMountRunPane('A');
-    await t.flush();
-    t.resolveForm('A', 'a-val');
-    await p;
+    await t.ctx.gdMountRunPane('A');
+    t.doc.querySelector('textarea[data-run-text]').value = 'a-val';
   }
   async function run(t, resp) {
     t.setExec(() => resp);

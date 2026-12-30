@@ -10,67 +10,24 @@ const {chromium} = require('playwright');
 const {assert, newContext} = require('./edit-test-helpers');
 
 
+const {openRowActionsFor} = require('./tutorial-tour-helpers');
+const nums = '.execute-popover.visible .execute-popover-body textarea.arg-value-edit-input';
+
 async function openExecutePopoverFor(page, fnNameHash) {
   await page.goto('about:blank');
-  await page.goto((process.env.GRAPHDEN_URL || 'http://localhost:9002')+'/#' + fnNameHash);
-  // Wait for cytoscape to mount the fn-card with its `⋯` trigger and
-  // for the post-mount fit animation to drain.
-  await page.waitForFunction(
-    () => graphReady() && gdGraphEditsReady()
-          && !!document.querySelector('button.more-actions-trigger')
-          && !graph.animating,
-    null,
-    {timeout: 30000, polling: 100});
-
-  // The ▶ button lives inside the row-actions popover, anchored to
-  // the fn-card's `⋯` trigger. The trigger fires on mousedown (NOT
-  // click) — Playwright's .click() doesn't dispatch mousedown by
-  // itself, so use page.dispatchEvent.
-  await page.dispatchEvent('button.more-actions-trigger', 'mousedown');
-  await page.waitForSelector('.row-actions-popover button', {timeout: 30000});
-  // Find ▶ in the surfaced row-actions popover and click.
-  const opened = await page.evaluate(() => {
-    const popover = document.querySelector('.row-actions-popover');
-    if (!popover) return false;
-    const runBtn = Array.from(popover.querySelectorAll('button'))
-      .find(b => b.textContent.trim() === '▶');
-    if (!runBtn) return false;
-    runBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    return true;
-  });
-  if (!opened) throw new Error('▶ button not surfaced in row-actions');
-  // Forms load via /api/value-form — wait for the form input to mount.
-  await page.waitForFunction(
-    () => {
-      const p = document.querySelector('.execute-popover.visible');
-      return p && (!!p.querySelector('textarea[data-form-field]')
-                   || !!p.querySelector('input[data-form-field]'));
-    },
-    null,
-    {timeout: 10000, polling: 100});
+  await page.goto((process.env.GRAPHDEN_URL || 'http://localhost:9002') + '/#' + fnNameHash);
+  await page.waitForFunction(() => graphReady() && gdGraphEditsReady() && !graph.animating,
+    null, {timeout: 30000});
+  await openRowActionsFor(page, 'add', 30000, {root: true});
+  await page.locator('.row-actions-popover [data-action="run-fn"]').click();
+  await page.locator(nums).waitFor({state: 'visible'});
 }
-
 
 async function fillNumsAndRun(page, jsonText, persistFlag) {
-  return await page.evaluate(
-    ({json, persist}) => {
-      const popover = document.querySelector('.execute-popover.visible');
-      if (!popover) return { ok: false, reason: 'no popover' };
-      const textarea = popover.querySelector('textarea[data-form-field]');
-      if (!textarea) return { ok: false, reason: 'no textarea' };
-      textarea.value = json;
-      textarea.dispatchEvent(new Event('input', { bubbles: true }));
-      textarea.dispatchEvent(new Event('change', { bubbles: true }));
-      if (persist) {
-        const persistCb = popover.querySelector('.execute-persist-checkbox');
-        if (persistCb && !persistCb.disabled) persistCb.checked = true;
-      }
-      popover.querySelector('.execute-run-btn').click();
-      return { ok: true };
-    },
-    { json: jsonText, persist: !!persistFlag });
+  await page.locator(nums).fill(jsonText);
+  await page.locator('.execute-popover.visible .execute-persist-checkbox').setChecked(persistFlag);
+  await page.locator('.execute-popover.visible .execute-run-btn').click();
 }
-
 
 async function readResult(page) {
   // Wait until either the scalar result OR the error pane mounts.
@@ -105,28 +62,10 @@ async function readResult(page) {
     const titleA = await page.locator('.execute-popover-title').textContent();
     assert(titleA.includes(':add'),
            'popover title reads "Run :add" (got ' + titleA + ')');
-    const argRowCountA = await page.locator('.execute-arg-row').count();
-    assert(argRowCountA === 1, 'one free-arg row rendered (nums)');
-
-    // Auto-focus: the first form input should be the active element.
-    // A code field is CodeMirror-enhanced (editor-code.js) — focus then
-    // lands on the .gd-code-editor contenteditable, not the textarea.
-    await page.waitForFunction(
-      () => {
-        const a = document.activeElement;
-        return !!a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT'
-                       || !!a.closest?.('.gd-code-editor'));
-      },
-      null,
-      {timeout: 3000, polling: 50});
-    const focusedOk = await page.evaluate(() => {
-      const a = document.activeElement;
-      return a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT'
-                   || !!a.closest?.('.gd-code-editor'));
-    });
-    assert(focusedOk, 'first form input (or its CodeMirror view) auto-focused');
-
-    const _ = await fillNumsAndRun(page, '[1, 2, 3]', false);
+    assert(await page.locator(nums).count() === 1, 'one numeric sequence input');
+    await page.waitForFunction(selector => document.activeElement === document.querySelector(selector),
+      nums, {timeout: 3000});
+    await fillNumsAndRun(page, '[1, 2, 3]', false);
     const resultA = await readResult(page);
     assert(resultA.scalarText === '6',
            '(add [1,2,3]) → 6 rendered as scalar (got '
@@ -164,36 +103,13 @@ async function readResult(page) {
     assert(historyState.repeatBtnExists, 'Repeat button rendered on history row');
 
     // === Phase C: Repeat button refills the form with the row's args ===
-    // First clear the textarea so we can detect that Repeat re-populates it.
-    await page.evaluate(() => {
-      const ta = document.querySelector(
-        '.execute-popover.visible textarea[data-form-field]');
-      if (ta) { ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true })); }
-      // Click the FIRST row's Repeat button — that's the most recent run
-      // ([10, 20] persist=true from Phase B).
-      const btn = document.querySelector(
-        '.execute-history-row .execute-history-repeat-btn');
-      btn?.click();
-    });
-    // applyHistoryArgs is async — wait until the textarea contains
-    // the prior run's args.
-    await page.waitForFunction(
-      () => {
-        const ta = document.querySelector(
-          '.execute-popover.visible textarea[data-form-field]');
-        const v = ta?.value || '';
-        return v.includes('10') && v.includes('20');
-      },
-      null,
-      {timeout: 5000, polling: 50});
-    const refilled = await page.evaluate(() => {
-      const ta = document.querySelector(
-        '.execute-popover.visible textarea[data-form-field]');
-      return ta?.value;
-    });
-    assert(refilled && refilled.includes('10') && refilled.includes('20'),
-           'Repeat re-filled the form with the prior run\'s args (got '
-           + JSON.stringify(refilled) + ')');
+    await page.locator(nums).fill('');
+    await page.locator('#gd-insp-runs .execute-history-row').first()
+      .locator('.execute-history-repeat-btn').click();
+    await page.waitForFunction(selector => {
+      try { return JSON.stringify(JSON.parse(document.querySelector(selector).value)) === '[10,20]'; }
+      catch (_) { return false; }
+    }, nums, {timeout: 10000});
 
     // === Phase D: native Enter activation on the Run button ===
     // Textareas keep newline behaviour; a container has no native action.
@@ -208,15 +124,7 @@ async function readResult(page) {
       },
       null,
       {timeout: 10000, polling: 100});
-    await page.evaluate(() => {
-      const ta = document.querySelector(
-        '.execute-popover.visible textarea[data-form-field]');
-      if (ta) {
-        ta.value = '[7, 8]';
-        ta.dispatchEvent(new Event('input', { bubbles: true }));
-        ta.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-    });
+    await page.locator(nums).fill('[7, 8]');
     await page.locator('.execute-popover.visible .execute-run-btn').focus();
     await page.keyboard.press('Enter');
     // Wait for the scalar to flip from baseline 300 to 15.

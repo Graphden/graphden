@@ -26,6 +26,8 @@ function fixture({signedIn = true, isNavRoot = true, depth = 0, known = true} = 
     },
     loadRowActionsContent: (...args) => toolbars.push(args),
     showExecutePopover: (...args) => calls.push(args)});
+  const verified = {status: 'available', kind: 'input-record', 'run-available': true, fields: []};
+  context.window.gdStructuredInputFor = id => id === entity.id ? verified : null;
   vm.runInContext(source, context);
   const level = {depth, fns: [{fnId: 'root', name: 'selected'}], blockIsRoot: true,
     groupMaxDepth: depth};
@@ -80,13 +82,15 @@ for (const options of [{}, {signedIn: false}, {isNavRoot: false}, {depth: 1}, {k
   }
 }
 for (const [descriptor, expected] of [
-  [null, false], [{status: 'unavailable'}, false],
+  [undefined, false], [null, false], [{status: 'unavailable'}, false],
+  [{status: 'available', kind: 'input-field', 'run-available': true}, false],
+  [{status: 'available', kind: 'input-record', 'run-reference-paths': []}, false],
   [{status: 'available', kind: 'input-record'}, false],
   [{status: 'available', kind: 'input-record', 'run-available': true}, true],
   [{status: 'available', kind: 'input-record', 'run-reference-paths': [['callback']]}, true],
 ]) {
   const f = fixture(), line = element();
-  f.entity['input-type-fn-id'] = 'descriptor';
+  if (descriptor !== undefined) f.entity['input-type-fn-id'] = 'descriptor';
   f.context.window.gdStructuredInputFor = id => id === f.entity.id ? descriptor : null;
   f.context.renderSingleFnRow(line, f.level, f.ctx);
   assert.equal(line.children.some(child => child.className === 'fn-run-trigger'), expected, JSON.stringify(descriptor));

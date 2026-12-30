@@ -344,7 +344,7 @@ function fnRowChrome(isRoot, entity) {
   const runnable = descriptor?.status === 'available' && descriptor.kind === 'input-record'
     && (descriptor['run-available'] === true || descriptor['run-reference-paths']?.length > 0);
   const run = !!(isRoot && entity && typeof isAuthenticated === 'function' && isAuthenticated()
-    && (runnable || (!descriptor && !entity['input-type-fn-id'])));
+    && runnable);
   const runLabel = '▶ Run';
   const runWidth = run ? Math.ceil(measureCanvasText(runLabel, '11px "SF Mono", Monaco, monospace')) + 12 : 0;
   const icon = typeof overlayCssWidth === 'function' ? overlayCssWidth('--icon-size', 15) : 15;

@@ -1001,62 +1001,6 @@ async function editBoundValue(page, text) {
 }
 
 
-async function runViaRowActions(page, formValue) {
-  await openRowActionsFor(page, null, 15000, {root: true});
-  await page.locator('.row-actions-popover [data-action="run-fn"]').click();
-  await page.waitForSelector('.execute-popover.visible .execute-run-btn',
-    {timeout: 10000});
-  if (formValue !== undefined) {
-    await page.waitForFunction(() => {
-      const p = document.querySelector('.execute-popover.visible');
-      return p && p.querySelector('[data-form-field]');
-    }, null, {timeout: 10000, polling: 100}).catch(() => {});
-    await page.evaluate((v) => {
-      const p = document.querySelector('.execute-popover.visible');
-      const f = p.querySelector('[data-form-field]');
-      if (f) {
-        f.value = v;
-        f.dispatchEvent(new Event('input', {bubbles: true}));
-        f.dispatchEvent(new Event('change', {bubbles: true}));
-      }
-    }, formValue);
-  }
-  await page.click('.execute-popover.visible .execute-run-btn');
-}
-
-
-// Run from the pane that is ALREADY open in the inspector (the Runs tab
-// stays selected across selections once used), without going through
-// ⋯ → ▶ Run — the path a reader takes when the form is right there. Returns
-// the parsed `/api/execute` response, so the caller can assert the run was
-// accepted under the fn's CURRENT interface (lesson 05: after a rename the
-// pane must ask for the new name, or the run is rejected with "Unknown
-// arg(s)" — the form was stale until 2026-09-14).
-async function runFromOpenPane(page, formValue, argName) {
-  // The pane is rebuilt asynchronously after the edit that preceded this
-  // call, so wait for the rebuilt one: its arg row names the slot
-  // (`data-slot-name`), and the widget inside it must have mounted.
-  await page.waitForFunction((name) => {
-    const p = document.querySelector('.execute-popover.visible');
-    const row = p && p.querySelector('.execute-arg-form[data-slot-name="' + name + '"]');
-    return !!(row && row.querySelector('[data-form-field]'));
-  }, argName, {timeout: 30000, polling: 100});
-  await page.evaluate(({v, name}) => {
-    const f = document.querySelector('.execute-popover.visible .execute-arg-form[data-slot-name="'
-                                     + name + '"] [data-form-field]');
-    f.value = v;
-    f.dispatchEvent(new Event('input', {bubbles: true}));
-    f.dispatchEvent(new Event('change', {bubbles: true}));
-  }, {v: formValue, name: argName});
-  const [resp] = await Promise.all([
-    page.waitForResponse((r) => r.url().includes('/api/execute') && r.request().method() === 'POST',
-                         {timeout: 30000}),
-    page.click('.execute-popover.visible .execute-run-btn'),
-  ]);
-  return resp.json().catch(() => ({}));
-}
-
-
 // --- lesson 17 (tests) helpers ----------------------------------------------
 // Extracted from lesson 01's inline steps: the ns / fn / set-parent flows are
 // identical, only the names differ.
@@ -1134,22 +1078,15 @@ async function runWithEffectAck(page, formValue, ownerName) {
   const wasDisabled = await page.evaluate(
     () => !!document.querySelector('.execute-run-btn')?.disabled);
   assert(wasDisabled, 'Run is disabled until side effects are acknowledged');
-  await page.evaluate(() => document.querySelector('.execute-confirm-checkbox').click());
+  await page.locator('.execute-popover.visible .execute-confirm-checkbox').check();
   await page.waitForFunction(
     () => !document.querySelector('.execute-run-btn')?.disabled,
     null, {timeout: 10000, polling: 100});
   if (formValue !== undefined) {
-    await page.evaluate((v) => {
-      const p = document.querySelector('.execute-popover.visible');
-      const f = p.querySelector('[data-form-field]') || p.querySelector('.arg-value-edit-input');
-      if (f) {
-        f.value = v;
-        f.dispatchEvent(new Event('input', {bubbles: true}));
-        f.dispatchEvent(new Event('change', {bubbles: true}));
-      }
-    }, formValue);
+    await page.locator('.execute-popover.visible .execute-popover-body .arg-value-edit-input').fill(String(formValue));
   }
-  await page.evaluate(() => document.querySelector('.execute-run-btn').click());
+  await page.locator('.execute-popover.visible .execute-run-btn').click();
+
 }
 
 
@@ -1942,7 +1879,7 @@ module.exports = {
   installSpotlightAudit,
   filterAndSelect, openRowActionsFor, extendViaRowActions, createTutorialSum, changeTourInput, bindTourFunction, runSavedInputs, bindFirstPlaceholder, setFnDescription, resetDescriptionTransient,
   pickIncompatFnRef, pickAnyway, removeUseSiteBinding, waitClickable,
-  createBranchViaChip, cleanupRecordedTutorialBranches, compareBranchViaChip, exitBranchCompare, mergeBranchViaChip, switchBranchViaChip, editBoundValue, runViaRowActions, runFromOpenPane,
+  createBranchViaChip, cleanupRecordedTutorialBranches, compareBranchViaChip, exitBranchCompare, mergeBranchViaChip, switchBranchViaChip, editBoundValue,
   appendSeqItemViaEdge,
   bindSeqAnchorPlaceholder,
   createRootNamespace, createFnInNamespace, setParentViaStrip,

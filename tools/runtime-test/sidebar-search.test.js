@@ -61,6 +61,19 @@ function boot(searchFns) {
     assert(/Search failed/.test(t.list.innerHTML), 'got "' + t.list.innerHTML + '"');
   }
 
+  console.log(' changed queries hide previous rows while whitespace preserves the result');
+  {
+    const t = boot(() => new Promise(() => {}));
+    vm.runInContext("searchFilter = 'adder'; _searchResults = [{name: 'adder'}]; _searchTruncated = true;", t.ctx);
+    t.ctx.onSearchInput(' adder ');
+    assert(!t.timers.length, 'whitespace does not repeat an answered query');
+    assert(vm.runInContext('_searchResults.length === 1', t.ctx), 'same result still available');
+    t.ctx.onSearchInput('other');
+    assert(/Searching/.test(t.list.innerHTML), 'previous matches are no longer selectable');
+    assert(vm.runInContext('_searchResults === null && !_searchTruncated', t.ctx), 'old response discarded');
+    assert(t.timers.length === 1, 'new request scheduled');
+  }
+
   console.log(' a stale timer cannot repeat a refresh or search after clearing');
   {
     const queries = [];

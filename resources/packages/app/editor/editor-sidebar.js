@@ -184,11 +184,13 @@ function refreshLoadedNamespace(nsPath, searchMode) {
  * the sidebar holds no full-fns list to filter client-side.
  */
 function onSearchInput(value) {
-  searchFilter = value.trim();
+  const query = value.trim();
+  if (query && query === searchFilter && _searchResults !== null && !_searchFailed) return;
+  searchFilter = query;
   _searchFailed = false;
+  _searchResults = null;
+  _searchTruncated = false;
   if (!searchFilter) {
-    _searchResults = null;
-    _searchTruncated = false;
     _searchSeq++;              // cancel any in-flight query
     updateEntityList(graphData);
     announceSearch(null);

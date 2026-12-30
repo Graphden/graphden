@@ -720,12 +720,17 @@
        graph))))
 
 
-(defn usage-edges
+(defn with-input-links
   "Resolve the request-local input links only for an actual dependency walk."
   [graph]
-  (refs/edges (if-let [links (::input-links graph)]
-                (update graph :input-bindings into @links)
-                graph)))
+  (if-let [links (::input-links graph)]
+    (update graph :input-bindings into @links)
+    graph))
+
+
+(defn usage-edges
+  [graph]
+  (refs/edges (with-input-links graph)))
 
 
 (defn live-input-owners

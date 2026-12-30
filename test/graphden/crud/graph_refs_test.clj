@@ -30,6 +30,8 @@
                                  :expression-kind "value" :value "key" :value-present true :resolver-fn-id other}]}
         edges (refs/edges graph)
         uses (filter #(= target (:target-id %)) edges)]
+    (is (= (filterv refs/execution-link? edges)
+           (refs/execution-edges (assoc graph :fn-slots (lazy-seq (throw (ex-info "Unexpected declaration walk" {})))))))
     (is (= #{[root :ref-of] [root :slot-of] [other :slot-of]
              [root :base-of] [root :return-of] [root :element-of]
              [root :binding-of]}

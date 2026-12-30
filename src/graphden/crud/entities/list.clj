@@ -415,7 +415,7 @@
               (:ref-of :resolver-of) (update-in index [:as-ref target-id] (fnil inc 0))
               index))
           {:as-parent {} :as-ref {}}
-          (types-api/usage-edges graph)))
+          (refs/execution-edges (types-api/with-input-links graph))))
 
 
 (defn- with-ref-counts

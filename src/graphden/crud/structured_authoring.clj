@@ -52,7 +52,7 @@
 
 
 (defn- extension-contract?
-  "An unconfigured child can pass on its package input unchanged.
+  "Check the inherited declaration independently of the saved values.
    Walk only the authorized snapshot and verify the original donor."
   [ctx frozen parent]
   (let [input (get-in frozen [:fns parent :input-type-fn-id])]
@@ -64,7 +64,7 @@
               (package-contract? ctx frozen id)
               (when (and (= 1 (count parent-ids)) (not (owned/owned-fn-id? id))
                          (not-any? #(some? (get row %)) [:base-fn-id :return-type-fn-id :constraint :lambda-params])
-                         (empty? (get-in frozen [:members id])) (empty? (:bindings frozen)))
+                         (empty? (get-in frozen [:members id])))
                 (when-let [guard (:execute-guard ctx)] (guard ctx (first parent-ids)))
                 (recur (first parent-ids) (conj seen id))))))))))
 
@@ -85,7 +85,12 @@
         (catch clojure.lang.ExceptionInfo error
           (if (= :authz/forbidden (:type (ex-data error))) false (throw error))))
       (and (extension-contract? ctx frozen parent)
-           (or runnable (run/authorable-package-root? ctx frozen parent))))))
+           ;; A configured parent must pass the full execution checks,
+           ;; including authorization of its references. The template
+           ;; fallback applies only to declarations with no saved bindings.
+           (if (seq (:bindings frozen))
+             (some? (:runnable (or inspection (run/editor-input ctx frozen parent))))
+             (or runnable (run/authorable-package-root? ctx frozen parent)))))))
 
 
 (defn- child-call

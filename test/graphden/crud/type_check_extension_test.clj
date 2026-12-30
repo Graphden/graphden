@@ -63,6 +63,27 @@
             (is (some #(= label (:name %)) candidates))))))))
 
 
+(deftest extending-a-configured-function-inherits-its-checked-value
+  (with-extension "configured-parent" :str-upper
+    (fn [ctx parent]
+      (let [command {:fn-id parent :path ["string"] :value "inherited"}
+            preview (bind/preview ctx command)
+            storage (:storage ctx)]
+        (is (:committed (bind/bind! ctx (merge command (select-keys preview [:expected-state])))))
+        (let [frozen (view/collect storage parent (tenancy/browser-source-policy storage))
+              inspection (run/editor-input ctx frozen parent)
+              denied (assoc ctx :execute-guard
+                            (fn [_ id]
+                              (when (= parent id)
+                                (throw (ex-info "Denied" {:type :authz/forbidden})))))]
+          (is (:extend-available (authoring/root-extend-offer ctx storage frozen parent inspection)))
+          (is (nil? (authoring/root-extend-offer denied storage frozen parent nil))))
+        (let [child (:id (entities/create-entity "fn" {:name "configured-child" :parent-ids [parent]} ctx))]
+          (is (uuid? child))
+          (is (= {} (run/public-free-slots ctx child)))
+          (is (= "INHERITED" (installed/execute-branch-local ctx child {}))))))))
+
+
 (deftest extending-an-installed-composition-requires-verified-source-and-dependency-access
   (with-extension "checked-child" :text-ok-response
     (fn [ctx _]

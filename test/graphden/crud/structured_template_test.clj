@@ -45,5 +45,8 @@
       (is (not (allowed? (assoc-in graph [:fns child :parent-ids] [child]))))
       (is (not (allowed? (assoc-in graph [:fns child :input-type-fn-id] t))))
       (is (not (allowed? (assoc-in graph [:fns child :return-type-fn-id] t))))
-      (is (not (allowed? (assoc graph :bindings {(random-uuid) {:fn-id child}}))))
+      (let [configured (assoc graph :bindings {(random-uuid) {:fn-id child}})]
+        (with-redefs [run/authorable-package-root? (fn [& _] (throw (AssertionError. "Unexpected template fallback")))]
+          (is (not (#'authoring/extendable? ctx configured child {:runnable nil})))
+          (is (not (#'authoring/extendable? ctx configured child nil)))))
       (is (not (allowed? (update-in graph [:members input] empty)))))))

@@ -205,16 +205,14 @@
 (defn- reconnect-with-backoff!
   "Loop until reconnect succeeds or `running?` flips false. Exponential
    backoff 1s → 30s cap so a prolonged DB outage doesn't hammer it.
-   `initial-ms` is an explicit parameter (5-arity) ONLY so the unit test
-   can shrink the first sleep without a `with-redefs` on the policy var —
-   a global redef races the parallel runner (backoff-test saw 200/400)."
+   The wait function lets tests stop the listener at the backoff boundary."
   ([conn-atom pg-opts running? cause]
-   (reconnect-with-backoff! conn-atom pg-opts running? cause backoff/initial-ms))
-  ([conn-atom pg-opts running? cause initial-ms]
+   (reconnect-with-backoff! conn-atom pg-opts running? cause #(Thread/sleep (long %))))
+  ([conn-atom pg-opts running? cause wait!]
    (log/warn cause "NOTIFY connection lost — reconnecting")
-   (loop [backoff-ms initial-ms]
+   (loop [backoff-ms backoff/initial-ms]
      (when @running?
-       (Thread/sleep (long backoff-ms))
+       (wait! backoff-ms)
        ;; Re-check AFTER the sleep and BEFORE reconnect! — a `close-listener!`
        ;; during the (up to 30s) backoff sleep flips `running?` false and
        ;; closes the OLD conn. Without this guard the woken reconnect! would

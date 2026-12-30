@@ -137,15 +137,11 @@
   ;; and reset!s it past the close's sweep, leaking a connection nothing reaps.
   (let [running? (atom true)
         reconnect-calls (atom 0)]
-    ;; The 200 ms initial backoff goes in through the explicit 5-arity —
-    ;; NOT a `with-redefs` on `backoff/initial-ms`, which alter-var-roots a
-    ;; global the parallel runner shares (backoff-test raced it: saw 200/400
-    ;; instead of 1000/2000 under an unlucky seed).
     (with-redefs [pg-notify/reconnect! (fn [_ _] (swap! reconnect-calls inc))]
-      ;; flip running? false DURING the first (200 ms) sleep
-      (future (Thread/sleep 50) (reset! running? false))
       (#'pg-notify/reconnect-with-backoff!
-       (atom :old-conn) {} running? (Exception. "conn dropped") 200)
+       (atom :old-conn) {} running? (Exception. "conn dropped")
+       (fn [ms] (is (pos? ms)) (reset! running? false)))
+      (is (false? @running?))
       (is (zero? @reconnect-calls)
           "reconnect! must not run once running? flipped false during the sleep"))))
 

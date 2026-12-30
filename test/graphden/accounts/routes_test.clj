@@ -115,6 +115,7 @@
     (let [link-token (-> (re-find #"/auth/verify\?token=([^\s\"]+)" (:text (first @sink))) second)
           resp (router {:request-method :get :uri "/auth/verify" :query-string (str "token=" link-token)})]
       (is (= 302 (:status resp)))
+      (is (= "" (:body resp)))
       (is (= (str origin "/?verified=1") (get-in resp [:headers "Location"])))
       (is (= "rt-verify@example.com" (:primary-email (core/account-by-email (storage) "rt-verify@example.com")))))))
 

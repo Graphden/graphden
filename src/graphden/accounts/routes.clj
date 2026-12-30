@@ -142,6 +142,7 @@
   ([location] (redirect location nil))
   ([location set-cookie]
    {:status 302
+    :body ""
     :headers (cond-> {"Location" location}
                set-cookie (assoc "Set-Cookie" set-cookie))}))
 

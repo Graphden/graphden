@@ -14,6 +14,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
+    [graphden.input.stock-source :as stock]
     [graphden.input.stored-implementations :as implementations]
     [graphden.input.wire-values :as wire-values]
     [graphden.storage.tx :as tx]
@@ -170,13 +171,12 @@
       (source/with-context-snapshot ctx storage prepare))))
 
 
-(defn execute-presentation
+(defn- render-presentation
   "Run an installed editor registry or renderer from the caller's authorized
    snapshot. These synchronous JVM calls retain their native result shape."
-  [ctx fn-name args]
+  [ctx fn-name args snapshot]
   (let [[root invoke]
-        (source/with-snapshot
-          (:storage ctx)
+        (snapshot
           (fn [storage authorize!]
             (let [root (:id (lookup/query-fn-by-name storage fn-name))]
               (when-not root
@@ -190,6 +190,20 @@
                   (input/reject! :effectful-presentation {}))
                 [root invoke]))))]
     (executor/execute (assoc ctx ::executor/named-root [root invoke] :allowed-effects #{}) root args)))
+
+
+(defn execute-presentation
+  [ctx fn-name args]
+  (render-presentation ctx fn-name args (partial source/with-snapshot (:storage ctx))))
+
+
+(defn execute-server-presentation
+  "Server-selected templates can run before a request has a principal.
+   Verify the installed graph on main. Personal reads keep the caller's policy."
+  [ctx fn-name args]
+  (if (and (:stock-source ctx) (nil? tenancy/*current-principal*) (tenancy/current-platform-tier?))
+    (render-presentation ctx fn-name args (partial stock/with-snapshot ctx))
+    (execute-presentation ctx fn-name args)))
 
 
 (defn- hiccup-result?

@@ -47,7 +47,7 @@
   (when ctx
     (fn [page-kw args]
       (when-let [fn-name (page-fn-names page-kw)]
-        (structured/execute-presentation ctx fn-name args)))))
+        (structured/execute-server-presentation ctx fn-name args)))))
 
 
 (defn- make-email-renderer
@@ -55,7 +55,7 @@
   (when ctx
     (fn [kind base-url token]
       (when-let [fn-name (email-fn-names kind)]
-        (structured/execute-presentation ctx fn-name {:base-url base-url :token token})))))
+        (structured/execute-server-presentation ctx fn-name {:base-url base-url :token token})))))
 
 
 (defn schema-extension

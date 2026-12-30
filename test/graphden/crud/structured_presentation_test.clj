@@ -7,7 +7,9 @@
     [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.input.compile :as compile]
-    [graphden.input.read-view :as view]))
+    [graphden.input.read-view :as view]
+    [graphden.input.stock-source :as stock]
+    [graphden.tenancy.context :as tenancy]))
 
 
 (deftest installed-presentation-checks-the-caller-and-retains-jvm-values
@@ -48,6 +50,18 @@
       (reset! effects #{:db})
       (is (thrown? clojure.lang.ExceptionInfo (render)))
       (is (= [#{}] @calls)))))
+
+
+(deftest only-anonymous-platform-templates-use-installed-source
+  (let [ctx {:storage :caller :stock-source :installed}
+        render #(run/execute-server-presentation ctx "render" {})]
+    (with-redefs [stock/with-snapshot (fn [current _] (is (= ctx current)) (throw (ex-info "Installed" {})))
+                  source/with-snapshot (fn [storage _] (is (= :caller storage)) (throw (ex-info "Caller" {})))]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Installed" (render)))
+      (binding [tenancy/*current-principal* {:user-id "reader"}]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Caller" (render))))
+      (tenancy/with-org "personal"
+                        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Caller" (render)))))))
 
 
 (deftest open-callable-authorizes-the-closure-without-a-json-validator

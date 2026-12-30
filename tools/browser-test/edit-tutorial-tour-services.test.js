@@ -6,7 +6,7 @@ const {assert, newContext} = require('./edit-test-helpers');
 const {handlerPreviewTestOptions} = require('./handler-preview-test-options');
 const {
   hardCleanup, closeTourBrowser, waitTourTitle, clickTourButton, filterAndSelect,
-  extendViaRowActions, finishAndDelete, bindPlaceholderOn,
+  extendViaRowActions, finishAndDelete, bindTourFunction,
   runWithEffectAck, changeTourInput, tourWhere,
 } = require('./tutorial-tour-helpers');
 const {
@@ -25,12 +25,12 @@ const {
     await waitTourTitle(page, 'The graph keeps the identity', 150000);
     assert(await clickTourButton(page, 'Next'), 'lesson 38 introduction');
     const publishedUrl = await createPublication(page, 'tutorial-contract-answer', 'hello');
-    await waitTourTitle(page, 'Open service-endpoint');
-    await filterAndSelect(page, 'service-endpoint', 'service-endpoint');
+    await waitTourTitle(page, 'Open _temporary-service-endpoint');
+    await filterAndSelect(page, '_temporary-service-endpoint', '_temporary-service-endpoint');
     await waitTourTitle(page, 'Make your own caller');
-    await extendViaRowActions(page, 'tutorial-http-address', 'service-endpoint');
+    await extendViaRowActions(page, 'tutorial-http-address', '_temporary-service-endpoint');
     await waitTourTitle(page, 'Bind the handler identity', 150000);
-    await bindPlaceholderOn(page, 'tutorial-http-address', 'service', 'fn-ref', 'tutorial-contract-answer');
+    await bindTourFunction(page, 'tutorial-http-address', 'service', 'tutorial-contract-answer');
     await waitTourTitle(page, 'Resolve the public address');
     await runWithEffectAck(page, undefined, 'tutorial-http-address');
     const raw = '.execute-popover.visible .execute-result-host .execute-result-raw pre';

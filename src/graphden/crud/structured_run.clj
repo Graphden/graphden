@@ -454,9 +454,23 @@
          (= variables (set (filter types/type-var? outputs))))))
 
 
+(defn- check-template!
+  "Identity fields can be filled from the picker and JSON results can feed
+   other graph nodes. Neither permission opens the HTTP Run boundary."
+  [signature configured-contract]
+  (check-jvm-signature! signature)
+  (when-not (parameter-template? signature configured-contract)
+    (let [template (cond-> configured-contract
+                     (:fields configured-contract)
+                     (update :fields #(filterv (fn [field] (not= :fn-ref (:type field))) %)))]
+      (check-configured-fields! nil (constantly true) nil [] template))
+    (when-not (= :jsonb (:return signature))
+      (values/contract (:return signature))))
+  true)
+
+
 (defn authorable-package-root?
-  "Check an open, pure package template before allowing a child to fill it.
-   An unbound callable stays unavailable to the public execution transport."
+  "Check an unconfigured package declaration before allowing a child to fill it."
   [ctx frozen root]
   (try
     (when-let [guard (:execute-guard ctx)] (guard ctx root))
@@ -465,14 +479,7 @@
             {:keys [signature configured-contract]} (get-in analysis [:scopes []])]
         (when (and (= :checked (:status analysis)) (= 1 (count (:scopes analysis)))
                    (empty? (:dependencies analysis)))
-          (input/call-with-types
-            frozen
-            (fn []
-              (check-jvm-signature! signature)
-              (when-not (parameter-template? signature configured-contract)
-                (check-configured-fields! nil (constantly true) [root []] [] configured-contract)
-                (values/contract (:return signature)))
-              true)))))
+          (input/call-with-types frozen #(check-template! signature configured-contract)))))
     (catch clojure.lang.ExceptionInfo error (rejection error) nil)))
 
 

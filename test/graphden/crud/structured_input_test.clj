@@ -415,3 +415,14 @@
                           [[:scopes [] :bindings address :expression] {:kind :value :value target}]]]
       (is (nil? (check (assoc-in graph path value)))))
     (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! :fn-ref)))))
+
+
+(deftest extending-a-declaration-does-not-open-the-run-transport
+  (let [check (fn [type result]
+                (#'run/check-template! {:execution #{:jvm-server} :effects #{:db} :return result :args {:item type}}
+                                       {:type {:item type} :fields [{:id (random-uuid) :type type :name :item}]}))]
+    (is (check :fn-ref :text))
+    (is (check :text :jsonb))
+    (is (thrown? clojure.lang.ExceptionInfo (check :any :text)))
+    (is (thrown? clojure.lang.ExceptionInfo (check :fn-ref :any)))
+    (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! {:item :fn-ref})))))

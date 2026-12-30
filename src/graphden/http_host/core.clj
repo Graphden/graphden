@@ -132,10 +132,18 @@
   (when-let [guard (:execute-guard ctx)] (guard ctx fn-id)))
 
 
+(defn- request-handler
+  [ctx id {:keys [args invoke]}]
+  (fn [request]
+    (cr/execute (assoc ctx :execute-guard nil ::cr/named-root [id invoke]
+                       :allowed-effects (disj (cr/cloud-allowed-effects-for (tc/current-org)) :process))
+                id (if (contains? args :request) {:request request} {}))))
+
+
 (defn validate-handler!
   "Authorize a typed Ring response graph with only request optionally free.
-   Shared by finite publication and isolated HTML preview; transport policy
-   remains the caller’s responsibility."
+   Return a handler for this request only. Validation and invocation use
+   the same input contract, branch and prepared graph. Never cache it."
   [ctx fn-id]
   (authorize-handler! ctx fn-id)
   (let [info (structured-run/prepare-handler ctx fn-id)
@@ -151,7 +159,8 @@
                    accepts-request?
                    (types/subtype? (:return info) expected))
       (throw (ex-info "Choose a typed HTTP response handler with only its request unbound"
-                      {:type :http-host/invalid})))))
+                      {:type :http-host/invalid})))
+    (request-handler ctx fn-id info)))
 
 
 (defn- command-context
@@ -245,10 +254,8 @@
     (tc/with-org (:org grant)
                  (authorize-handler! ctx (:fn-id grant))
                  (let [id (:fn-id grant)
-                       {:keys [args invoke]} (structured-run/prepare-handler ctx id)]
-                   (cr/execute (assoc ctx :execute-guard nil ::cr/named-root [id invoke]
-                                      :allowed-effects (disj (cr/cloud-allowed-effects-for (:org grant)) :process))
-                               id (if (contains? args :request) {:request request} {}))))))
+                       handler (request-handler ctx id (structured-run/prepare-handler ctx id))]
+                   (handler request)))))
 
 
 (defn- run-handler

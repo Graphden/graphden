@@ -2,8 +2,8 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {EventEmitter} = require('node:events');
-const {trackPublications} = require('../browser-test/tutorial-http-helpers');
-for (const outcome of ['absent', 'retained', 'refused']) {
+const {trackPublications, confirmStoppedPublications} = require('../browser-test/tutorial-http-helpers');
+for (const outcome of ['absent', 'retained', 'refused', 'stopped']) {
   test('publication cleanup retains creation scope and checks ' + outcome, async () => {
     const page = new EventEmitter();
     page.evaluate = () => {throw new Error('navigation destroyed the realm');};
@@ -20,10 +20,14 @@ for (const outcome of ['absent', 'retained', 'refused']) {
       postDataJSON: () => ({'create-id': 'owned-id'}), allHeaders: async () => ({authorization: 'creation-token',
         'x-graphden-org': 'creation-org', 'x-graphden-branch': 'creation-branch', host: 'do-not-replay', 'content-length': '99'})});
     const priorExitCode = process.exitCode;
-    if (outcome === 'absent') await cleanup();
+    if (outcome === 'stopped') {
+      await confirmStoppedPublications(page);
+      await cleanup();
+      assert.deepEqual(calls, ['https://creation.example/api/http-host']);
+    } else if (outcome === 'absent') await cleanup();
     else await assert.rejects(cleanup());
     assert.equal(disposed, true);
-    assert.equal(calls[0], 'https://creation.example/api/http-host/owned-id');
+    if (outcome !== 'stopped') assert.equal(calls[0], 'https://creation.example/api/http-host/owned-id');
     assert.equal(page.listenerCount('request'), 0);
     // The browser helper marks deliberate negative assertions in process state.
     process.exitCode = priorExitCode;

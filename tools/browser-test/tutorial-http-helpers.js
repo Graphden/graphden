@@ -6,6 +6,15 @@ const {
   changeTourInput, openRowActionsFor, openTutorialCatalog,
 } = require('./tutorial-tour-helpers');
 
+// The list API is branch-scoped. Confirm Stop before Finish deletes that
+// branch. Leave unresolved UUIDs in the ledger for the failure cleanup.
+const publicationChecks = new WeakMap();
+async function confirmStoppedPublications(page) {
+  const verify = publicationChecks.get(page);
+  if (!verify) throw new Error('Missing publication tracker');
+  await verify(false);
+}
+
 function trackPublications(page, {requestFactory = options => require('playwright').request.newContext(options)} = {}) {
   const receipts = new Map();
   const allowedHeaders = new Set(['authorization', 'cookie', 'x-graphden-org',
@@ -23,8 +32,7 @@ function trackPublications(page, {requestFactory = options => require('playwrigh
     })));
   };
   page.on('request', record);
-  return async () => {
-    page.off('request', record);
+  const verify = async remove => {
     for (const pending of receipts.values()) {
       const {id, origin, headers} = await pending;
       assert(headers.authorization || headers.cookie, 'publication cleanup retains its creation authentication');
@@ -32,15 +40,24 @@ function trackPublications(page, {requestFactory = options => require('playwrigh
       const transport = await requestFactory({extraHTTPHeaders: headers,
         storageState: {cookies: [], origins: []}, ignoreHTTPSErrors: !!ignoreHTTPSErrors});
       try {
-        const removed = await transport.delete(origin + '/api/http-host/' + encodeURIComponent(id));
-        const body = await removed.json();
-        assert(removed.ok() && body.ok === true, 'exact publication cleanup succeeded: ' + id);
+        if (remove) {
+          const removed = await transport.delete(origin + '/api/http-host/' + encodeURIComponent(id));
+          const body = await removed.json();
+          assert(removed.ok() && body.ok === true, 'exact publication cleanup succeeded: ' + id);
+        }
         const response = await transport.get(origin + '/api/http-host');
         const after = await response.json();
         assert(response.ok() && after.ok === true && Array.isArray(after.publications)
           && !after.publications.some(row => row.id === id), 'exact publication absence confirmed: ' + id);
+        receipts.delete(id);
       } finally { await transport.dispose(); }
     }
+  };
+  publicationChecks.set(page, verify);
+  return async () => {
+    page.off('request', record);
+    publicationChecks.delete(page);
+    await verify(true);
   };
 }
 
@@ -106,6 +123,7 @@ async function stopPublication(page, name, external) {
   await waitTourTitle(page, 'Verify the URL stopped');
   const response = await external.reload();
   assert(response.status() === 404, 'same public URL stops executing after Stop');
+  await confirmStoppedPublications(page);
 }
 
 async function startHttpLesson(page, base, lesson) {
@@ -133,6 +151,7 @@ async function walkLesson35(page, base, finishAndDelete) {
   const external = await openPublicResponse(page, url, 'hello HTTP', true);
   try {
     assert(await clickTourButton(page, 'Next'), 'lesson 35 response read');
+    await waitTourTitle(page, 'Open tutorial-http-answer');
     await stopPublication(page, 'tutorial-http-answer', external);
     await finishAndDelete(page);
   } finally {
@@ -140,4 +159,4 @@ async function walkLesson35(page, base, finishAndDelete) {
   }
 }
 
-module.exports = {startHttpLesson, trackPublications, createPublication, openPublicResponse, stopPublication, walkLesson35};
+module.exports = {confirmStoppedPublications, startHttpLesson, trackPublications, createPublication, openPublicResponse, stopPublication, walkLesson35};

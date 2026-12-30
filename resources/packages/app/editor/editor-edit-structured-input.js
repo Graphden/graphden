@@ -358,10 +358,22 @@ async function installStructuredTextWidget(control, target, bindingId, modeButto
   window.GraphdenFormWidgets[widget.dataset.formWidget].mount(widget, initial);
   if (field.value !== initial) return;
   const focused = document.activeElement === control;
+  const mirrorValidity = () => {
+    const invalid = control.getAttribute('aria-invalid');
+    if (invalid) field.setAttribute('aria-invalid', invalid);
+    else field.removeAttribute('aria-invalid');
+  };
+  const description = control.getAttribute('aria-describedby');
+  if (description) {
+    const previous = field.getAttribute('aria-describedby');
+    field.setAttribute('aria-describedby', previous ? previous + ' ' + description : description);
+  }
+  mirrorValidity();
   const sync = () => {
     control.value = field.value;
     control.dispatchEvent(new Event('input', {bubbles: true}));
   };
+  control.addEventListener('input', mirrorValidity);
   root.addEventListener('input', sync);
   root.addEventListener('change', sync);
   modeButtons.push(...root.querySelectorAll('input, select, button, textarea'));
@@ -370,13 +382,18 @@ async function installStructuredTextWidget(control, target, bindingId, modeButto
   if (focused) field.focus();
 }
 
+let structuredRefinementId = 0;
 function structuredRefinementStatus(host, control, expectedType, kind) {
   const status = document.createElement('span');
   status.className = 'arg-value-edit-status';
   status.setAttribute('role', 'status');
+  status.id = 'structured-refinement-' + (++structuredRefinementId);
+  control.setAttribute('aria-describedby', status.id);
   const validate = () => {
     const {value, error} = readStructuredValue(control, kind);
     const result = error ? {ok: false, message: error} : validateLiteralAgainstType(value, expectedType);
+    if (result.ok) control.removeAttribute('aria-invalid');
+    else control.setAttribute('aria-invalid', 'true');
     status.classList.toggle('ok', result.ok);
     status.classList.toggle('err', !result.ok);
     status.textContent = result.ok ? '✓ Valid' : result.message || 'Invalid value';

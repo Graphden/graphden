@@ -385,3 +385,25 @@ run().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });
+
+{
+  const document = require('./mini-dom').createDocument();
+  const context = vm.createContext({
+    document,
+    readStructuredValue: input => ({value: Number(input.value)}),
+    validateLiteralAgainstType: value => ({ok: value >= 0, message: 'Expected a non-negative number'}),
+  });
+  vm.runInContext(source, context);
+  const host = document.createElement('div');
+  const input = document.createElement('input');
+  input.value = '-1';
+  const validate = context.structuredRefinementStatus(host, input, 'number', 'number');
+  const status = host.querySelector('span');
+  assert.equal(input.getAttribute('aria-describedby'), status.id);
+  assert.equal(input.getAttribute('aria-invalid'), 'true');
+  assert.equal(validate(), 'Expected a non-negative number');
+  input.value = '2';
+  input.dispatchEvent({type: 'input'});
+  assert.equal(input.getAttribute('aria-invalid'), null);
+  assert.equal(status.textContent, '✓ Valid');
+}

@@ -26,6 +26,23 @@ async function main() {
   }), /cleanup failed/);
   assert.deepEqual(events, ['page', 'recover', 'browser'], 'browser closes even if recovery fails');
 
+  const source = require('node:fs').readFileSync(require.resolve('../browser-test/tutorial-tour-helpers'), 'utf8');
+  const cleanup = source.slice(source.indexOf('async function existingCleanupNames('),
+    source.indexOf('async function closeTourBrowser('));
+  const requests = [];
+  const run = require('node:vm').runInNewContext(cleanup + '\nhardCleanup', {
+    FN_NAME: 'one-plus-one', cleanupTourNamespaces: async () => {},
+    retryingDelete: async fn => fn(),
+    deleteFnByName: async (_, name) => requests.push(name),
+    api: async (_, method, path) => {
+      requests.push(path);
+      return {branches: [], fns: []};
+    },
+  });
+  await run(page);
+  assert.deepEqual(requests.filter(path => path.includes('scope=') || !path.startsWith('/')),
+    ['/api/graph/entities?scope=index'], 'clean fixture needs one index read and no package parent probes');
+
   const names = ['tutorial-b', 'tutorial-a', 'other'];
   assert.deepEqual(await existingCleanupNames(page, names, async () => ({
     fns: [{name: 'tutorial-a'}, {name: 'tutorial-b'}]

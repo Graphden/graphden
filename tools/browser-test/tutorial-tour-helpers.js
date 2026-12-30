@@ -76,12 +76,6 @@ async function existingCleanupNames(page, candidates, getIndex = () => api(page,
 
 
 async function hardCleanup(page) {
-  // Belt for a mid-test failure: remove the tutorial fn + ns via the API
-  // so the runner's leak counter stays clean even when the tour's own
-  // cleanup never ran. The fn is deleted BY NAME first — a prior crash can
-  // leave it orphaned outside the (deleted) tutorial ns, where the
-  // ns-subtree walk below would miss it and the next run's create 409s.
-  await retryingDelete(() => deleteFnByName(page, FN_NAME));
   // CHILDREN BEFORE PARENTS, and twice: a crashed run can leave
   // tutorial-b parented on tutorial-a (the pre-fix lesson-04 failure),
   // and a fn that is still someone's parent refuses to delete (409). One
@@ -99,7 +93,7 @@ async function hardCleanup(page) {
   } catch (_) { /* best-effort */ }
   const leftovers = ['tutorial-versioned', 'tutorial-bad-number',
                      // lesson 01 (1 + 1), lesson 17's fn under test
-                     'one-plus-one', 'tutorial-sum',
+                     FN_NAME, 'tutorial-sum',
                      'tutorial-b', 'tutorial-a', 'tutorial-arrival',
                      'tutorial-greeting',
                      'tutorial-typed', 'tutorial-map', 'branch-added', 'branch-demo',
@@ -138,7 +132,9 @@ async function hardCleanup(page) {
     });
   } catch (_) { /* page may not be on the editor yet */ }
   for (let pass = 0; pass < 2; pass++) {
-    for (const nm of await existingCleanupNames(page, leftovers)) {
+    const present = await existingCleanupNames(page, leftovers);
+    if (!present.length) break;
+    for (const nm of present) {
       await retryingDelete(() => deleteFnByName(page, nm));
     }
   }
@@ -161,28 +157,6 @@ async function hardCleanup(page) {
         await api(page, 'DELETE', '/api/packages/withdraw?name='
                   + encodeURIComponent(row.name)
                   + '&version=' + encodeURIComponent(row.version));
-      }
-    }
-  } catch (_) { /* best-effort */ }
-  // A stray OWN binding on the package parents the lessons extend (:add /
-  // to-json-string) is the 2026-08-20 poisoning fingerprint — a "+" click
-  // that landed on the parent instead of the child. Package fns own no
-  // bindings, so ANY own binding here is damage; remove it so the rest of
-  // the e2e suite (and the next attempt) runs against a healthy stack.
-  try {
-    for (const parentName of ['add', 'to-json-string']) {
-      const found = await api(page, 'GET',
-        '/api/graph/entities?scope=search&q=' + parentName);
-      const parent = (found.fns || []).find(
-        (f) => f.name === parentName && !(f['parent-ids'] || []).length);
-      if (!parent) continue;
-      const sub = await api(page, 'GET',
-        '/api/graph/entities?scope=subtree&root-id=' + parent.id);
-      for (const b of (sub.bindings || [])) {
-        if (b['fn-id'] === parent.id) {
-          console.log('  ! stray binding on ' + parentName + ' — removing');
-          await api(page, 'DELETE', '/api/entities/binding/' + b.id);
-        }
       }
     }
   } catch (_) { /* best-effort */ }

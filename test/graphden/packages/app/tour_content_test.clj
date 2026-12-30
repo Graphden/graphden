@@ -28,7 +28,7 @@
   #{"service-state" "queue-state" "ui-component" "execution-trace" "manual" "fn-exists" "fn-parent" "ns-exists" "binding-bound" "binding-value"
     "binding-flag" "fn-sibling-variation" "bindings-count" "list-items" "selected" "on-branch" "arg-named" "expanded"
     "dom" "dom-absent" "input-value" "result-value" "binding-absent" "list-first" "list-values" "fn-field"
-    "graph-view-filters" "graph-view-run" "review-comment" "created-branch" "app-route-created"
+    "graph-view-filters" "graph-view-applied" "review-comment" "created-branch" "app-route-created"
     "owned-entity" "package-published" "package-pin" "package-reference" "package-run" "structured-input-path"
     "token-created" "token-execute-denied" "token-revoked" "token-form-scopes"})
 
@@ -214,9 +214,9 @@
                  (map? (get-in s [:check :filters]))
                  (seq (get-in s [:check :filters])))
             (str "lesson " (:id l) ": graph-view-filters needs name and expected axes"))
-        "graph-view-run"
+        "graph-view-applied"
         (is (string? (get-in s [:check :name]))
-            (str "lesson " (:id l) ": graph-view-run needs the owned view name"))
+            (str "lesson " (:id l) ": graph-view-applied needs the owned view name"))
         "result-value"
         (let [{:keys [name] :as check} (:check s)]
           (is (and (contains? check :value)

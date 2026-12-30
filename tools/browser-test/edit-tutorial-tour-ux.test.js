@@ -298,61 +298,30 @@ const {
     await page.keyboard.press('Escape');
     await page.click('#gd-ws-chip');
     await page.getByRole('button', {name: 'Save changes', exact: true}).click();
-    await waitTourTitle(page, 'Run the view', 150000);
+    await waitTourTitle(page, 'Clear the current filters', 150000);
     const persisted = (await api(page, 'GET', '/api/views')).find(view => view.id === viewId);
     assert(persisted?.filters.kinds.join() === 'fn' && persisted.filters.name === 'tutorial-function-view',
       'Edit preserves the kind and changes name on the same persisted view UUID');
     await page.keyboard.press('Escape');
+    await page.click('#kind-filters .kind-toggle[data-kind="all"]');
+    await waitTourTitle(page, 'Apply the saved view', 150000);
     await page.click('#gd-ws-chip');
-    await page.getByRole('button', {name: 'Open view fn tutorial-function-view', exact: true}).click();
-    await page.waitForSelector('.node-overlay[data-fn-name="tutorial-function-view"]');
-    console.log('  exact view effect flags: ' + JSON.stringify(await page.evaluate(async id => {
-      const fn = lookups.fnMap.get(id);
-      const cached = richTypeEntryOf(fn);
-      const response = await authFetch('/api/types');
-      const types = response.ok ? await response.json() : {};
-      const fresh = types[fn?.name];
-      const base = [...lookups.fnMap.values()].find(row => row.name === 'app.views.explorer-view');
-      const hasDb = effects => Array.isArray(effects) && effects.some(effect => effect.replace(/^:/, '') === 'db');
-      return {selectedMatches: selectedFnId === id, fnPresent: !!fn,
-        parentMatches: !!base && fn?.['parent-ids']?.includes(base.id),
-        cachedPresent: !!cached, cachedHasDb: hasDb(cached?.effects),
-        freshStatus: response.status, freshPresent: !!fresh,
-        freshIdentityMatches: fresh?.['fn-id'] === id, freshHasDb: hasDb(fresh?.effects)};
-    }, viewId)));
-    if (await page.locator('.node-overlay[data-fn-name="tutorial-function-view"] .fn-run-trigger').count()) {
-      await page.click('.node-overlay[data-fn-name="tutorial-function-view"] .fn-run-trigger');
-    } else {
-      await page.click('.node-overlay[data-fn-name="tutorial-function-view"] .ancestor-line[data-level="0"] .more-actions-trigger');
-      await page.click('.row-actions-popover [data-action="run"]');
-    }
-    try {
-      await page.waitForSelector('.execute-popover.visible .execute-confirm-checkbox');
-    } catch (error) {
-      console.error('  exact view run flags: ' + JSON.stringify(await page.evaluate(id => ({
-        selectedMatches: selectedFnId === id, runReady: !!document.querySelector('#gd-insp-run-host .execute-popover.visible'),
-        warning: !!document.querySelector('#gd-insp-run-host .execute-effects-warning'),
-        checkbox: !!document.querySelector('#gd-insp-run-host .execute-confirm-checkbox'),
-        disabled: document.querySelector('#gd-insp-run-host .execute-run-btn')?.disabled,
-      }), viewId)));
-      throw error;
-    }
-    assert(await page.locator('.execute-popover.visible .execute-run-btn').isDisabled(), 'database effect requires consent');
-    await page.check('.execute-popover.visible .execute-confirm-checkbox');
-    await page.click('.execute-popover.visible .execute-run-btn');
+    await page.getByRole('button', {name: 'Apply view tutorial-function-view from the graph', exact: true}).click();
     await waitTourTitle(page, 'Back to the whole tree', 150000);
-    const viewResult = await page.evaluate(() => JSON.parse(document.querySelector(
-      '#gd-insp-run-host .execute-result-raw pre').textContent));
-    assert(Array.isArray(viewResult.fns) && viewResult.fns.some(fn => fn.id === viewId)
-      && viewResult.fns.every(fn => fn.name.includes('tutorial-function-view'))
-      && Number.isInteger(viewResult.total) && viewResult.total >= viewResult.fns.length,
-    'saved view Run returns its own UUID and only matching filtered functions');
+    const applied = await page.evaluate(() => ({
+      id: gdActiveViewId(), members: gdViewMembers(), filters: gdFilters(),
+    }));
+    assert(applied.id === viewId && applied.filters.kinds.join() === 'fn'
+      && applied.filters.name === 'tutorial-function-view'
+      && applied.members.some(row => row.id === viewId)
+      && applied.members.every(row => row.name.includes('tutorial-function-view')),
+    'applying the saved UUID restores both conditions and returns the view itself');
     await page.click('#kind-filters .kind-toggle[data-kind="all"]');
     await waitTourTitle(page, "That's filters and views", 60000);
     await finishAndDelete(page);
     const viewsAfterCleanup = await api(page, 'GET', '/api/views');
     assert(!viewsAfterCleanup.some(view => view.id === viewId), 'lesson cleanup removed the exact created view');
-    console.log('  lesson 22: created, edited both conditions, ran and cleaned exact UUID');
+    console.log('  lesson 22: created, edited both conditions, applied and cleaned exact UUID');
 
   } catch (err) {
     failed = true;

@@ -207,13 +207,12 @@ function _tourCheckPasses(check) {
             : actual === value;
         });
       }
-      case 'graph-view-run': {
+      case 'graph-view-applied': {
         const view = _tourCreatedGraphView(check.name);
-        if (!view || selectedFnId !== view.id || !_tourDomVisible('.execute-popover.visible .execute-result-pane')) return false;
-        const raw = document.querySelector('.execute-popover.visible .execute-result-host .execute-result-raw pre');
-        const result = raw && JSON.parse(raw.textContent);
-        return Array.isArray(result?.fns) && result.fns.some(fn => fn.id === view.id)
-          && Number.isInteger(result.total) && result.total >= result.fns.length;
+        if (!view || gdActiveViewId() !== view.id) return false;
+        const rows = gdViewMembers();
+        return Array.isArray(rows) && rows.some(row => row.id === view.id)
+          && rows.every(row => row.name?.includes(view.filters.name));
       }
       case 'token-form-scopes':
         return _tourDomVisible('#gd-acct-mint-form') && _tourTokenScopes(

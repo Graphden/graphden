@@ -47,6 +47,8 @@ function checkIn(state, check, beforeCheck) {
     _tourState: state.tourState || null,
     _tourPrincipalMatches: () => state.principalMatches !== false,
     _tourSessionBranch: () => state.branch || 'main',
+    gdActiveViewId: () => state.activeViewId,
+    gdViewMembers: () => state.members,
     gdSharedViewsCached: () => state.views || [],
     gdEmptyFilters: () => ({kinds: [], problems: [], namespaces: [], exclude: [], uses: [], effects: [], unused: false, name: '', views: []}),
     expansionState: state.expansionState || new Map(),
@@ -108,13 +110,13 @@ test('graph view gates require the exact staged identity and all persisted condi
   assert(!checkIn({...state, branch: 'other'}, check), 'another branch cannot reuse the proof');
   assert(!checkIn({...state, principalMatches: false}, check), 'another principal cannot reuse the proof');
   assert(!checkIn({...state, views: [{...view, 'namespace-id': 'elsewhere'}]}, check), 'namespace mismatch cannot vouch for cleanup identity');
-  const run = {kind: 'graph-view-run', name: view.name};
-  const dom = {'.execute-popover.visible .execute-result-pane': true,
-    '.execute-popover.visible .execute-result-host .execute-result-raw pre': {textContent: JSON.stringify({fns: [{id: 'created'}], total: 1})}};
-  assert(checkIn({...state, selectedFnId: 'created', dom}, run), 'actual current result includes the view itself');
-  assert(!checkIn({...state, selectedFnId: 'other', dom}, run), 'another selected function cannot complete Run');
-  assert(!checkIn({...state, selectedFnId: 'created', dom: {...dom,
-    '.execute-popover.visible .execute-result-host .execute-result-raw pre': {textContent: '{"fns":[],"total":0}'}}}, run), 'empty or wrong query does not complete Run');
+  const apply = {kind: 'graph-view-applied', name: view.name};
+  const active = {...state, activeViewId: view.id, members: [view]};
+  assert(checkIn(active, apply), 'the saved view includes itself');
+  assert(!checkIn({...active, activeViewId: 'other'}, apply), 'another view cannot complete the step');
+  assert(!checkIn({...active, members: null}, apply), 'pending results do not advance');
+  assert(!checkIn({...active, members: []}, apply), 'empty results do not advance');
+  assert(!checkIn({...active, members: [view, {name: 'other'}]}, apply), 'all names match the filter');
 });
 
 // --- shared fixtures --------------------------------------------------------

@@ -102,7 +102,7 @@
 
 (deftest stock-relationships-are-checked-before-their-targets-are-read
   (let [[branch root descriptor field target other] (repeatedly 6 random-uuid)
-        storage {:branch-id branch}
+        storage (versioned/->VersionedStorage (Object.) branch)
         original-binding {:id (random-uuid) :fn-id root :scope-path [] :target-path [field]
                           :expression-kind "ref" :ref-fn-id target :value-present false}
         member {:id (random-uuid) :fn-id descriptor :slot-id field :position 0}
@@ -113,20 +113,31 @@
                  :input-binding [original-binding]}
         actual (atom catalog)
         reads (atom #{})
+        queries (atom 0)
         ctx {:storage storage :stock-source (stock/bind-catalog storage catalog)}
         collect #(stock/with-snapshot ctx (fn [snapshot authorize!]
                                             (view/collect snapshot root authorize!)))]
-    (with-redefs [source/with-read-snapshot (fn [storage f] (f storage))
+    (with-redefs [source/with-read-snapshot (fn [_ f] (f {:branch-id branch}))
                   sp/read-entity (fn [_ _ id] {:id id :name "main"})
                   sp/read-entities (fn [_ entity ids]
+                                     (swap! queries inc)
                                      (swap! reads into ids)
                                      (into {} (keep (fn [row]
                                                       (when (contains? (set ids) (:id row))
                                                         [(:id row) row]))) (get @actual entity)))
                   sp/query-bounded-entities (fn [_ entity {:keys [fn-id]} _]
+                                              (swap! queries inc)
                                               (filterv #(contains? (set fn-id) (:fn-id %))
                                                        (get @actual entity)))]
       (is (= #{root descriptor target} (set (keys (:fns (collect))))))
+      (let [per-pass @queries
+            twice (fn [snapshot authorize!]
+                    (dotimes [_ 2]
+                      (is (= #{root descriptor target} (set (keys (:fns (view/collect snapshot root authorize!))))))))]
+        (dotimes [_ 2]
+          (reset! queries 0)
+          (stock/with-shared-application-snapshot ctx (:stock-source ctx) twice)
+          (is (= per-pass @queries) "One physical read per group in each application snapshot")))
       (reset! reads #{})
       (swap! actual assoc-in [:input-binding 0 :ref-fn-id] other)
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Installed stock source is unavailable" (collect)))

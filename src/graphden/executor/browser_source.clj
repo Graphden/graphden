@@ -14,6 +14,7 @@
     [graphden.executor.revision-manifest :as manifest]
     [graphden.executor.source-recipe-replay :as replay]
     [graphden.input.read-view :as input-view]
+    [graphden.input.snapshot-batch :as batch]
     [graphden.storage.grouped-read :as grouped]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.remote.core :as remote]
@@ -75,29 +76,8 @@
 
 
 (defn- snapshot-batch
-  "Reuse complete owner groups only within one read transaction and principal.
-   A bounded query with hidden candidates cannot be split into owner costs.
-   Return those rows with their original charge and never cache that batch."
   [storage entity ids group-key fetch]
-  (let [{:keys [fixed principal thread batches weight]} *snapshot-reads*]
-    (if (and (identical? storage fixed)
-             (identical? thread (Thread/currentThread))
-             (identical? principal tenancy/*current-principal*))
-      (let [bucket [entity group-key]
-            known (get @batches bucket)
-            ids (distinct (seq ids))
-            missing (into [] (remove #(contains? known %)) ids)
-            fresh (if (seq missing) (fetch missing) [])
-            extra (- (::sp/candidate-count (meta fresh) (count fresh)) (count fresh))
-            cost (+ (count missing) (count fresh))]
-        (when (and (seq missing) (zero? extra) (<= (+ @weight cost) (* 4 max-rows)))
-          (let [groups (group-by group-key fresh)]
-            (vswap! weight + cost)
-            (vswap! batches update bucket
-                    #(reduce (fn [m id] (assoc m id (get groups id []))) % missing))))
-        (let [rows (into (vec fresh) (mapcat #(get known %)) ids)]
-          (with-meta rows {::sp/candidate-count (+ (count rows) extra)})))
-      (fetch ids))))
+  (batch/read-through *snapshot-reads* storage entity ids group-key fetch))
 
 
 (defn- read-rows
@@ -750,9 +730,7 @@
       storage
       (fn [fixed authorize!]
         (binding [*installed-inputs* installed
-                  *snapshot-reads* {:fixed fixed :principal tenancy/*current-principal*
-                                    :thread (Thread/currentThread)
-                                    :batches (volatile! {}) :weight (volatile! 0)}]
+                  *snapshot-reads* (batch/open-scope fixed)]
           (f fixed authorize!))))
     (with-snapshot storage f)))
 

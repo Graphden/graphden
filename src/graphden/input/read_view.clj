@@ -10,6 +10,7 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.rows :as rows]
+    [graphden.input.snapshot-batch :as batch]
     [graphden.storage.protocol.core :as sp]
     [graphden.types.field-receipt :as field-receipt]
     [graphden.types.nominal :as nominal]
@@ -26,27 +27,47 @@
 (def ^:private max-relation-candidates (* 2 max-relations))
 
 
+(def ^:dynamic ^:private *application-reads* nil)
+
+
+(defn with-application-reads
+  "Share physical reads for one installed router. Authorization, comparison
+   with the installation and closure budgets still run for each factory."
+  [storage authorize! f]
+  (binding [*application-reads* [authorize! (batch/open-scope storage)]]
+    (f storage authorize!)))
+
+
 (defn- exact-rows
-  [storage entity ids]
-  (let [rows (when (seq ids) (sp/read-entities storage entity ids))]
-    (when-not (= ids (set (keys rows)))
-      (context/reject! :missing-stored-input-dependency {}))
-    (or rows {})))
+  ([storage entity ids] (exact-rows storage entity ids nil))
+  ([storage entity ids scope]
+   (let [rows (when (seq ids)
+                (if scope
+                  (into {} (map (juxt :id identity))
+                        (batch/read-through scope storage entity ids :id #(vals (sp/read-entities storage entity %))))
+                  (sp/read-entities storage entity ids)))]
+     (when-not (= ids (set (keys rows)))
+       (context/reject! :missing-stored-input-dependency {}))
+     (or rows {}))))
 
 
 (defn- owned-rows
-  [storage entity owners remaining]
-  (if (empty? owners)
-    [[] remaining]
-    (let [base (vs/unwrap storage)
-          branch (vs/current-branch-id storage)
-          op (when (= entity :input-binding) (:source-bindings (authority/operations base)))
-          rows (if op
-                 (authority/call base branch {:operation :source :owners owners}
-                                 #(op base branch owners remaining))
-                 (sp/query-bounded-entities storage entity {:fn-id (vec owners)} remaining))
-          used (::sp/candidate-count (meta rows) (count rows))]
-      [rows (- remaining used)])))
+  ([storage entity owners remaining] (owned-rows storage entity owners remaining nil))
+  ([storage entity owners remaining scope]
+   (if (empty? owners)
+     [[] remaining]
+     (let [base (vs/unwrap storage)
+           branch (vs/current-branch-id storage)
+           op (when (= entity :input-binding) (:source-bindings (authority/operations base)))
+           fetch (fn [ids]
+                   (if op
+                     (let [ids (set ids)]
+                       (authority/call base branch {:operation :source :owners ids}
+                                       #(op base branch ids remaining)))
+                     (sp/query-bounded-entities storage entity {:fn-id (vec ids)} remaining)))
+           rows (batch/read-through scope storage entity owners :fn-id fetch)
+           used (::sp/candidate-count (meta rows) (count rows))]
+       [rows (- remaining used)]))))
 
 
 (defn authorized-bindings
@@ -280,9 +301,9 @@
 
 
 (defn- read-frontier
-  [storage owners binding-owners candidates relations]
-  (let [[members candidates] (owned-rows storage :fn-slot owners candidates)
-        [bindings candidates] (owned-rows storage :input-binding binding-owners candidates)
+  [storage owners binding-owners candidates relations scope]
+  (let [[members candidates] (owned-rows storage :fn-slot owners candidates scope)
+        [bindings candidates] (owned-rows storage :input-binding binding-owners candidates scope)
         relations (- relations (count members) (count bindings))]
     (when (or (neg? candidates) (neg? relations))
       (context/reject! :stored-input-function-limit {}))
@@ -300,12 +321,13 @@
       view
       (let [_ (when (> (+ (count pending) (count (:fns view))) (+ max-functions max-descriptors))
                 (context/reject! :stored-input-function-limit {}))
-            {:keys [fns owners contracts]} (authorize-rows storage authorize! (exact-rows storage :fn pending) true)
+            scope (when (identical? authorize! (first *application-reads*)) (second *application-reads*))
+            {:keys [fns owners contracts]} (authorize-rows storage authorize! (exact-rows storage :fn pending scope) true)
             binding-owners (into (set (keys contracts)) (filter #(get-in fns [% :input-type-fn-id])) owners)
-            [members bindings candidates relations] (read-frontier storage owners binding-owners candidates relations)
+            [members bindings candidates relations] (read-frontier storage owners binding-owners candidates relations scope)
             _ (verify-rows! authorize! :fn-slot owners members)
             _ (verify-rows! authorize! :input-binding binding-owners bindings)
-            slots (exact-rows storage :slot (into #{} (map :slot-id) members))
+            slots (exact-rows storage :slot (into #{} (map :slot-id) members) scope)
             _ (verify-rows! authorize! :slot (keys slots) (vals slots))
             _ (check-type-contracts! contracts fns members slots bindings)
             edges (if detached?

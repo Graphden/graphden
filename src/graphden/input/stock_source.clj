@@ -234,4 +234,5 @@
                    (versioned/versioned-storage? storage)
                    (identical? (versioned/unwrap storage) (versioned/unwrap installed)))
       (reject!))
-    (with-snapshot (assoc ctx :storage installed :stock-source catalog) f)))
+    (with-snapshot (assoc ctx :storage installed :stock-source catalog)
+      #(view/with-application-reads %1 %2 f))))

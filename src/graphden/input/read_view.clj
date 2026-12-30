@@ -88,23 +88,34 @@
     (into #{} (keep :fn-id) (sp/query-entities storage :input-binding {field target}))))
 
 
-(defn incoming-owners
-  "Narrow incoming reference counts to a selected cohort. A reverse lookup
-   can remove owners, never grant access to one. A decorated source may
-   narrow this set under the same branch and principal before the ordinary
-   bounded owner reads."
-  [storage owners targets]
+(defn- reverse-owners
+  [storage owners targets operation lookup fields]
   (if (or (empty? owners) (empty? targets))
     #{}
     (let [base (vs/unwrap storage)
           ops (authority/operations base)]
-      (if-let [narrow (:incoming-owners ops)]
+      (if-let [narrow (lookup ops)]
         (let [branch (vs/current-branch-id storage)
-              facts {:operation :incoming :owners owners :targets targets}]
+              facts {:operation operation :owners owners :targets targets}]
           (set/intersection owners (authority/call base branch facts #(narrow base branch owners targets))))
-        (if-let [refs (reference-candidates storage :ref-fn-id targets)]
-          (set/intersection owners (into refs (reference-candidates storage :resolver-fn-id targets)))
-          owners)))))
+        (if ops
+          owners
+          (set/intersection owners (into #{} (mapcat #(reference-candidates storage % targets)) fields)))))))
+
+
+(defn incoming-owners
+  "Narrow execution links to visible implementations on the selected branch."
+  [storage owners targets]
+  (reverse-owners storage owners targets :incoming :incoming-owners [:ref-fn-id :resolver-fn-id]))
+
+
+(defn override-owners
+  "Type overrides count as direct uses but never as execution paths."
+  [storage owners targets]
+  (reverse-owners storage owners targets :overrides :override-owners [:type-override-fn-id]))
+
+
+(def reference-batch-size 1024)
 
 
 (defn reference-bindings
@@ -126,7 +137,7 @@
                                :ref-fn-id ref-fn-id :resolver-fn-id resolver-fn-id
                                :type-override-fn-id type-override-fn-id})))
                     bindings))))
-        (partition-all 1024 owners)))
+        (partition-all reference-batch-size owners)))
 
 
 (def ^:dynamic ^:private *dependency-capture* nil)

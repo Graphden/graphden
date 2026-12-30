@@ -716,7 +716,7 @@
                                                         count-targets (input-view/incoming-owners storage owners count-targets)
                                                         :else owners))))]
          (assoc graph :input-bindings (filterv (complement ::probe) (:input-bindings graph))
-                ::input-links links))
+                ::input-links links ::input-owners owners))
        graph))))
 
 
@@ -750,6 +750,29 @@
         []))))
 
 
+(defn- path-owners
+  "Walk backwards one complete distance layer at a time. Include all ties
+   for the existing shortest-path ordering. Wide or deep searches revert
+   to one full batched projection instead of issuing a query per vertex."
+  [storage owners structural target roots]
+  (let [parents (group-by :target-id (filter refs/execution-link? structural))
+        first-layer (input-view/incoming-owners storage owners [target])
+        direct (into first-layer (input-view/override-owners storage owners [target]))]
+    (loop [layer #{target} visited #{} selected direct depth 0]
+      (cond
+        ;; No visible root can reach the target. Only direct uses will be shown.
+        (empty? layer) direct
+        (or (>= depth 64) (> (count layer) input-view/reference-batch-size) (= owners selected)) owners
+        :else
+        (let [incoming (if (zero? depth) first-layer (input-view/incoming-owners storage owners (vec layer)))
+              selected (into selected incoming)
+              seen (into visited layer)
+              callers (into incoming (comp (mapcat parents) (map :fn-id)) layer)]
+          (if (or (empty? roots) (some roots layer) (some roots callers))
+            selected
+            (recur (into #{} (remove seen) callers) seen selected (inc depth))))))))
+
+
 (defn- target-usage-edges
   "A path from any other root needs a final incoming edge. When the snapshot
    and every reverse lookup exclude that edge, no owner bodies are needed.
@@ -778,8 +801,15 @@
         target-name (:name (get fn-by-id target-id))
         paths (ns-path/path-map (:namespaces graph))
         visible? (contains? fn-by-id target-id)
-        links (if visible? (target-usage-edges ctx graph target-id) [])
         roots (reachability-roots parsed ctx fn-by-id)
+        owners (::input-owners graph)
+        links (cond
+                (not visible?) []
+                (> (count owners) input-view/reference-batch-size)
+                (let [storage (request/require-storage ctx)
+                      selected (path-owners storage owners (refs/edges graph) target-id (set (map first roots)))]
+                  (refs/edges (update graph :input-bindings into (input-view/reference-bindings storage selected))))
+                :else (target-usage-edges ctx graph target-id))
         reachability (reachability-facts parsed graph links roots)
         incoming (if visible?
                    (into [] (comp (filter #(= target-id (:target-id %))) (map usage-link-facts)) links)

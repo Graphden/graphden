@@ -224,3 +224,24 @@
     (is (= allowed (view/incoming-owners storage allowed [target])))
     (is (= #{visible} (view/incoming-owners decorated allowed [target])))
     (is (nil? (authority/current decorated)))))
+
+
+(deftest reverse-usage-walk-preserves-equal-length-paths-and-direct-overrides
+  (let [[target left right root other override] (repeatedly 6 random-uuid)
+        owners #{left right root other override}
+        reads (atom [])
+        structural [{:fn-id left :target-id target :kind :parent-of}
+                    {:fn-id other :target-id target :kind :input-of}]
+        candidates {target #{right} right #{root} left #{root} root #{other}}]
+    (with-redefs [view/override-owners (fn [_ _ ids] (is (= [target] ids)) #{override})
+                  view/incoming-owners (fn [_ _ ids]
+                                         (swap! reads conj (set ids))
+                                         (into #{} (mapcat candidates) ids))]
+      (is (= #{override right root} (#'types/path-owners nil owners structural target #{root})))
+      (is (= [#{target} #{left right}] @reads))
+      (reset! reads [])
+      (is (= #{override right} (#'types/path-owners nil owners structural target #{override})))
+      (is (= [#{target} #{left right} #{root} #{other}] @reads))
+      (reset! reads [])
+      (is (= #{override right} (#'types/path-owners nil owners structural target #{})))
+      (is (= [#{target}] @reads)))))

@@ -57,6 +57,11 @@
           (edges graph)))
 
 
+(defn execution-link?
+  [edge]
+  (contains? #{:parent-of :ref-of :resolver-of} (:kind edge)))
+
+
 (defn shortest-path
   "The shortest visible execution path from any supplied root to `target-id`.
    Each step after the root names the incoming edge. nil means that the
@@ -68,7 +73,7 @@
    (let [visible (into #{} (map :id) (:fns graph))
          roots (->> roots (filter visible) distinct (sort-by str) vec)
          adjacent (->> links
-                       (filter #(#{:parent-of :ref-of :resolver-of} (:kind %)))
+                       (filter execution-link?)
                        (filter #(contains? visible (:target-id %)))
                        (group-by :fn-id)
                        (reduce-kv (fn [index id links]

@@ -126,6 +126,22 @@
          (uuid? input-type-fn-id) (contains? (:fns frozen) input-type-fn-id))))
 
 
+(defn first-parent-input
+  "Derive an empty graph's first input with the same donor checks as Extend.
+   Existing declarations, configured graphs and package identities are ineligible."
+  [ctx storage frozen {:keys [id parent-ids] :as target} parents]
+  (let [[parent & more] parents]
+    (when (and parent (empty? more) (empty? parent-ids)
+               (:authenticated? (principal/current)) (vs/versioned-storage? storage)
+               (not (owned/owned-fn-id? id))
+               (not-any? target [:input-type-fn-id :return-type-fn-id :base-fn-id :element-fn-id
+                                 :constraint :anonymous-hash])
+               (empty? (get-in frozen [:members id]))
+               (not-any? #(= id (:fn-id %)) (vals (:bindings frozen)))
+               (extendable? ctx frozen parent nil))
+      (get-in frozen [:fns parent :input-type-fn-id]))))
+
+
 (defn structured-parents?
   [storage parents]
   (when (seq parents)

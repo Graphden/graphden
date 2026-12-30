@@ -5,6 +5,7 @@
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.auth.provider :as auth]
     [graphden.crud.entities :as entities]
+    [graphden.crud.inheritance :as inheritance]
     [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.structured-input-bind :as bind]
     [graphden.crud.structured-run :as run]
@@ -18,16 +19,20 @@
 (use-fixtures :once (ga/fixture (ns-name *ns*)))
 
 
-(defn- with-extension
-  [label parent check!]
+(defn- with-author
+  [check!]
   (let [token (str (random-uuid))
         ctx (assoc (:ctx ga/*bootstrap*) :auth-provider (auth/single-token-provider token))
         request {:headers {"authorization" (str "Bearer " token)}}]
-    (principal/with-standalone-request
-      ctx request
-      (fn []
-        (let [row (entities/create-entity "fn" {:name label :parent-ids [(ga/fn-id parent)]} ctx)]
-          (check! ctx (:id row)))))))
+    (principal/with-standalone-request ctx request #(check! ctx))))
+
+
+(defn- with-extension
+  [label parent check!]
+  (with-author
+    (fn [ctx]
+      (let [row (entities/create-entity "fn" {:name label :parent-ids [(ga/fn-id parent)]} ctx)]
+        (check! ctx (:id row))))))
 
 
 (deftest extension-exposes-only-the-parents-free-inputs
@@ -103,3 +108,33 @@
         (is (:extend-available (offer ctx frozen)))
         (is (nil? (offer ctx (assoc-in frozen [:fns parent :parent-ids] [(random-uuid)]))))
         (is (nil? (offer denied frozen)))))))
+
+
+(deftest first-parent-derives-the-input-of-a-new-graph
+  (with-extension "first-parent" :str-upper
+    (fn [ctx parent]
+      (let [id (:id (entities/create-entity "fn" {:name "fresh-graph"} ctx))
+            command {:action "reparent" :kind "parent-edge" :target-fn-id id :parent-ids [parent]}
+            preview (inheritance/preview ctx command)
+            apply-command (assoc command :expected-state (:expected-state preview)
+                                 :accepted-orphan-binding-ids [])]
+        (is (uuid? id))
+        (is (not (:allowed (inheritance/preview ctx (assoc command :parent-ids [parent (ga/fn-id :str-upper)])))))
+        (is (:allowed preview) (pr-str (select-keys preview [:reason :type])))
+        (when (:allowed preview)
+          (is (:ok (inheritance/apply! ctx apply-command)))
+          (is (= #{:string} (set (keys (run/public-free-slots ctx id)))))
+          (is (= "HELLO" (installed/execute-branch-local ctx id {:string "hello"})))
+          (is (not (:ok (inheritance/apply! ctx apply-command)))))))))
+
+
+(deftest new-graph-can-select-a-primitive-parent
+  (with-author
+    (fn [ctx]
+      (let [id (:id (entities/create-entity "fn" {:name "empty-graph"} ctx))
+            command {:action "reparent" :kind "parent-edge" :target-fn-id id :parent-ids [(ga/fn-id :const)]}
+            preview (inheritance/preview ctx command)]
+        (is (:allowed preview) (pr-str (select-keys preview [:reason :type])))
+        (when (:allowed preview)
+          (is (:ok (inheritance/apply! ctx (assoc command :expected-state (:expected-state preview)
+                                                  :accepted-orphan-binding-ids [])))))))))

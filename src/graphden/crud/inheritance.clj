@@ -217,9 +217,14 @@
           (when-not (= (:ref-fn-id row) (get-in frozen [:bindings (:id row) :ref-fn-id]))
             (plan/reject! :inheritance/write-refused "The own reference replacement did not land"))))
     (let [id (:id (:target plan))
-          parents (:parent-ids (get-in plan [:changes :fn id]))]
-      (checked-result (sp/update-entity storage :fn id {:parent-ids parents}))
-      (when-not (= (vec parents) (vec (:parent-ids (sp/read-entity storage :fn id))))
+          parents (:parent-ids (get-in plan [:changes :fn id]))
+          input (:initial-input plan)
+          changes (cond-> {:parent-ids parents} input (assoc :input-type-fn-id input))
+          write! #(checked-result (sp/update-entity storage :fn id changes))
+          _ (if input (binding [access/*package-input-types* {id input}] (write!)) (write!))
+          saved (sp/read-entity storage :fn id)]
+      (when-not (and (= (vec parents) (vec (:parent-ids saved)))
+                     (or (nil? input) (= input (:input-type-fn-id saved))))
         (plan/reject! :inheritance/write-refused "The parent replacement did not land"))))
   (let [command (:command plan)
         clone-id (:proposed-fn-id command)

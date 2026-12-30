@@ -1,6 +1,7 @@
 (ns graphden.crud.inheritance.plan
   "Transient inheritance intent: exact use-site, projected rows and guards."
   (:require
+    [graphden.crud.entities.input-references :as references]
     [graphden.crud.inheritance.check :as check]
     [graphden.crud.inheritance.overlay :as overlay]
     [graphden.crud.inheritance.snapshot :as snap]
@@ -168,11 +169,13 @@
 
 
 (defn- projected-plan
-  [storage command target source]
+  [ctx storage command target source]
   (let [variation? (= "variation" (:action command))
         target-id (:id target)
         frozen (snap/collect storage (cond-> (conj (vec (:parent-ids command)) target-id) source (conj (:id source))))
-        _ (when-not (authoring/editable-input? storage frozen target-id)
+        initial-input (when (= "reparent" (:action command))
+                        (authoring/first-parent-input ctx storage frozen target (:parent-ids command)))
+        _ (when-not (or initial-input (authoring/editable-input? storage frozen target-id))
             (reject! :authz/forbidden "The target is not editable"))
         selected (when (and variation? (= "own-ref" (:kind command))) (own-ref! frozen command))
         path (when variation?
@@ -184,7 +187,9 @@
                            (selected-parent-index! target (assoc command :source-fn-id (first path)))
                            (:id (peek (:fn clones)))))
                   (:parent-ids command))
-        fn-change (when-not selected (assoc target :parent-ids parents))
+        fn-change (when-not selected
+                    (cond-> (assoc target :parent-ids parents)
+                      initial-input (assoc :input-type-fn-id initial-input)))
         replacement (when selected (assoc selected :ref-fn-id (:proposed-fn-id command)))
         changes (cond-> (update-vals clones index-rows)
                   fn-change (update :fn assoc target-id fn-change)
@@ -203,15 +208,24 @@
                   context/build-context)]
     {:command command :target target :source source :selected selected :replacement replacement
      :rows (snap/graph-rows frozen) :before frozen :after after
-     :fn-change fn-change :changes changes :clones clones :orphans orphans
+     :initial-input initial-input :fn-change fn-change :changes changes :clones clones :orphans orphans
      :projected (overlay/project storage changes {:input-binding removed})}))
 
 
 (defn- authorize-plan!
-  [storage {:keys [target selected fn-change clones orphans]}]
+  [storage {:keys [target selected fn-change clones orphans initial-input]}]
   (when-let [reason (pkg/write-rejection storage :fn {:id (:id target)})]
     (reject! :inheritance/package-owned reason))
-  (writer/assert-write-authorized! storage :fn (select-keys fn-change [:parent-ids]) (:id target))
+  (writer/assert-write-authorized! storage :fn (cond-> (select-keys fn-change [:parent-ids])
+                                                 initial-input (assoc :input-type-fn-id initial-input))
+                                   (:id target))
+  (when initial-input
+    (let [id (:id target)]
+      (references/assert-unused! storage #{id})
+      (when (or (seq (sp/query-entities storage :slot {:type-fn-id id}))
+                (some #(seq (sp/query-entities storage :fn {% id}))
+                      [:return-type-fn-id :base-fn-id :element-fn-id]))
+        (reject! :inheritance/invalid-input "A type in use cannot become a function"))))
   (when fn-change
     ;; Compare the real current identity, never the projected new row.
     (when-let [rejection (validation/reparent-cross-branch-rej storage :fn fn-change)]
@@ -290,10 +304,10 @@
       (when (and (= "variation" (:action command)) (contains? requested :namespace-id)
                  (not= (:namespace-id requested) (:namespace-id target)))
         (reject! :inheritance/namespace-changed "Local variation uses the writable target's namespace"))
-      (let [plan (projected-plan storage command target source)
+      (let [plan (projected-plan ctx storage command target source)
             _ (authorize-plan! storage plan)
             _ (validate-plan! ctx plan)
-            before-slots (check/effective-slots (:before plan) (:id target))
+            before-slots (if (:initial-input plan) [] (check/effective-slots (:before plan) (:id target)))
             after-slots (check/effective-slots (:after plan) (:id target))]
         (assoc plan :model (assoc model :allowed true :expected-state (snap/fingerprint storage command (:rows plan))
                                   :effective-slots after-slots

@@ -11,7 +11,8 @@ function harness() {
   const frames = new Map();
   let nextFrame = 0;
   let positions = 0;
-  const target = {isConnected: true, closest: () => null};
+  const target = {isConnected: true, closest: () => null,
+    getBoundingClientRect: () => ({width: 18, height: 18, top: 0, bottom: 18, left: 0, right: 18})};
   const ancestor = {isConnected: true, contains: el => el === target};
   const layer = () => ({closest: () => null});
   const ctx = vm.createContext({
@@ -19,12 +20,12 @@ function harness() {
     CustomEvent: class extends Event { constructor(type, options) { super(type, options); this.detail = options.detail; } },
     document: {body: {}, querySelector: () => target, querySelectorAll: () => [target],
       addEventListener: events.addEventListener.bind(events)},
-    window: {addEventListener: events.addEventListener.bind(events)},
+    window: {innerHeight: 768, innerWidth: 1024, addEventListener: events.addEventListener.bind(events)},
     MutationObserver: class {observe() {} disconnect() {}},
     requestAnimationFrame: cb => {frames.set(++nextFrame, cb); return nextFrame;},
     cancelAnimationFrame: id => frames.delete(id),
     _tourEls: {dim: layer(), spot: layer(), pop: layer()}, _tourState: {},
-    _tourTargetElement: () => target, _tourStep: () => ({target: '#target', targets: ['#target']}), _tourEffTarget: () => '#target',
+    _tourStep: () => ({target: '#target', targets: ['#target']}), _tourEffTarget: () => '#target',
   });
   vm.runInContext(fs.readFileSync(path.join(root, 'web/runtime/graphden-popover.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(root, 'app/editor/editor-tour-spot.js'), 'utf8'), ctx);

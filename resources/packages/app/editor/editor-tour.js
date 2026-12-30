@@ -235,36 +235,6 @@ function _tourRenderStep() {
 
 // --- lifecycle ----------------------------------------------------------------
 
-// A collapsed sidebar and an open dialog can carry the same control.
-// Prefer an on-screen match, then a rendered one we can scroll into view.
-function _tourOnScreen(rect) {
-  return rect.width > 0 && rect.height > 0
-    && rect.bottom > 0 && rect.top < window.innerHeight
-    && rect.right > 0 && rect.left < window.innerWidth;
-}
-
-function _tourTargetElement(selector, visibleOnly = false) {
-  if (!selector) return null;
-  const first = document.querySelector(selector);
-  if (!first) return null;
-  let scrollable = null;
-  const matches = el => {
-    if (el.checkVisibility?.({visibilityProperty: true, opacityProperty: true}) === false) return false;
-    const rect = el.getBoundingClientRect();
-    if (!scrollable && rect.width > 0 && rect.height > 0) scrollable = el;
-    return _tourOnScreen(rect);
-  };
-  if (matches(first)) return first;
-  for (const el of document.querySelectorAll(selector)) {
-    if (el !== first && matches(el)) return el;
-  }
-  return visibleOnly ? null : scrollable;
-}
-
-function _tourTargetVisible(selector) {
-  return !!_tourTargetElement(selector, true);
-}
-
 // A step whose action passes through transient UI (a ⋯ menu, the
 // literal-vs-ref chooser, the fn picker) may carry `:targets` — an ordered
 // selector chain, one entry per stage. The spotlight follows the DEEPEST

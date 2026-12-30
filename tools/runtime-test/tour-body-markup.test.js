@@ -47,6 +47,7 @@ function tourCtx() {
     setInterval: () => 0,
     localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
   });
+  vm.runInContext(fs.readFileSync(path.join(path.dirname(TOUR), 'editor-tour-spot.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(TOUR, 'utf8'), ctx, { filename: 'editor-tour.js' });
   return { ctx, document, copied };
 }

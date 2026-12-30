@@ -12,6 +12,36 @@
 // entity list and floating chrome. Reads `_tourEls` / `_tourState` from
 // editor-tour.js at call time only — no load-time code here.
 
+// A collapsed sidebar and an open dialog can carry the same control.
+// Prefer an on-screen match, then a rendered one we can scroll into view.
+function _tourOnScreen(rect) {
+  return rect.width > 0 && rect.height > 0
+    && rect.bottom > 0 && rect.top < window.innerHeight
+    && rect.right > 0 && rect.left < window.innerWidth;
+}
+
+function _tourTargetElement(selector, visibleOnly = false) {
+  if (!selector) return null;
+  const first = document.querySelector(selector);
+  if (!first) return null;
+  let scrollable = null;
+  const matches = el => {
+    if (el.checkVisibility?.({visibilityProperty: true, opacityProperty: true}) === false) return false;
+    const rect = el.getBoundingClientRect();
+    if (!scrollable && rect.width > 0 && rect.height > 0) scrollable = el;
+    return _tourOnScreen(rect);
+  };
+  if (matches(first)) return first;
+  for (const el of document.querySelectorAll(selector)) {
+    if (el !== first && matches(el)) return el;
+  }
+  return visibleOnly ? null : scrollable;
+}
+
+function _tourTargetVisible(selector) {
+  return !!_tourTargetElement(selector, true);
+}
+
 // The spotlight is TWO stacked elements: `dim` is a full-viewport SVG scrim
 // whose mask punches out one hole PER bright region — a multi-action step
 // ("click ⋯, then Extend, then name it") involves several elements at once,

@@ -91,11 +91,21 @@
 (defn- index-visible-inputs
   "Derive local references and shape digests from the same authorized batch.
    For installed definitions only links are needed. Never memoize payloads."
-  [storage graph]
+  [storage graph prev]
   (let [owners (into #{} (comp (filter composed-row?) (filter :input-type-fn-id) (map :id)) (:fns graph))
         installed (into #{} (filter owned/owned-fn-id?) owners)
-        linked (reduce index-targets (assoc graph ::input-targets {} ::input-shapes {})
-                       (input-view/reference-bindings storage installed))]
+        ;; The executor replaces the owner's row on every binding write.
+        ;; Reuse only installed links in this same branch and visibility
+        ;; partition. A reload replaces all rows and forces a complete read.
+        unchanged (into #{} (keep (fn [{:keys [id] :as row}]
+                                    (when (and (installed id)
+                                               (identical? row (first (get (:rows prev) id))))
+                                      id)))
+                        (:fns graph))
+        retained (select-keys (::input-targets (:graph prev)) unchanged)
+        pending (reduce disj installed unchanged)
+        linked (reduce index-targets (assoc graph ::input-targets retained ::input-shapes {})
+                       (when (seq pending) (input-view/reference-bindings storage pending)))]
     (reduce (fn [result batch]
               (reduce (partial index-local-input (set batch)) result
                       (input-view/authorized-bindings storage batch (* 8192 (count batch)))))
@@ -366,7 +376,7 @@
         same-ns? (and prev (= (:ns-rows prev) nss))]
     (if (and same-ns? (identical? (:snapshot prev) graph) (= (:epoch prev) epoch) (= (:suppress prev) suppress))
       (lint/warnings (:findings prev))
-      (let [linked (index-visible-inputs storage graph)
+      (let [linked (index-visible-inputs storage graph prev)
             entry (or (when same-ns? (delta-state prev linked suppress))
                       (full-state linked nss suppress))]
         (when (= epoch (context/invalidation-epoch ctx))

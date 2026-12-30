@@ -9,6 +9,7 @@
     [graphden.input.read-view :as input-view]
     [graphden.lint.core :as lint]
     [graphden.lint.graph :as lg]
+    [graphden.packages.owned :as owned]
     [graphden.storage.protocol.core :as sp]))
 
 
@@ -201,3 +202,24 @@
       (reset! value false)
       (swap! cache assoc :revision 3)
       (is (empty? (dups))))))
+
+
+(deftest branch-lint-reuses-only-unchanged-installed-rows
+  (let [installed (fn [n nm]
+                    (-> (composed n nm const-id)
+                        (assoc-in [:fn :input-type-fn-id] (uid 90))
+                        (dissoc :input-bindings)))
+        cache (atom (graph-with (installed 84 "first") (installed 85 "second")))
+        ctx (stub-ctx cache (atom ns-rows))
+        calls (atom [])]
+    (with-redefs [owned/owned-fn-id? #{(uid 84) (uid 85)}
+                  input-view/reference-bindings (fn [_ ids]
+                                                  (swap! calls conj ids)
+                                                  [{:fn-id (uid 84) :ref-fn-id (uid 85)}])]
+      (lg/lint-branch ctx #{})
+      (swap! cache assoc :revision 2)
+      (lg/lint-branch ctx #{})
+      (is (= [#{(uid 84) (uid 85)}] @calls))
+      (swap! cache update :fns (fn [rows] (mapv #(if (= (uid 84) (:id %)) (into {} %) %) rows)))
+      (lg/lint-branch ctx #{})
+      (is (= [#{(uid 84) (uid 85)} #{(uid 84)}] @calls)))))

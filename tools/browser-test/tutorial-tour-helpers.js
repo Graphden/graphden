@@ -516,19 +516,15 @@ async function filterAndSelect(page, filterText, fnName) {
   // The filter is debounced and server-side; wait for the row to actually
   // be in the tree rather than for a fixed slice of time. Same observable
   // the lens probe in `edit-tutorial-tour-picker` waits on.
-  await page.waitForFunction((name) => {
-    const row = Array.from(document.querySelectorAll('#entity-list .entity-item'))
-      .find((e) => e.querySelector('.name')?.textContent.trim() === name);
-    return row && !row.hasAttribute('hidden');
+  // The Explorer can shorten a label. Resolve the visible row through
+  // its graph identity so two different names with the same label stay distinct.
+  const row = await page.waitForFunction(name => {
+    const ids = new Set(graphData.fns.filter(fn => fn.name === name).map(fn => fn.id));
+    return Array.from(document.querySelectorAll('#entity-list .entity-item'))
+      .find(el => !el.hidden && ids.has(el.dataset.fnId))?.dataset.fnId;
   }, fnName, {timeout: 150000, polling: 100});
-  const selectedId = await page.evaluate(async name => {
-    const row = Array.from(document.querySelectorAll('#entity-list .entity-item'))
-      .find(el => el.querySelector('.name')?.textContent.trim() === name && !el.hasAttribute('hidden'));
-    const id = row?.dataset.fnId;
-    if (!id) throw new Error('Visible selection row has no function identity');
-    await selectFnByName('fn:' + id);
-    return id;
-  }, fnName);
+  const selectedId = await row.jsonValue();
+  await page.evaluate(id => selectFnByName('fn:' + id), selectedId);
   await page.waitForFunction(({id, branch}) => selectedFnId === id
     && (new URL(location.href).searchParams.get('branch') || null) === branch
     && graphData?.fns?.some(fn => fn.id === id)
@@ -668,7 +664,8 @@ async function changeTourInput(page, owner, field, action, value, dialogTitle, p
     assert(JSON.stringify(saved) === JSON.stringify(previous), 'reopened the exact saved value');
   }
   if (action !== 'Remove') {
-    await dialog.locator('.arg-value-edit-input').fill(typeof value === 'string' ? value : JSON.stringify(value));
+    const label = {Bind: 'Value for ', Edit: 'New value for ', Rename: 'New name for '}[action];
+    await dialog.getByLabel(label + field, {exact: true}).fill(typeof value === 'string' ? value : JSON.stringify(value));
   }
   const [response] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === '/api/structured-input/apply'

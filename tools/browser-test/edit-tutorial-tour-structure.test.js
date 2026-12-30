@@ -135,9 +135,11 @@ const {
     await waitTourTitle(page, 'Take it away', 150000);
     const removed = await changeTourInput(page, 'tutorial-b', 'string', 'Remove');
     assert(removed === bBinding, 'removed only the second binding');
-    await waitTourTitle(page, 'One slot, two values', 150000);
+    await waitTourTitle(page, 'Return to the first child', 150000);
     await filterAndSelect(page, 'tutorial-a', 'tutorial-a');
+    await waitTourTitle(page, 'Check the first binding', 150000);
     await runSavedInputs(page, 'tutorial-a', 'ALPHA');
+    await waitTourTitle(page, 'One slot, two values', 150000);
     assert(await page.evaluate(id => window.gdStructuredInputFor(selectedFnId)?.occupied
       ?.some(field => field['binding-id'] === id), aBinding), 'the first binding is unchanged');
     await finishAndDelete(page, 150000);

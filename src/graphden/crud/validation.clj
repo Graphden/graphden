@@ -199,6 +199,21 @@
   (some-> row :target-path rows/uuid-path peek))
 
 
+(def ^:private fn-edge-fields
+  [:parent-ids :base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id])
+
+
+(defn- unchanged-fn-edges?
+  "Compare with this storage view on each validation, including under the
+   writer lock. Named constraints depend on resolution outside the row."
+  [storage {:keys [id constraint] :as proposed}]
+  (when (and id (nil? constraint))
+    (when-let [stored (sp/read-entity storage :fn id)]
+      (and (nil? (:constraint stored))
+           (every? #(= (get stored %) (get proposed %))
+                   (concat [:name :namespace-id] fn-edge-fields))))))
+
+
 (defn cycle-check-rej
   "Inspect `entity-data` for the writes that introduce fn-id edges
    and run a cycle check on each. Returns nil on success or
@@ -214,8 +229,7 @@
     :fn
     (let [own-id (:id entity-data)
           parent-ids (filter some? (:parent-ids entity-data))
-          fk-refs (keep entity-data
-                        [:base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id])
+          fk-refs (keep entity-data (rest fn-edge-fields))
           ;; Constraint-vector type-refs — keyword type names buried
           ;; inside `[:union …]` / `[:variant …]` / `[:fn …]` shapes.
           ;; The FK-only walker misses these because they're stored
@@ -223,9 +237,11 @@
           constraint-refs (when-let [c (:constraint entity-data)]
                             (resolve-constraint-refs-to-ids
                               storage (gc/constraint-type-ref-names c)))]
-      (or (some #(cycle-check-pair storage own-id %) parent-ids)
-          (some #(cycle-check-pair storage own-id %) fk-refs)
-          (some #(cycle-check-pair storage own-id %) constraint-refs)))
+      (when-not (and (or (seq parent-ids) (seq fk-refs))
+                     (unchanged-fn-edges? storage entity-data))
+        (or (some #(cycle-check-pair storage own-id %) parent-ids)
+            (some #(cycle-check-pair storage own-id %) fk-refs)
+            (some #(cycle-check-pair storage own-id %) constraint-refs))))
 
     :input-binding
     (let [own-id (:fn-id entity-data)

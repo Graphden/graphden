@@ -239,6 +239,25 @@
 ;; cycle-check-rej / write-rej
 ;; ============================================================================
 
+(deftest unchanged-fn-dependencies-test
+  (let [row {:id (random-uuid) :name "example" :parent-ids [(random-uuid)]}
+        current (atom row)
+        check #(v/cycle-check-rej nil :fn %)]
+    (with-redefs [sp/read-entity (fn [_ kind id]
+                                   (when (and (= kind :fn) (= id (:id row))) @current))
+                  v/cycle-check-pair (fn [_ _ _] :walk)]
+      (is (nil? (check (assoc row :description "updated" :branch-local? true))))
+      (doseq [k [:base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id]]
+        (is (= :walk (check (assoc row k (random-uuid))))))
+      (is (= :walk (check (assoc row :parent-ids [(random-uuid)]))))
+      (is (= :walk (check (assoc row :name "other"))))
+      (is (= :walk (check (assoc row :constraint [:union]))))
+      (reset! current (assoc row :parent-ids []))
+      (is (= :walk (check row)))
+      (reset! current nil)
+      (is (= :walk (check row))))))
+
+
 (deftest cycle-check-rej-test
   (testing ":input-binding ref-fn-id that closes a cycle is rejected"
     (let [storage (setup/create-test-storage)]

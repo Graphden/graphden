@@ -93,6 +93,35 @@
     (is (nil? (project (assoc-in ctx [:bindings binding-id :value] "not a list") graph scope)))))
 
 
+(deftest deferred-reference-needs-the-compiled-child-at-this-address
+  (let [[root target id slot] (repeatedly 4 random-uuid)
+        address [[root []] [slot]]
+        field {:id slot :type :any :name :content}
+        row {:id id :fn-id root :scope-path [] :target-path [slot]
+             :expression-kind "ref" :value-present false :ref-fn-id target}
+        ctx (context/build-context {:bindings {id row}})
+        binding {:address address :origin-fn-id root :binding-id id :expected-type :any
+                 :expression {:kind :ref :fn-id target} :reference {:mode :value :actual-type [:list :text]}}
+        scope {:status :checked :bindings {address binding}
+               :proofs {address {:status :deferred :reason :runtime-type-obligation}}
+               :obligations [{:id [address :value-type :field-read] :expected-type :any}]}
+        child {:status :checked :fn-id target :signature {:return [:list :text]}}
+        graph {:fn-id root :compiled-input? true :scopes {[] scope [id] child}}
+        project #(#'structured/occupied-field ctx % (get-in % [:scopes []]) address [:content] field field)]
+    (is (= {:path [:content] :type :any :binding-id id} (project graph)))
+    (doseq [candidate [(dissoc graph :compiled-input?)
+                       (update graph :scopes dissoc [id])
+                       (assoc-in graph [:scopes [id] :fn-id] (random-uuid))
+                       (assoc-in graph [:scopes [id] :signature :return] :text)
+                       (assoc-in graph [:scopes [] :bindings address :reference :mode] :graph-callable)
+                       (assoc-in graph [:scopes [] :obligations] [])
+                       (assoc-in graph [:scopes [] :obligations 0 :additional-types] [[:secret :text]])
+                       (-> graph
+                           (assoc-in [:scopes [id] :signature :return] [:secret :text])
+                           (assoc-in [:scopes [] :bindings address :reference :actual-type] [:secret :text]))]]
+      (is (nil? (project candidate))))))
+
+
 (deftest compiled-runtime-checks-support-editor-inputs
   (let [field {:kind :input-field :name :request :type :any :whole-bindable? true}
         graph {:status :checked :coverage {:recursive-availability true}

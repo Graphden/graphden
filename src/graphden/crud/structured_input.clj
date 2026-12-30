@@ -215,8 +215,29 @@
                 (throw error)))))))))
 
 
+(defn- compiled-value-reference?
+  "A deferred field read checks the computed value at runtime. The editor
+   can expose the reference itself when this exact child was compiled."
+  [graph scope address {:keys [id expression-kind ref-fn-id]}]
+  (when (= "ref" expression-kind)
+    (let [binding (get-in scope [:bindings address])
+          {:keys [mode actual-type]} (:reference binding)
+          child (get-in graph [:scopes (conj (get-in address [0 1]) id)])]
+      (and (= :checked (:status scope) (:status child))
+           (= :value mode) (= address (:address binding))
+           (uuid? ref-fn-id) (= ref-fn-id (:fn-id child))
+           (= {:kind :ref :fn-id ref-fn-id} (:expression binding))
+           (some? actual-type) (= actual-type (get-in child [:signature :return]))
+           (not (concealed-type? actual-type))
+           (some (fn [{:keys [id expected-type additional-types]}]
+                   (and (= id [address :value-type :field-read])
+                        (= expected-type (:expected-type binding))
+                        (not-any? concealed-type? additional-types)))
+                 (:obligations scope))))))
+
+
 (defn- occupied-field
-  [ctx {:keys [fn-id compiled-input?]} scope address path node declared]
+  [ctx {:keys [fn-id compiled-input?] :as graph} scope address path node declared]
   (let [{:keys [binding-id origin-fn-id expected-type]} (get-in scope [:bindings address])
         row (when (= fn-id origin-fn-id) (own-command-row fn-id (get-in ctx [:bindings binding-id])))
         {:keys [status reason]} (get-in scope [:proofs address])]
@@ -227,7 +248,8 @@
                (not-any? concealed-type? [expected-type (:type declared)])
                (or (= :checked status)
                    (and compiled-input? (= :deferred status) (= :runtime-type-obligation reason)
-                        (checked-literal? scope address row expected-type))))
+                        (or (checked-literal? scope address row expected-type)
+                            (compiled-value-reference? graph scope address row)))))
       {:path path :type expected-type :binding-id binding-id})))
 
 

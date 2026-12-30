@@ -352,13 +352,14 @@ function _tourPosition() {
     pop.style.left = best.left + 'px';
     pop.style.top = best.top + 'px';
     pop.classList.remove('gd-tour-centered');
-  } else if (step?.target) {
-    // The step names a target that is not on screen (not rendered yet, or
-    // scrolled away). A CENTERED modal here sat exactly on top of the
-    // canvas area the step talks about — dock to a corner instead, scored
-    // against the open floating surfaces, and keep re-checking each tick
-    // until the target appears.
+  } else {
     _tourSpotHide();
+    // Manual steps may still ask the reader to open a node menu.
+    const nodes = narrow && !step?.target ? [] : _tourNodeRects();
+    if (!step?.target && !nodes.length) {
+      _tourCenterPop(pop);
+      return;
+    }
     const pw = pop.offsetWidth || 360;
     const ph = pop.offsetHeight || 180;
     const cands = [
@@ -366,14 +367,13 @@ function _tourPosition() {
       { left: window.innerWidth - pw - 12, top: 12 },
       { left: 12, top: window.innerHeight - ph - 12 },
     ];
-    const best = _tourPickSpot(cands, pw, ph, null,
-                               _tourFloatingRects().concat(_tourNodeRects()));
+    if (!step?.target) {
+      cands.unshift({left: (window.innerWidth - pw) / 2, top: window.innerHeight * 0.1});
+    }
+    const best = _tourPickSpot(cands, pw, ph, null, _tourFloatingRects().concat(nodes));
     pop.style.left = best.left + 'px';
     pop.style.top = best.top + 'px';
     pop.classList.remove('gd-tour-centered');
-  } else {
-    _tourSpotHide();
-    _tourCenterPop(pop);
   }
 }
 

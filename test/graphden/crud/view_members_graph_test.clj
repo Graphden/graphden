@@ -101,6 +101,12 @@
                   (is (= (views/view-members harness/*context* filters)
                          (select-members normalized))
                       (pr-str filters))))
+              (let [seen (atom nil)]
+                (views/project-view-cohort harness/*context* {:uses [a b]}
+                                           (fn [facts]
+                                             (reset! seen (:rows facts))
+                                             {:ids [] :total 0 :truncated? false}))
+                (is (= [c] (mapv :id @seen)) "Only matching users enter the selector, including transitive users"))
               (is (= [b c anon] (mapv :id (:fns (select-members {:uses [a]})))))
               (is (= [b] (mapv :id (:fns (select-members {:views [v-tools]})))))
               (is (= [c d e anon] (mapv :id (:fns (select-members {:unused true})))))))))
@@ -258,10 +264,17 @@
         filters (views/normalise-filters
                   {:uses (into [target] (repeatedly 256 random-uuid))
                    :problems (into [:type-errors] (map #(keyword (str "unknown-" %))) (range 256))})
+        view-id (random-uuid)
         observed (atom nil)]
-    (cohort rows [] [] {} {}
+    (cohort rows [] [{:id view-id :name "nested" :filters filters}] {} {}
             (fn [_]
               (views/project-view-cohort harness/*context* filters
+                                         (fn [facts]
+                                           (is (empty? (:rows facts)) "No user satisfies all direct uses chips")
+                                           {:ids [] :total 0 :truncated? false}))
+              ;; Nested filters are combined by the graph. They still need
+              ;; sparse facts for each row, even with many unmatched tags.
+              (views/project-view-cohort harness/*context* {:views [view-id]}
                                          (fn [facts]
                                            (reset! observed (into {} (map (juxt :id identity)) (:rows facts)))
                                            {:ids [] :total 0 :truncated? false}))))

@@ -397,15 +397,21 @@
         visible @(:roled-fns env)
         paths (when (some #(or (:name %) (seq (:namespaces %)) (seq (:exclude %))) filters)
                 (ns-path/path-map @(:namespaces env)))
-        ;; The direct name clause is mandatory even when a view references
-        ;; other views. Bound the candidate set before constructing per-row
-        ;; facts, keeping the complete visibility set for dependency checks.
-        eligible? (selectable? ctx)
-        rows (filterv (if-let [text (:name normalized-filters)]
-                        (every-pred eligible? (name-predicate paths text))
-                        eligible?) visible)
-        by-id (into {} (map (juxt :id identity)) rows)
+        ;; Direct name and uses chips are mandatory even with nested views.
+        ;; Walk the complete concealed graph first so a name filter cannot
+        ;; hide an intermediate caller in a transitive dependency.
         uses (into #{} (mapcat :uses) filters)
+        adj (delay (reverse-ref-adjacency base))
+        users (into {} (map (fn [target] [target (transitive-user-ids @adj target)])) uses)
+        eligible? (selectable? ctx)
+        named? (when-let [text (:name normalized-filters)] (name-predicate paths text))
+        required-users (mapv users (:uses normalized-filters))
+        rows (filterv (fn [row]
+                        (and (eligible? row)
+                             (or (nil? named?) (named? row))
+                             (every? #(contains? % (:id row)) required-users)))
+                      visible)
+        by-id (into {} (map (juxt :id identity)) rows)
         kinds (into #{} (mapcat :kinds) filters)
         problems (into #{} (mapcat :problems) filters)
         kinds-of (when (seq kinds) (select-keys (kind-preds env storage) kinds))
@@ -413,8 +419,6 @@
         problem-ids (into {} (keep (fn [kind]
                                      (when-let [members (get memberships kind)]
                                        [kind @members]))) problems)
-        adj (delay (reverse-ref-adjacency base))
-        users (into {} (map (fn [target] [target (transitive-user-ids @adj target)])) uses)
         effects? (boolean (some (comp seq :effects) filters))
         unused? (some :unused filters)
         facts (assoc (dissoc expanded :referenced-views)

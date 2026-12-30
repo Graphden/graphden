@@ -52,7 +52,8 @@
            :public-root #uuid "f7760c33-900c-49fa-9917-54f576f6c593"
            :public-name #uuid "f54f9fd9-d018-4d43-b9ed-a8a8338ce905"
            :description #uuid "91572671-8c96-59b0-9352-b154a6182277"}
-   :tweaks {:fn-id {:indexed? true} :ref-fn-id {:indexed? true}}})
+   :tweaks {:fn-id {:indexed? true} :ref-fn-id {:indexed? true}
+            :resolver-fn-id {:indexed? true} :type-override-fn-id {:indexed? true}}})
 
 
 (def version-framework

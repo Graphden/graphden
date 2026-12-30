@@ -176,7 +176,10 @@
            bounds its candidate query on it"))
     (testing "bounded source owner queries stay indexed after ref demotion"
       (doseq [[entity field] [[:fn-slot-version :fn-id]
-                              [:input-binding-version :fn-id]]]
+                              [:input-binding-version :fn-id]
+                              [:input-binding-version :ref-fn-id]
+                              [:input-binding-version :resolver-fn-id]
+                              [:input-binding-version :type-override-fn-id]]]
         (is (true? (:indexed? (get (ds/entity-fields schema entity) field)))
             (str entity "/" field " must bound source reads without scanning every version"))))))
 

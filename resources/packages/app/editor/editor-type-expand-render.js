@@ -684,6 +684,15 @@ function appendStructuredInputFields(host, path, {inputDescriptor, ancestorTypes
 
 // Only summarize the editable wire value already present on this card.
 // Configured references, hidden values and unrepresentable literals stay opaque.
+function structuredBindingLabel(field) {
+  const value = field['edit-value'];
+  if (!field['has-scoped-bindings'] && !field['edit-ref']
+      && typeof value === 'string' && /^\s{1,48}$/u.test(value)) {
+    return displayLiteralLabel('"' + value + '"');
+  }
+  return {text: structuredBindingSummary(field), title: null};
+}
+
 function structuredBindingSummary(field) {
   if (field['has-scoped-bindings']) return 'Has configured inputs';
   const ref = field['edit-ref'];
@@ -730,12 +739,13 @@ function appendOccupiedStructuredInputs(host, path, {inputDescriptor, ancestorTy
     const label = field.path.join('.');
     const row = buildInlineTypeRow(label, field.type, path + '/occupied/' + field['binding-id'], ancestorTypes);
     row.classList.add('structured-bound-row');
-    const summary = structuredBindingSummary(field);
+    const {text: summary, title} = structuredBindingLabel(field);
     if (summary !== null) {
       // graph-first-exception: The expanded chip belongs to the current canvas disclosure.
       const current = document.createElement('span');
       current.className = 'structured-bound-value';
       current.textContent = summary;
+      if (title) current.title = title;
       if (field['literal-repr']) {
         const rendered = renderHiccup(field['literal-repr']);
         if (rendered) {

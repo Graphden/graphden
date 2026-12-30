@@ -247,6 +247,13 @@ ctx.lookups = oldLookups;
 ctx.getInheritanceChain = oldInheritance;
 
 // --- displayLiteralLabel: whitespace-only strings print their characters ---
+const boundLabel = value => ctx.structuredBindingLabel({'edit-value': value});
+assert(boundLabel(' ').text === '"␣"' && /single space/.test(boundLabel(' ').title), 'structured space is visible and explained');
+assert(boundLabel('\t\n').text === '"⇥⏎"', 'structured tabs and newlines are visible');
+assert(boundLabel(' a ').text === '" a "' && !boundLabel(' a ').title, 'text retains surrounding spaces');
+assert(boundLabel('x'.repeat(60)).text === '"' + 'x'.repeat(47) + '…"', 'long input values have bounded previews');
+assert(ctx.structuredBindingLabel({'has-scoped-bindings': true, 'edit-value': ' '}).text === 'Has configured inputs',
+       'scoped inputs stay opaque');
 assert(ctx.displayLiteralLabel('" "').text === '"\u2423"', 'a lone space prints as ␣');
 assert(/single space/.test(ctx.displayLiteralLabel('" "').title || ''), '…and says so in the title');
 assert(ctx.displayLiteralLabel('"   "').text === '"\u2423\u2423\u2423"', 'three spaces, three glyphs');

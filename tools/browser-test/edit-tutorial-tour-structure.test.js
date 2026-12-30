@@ -12,14 +12,9 @@
 const {chromium} = require('playwright');
 const {assert, newContext, api} = require('./edit-test-helpers');
 const {
-  NS_NAME, FN_NAME, hardCleanup, closeTourBrowser, waitTourTitle, settleTourRing, clickTourButton,
+  NS_NAME, hardCleanup, closeTourBrowser, waitTourTitle, settleTourRing, clickTourButton,
   filterAndSelect, extendViaRowActions, changeTourInput, runSavedInputs,
-  createBranchViaChip, switchBranchViaChip, runViaRowActions,
-  createRootNamespace, createFnInNamespace, setParentViaStrip,
-  runWithEffectAck, finishAndDelete, tourWhere,
-  bindOptionalArgChip, appendFnRefViaChip, createRecordType,
-  clickTourAdvance, waitTourClosed, appendSeqItemViaEdge, bindSeqAnchorPlaceholder,
-  setLambdaParamsViaInspector,
+  createRootNamespace, finishAndDelete, waitTourClosed, tourWhere, createRecordType,
 } = require('./tutorial-tour-helpers');
 
 (async () => {
@@ -152,82 +147,33 @@ const {
     await waitTourTitle(page, 'Find map');
     await filterAndSelect(page, 'map', 'map');
     await waitTourTitle(page, 'Read the two slots', 150000);
-    // A reader reads the two chips before moving on — and the step's ring
-    // sits on them, so the audit must see them (map's canvas is a big one;
-    // under gate load the chips land after the title does).
-    await page.waitForSelector('.arg-type-chip', {timeout: 60000});
-    // …and let the ring settle on them: the audit records a ring only once
-    // it has held a tick, and a Next pressed the instant the chips appear
-    // reads as NEVER-RINGED.
-    await settleTourRing(page, 10000);
+    const mapInputs = page.locator('.node-overlay[data-fn-name="map"]')
+      .getByRole('button', {name: 'Remaining inputs', exact: true});
+    if (await mapInputs.getAttribute('aria-expanded') !== 'true') await mapInputs.press('Enter');
+    assert(await page.evaluate(() => {
+      const fields = window.gdStructuredInputFor(selectedFnId)?.fields || [];
+      return fields.some(field => field.name === 'coll')
+        && fields.some(field => field.name === 'func' && field.type[0] === 'fn');
+    }), 'map accepts both a collection and a callable');
     assert(await clickTourButton(page, 'Next'), 'lesson 09 slots Next');
-    await waitTourTitle(page, 'Extend it');
-    await extendViaRowActions(page, 'tutorial-map', 'map');
-    // Narrowing (2026-09-14): the data goes in FIRST, so the reader can watch
-    // :func's chip tighten from (item:'a) to (item:text) before the picker
-    // ever opens — and the picker then says so too.
-    await waitTourTitle(page, 'The data first', 150000);
-    await bindSeqAnchorPlaceholder(page, 'graph');
-    await waitTourTitle(page, 'And a second item', 150000);
-    await appendSeqItemViaEdge(page, 'den');
-    await waitTourTitle(page, 'Watch the other slot', 150000);
-    assert(await page.waitForFunction(() => Array.from(document.querySelectorAll('.arg-type-chip'))
-      .some((c) => /item:text/.test((c.querySelector(':scope > .gd-canvas-body-host')?.textContent || '').replace(/\s+/g, ''))), null,
-      {timeout: 60000, polling: 200}).then(() => true, () => false),
-      ':func\'s chip reads (item:text) once :coll holds text');
-    assert(await clickTourButton(page, 'Next'), 'lesson 09 chip-step Next');
-    await waitTourTitle(page, 'A callable slot offers no literal', 150000);
-    // Clicking the callable slot's "+" goes straight to the fn picker —
-    // no value form in between. That IS the lesson's claim. :coll is bound,
-    // so the one placeholder left is :func's.
-    await page.waitForSelector('.placeholder-binder', {timeout: 30000});
-    await page.evaluate(() => document.querySelector('.placeholder-binder').click());
-    await waitTourTitle(page, 'Narrower already', 150000);
-    const pickerState = await page.evaluate(() => {
-      const pk = document.querySelector('.fn-picker-popover');
-      return {
-        expected: pk?.querySelector('.fn-picker-expected')?.textContent.trim(),
-        valueForms: document.querySelectorAll('.arg-value-edit-popover').length
-      };
-    });
-    assert(/item:text/.test((pickerState.expected || '').replace(/\s+/g, '')),
-      'the picker already expects (item:text) — narrowed by the bound list (got: ' + pickerState.expected + ')');
-    assert(pickerState.valueForms === 0,
-      'a callable slot offered no literal value form');
-    await page.fill('.fn-picker-search', 'str-upper');
-    await page.waitForFunction(() => Array.from(document.querySelectorAll('.fn-picker-row-compat'))
-      .some((r) => /(^|[./])str-upper$/.test(r.dataset.fnName || '')), null,
-      {timeout: 30000, polling: 150});
-    await page.evaluate(() => Array.from(document.querySelectorAll('.fn-picker-row-compat'))
-      .find((r) => /(^|[./])str-upper$/.test(r.dataset.fnName || '')).click());
-    await waitTourTitle(page, 'Run it', 150000);
-    await runViaRowActions(page);
-    await waitTourTitle(page, 'Once per item', 150000);
-    assert(await page.waitForFunction(() => /GRAPH\W+DEN/.test(
-      (document.querySelector('.execute-result-host')?.textContent || '').replace(/\s+/g, ' ')), null,
-      {timeout: 60000, polling: 200}).then(() => true, () => false),
-      'the pane shows ["GRAPH" "DEN"] — str-upper ran once per item');
-    assert(await clickTourButton(page, 'Next'), 'lesson 09 look-step Next');
-    // A callable of the reader's own + its λ declaration (2026-09-20).
-    await waitTourTitle(page, 'A callable of your own', 150000);
+    await waitTourTitle(page, 'Find str-upper');
     await filterAndSelect(page, 'str-upper', 'str-upper');
-    await waitTourTitle(page, 'Extend it', 150000);
-    await extendViaRowActions(page, 'tutorial-upper', 'str-upper');
-    await waitTourTitle(page, 'Back to the Overview', 150000);
-    await page.evaluate(() => document.getElementById('gd-insp-tab-overview').click());
-    await waitTourTitle(page, 'Say what a caller fills', 150000);
-    await setLambdaParamsViaInspector(page, 'tutorial-upper', ['string']);
-    await waitTourTitle(page, "That's a HOF", 150000);
-    const upperIdx = await api(page, 'GET', '/api/graph/entities?scope=search&q=tutorial-upper');
-    const shout = (upperIdx.fns || []).find((f) => f.name === 'tutorial-upper');
-    const shoutRow = shout
-      ? ((await api(page, 'GET', '/api/graph/entities?scope=subtree&root-id=' + shout.id)).fns || [])
-        .find((f) => f.id === shout.id)
-      : null;
-    assert(shoutRow && JSON.stringify(shoutRow['lambda-params']) === JSON.stringify(['string']),
-      'the fn row carries lambda-params ["string"] (got: ' + JSON.stringify(shoutRow?.['lambda-params']) + ')');
-    await finishAndDelete(page);
-    console.log('  lesson 09: walked + cleaned (+ λ)');
+    await waitTourTitle(page, 'Try one invocation', 150000);
+    await runSavedInputs(page, 'str-upper', 'ALPHA', {string: 'alpha'});
+    await waitTourTitle(page, 'Once per item', 150000);
+    assert(await clickTourButton(page, 'Next'), 'lesson 09 result Next');
+    await waitTourTitle(page, 'Find a real caller');
+    await filterAndSelect(page, 'account-methods-identity-rows', '_account-methods-identity-rows');
+    await waitTourTitle(page, 'One row per identity', 150000);
+    assert(await page.evaluate(() => {
+      const row = graphData.fns.find(fn => fn.id === selectedFnId);
+      const names = new Set(graphData.fns.map(fn => fn.name));
+      return row['parent-ids'].some(id => graphData.fns.some(fn => fn.id === id && fn.name === 'map'))
+        && names.has('_account-methods-identities-value') && names.has('_account-methods-identity-row');
+    }), 'the example maps a row renderer over identities');
+    assert(await clickTourButton(page, 'Finish'), 'lesson 09 Finish');
+    await waitTourClosed(page, 30000);
+    console.log('  lesson 09: walked');
 
   } catch (err) {
     failed = true;

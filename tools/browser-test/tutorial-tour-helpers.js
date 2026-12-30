@@ -647,7 +647,7 @@ async function runSavedInputs(page, owner, expected, args = {}) {
   ]);
   assert(JSON.stringify(response.request().postDataJSON().args) === JSON.stringify(args),
     owner + ' receives the expected caller inputs');
-  assert(response.ok() && (await response.json()).result === expected, owner + ' returns ' + expected);
+  assert(response.ok() && JSON.stringify((await response.json()).result) === JSON.stringify(expected), owner + ' returns ' + expected);
 }
 
 
@@ -665,7 +665,9 @@ async function changeTourInput(page, owner, field, action, value, dialogTitle, p
   }
   if (action !== 'Remove') {
     const label = {Bind: 'Value for ', Edit: 'New value for ', Rename: 'New name for '}[action];
-    await dialog.getByLabel(label + field, {exact: true}).fill(typeof value === 'string' ? value : JSON.stringify(value));
+    const json = await dialog.getByLabel('Value format for ' + field, {exact: true}).count();
+    await dialog.getByLabel(label + field, {exact: true})
+      .fill(typeof value === 'string' && !json ? value : JSON.stringify(value));
   }
   const [response] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === '/api/structured-input/apply'

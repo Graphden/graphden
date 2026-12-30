@@ -4,7 +4,7 @@ const {chromium} = require('playwright');
 const {assert, newContext, api, openBranchPopover} = require('./edit-test-helpers');
 const {
   waitTourTitle, clickTourButton, filterAndSelect, extendViaRowActions,
-  bindFirstPlaceholder, editBoundValue, createBranchViaChip, switchBranchViaChip,
+  changeTourInput, createBranchViaChip, switchBranchViaChip,
   compareBranchViaChip, setBranchLocalViaStrip,
   setFnDescription, tourWhere, cleanupRecordedTutorialBranches,
 } = require('./tutorial-tour-helpers');
@@ -69,7 +69,7 @@ async function switchToOwnedBranch(page, branch) {
     await waitTourTitle(page, 'Extend it', 150000);
     await extendViaRowActions(page, 'branch-demo', 'str-upper');
     await waitTourTitle(page, 'Give it a value on the sandbox', 150000);
-    await bindFirstPlaceholder(page, 'base version');
+    await changeTourInput(page, 'branch-demo', 'string', 'Bind', 'base version');
     await waitTourTitle(page, 'Pin a fn to its branch', 150000);
     await setBranchLocalViaStrip(page, 'branch-demo', true);
     await waitTourTitle(page, 'Make this demo mergeable', 150000);
@@ -77,7 +77,7 @@ async function switchToOwnedBranch(page, branch) {
     await waitTourTitle(page, 'Fork a branch', 150000);
     await createBranchViaChip(page, 'tutorial-branch');
     await waitTourTitle(page, 'Change the value here', 150000);
-    await editBoundValue(page, 'branch version');
+    await changeTourInput(page, 'branch-demo', 'string', 'Edit', 'branch version');
     await waitTourTitle(page, 'Describe the changed function', 150000);
     const fnId = await setFnDescription(page, 'branch-demo', 'source draft');
     await waitTourTitle(page, 'Add a child on the source', 150000);
@@ -127,20 +127,9 @@ async function switchToOwnedBranch(page, branch) {
     await switchToOwnedBranch(page, sourceBranch);
     await filterAndSelect(page, 'branch-demo', 'branch-demo');
     await waitTourTitle(page, 'Make a later edit', 150000);
-    // Exact argument overlays are siblings of their function card.
-    const valueHandle = await page.waitForFunction(({id, branch}) => {
-      if (selectedFnId !== id || getCurrentBranchName() !== branch.name) return null;
-      return [...document.querySelectorAll('.arg-value-editable')].find(element => {
-        const overlay = element.closest('.node-overlay');
-        const node = graph.nodes.get(overlay?.dataset.nodeId);
-        return argRowFromNode(node?.data)?.['fn-id'] === id;
-      });
-    }, {id: fnId, branch: sourceBranch}, {timeout: 45000});
-    await valueHandle.asElement().click();
-    const editor = page.locator('.arg-value-edit-popover').last();
-    await editor.locator('[data-form-field], .arg-value-edit-input').first().fill('second branch version');
-    await editor.getByRole('button', {name: 'Save', exact: true}).click();
-    await editor.waitFor({state: 'detached', timeout: 30000});
+    assert(await page.evaluate(({id, name}) => selectedFnId === id && getCurrentBranchName() === name,
+      {id: fnId, name: sourceBranch.name}), 'editing the original function on the source');
+    await changeTourInput(page, 'branch-demo', 'string', 'Edit', 'second branch version');
     await waitTourTitle(page, 'Back to the merge target', 150000);
     await switchToOwnedBranch(page, targetBranch);
     await filterAndSelect(page, 'branch-demo', 'branch-demo');
@@ -149,7 +138,8 @@ async function switchToOwnedBranch(page, branch) {
     await filterAndSelect(page, 'branch-demo', 'branch-demo');
     await waitTourTitle(page, "That's branching", 150000);
     const remerged = await api(page, 'GET', '/api/graph/entities?scope=subtree&root-id=' + fnId, undefined, targetHeaders);
-    assert(remerged.bindings.some(binding => binding['fn-id'] === fnId && binding.value === 'second branch version'),
+    assert(remerged.fns.find(fn => fn.id === fnId)?.['structured-input']?.occupied
+      .some(field => JSON.stringify(field.path) === '["string"]' && field['edit-value'] === 'second branch version'),
       'remerge transfers the later literal on the exact sibling target');
     // Reload before finishing: ownership and cleanup destination must survive.
     owned.push(...await page.evaluate(() => _tourState.created.filter(item => item.type === 'branch')));

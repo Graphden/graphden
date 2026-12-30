@@ -13,9 +13,9 @@ const {chromium} = require('playwright');
 const {assert, newContext, api} = require('./edit-test-helpers');
 const {
   NS_NAME, FN_NAME, hardCleanup, closeTourBrowser, waitTourTitle, settleTourRing, clickTourButton,
-  filterAndSelect, extendViaRowActions, bindFirstPlaceholder,
+  filterAndSelect, extendViaRowActions, changeTourInput,
   pickIncompatFnRef, pickAnyway, removeUseSiteBinding, waitClickable,
-  createBranchViaChip, switchBranchViaChip, editBoundValue, runViaRowActions,
+  createBranchViaChip, switchBranchViaChip, runViaRowActions,
   appendSeqItemViaEdge, bindFnRefPlaceholder,
   createRootNamespace, createFnInNamespace, setParentViaStrip,
   runWithEffectAck, finishAndDelete, tourTitle, tourWhere,
@@ -49,12 +49,11 @@ const {
     await waitTourTitle(page, 'A release branch', 150000);
     await createBranchViaChip(page, 'tutorial-release');
     await waitTourTitle(page, 'Something to change');
-    await filterAndSelect(page, 'const', 'const');
+    await filterAndSelect(page, 'str-upper', 'str-upper');
     await waitTourTitle(page, 'Extend it', 150000);
-    await extendViaRowActions(page, 'review-demo', 'const');
-    await waitTourTitle(page, 'review-demo is open', 150000);
+    await extendViaRowActions(page, 'review-demo', 'str-upper');
     await waitTourTitle(page, 'Give it a value', 150000);
-    await bindFirstPlaceholder(page, '1');
+    await changeTourInput(page, 'review-demo', 'string', 'Bind', '1');
     await waitTourTitle(page, 'Protect it', 150000);
     // ⚙ on the tutorial-release row → Required approvals = 1. The policy
     // POST reloads the popover; the ⚙ button's data-attr reflects it.
@@ -97,7 +96,7 @@ const {
       () => new URLSearchParams(location.search).get('branch') === 'tutorial-feature',
       null, {timeout: 120000, polling: 300});
     await waitTourTitle(page, 'Change the value here', 150000);
-    await editBoundValue(page, '2');
+    await changeTourInput(page, 'review-demo', 'string', 'Edit', '2');
     await waitTourTitle(page, 'Back to the release branch', 150000);
     await switchBranchViaChip(page, 'tutorial-release', {expectClipped: true});
     await waitTourTitle(page, 'Try to merge — refused', 150000);
@@ -190,7 +189,7 @@ const {
     await switchBranchViaChip(page, 'tutorial-feature');
     await waitTourTitle(page, 'A new proposal value', 150000);
     await filterAndSelect(page, 'review-demo', 'review-demo');
-    await editBoundValue(page, '3');
+    await changeTourInput(page, 'review-demo', 'string', 'Edit', '3');
     await waitTourTitle(page, 'Return to the reviewer', 150000);
     await switchBranchViaChip(page, 'tutorial-release');
     await waitTourTitle(page, 'The earlier approval is stale', 150000);

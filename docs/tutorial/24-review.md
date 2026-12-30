@@ -76,8 +76,8 @@ like GitHub dismissing stale reviews on a new push.
 
 ## Try it
 
-1. Create `tutorial-release` from `main` first. Extend `const` into
-   `review-demo` on that owned branch and bind its `:value` to `1`.
+1. Create `tutorial-release` from `main` first. Extend `str-upper` into
+   `review-demo` on that owned branch and bind its `string` input to the text `1`.
 2. In its branch-popover `⋯` menu choose **⚙ Protection…** and set
    **Required approvals** to `1`.
 3. Create `tutorial-feature` from the release branch. Change the value

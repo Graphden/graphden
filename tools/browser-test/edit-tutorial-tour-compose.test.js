@@ -12,15 +12,9 @@
 const {chromium} = require('playwright');
 const {assert, newContext, api} = require('./edit-test-helpers');
 const {
-  NS_NAME, FN_NAME, hardCleanup, closeTourBrowser, waitTourTitle, settleTourRing, clickTourButton,
-  filterAndSelect, extendViaRowActions, bindFirstPlaceholder,
-  pickIncompatFnRef, pickAnyway, removeUseSiteBinding,
-  createBranchViaChip, switchBranchViaChip, editBoundValue, runViaRowActions,
-  createRootNamespace, createFnInNamespace, setParentViaStrip,
-  runWithEffectAck, finishAndDelete, tourWhere,
-  bindOptionalArgChip, appendFnRefViaChip, createRecordType,
-  clickTourAdvance, waitTourClosed, appendSeqItemViaEdge, bindSeqAnchorPlaceholder,
-  deleteBoundValue, setLambdaParamsViaInspector,
+  hardCleanup, closeTourBrowser, waitTourTitle, clickTourButton, filterAndSelect,
+  extendViaRowActions, changeTourInput, runSavedInputs, finishAndDelete,
+  tourWhere, clickTourAdvance, waitTourClosed,
 } = require('./tutorial-tour-helpers');
 
 (async () => {
@@ -32,7 +26,7 @@ const {
   try {
     await hardCleanup(page);
     const BASE = process.env.GRAPHDEN_URL || 'http://localhost:9002';
-    // ---------- Lesson 10 — components (free-arg chips + list append) ------
+    // ---------- Lesson 10 — components (data and function references) ------
     await page.goto(BASE + '/?tutorial=10');
     await waitTourTitle(page, 'A page is a function', 150000);
     assert(await clickTourButton(page, 'Next'), 'lesson 10 Next');
@@ -40,102 +34,64 @@ const {
     await filterAndSelect(page, 'button', 'button');
     await waitTourTitle(page, 'Make it yours', 150000);
     await extendViaRowActions(page, 'tutorial-button', 'button');
-    // Selection gate — the chip must be the CHILD's.
-    // Selection-gate steps carry a `selected` check — they advance on their
-    // own once the child is open; there is no Next to click.
-    await waitTourTitle(page, 'tutorial-button is open', 150000);
     await waitTourTitle(page, 'Give it a label', 150000);
-    // Unified-arg-edges: a component's propagated inputs render as the
-    // SAME placeholder edges any argument gets — `label` must be there,
-    // as a binder on a placeholder edge. That IS the lesson's claim now.
-    const labelEdge = await page.evaluate(() => {
-      const e = window.graphView.edgeList().find(
-        (x) => x.data?.argName === 'label' && x.data?.isUnset);
-      return e ? {target: e.data.target,
-                  binder: !!document.querySelector(
-                    '.placeholder-binder[data-node-id="' + e.data.target + '"]')}
-               : null;
-    });
-    assert(labelEdge && labelEdge.binder,
-      'the propagated label input is a bindable placeholder edge');
-    await bindOptionalArgChip(page, 'label', 'Run');
-    await waitTourTitle(page, 'Run it', 150000);
-    await runViaRowActions(page);
-    await waitTourTitle(page, 'A real button', 150000);
-    // The preview is a real document with the components stylesheet: the
-    // button inside the frame must carry the sheet's padding, not the
-    // browser default — that is what the reader is told to look at.
-    await page.waitForSelector('iframe.execute-result-component-preview', {timeout: 60000});
-    const previewed = await page.evaluate(() => {
-      const f = document.querySelector('iframe.execute-result-component-preview');
-      return {link: /rel="stylesheet"/.test(f.getAttribute('srcdoc') || ''),
-              button: /<button[^>]*>Run<\/button>/.test(f.getAttribute('srcdoc') || '')};
-    });
-    assert(previewed.link && previewed.button,
-      'the preview frame is a styled document holding the button (got: ' + JSON.stringify(previewed) + ')');
-    assert(await clickTourButton(page, 'Next'), 'lesson 10 button Next');
+    await changeTourInput(page, 'tutorial-button', 'label', 'Bind', 'Run');
     await waitTourTitle(page, 'Style it', 150000);
-    await bindOptionalArgChip(page, 'attrs', '{"class": "primary"}');
-    await waitTourTitle(page, 'Run it again', 150000);
-    await runViaRowActions(page);
-    await waitTourTitle(page, 'Now something to put it in', 150000);
-    await filterAndSelect(page, 'card', 'card');
-    await waitTourTitle(page, 'Extend the card too', 150000);
-    await extendViaRowActions(page, 'tutorial-card', 'card');
-    await waitTourTitle(page, 'tutorial-card is open', 150000);
+    await changeTourInput(page, 'tutorial-button', 'attrs', 'Bind', {class: 'primary'});
+    await waitTourTitle(page, 'Run the button', 150000);
+    const button = ['button', {class: 'primary'}, 'Run'];
+    await runSavedInputs(page, 'tutorial-button', button);
+    await waitTourTitle(page, 'A real button', 150000);
+    const preview = page.locator('iframe.execute-result-component-preview');
+    await preview.waitFor({timeout: 60000});
+    const doc = await preview.getAttribute('srcdoc');
+    assert(/rel="stylesheet"/.test(doc) && /<button[^>]*>Run<\/button>/.test(doc),
+      'the styled preview contains the saved button');
+    assert(await clickTourButton(page, 'Next'), 'lesson 10 button Next');
+    await waitTourTitle(page, 'Find a wrapper');
+    await filterAndSelect(page, 'wrap-element', 'wrap-element');
+    await waitTourTitle(page, 'Extend the wrapper', 150000);
+    await extendViaRowActions(page, 'tutorial-section', 'wrap-element');
+    await waitTourTitle(page, 'Name the tag', 150000);
+    await changeTourInput(page, 'tutorial-section', 'tag', 'Bind', 'section');
     await waitTourTitle(page, 'Put your button inside', 150000);
-    await appendFnRefViaChip(page, 'children', 'tutorial-button');
-    await waitTourTitle(page, 'Run the card', 150000);
-    await runViaRowActions(page);
-    await waitTourTitle(page, 'Nested — and still your button', 150000);
-    assert(await clickTourButton(page, 'Next'), 'lesson 10 card Next');
-    await waitTourTitle(page, "That's a page, in pieces", 150000);
-    // The composition itself, asserted over the API — the card's hiccup
-    // must nest the button's.
-    const cardFound = await api(page, 'GET',
-      '/api/graph/entities?scope=search&q=tutorial-card');
-    const cardFn = (cardFound.fns || []).find((f) => f.name === 'tutorial-card');
-    assert(cardFn, 'tutorial-card exists');
-    const ran = await api(page, 'POST', '/api/execute',
-      {'fn-id': cardFn.id, args: {}});
-    assert(JSON.stringify(ran.result) === '["div",{"class":"card"},["button",{"class":"primary"},"Run"]]',
-      'card renders with the button nested inside (got: '
-      + JSON.stringify(ran.result) + ')');
+    const inputs = page.locator('.node-overlay[data-fn-name="tutorial-section"]')
+      .getByRole('button', {name: 'Structured inputs', exact: true});
+    if (await inputs.getAttribute('aria-expanded') !== 'true') await inputs.press('Enter');
+    await page.getByRole('button', {name: 'Bind content', exact: true, disabled: false}).press('Enter');
+    const dialog = page.getByRole('dialog', {name: 'Bind content', exact: true});
+    await dialog.getByRole('button', {name: 'Choose function'}).press('Enter');
+    await page.getByPlaceholder('Filter fns…').fill('tutorial-button');
+    await page.locator('.fn-picker-row', {hasText: 'tutorial-button'}).click();
+    const [response] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === '/api/structured-input/apply'
+        && r.request().method() === 'POST', {timeout: 150000}),
+      dialog.getByRole('button', {name: 'Bind', exact: true}).click(),
+    ]);
+    assert(response.request().postDataJSON()['ref-fn-id'] && (await response.json()).committed,
+      'the section stores a reference to the button');
+    await waitTourTitle(page, 'Run the section', 150000);
+    await runSavedInputs(page, 'tutorial-section', ['section', {}, button]);
+    await waitTourTitle(page, 'Nested components', 150000);
     await finishAndDelete(page);
     console.log('  lesson 10: walked + cleaned');
 
-    // ---------- Lesson 11 — the escape hatch (code editor + rename) --------
+    // ---------- Lesson 11 — the escape hatch (script source) --------
     await page.goto(BASE + '/?tutorial=11');
     await waitTourTitle(page, 'When no component fits', 150000);
     assert(await clickTourButton(page, 'Next'), 'lesson 11 Next');
-    await waitTourTitle(page, 'Find wrap-custom-script');
-    await filterAndSelect(page, 'custom-script', 'wrap-custom-script');
+    await waitTourTitle(page, 'Find custom-script');
+    await filterAndSelect(page, 'custom-script', 'custom-script');
     await waitTourTitle(page, 'Extend it', 150000);
-    await extendViaRowActions(page, 'tutorial-script', 'wrap-custom-script');
-    await waitTourTitle(page, 'tutorial-script is open', 150000);
+    await extendViaRowActions(page, 'tutorial-source', 'custom-script');
     await waitTourTitle(page, 'Write some JavaScript', 150000);
-    await bindOptionalArgChip(page, 'body', "document.title = 'Graphden';",
-                              {code: true});
+    const code = "document.title = 'Graphden';";
+    await changeTourInput(page, 'tutorial-source', 'body', 'Bind', code);
     await waitTourTitle(page, 'Run it', 150000);
-    await runViaRowActions(page);
+    await runSavedInputs(page, 'tutorial-source', code);
     await waitTourTitle(page, 'Source, not a preview', 150000);
-    assert(await clickTourButton(page, 'Next'), 'lesson 11 look-step Next');
+    assert(await clickTourButton(page, 'Next'), 'lesson 11 source Next');
     await waitTourTitle(page, 'Know what you gave up', 150000);
-    // `?body` is a RENAME of the inherited `:content` slot, and a binding
-    // must land on the declared slot — written on the rename view it shows
-    // on the card and is invisible at run time. Assert the value actually
-    // arrives.
-    const scriptFound = await api(page, 'GET',
-      '/api/graph/entities?scope=search&q=tutorial-script');
-    const scriptFn = (scriptFound.fns || [])
-      .find((f) => f.name === 'tutorial-script');
-    assert(scriptFn, 'tutorial-script exists');
-    const scriptRan = await api(page, 'POST', '/api/execute',
-      {'fn-id': scriptFn.id, args: {}});
-    assert(JSON.stringify(scriptRan.result)
-             === '["script",{},"document.title = \'Graphden\';"]',
-      'the JS reached the rendered tag (got: '
-      + JSON.stringify(scriptRan.result) + ')');
     await finishAndDelete(page);
     console.log('  lesson 11: walked + cleaned');
 

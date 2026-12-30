@@ -4,7 +4,7 @@ const {chromium} = require('playwright');
 const {assert, newContext} = require('./edit-test-helpers');
 const {
   waitTourTitle, clickTourButton, openTutorialCatalog, filterAndSelect,
-  extendViaRowActions, bindPlaceholderOn, runViaRowActions, finishAndDelete,
+  extendViaRowActions, changeTourInput, runSavedInputs, finishAndDelete,
   tourWhere,
 } = require('./tutorial-tour-helpers');
 
@@ -31,18 +31,14 @@ const {
     await waitTourTitle(page, 'Reuse without editing the package');
     await extendViaRowActions(page, 'tutorial-package-upper', 'str-upper');
     await waitTourTitle(page, 'Supply your own input');
-    await bindPlaceholderOn(page, 'tutorial-package-upper', 'string', 'literal', 'package reuse');
+    await changeTourInput(page, 'tutorial-package-upper', 'string', 'Bind', 'package reuse');
     await waitTourTitle(page, 'Execute the inherited implementation');
-    await runViaRowActions(page);
+    await runSavedInputs(page, 'tutorial-package-upper', 'PACKAGE REUSE');
     // The lesson advances only after a successful result-value check.
     await waitTourTitle(page, 'Return to the package function');
     await filterAndSelect(page, 'str-upper', 'str-upper');
-    // Package-owned base fns are read-only: their free input is a Run field,
-    // not a writable placeholder binder. Verify the selected source card.
-    await page.waitForSelector('.node-overlay[data-fn-name="str-upper"] .ancestor-line[data-level="0"]',
-      {timeout: 30000});
-    await page.waitForFunction(() => window.graphView?.edgeList().some(
-      (edge) => edge.data?.argName === 'string' && edge.data?.isUnset),
+    await page.waitForFunction(() => window.gdStructuredInputFor(selectedFnId)?.fields
+      .some(field => field.name === 'string' && field.type === 'text'),
     null, {timeout: 30000, polling: 100});
     // The final `selected` check advances straight to cleanup once the
     // source card renders; there is no separate Finish button on this path.

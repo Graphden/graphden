@@ -16,7 +16,7 @@ const fs = require('node:fs');
 const {assert, newContext, api, nodeApi} = require('./edit-test-helpers');
 const {
   hardCleanup, closeTourBrowser, waitTourTitle, clickTourButton, filterAndSelect,
-  runViaRowActions, tourWhere, extendViaRowActions, bindFirstPlaceholder,
+  runSavedInputs, tourWhere, extendViaRowActions, bindFirstPlaceholder,
   bindFnRefPlaceholder, finishAndDelete, runWithEffectAck, waitTourClosed,
   openRowActionsFor, bindPlaceholderOn, extendInPlace,
   waitUntil,
@@ -41,34 +41,21 @@ const {
     await waitTourTitle(page, 'Find str-len');
     await filterAndSelect(page, 'str-len', 'str-len');
     await waitTourTitle(page, 'Free args become the form', 150000);
-    await runViaRowActions(page, 'hello');
+    await runSavedInputs(page, 'str-len', 5, {string: 'hello'});
     await waitTourTitle(page, 'Five', 150000);
-    assert(await page.waitForFunction(() => /(^|\D)5(\D|$)/.test(
-      (document.querySelector('.execute-result-host')?.textContent || '').replace(/Submitting…/, '')), null,
-      {timeout: 60000, polling: 200}).then(() => true, () => false),
-      'the pane shows 5 for hello');
     assert(await clickTourButton(page, 'Next'), 'lesson 15 look-step Next');
     await waitTourTitle(page, 'Keep the interesting one', 150000);
-    // The step now completes on a REAL persisted run (the
-    // body[data-gd-persisted-run] marker) — do what the lesson says:
-    // reopen Run, tick "Save to history", enter graphden, Run.
-    await openRowActionsFor(page, 'str-len', 30000, {root: true});
-    await page.locator('.row-actions-popover [data-action="run-fn"]').click();
-    await page.waitForSelector('.execute-popover.visible .execute-run-btn',
-      {timeout: 10000});
-    await page.waitForFunction(() => {
-      const p = document.querySelector('.execute-popover.visible');
-      return p && p.querySelector('[data-form-field]');
-    }, null, {timeout: 10000, polling: 100});
-    await page.evaluate(() => {
-      const p = document.querySelector('.execute-popover.visible');
-      const f = p.querySelector('[data-form-field]');
-      f.value = 'graphden';
-      f.dispatchEvent(new Event('input', {bubbles: true}));
-      const persist = p.querySelector('.execute-persist-checkbox');
-      if (persist && !persist.checked) persist.click();
-    });
-    await page.click('.execute-popover.visible .execute-run-btn');
+    const form = page.getByRole('form', {name: 'Run function'});
+    await form.getByLabel('string', {exact: true}).fill('graphden');
+    await page.locator('.execute-popover.visible .execute-persist-checkbox').check();
+    const [saved] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === '/api/execute'
+        && r.request().method() === 'POST', {timeout: 150000}),
+      form.getByRole('button', {name: 'Run', exact: true}).press('Enter'),
+    ]);
+    const result = await saved.json();
+    assert(saved.ok() && result['execution-id'] && result.result === 8,
+      'the second run returned 8 and has an execution id');
     await waitTourTitle(page, 'History is a graph read', 150000);
     assert(await clickTourButton(page, 'Next'), 'lesson 15 history Next');
     await waitTourTitle(page, "That's the run loop", 150000);

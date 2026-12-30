@@ -162,7 +162,5 @@ falls back to `:atom` behaviour — fresh each call.
 > Prefer to be shown? This lesson exists as a guided in-editor tour:
 > [open the demo with the tour running](https://app.graphden.dev/?demo=1&tutorial=12)
 > (no sign-up), or pick “Interactive tutorial” in the editor's
-> account menu. The tour uses a list cell and `:swap-conj` and runs the graph twice. In the Run pane, enter `tick` in the required
-> `value` field, acknowledge the side effects, then click Run again
-> with the same value: one row after the first run, two after the
-> second, with nothing in the graph changed in between.
+> account menu. Trace the reader and writer of the HTTP response cache.
+> Follow the reference from each to the same cell without changing its contents.

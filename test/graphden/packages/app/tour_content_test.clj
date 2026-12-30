@@ -134,6 +134,9 @@
 (deftest step-checks-use-the-implemented-vocabulary
   (doseq [l (lessons), s (:steps l)]
     (let [kind (get-in s [:check :kind])]
+      (when (str/includes? (:body s) "[[Next]]")
+        (is (and (= "manual" kind) (not= s (last (:steps l))))
+            (str "lesson " (:id l) " / “" (:title s) "” directs the reader to an unavailable Next button")))
       (is (contains? check-kinds kind)
           (str "lesson " (:id l) " / “" (:title s) "”: :check kind " (pr-str kind)
                " is not implemented by _tourCheckPasses " (pr-str check-kinds)))

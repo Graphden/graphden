@@ -38,7 +38,11 @@ window.gdReadGraphResponse = async (request, signal, current, retryResponse,
   };
   // A write invalidates the plan snapshot before it refreshes the tree.
   // Avoid starting more reads against that snapshot while it is changing.
-  while (globalThis.gdInputWritePending?.() && performance.now() < deadline) {
+  // A later graph edit can restart the component loaders during a known
+  // policy refusal. Let the root probe readiness for this selection first.
+  // Reserve time for an independent read even if the root is slow.
+  while (performance.now() < deadline && (globalThis.gdInputWritePending?.()
+    || (retryPending && window.gdEditorRoot?.isWaitingForPolicy?.() && performance.now() + 1000 < deadline))) {
     assertCurrent();
     await window.gdWaitForGraphPolicy(signal);
   }

@@ -204,6 +204,10 @@ const transientRefusal = () => ({ok: false, status: 422,
   const retrying = retry.window.gdEditorRoot.reload();
   retry.requests[0].resolve(transientRefusal());
   await flush();
+  assert.equal(retry.window.gdEditorRoot.isWaitingForPolicy(), true);
+  retry.context.branch = 'other';
+  assert.equal(retry.window.gdEditorRoot.isWaitingForPolicy(), false, 'a refusal only affects the same selection');
+  retry.context.branch = 'main';
   assert.equal(retry.policyWaits.length, 1, 'transient refusal waits for graph policy');
   assert.equal(retry.requests.length, 1, 'transient refusal waits before a fresh request');
   assert.deepEqual(retry.executed, [], 'a transient refusal never executes a plan');
@@ -215,6 +219,7 @@ const transientRefusal = () => ({ok: false, status: 422,
   retry.reply(1, true, 'fresh authorized root');
   await retrying;
   assert.deepEqual(retry.executed, ['fresh authorized root']);
+  assert.equal(retry.window.gdEditorRoot.isWaitingForPolicy(), false);
   assert.equal(retry.legacy.dataset.gdRootAdapter, 'legacy');
   retry.window.gdEditorRoot.dispose();
 

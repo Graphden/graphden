@@ -5,6 +5,7 @@
   const field = (value, name) => value instanceof Map ? value.get(api.keyword(name)) : undefined;
   let generation = 0;
   let pending = null;
+  let staleScope = null;
   let diagnostic = null;
   let installed = null;
   let loading = null;
@@ -17,8 +18,12 @@
     return window.gdReadGraphResponse(
       () => window.authFetch(window.API.api_ui_root_plan, {signal, cache: 'no-store'}),
       signal, current,
-      (response, result) => response.status === 422 && !response.ok && result.ok === false
-        && result.code === 'policy-refresh-required' && result.retryable === true);
+      (response, result) => {
+        const stale = response.status === 422 && !response.ok && result.ok === false
+          && result.code === 'policy-refresh-required' && result.retryable === true;
+        staleScope = stale ? stamp() : null;
+        return stale;
+      });
   }
   function dispose(notify = true) {
     activity?.cancel();
@@ -146,6 +151,7 @@
         if (own === generation) pending = null;
         window.dispatchEvent(new CustomEvent('gd-editor-root-error', {detail: {message: error.message}}));
       } finally {
+        if (own === generation) staleScope = null;
         progress?.finish();
       }
     })();
@@ -154,6 +160,7 @@
   window.gdEditorRoot = {
     reload, componentNow, acceptComponent, releaseComponent, componentIdentity, rootId, editableRoleId,
     isLoading: () => !!pending && !pending.signal.aborted,
+    isWaitingForPolicy: () => !!pending && !pending.signal.aborted && staleScope === stamp(),
     async component(name) {
       for (;;) {
         const awaited = loading || reload();

@@ -86,6 +86,20 @@ const deadline = setTimeout(() => { console.error("UI component test did not set
     assert.equal(pickers, 0, 'legacy refresh never races the root-owned picker loader');
     assert.equal(inspectors, 1, 'remaining legacy consumers still refresh');
   }
+  {
+    const f = fixture();
+    let stale = true;
+    f.window.gdEditorRoot = {isWaitingForPolicy: () => stale};
+    const loading = f.window.gdLoadUIComponentRuntime('canvas', plan);
+    await f.advance();
+    assert.equal(f.requests.length, 0, 'a new batch waits while the root is already retrying a stale policy');
+    stale = false;
+    await f.advance();
+    assert.equal(f.requests.length, 1);
+    f.finish(f.requests[0], {ok: true, 'selection-id': first, plan});
+    await loading;
+    assert.equal(f.window.gdUIComponentRuntimeIdentity('canvas'), first);
+  }
   const waiting = {ok: false, code: 'policy-refresh-required', retryable: true, 'retry-after': 1};
   const settle = () => new Promise(resolve => setImmediate(resolve));
   {

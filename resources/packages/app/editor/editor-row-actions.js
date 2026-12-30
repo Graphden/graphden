@@ -49,6 +49,13 @@ function clearRowActionsPreview(anchor) {
   if (nodeId && typeof clearPreview === 'function') clearPreview(nodeId);
 }
 
+// A nested menu button is hidden on the next tick. Resolve the visible
+// trigger synchronously, before fetching a standalone dialog's contents.
+function rowActionDialogAnchor(button) {
+  return rowActionsPopoverAnchor?.isConnected && rowActionsPopoverEl?.contains(button)
+    ? rowActionsPopoverAnchor : button;
+}
+
 function dismissRowActionsPopover({immediate = false, restoreFocus = false} = {}) {
   if (rowActionsPopoverHideTimer) clearTimeout(rowActionsPopoverHideTimer);
   rowActionsPopoverHideTimer = null;

@@ -390,6 +390,7 @@ async function installSpotlightAudit(page) {
           lesson: lesson?.id || null, step: (typeof _tourState !== 'undefined' && _tourState) ? _tourState.step + 1 : null,
           title: step.title, target: step.target || null, eff,
           el: desc(el), elRect: tr, ring: sr, under, matches, busy, reachable, lit,
+          obstruction: !reachable && hit ? {tag: hit.tagName, dialog: !!hit.closest('[role=dialog]')} : null,
           popRect: pr, viewport: [innerWidth, innerHeight], copyCount: chips.length, copyReady,
           centered: pop.classList.contains('gd-tour-centered'), popOverTarget: overlap(pr, tr),
         });

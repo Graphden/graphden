@@ -121,3 +121,19 @@ console.log('✓ row-actions geometry: narrow top/middle/bottom, zoom, scroll bo
     'the second row remains pinned for its action click');
   assert.equal(el.style.display, 'inline-block');
 }
+
+{
+  const {ctx, el} = harness(1400, 900, 1);
+  const trigger = {isConnected: true};
+  const item = {};
+  el.contains = node => node === item;
+  ctx.menu = el;
+  ctx.trigger = trigger;
+  vm.runInContext('rowActionsPopoverEl = menu; rowActionsPopoverAnchor = trigger;', ctx);
+  const anchor = ctx.rowActionDialogAnchor(item);
+  const inline = {};
+  assert.equal(ctx.rowActionDialogAnchor(inline), inline);
+  vm.runInContext('rowActionsPopoverAnchor = null;', ctx);
+  assert.equal(anchor, trigger, 'async dialog retains the visible trigger after the menu closes');
+  assert.equal(ctx.rowActionDialogAnchor(item), item);
+}

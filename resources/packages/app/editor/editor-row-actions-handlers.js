@@ -224,7 +224,7 @@ registerActionHandler('service-settings', (btn, e, _host) => {
   const fnId = btn.dataset.fnId || btn.closest('[data-fn-id]')?.dataset.fnId;
   const fnEntity = lookups?.fnMap?.get(fnId);
   if (fnEntity && typeof showServicePopover === 'function') {
-    showServicePopover(fnEntity, btn);
+    showServicePopover(fnEntity, rowActionDialogAnchor(btn));
   }
 });
 
@@ -234,7 +234,7 @@ registerActionHandler('http-host', (btn, e, _host) => {
   e.stopPropagation();
   const fnId = btn.dataset.fnId || btn.closest('[data-fn-id]')?.dataset.fnId;
   const fnEntity = lookups?.fnMap?.get(fnId);
-  if (fnEntity && typeof showHttpHostPopover === 'function') showHttpHostPopover(fnEntity, btn);
+  if (fnEntity && typeof showHttpHostPopover === 'function') showHttpHostPopover(fnEntity, rowActionDialogAnchor(btn));
 });
 
 
@@ -244,7 +244,7 @@ registerActionHandler('apps', (btn, e, _host) => {
   const fnId = btn.dataset.fnId || btn.closest('[data-fn-id]')?.dataset.fnId;
   const fnEntity = lookups?.fnMap?.get(fnId);
   if (fnEntity && typeof showFnAppsPopover === 'function') {
-    showFnAppsPopover(fnEntity, btn);
+    showFnAppsPopover(fnEntity, rowActionDialogAnchor(btn));
   }
 });
 

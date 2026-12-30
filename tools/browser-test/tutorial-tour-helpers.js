@@ -587,7 +587,7 @@ async function waitForRenderedCanvas(page, timeout = 90000) {
 async function openRowActionsFor(page, ownerName, timeoutMs, opts = {}) {
   await waitForRenderedCanvas(page, timeoutMs || 90000);
   const pick = ({name, root}) => Array.from(document.querySelectorAll('.node-overlay')).find((ov) =>
-    (!name || ov.textContent.trim().startsWith(name))
+    (!name || ov.dataset.fnName === name)
     && ov.querySelector('button.more-actions-trigger')
     && (!root || !!(window.graph && window.graph.nodes.get(ov.dataset.nodeId)?.data?.isRoot)));
   const arg = {name: ownerName || null, root: !!opts.root, src: pick.toString()};

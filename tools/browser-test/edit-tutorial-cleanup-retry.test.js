@@ -1,3 +1,4 @@
+const {writeInput} = require('./structured-input-helpers');
 // A real external reference must keep in-place cleanup available for retry.
 const {chromium} = require('playwright');
 const {assert, newContext, api, waitForServerHealthy, BASE} = require('./edit-test-helpers');
@@ -21,17 +22,13 @@ const search = (name) => branchApi('GET', '/api/graph/entities?scope=search&q=' 
     await page.waitForFunction(() => !!selectedFnId && graph.nodes.size > 0,
       null, {timeout: 120000});
     const parent = (await search('const')).fns.find((fn) => fn.name === 'const');
-    const entities = await branchApi('GET', '/api/graph/entities?scope=subtree&root-id=' + parent.id);
-    const slots = new Map(entities.slots.map((slot) => [slot.id, slot]));
-    const valueSlot = entities['fn-slots'].find((slot) => slot['fn-id'] === parent.id
-      && slots.get(slot['slot-id'])?.name === 'value')['slot-id'];
     for (const name of [ownedName, externalName]) {
       await branchApi('POST', '/api/entities/fn', 'name=' + name + '&parent-ids=' + parent.id);
     }
     const owned = (await search(ownedName)).fns.find((fn) => fn.name === ownedName);
     const external = (await search(externalName)).fns.find((fn) => fn.name === externalName);
-    await branchApi('POST', '/api/entities/binding',
-      'fn-id=' + external.id + '&slot-id=' + valueSlot + '&ref-fn-id=' + owned.id);
+    await writeInput(page, {action: 'bind', 'fn-id': external.id, path: ['value'], 'ref-fn-id': owned.id},
+      {'X-Graphden-Branch': branch});
     // Start at the end-dialog seam with one ledger entry. The other graph
     // represents work the reader kept outside this lesson and must survive.
     await page.evaluate(async (name) => {

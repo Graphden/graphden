@@ -12,7 +12,8 @@
 const {chromium} = require('playwright');
 const {assert, newContext, api, getEntities, deleteFnByName, waitForServerHealthy, submitInlineRow, BASE}
   = require('./edit-test-helpers');
-const {bindPlaceholderOn, openRowActionsFor} = require('./tutorial-tour-helpers');
+const {writeInput, readInput} = require('./structured-input-helpers');
+const {changeTourInput, openRowActionsFor} = require('./tutorial-tour-helpers');
 
 const RUN_ID = String(Date.now()).slice(-6);
 const CHILD = 'undo-child' + RUN_ID;
@@ -23,11 +24,6 @@ const LISTY = 'undo-listy' + RUN_ID;
 const NS = 'undons' + RUN_ID;
 const NS_RENAMED = 'undonsx' + RUN_ID;
 const NSFN = 'undo-nsfn' + RUN_ID;
-
-// The ids of `fnId`'s own bindings in an entities payload.
-function getEntitiesBindingIds(ents, fnId) {
-  return (ents.bindings || []).filter((b) => b['fn-id'] === fnId).map((b) => b.id);
-}
 
 async function cleanup(page) {
   for (const n of [USER, RENAMED, CHILD, SCALAR, LISTY, NSFN]) {
@@ -137,24 +133,16 @@ const undoToast = (page) => page.evaluate(() => {
     // ------------------------------------------------------------ C
     // A second fn referencing the child makes the child "in use": the undo
     // of its create must be refused with the server's reason, and stay.
-    await page.goto(BASE + '/#core.arithmetic.add');
-    await page.waitForFunction(() => (graphData?.fns || []).some((f) => f.name === 'add'),
+    await page.goto(BASE + '/#core.logic.const');
+    await page.waitForFunction(() => (graphData?.fns || []).some((f) => f.name === 'const'),
       null, {timeout: 30000, polling: 100});
-    await extendVia(page, 'add', USER);
+    await extendVia(page, 'const', USER);
     const child = (await getEntities(page, CHILD)).fns.find((f) => f.name === CHILD);
     const user = (await getEntities(page, USER)).fns.find((f) => f.name === USER);
     // Re-record a create entry for CHILD (the journal only holds this tab's
     // gestures; C exercises the refusal path, not the recording).
     await page.evaluate(([name, nsId]) => gdUndoRecordCreatedFn(name, nsId), [CHILD, child['namespace-id']]);
-    // USER's :nums gets an item referencing CHILD → CHILD is referenced.
-    const ents = await getEntities(page, 'add');
-    const add = ents.fns.find((f) => f.name === 'add');
-    const slots = new Map((ents.slots || []).map((s) => [s.id, s]));
-    const numsSlot = (ents['fn-slots'] || []).find((x) => x['fn-id'] === add.id
-      && slots.get(x['slot-id'])?.name === 'nums');
-    assert(numsSlot, ':add nums slot resolved');
-    await api(page, 'POST', '/api/entities/binding',
-      'fn-id=' + user.id + '&slot-id=' + numsSlot['slot-id'] + '&ref-fn-id=' + child.id);
+    await writeInput(page, {action: 'bind', 'fn-id': user.id, path: ['value'], 'ref-fn-id': child.id});
     const refused = await page.evaluate(() => gdUndoLast());
     assert(refused === false, 'undo of an in-use create is refused');
     const errToast = await page.evaluate(() => {
@@ -204,47 +192,33 @@ const undoToast = (page) => page.evaluate(() => {
     console.log('  D2: Ctrl+Z ✓');
 
     // ------------------------------------------------------------ E
-    // Bindings and list items record their inverse too. A child of
-    // str-upper has one scalar slot (:string); a child of add has a list
-    // slot (:nums) whose `+` appends items.
+    // Scalar and list inputs both record version-checked inverses.
     await page.goto(BASE + '/#core.strings.str-upper');
     await page.waitForFunction(() => (graphData?.fns || []).some((f) => f.name === 'str-upper'),
       null, {timeout: 30000, polling: 100});
     await extendVia(page, 'str-upper', SCALAR);
-    await bindPlaceholderOn(page, SCALAR, 'string', 'literal', 'abc');
-    await page.waitForFunction(() => (typeof gdUndoLastLabel === 'function') && gdUndoLastLabel() === 'Bound :string',
-      null, {timeout: 15000, polling: 100});
-    const scalar = (await getEntities(page, SCALAR)).fns.find((f) => f.name === SCALAR);
-    const boundBefore = (await getEntities(page, SCALAR)).bindings.filter((b) => b['fn-id'] === scalar.id);
-    assert(boundBefore.length === 1, 'the literal landed as one binding');
+    const scalar = (await getEntities(page, SCALAR)).fns.find(f => f.name === SCALAR);
+    const stringId = await changeTourInput(page, SCALAR, 'string', 'Bind', 'abc');
+    assert(await page.evaluate(() => gdUndoLastLabel()) === 'Bound string', 'scalar undo recorded');
+    const before = (await readInput(page, scalar.id)).occupied;
+    assert(before.length === 1 && before[0]['binding-id'] === stringId && before[0]['edit-value'] === 'abc',
+      'the literal landed as one binding');
     await page.evaluate(() => gdUndoLast());
-    await page.waitForFunction((id) => !(lookups?.bindingsByFn?.get(id) || []).length, scalar.id,
-      {timeout: 30000, polling: 200});
-    const boundAfter = (await getEntities(page, SCALAR)).bindings.filter((b) => b['fn-id'] === scalar.id);
-    assert(boundAfter.length === 0, 'Undo removed the binding — the slot is free again');
-    console.log('  E1: bound :string → Undo → free ✓');
+    const after = await readInput(page, scalar.id);
+    assert(!after.occupied?.length && after.fields.some(f => f.name === 'string'), 'Undo frees the scalar input');
 
     await page.goto(BASE + '/#core.arithmetic.add');
-    await page.waitForFunction(() => (graphData?.fns || []).some((f) => f.name === 'add'),
+    await page.waitForFunction(() => (graphData?.fns || []).some(f => f.name === 'add'),
       null, {timeout: 30000, polling: 100});
     await extendVia(page, 'add', LISTY);
-    await bindPlaceholderOn(page, LISTY, 'nums', 'literal', '7');
-    await page.waitForFunction(() => (typeof gdUndoLastLabel === 'function') && gdUndoLastLabel() === 'Appended an item',
-      null, {timeout: 15000, polling: 100});
-    const listyEnts = await getEntities(page, LISTY);
-    const listy = listyEnts.fns.find((f) => f.name === LISTY);
-    const listyBindings = getEntitiesBindingIds(listyEnts, listy.id);
-    const itemsBefore = (listyEnts['list-items'] || [])
-      .filter((it) => listyBindings.includes(it['binding-id']));
-    assert(itemsBefore.length === 1, 'the literal landed as one list item');
+    const listy = (await getEntities(page, LISTY)).fns.find(f => f.name === LISTY);
+    const listId = await changeTourInput(page, LISTY, 'nums', 'Bind', [7]);
+    await changeTourInput(page, LISTY, 'nums', 'Edit', [7, 9], null, [7]);
+    assert(await page.evaluate(() => gdUndoLastLabel()) === 'Edited nums', 'list undo recorded');
     await page.evaluate(() => gdUndoLast());
-    await page.waitForFunction((id) => {
-      for (const b of (lookups?.bindingsByFn?.get(id) || [])) {
-        if ((lookups.itemsByBinding?.get(b.id) || []).length) return false;
-      }
-      return true;
-    }, listy.id, {timeout: 30000, polling: 200});
-    console.log('  E2: appended to :nums → Undo → item gone ✓');
+    const restored = (await readInput(page, listy.id)).occupied.find(f => f['binding-id'] === listId);
+    assert(restored && JSON.stringify(restored['edit-value']) === JSON.stringify(['vector', [['int', 7]]]),
+      'Undo restores the original list under the same identity');
 
     // ------------------------------------------------------------ F
     // The fn with the bound :string from E1 is deleted through its own
@@ -253,13 +227,12 @@ const undoToast = (page) => page.evaluate(() => {
     await page.goto(BASE + '/#core.strings.' + SCALAR);
     await page.waitForFunction((name) => (graphData?.fns || []).some((f) => f.name === name),
       SCALAR, {timeout: 30000, polling: 200});
-    await bindPlaceholderOn(page, SCALAR, 'string', 'literal', 'kept');
+    const keptId = await changeTourInput(page, SCALAR, 'string', 'Bind', 'kept');
     await page.waitForFunction(() => !document.body.classList.contains('editor-busy'),
       null, {timeout: 30000, polling: 100});
-    const keptBefore = (await getEntities(page, SCALAR)).bindings
-      .filter((b) => b['fn-id'] === scalar.id).map((b) => [b.id, b.value]);
-    assert(keptBefore.some(([, v]) => v === 'kept'),
-      'the binding landed before the delete: ' + JSON.stringify(keptBefore));
+    const keptBefore = (await readInput(page, scalar.id)).occupied;
+    assert(keptBefore.some(f => f['binding-id'] === keptId && f['edit-value'] === 'kept'),
+      'the binding landed before the delete');
     await openRowActionsOn(page, SCALAR);
     await page.waitForSelector('.row-actions-popover [data-action="delete-fn"]', {timeout: 15000});
     await page.evaluate(() => document.querySelector('.row-actions-popover [data-action="delete-fn"]')
@@ -283,9 +256,8 @@ const undoToast = (page) => page.evaluate(() => {
     const revivedEnts = await getEntities(page, SCALAR);
     const revived = revivedEnts.fns.find((f) => f.name === SCALAR);
     assert(revived && revived.id === scalar.id, 'the SAME fn is back (its identity, not a new row)');
-    assert(revivedEnts.bindings.some((b) => b['fn-id'] === scalar.id && b.value === 'kept'),
-      'its binding came back with it: ' + JSON.stringify(revivedEnts.bindings
-        .filter((b) => b['fn-id'] === scalar.id).map((b) => [b.id, b.value])));
+    assert(revived['structured-input'].occupied.some(f => f['binding-id'] === keptId && f['edit-value'] === 'kept'),
+      'the binding and its identity came back with the function');
     await page.waitForFunction((id) => selectedFnId === id, scalar.id, {timeout: 30000, polling: 200});
     assert(await page.evaluate(() => selectedFnId) === scalar.id, 'the revived fn is reopened');
     console.log('  F: ⋯ → Delete → Undo → revived with its binding ✓');

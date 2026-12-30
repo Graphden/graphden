@@ -17,6 +17,7 @@
 // Run from this directory:  node edit-diff-compare-mode.test.js
 // Exit code 0 = PASS, 1 = FAIL.
 
+const {readInput, writeInput} = require('./structured-input-helpers');
 const {chromium} = require('playwright');
 const {assert, newContext, api, openBranchPopover, deleteBranches} =
   require('./edit-test-helpers');
@@ -193,27 +194,13 @@ async function cleanup(page) {
     assert(effCreated.includes('created successfully'), 'effects probe created');
     const effId = ((await api(page, 'GET', '/api/graph/entities'))?.fns || [])
       .find((f) => f.name === EFF_FN)?.id;
-    const valueSlot = (allEnts['fn-slots'] || [])
-      .filter((fs) => fs['fn-id'] === coalesce.id)
-      .map((fs) => (allEnts.slots || []).find((sl) => sl.id === fs['slot-id']))
-      .find((sl) => sl && sl.name === 'value');
-    assert(effId && valueSlot, 'effects probe id + :value slot resolved');
-    const bindStatus = await page.evaluate(async ({fnId, slotId, refId, branch}) => {
-      const body = new URLSearchParams();
-      body.set('fn-id', fnId);
-      body.set('slot-id', slotId);
-      body.set('ref-fn-id', refId);
-      const r = await window.authFetch('/api/entities/binding', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'X-Graphden-Branch': branch,
-        },
-        body: body.toString(),
-      });
-      return r.status;
-    }, {fnId: effId, slotId: valueSlot.id, refId: timeFn.id, branch: FEAT});
-    assert(bindStatus === 200, 'time-ref binding landed on feat: ' + bindStatus);
+    const featHeaders = {'X-Graphden-Branch': FEAT};
+    assert(effId && (await readInput(page, effId)).fields.some(field => field.name === 'value'),
+      'effects probe exposes its inherited value input');
+    const timeBind = await writeInput(page, {
+      action: 'bind', 'fn-id': effId, path: ['value'], 'ref-fn-id': timeFn.id,
+    }, featHeaders);
+    assert(timeBind.committed, 'time-ref binding landed on feat');
     // Value probe: bound on main, retuned on feat.
     const valCreated = await page.evaluate(async ({name, parentId}) => {
       const body = new URLSearchParams();
@@ -229,37 +216,15 @@ async function cleanup(page) {
     assert(valCreated.includes('created successfully'), 'value probe created');
     const valId = ((await api(page, 'GET', '/api/graph/entities'))?.fns || [])
       .find((f) => f.name === VAL_FN)?.id;
-    const valBind = await page.evaluate(async ({fnId, slotId}) => {
-      const body = new URLSearchParams();
-      body.set('fn-id', fnId);
-      body.set('slot-id', slotId);
-      body.set('value', '1');
-      const r = await window.authFetch('/api/entities/binding', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: body.toString(),
-      });
-      const d = await r.text();
-      return {status: r.status, body: d.slice(0, 120)};
-    }, {fnId: valId, slotId: valueSlot.id});
-    assert(valBind.status === 200, 'value probe bound on main: ' + JSON.stringify(valBind));
-    const valBindingId = ((await api(page, 'GET', '/api/graph/entities'))?.bindings || [])
-      .find((b) => b['fn-id'] === valId)?.id;
-    assert(valBindingId, 'value probe binding id resolved');
-    const valEdit = await page.evaluate(async ({id, branch}) => {
-      const body = new URLSearchParams();
-      body.set('value', '2');
-      const r = await window.authFetch('/api/entities/binding/' + id, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'X-Graphden-Branch': branch,
-        },
-        body: body.toString(),
-      });
-      return r.status;
-    }, {id: valBindingId, branch: FEAT});
-    assert(valEdit === 200, 'value retuned on feat: ' + valEdit);
+    const valBind = await writeInput(page, {
+      action: 'bind', 'fn-id': valId, path: ['value'], value: 1,
+    });
+    const valBindingId = valBind['binding-id'];
+    assert(valBind.committed && valBindingId, 'value probe bound on main');
+    const valEdit = await writeInput(page, {
+      action: 'edit', 'fn-id': valId, 'binding-id': valBindingId, value: 2,
+    }, featHeaders);
+    assert(valEdit.committed && valEdit['binding-id'] === valBindingId, 'value retuned on feat');
     // UX-v4 probes: the untouched child, and the replaced ref.
     const insideCreated = await page.evaluate(async ({name, parentId}) => {
       const body = new URLSearchParams();
@@ -287,35 +252,15 @@ async function cleanup(page) {
     assert(refCreated.includes('created successfully'), 'ref probe created');
     const refId = ((await api(page, 'GET', '/api/graph/entities'))?.fns || [])
       .find((f) => f.name === REF_FN)?.id;
-    const refBind = await page.evaluate(async ({fnId, slotId, refFnId}) => {
-      const body = new URLSearchParams();
-      body.set('fn-id', fnId);
-      body.set('slot-id', slotId);
-      body.set('ref-fn-id', refFnId);
-      const r = await window.authFetch('/api/entities/binding', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: body.toString(),
-      });
-      return r.status;
-    }, {fnId: refId, slotId: valueSlot.id, refFnId: constFn.id});
-    assert(refBind === 200, 'ref probe bound to :const on main: ' + refBind);
-    const refBindingId = ((await api(page, 'GET', '/api/graph/entities'))?.bindings || [])
-      .find((b) => b['fn-id'] === refId)?.id;
-    const refEdit = await page.evaluate(async ({id, refFnId, branch}) => {
-      const body = new URLSearchParams();
-      body.set('ref-fn-id', refFnId);
-      const r = await window.authFetch('/api/entities/binding/' + id, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'X-Graphden-Branch': branch,
-        },
-        body: body.toString(),
-      });
-      return r.status;
-    }, {id: refBindingId, refFnId: timeFn.id, branch: FEAT});
-    assert(refEdit === 200, 'ref probe re-pointed at :current-time-ms on feat: ' + refEdit);
+    const refBind = await writeInput(page, {
+      action: 'bind', 'fn-id': refId, path: ['value'], 'ref-fn-id': constFn.id,
+    });
+    assert(refBind.committed && refBind['binding-id'], 'ref probe bound to :const on main');
+    const refEdit = await writeInput(page, {
+      action: 'edit', 'fn-id': refId, 'binding-id': refBind['binding-id'], 'ref-fn-id': timeFn.id,
+    }, featHeaders);
+    assert(refEdit.committed && refEdit['binding-id'] === refBind['binding-id'],
+      'ref probe re-pointed at :current-time-ms on feat');
     // One unchanged long chain inherits a change in its middle. The root
     // also uses REF_FN independently; revealing one keeps the other visible.
     let chainParent = valId;
@@ -336,11 +281,10 @@ async function cleanup(page) {
     const pairEntities = await api(page, 'GET', '/api/graph/entities');
     const pairId = pairEntities.fns.find((fn) => fn.name === PAIR_FN)?.id;
     for (const [name, ref] of [['a', chainTopId], ['b', refId]]) {
-      const slotId = pairEntities['fn-slots'].filter((row) => row['fn-id'] === pairParent.id)
-        .map((row) => pairEntities.slots.find((slot) => slot.id === row['slot-id']))
-        .find((slot) => slot.name === name)?.id;
-      assert(slotId, 'composition slot resolved: ' + name);
-      await writeEntity(page, 'binding', {'fn-id': pairId, 'slot-id': slotId, 'ref-fn-id': ref});
+      const bound = await writeInput(page, {
+        action: 'bind', 'fn-id': pairId, path: [name], 'ref-fn-id': ref,
+      });
+      assert(bound.committed && bound['binding-id'], 'composition input bound: ' + name);
     }
     assert((await api(page, 'POST',
                       '/api/branches/' + encodeURIComponent(FEAT) + '/propose',

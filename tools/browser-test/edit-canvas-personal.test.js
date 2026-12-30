@@ -1,5 +1,6 @@
 // Persisted personal canvas: authorized plan, two passive bodies, native ownership.
 // Exact receipt cleanup leaves existing personal configuration and graphs intact.
+const {readInput, writeInput} = require('./structured-input-helpers');
 const {componentsForRequest, decode: decodeComponentPlanReplies} = require('./component-plan-replies');
 const { chromium } = require('playwright');
 const {
@@ -8,8 +9,6 @@ const {
   api,
   BASE,
   waitForServerHealthy,
-  getEntities,
-  synthArgs,
 } = require('./edit-test-helpers');
 const { unexpectedSelectiveCopyErrors } = require('./selective-copy-errors');
 const { undoConfiguration } = require('./configuration-undo-test-helpers');
@@ -84,19 +83,16 @@ const { observeRootServerCalls, withoutRecoveredServerErrors, withoutRecoveredRo
     assert(created.ok && created.committed, 'exact canvas copy committed');
     const label = p.manifest.functions.find((fn) => fn.name === '_canvas-branch-label');
     assert(label, 'editable label belongs to the exact new canvas receipt');
-    const labelGraph = await getEntities(page, label.id);
     for (const slot of ['then', 'else']) {
-      const arg = synthArgs(labelGraph).find(
-        (arg) => arg['fn-id'] === label.id && arg.name === slot,
-      );
-      assert(arg?.['binding-id'], 'copied label has its own literal branch');
-      const edited = await api(
-        page,
-        'PUT',
-        '/api/entities/binding/' + arg['binding-id'],
-        'value=' + encodeURIComponent(JSON.stringify('personal branch label')),
-      );
-      assert(edited.status === 200 || edited.ok, 'personal graph label edit saved');
+      const input = await readInput(page, label.id);
+      const matches = input.occupied.filter(field => field.path.length === 1 && field.path[0] === slot);
+      const [arg] = matches;
+      assert(matches.length === 1 && arg['binding-id'] && Object.hasOwn(arg, 'edit-value'),
+        'copied label has its own literal branch: ' + slot);
+      const edited = await writeInput(page, {
+        action: 'edit', 'fn-id': label.id, 'binding-id': arg['binding-id'], value: 'personal branch label',
+      });
+      assert(edited.committed && edited['binding-id'] === arg['binding-id'], 'personal graph label edit saved');
     }
     await page.evaluate(() => gdCaptureUIConfiguration());
     const state = await page.evaluate(() => gdUIConfigurationState());

@@ -24,6 +24,7 @@
 
 const {chromium} = require('playwright');
 const {assert, newContext, api, getEntities} = require('./edit-test-helpers');
+const {readInput, writeInput} = require('./structured-input-helpers');
 
 const BASE = process.env.GRAPHDEN_URL || 'http://localhost:9002';
 const ROOT_NS = 'e2eprobe';
@@ -107,19 +108,15 @@ async function cleanup(page) {
     const probe = (probeEnts.fns || []).find((f) => f.name === PROBE_FN);
     assert(probe, 'probe test fn created in ' + ROOT_NS + '.tests');
 
-    const slotsById = Object.fromEntries(
-      (probeEnts.slots || []).map((s) => [s.id, s]));
-    const baseSlots = (probeEnts['fn-slots'] || [])
-      .filter((fs) => fs['fn-id'] === assertEq.id)
-      .map((fs) => slotsById[fs['slot-id']])
-      .filter(Boolean);
-    const actualSlot = baseSlots.find((s) => s.name === 'actual');
-    const expectedSlot = baseSlots.find((s) => s.name === 'expected');
-    assert(actualSlot && expectedSlot, ':actual/:expected slots resolved');
-    await api(page, 'POST', '/api/entities/binding',
-              'fn-id=' + probe.id + '&slot-id=' + actualSlot.id + '&value=4');
-    await api(page, 'POST', '/api/entities/binding',
-              'fn-id=' + probe.id + '&slot-id=' + expectedSlot.id + '&value=4');
+    async function bindAssertion(fn, expected) {
+      for (const [name, value] of [['actual', 4], ['expected', expected]]) {
+        await writeInput(page, {action: 'bind', 'fn-id': fn.id, path: [name], value});
+      }
+      const input = await readInput(page, fn.id);
+      assert(input.fields.length === 0 && input['run-available'] === true,
+        fn.name + ' is runnable without supplying either operand');
+    }
+    await bindAssertion(probe, 4);
     // A failing sibling (4 ≠ 5): the chip's red half and the ✗ dot.
     await api(page, 'POST', '/api/entities/fn',
               'name=' + FAIL_FN + '&parent-ids=' + assertEq.id
@@ -127,10 +124,7 @@ async function cleanup(page) {
     const failEnts = await getEntities(page, FAIL_FN);
     const failProbe = (failEnts.fns || []).find((f) => f.name === FAIL_FN);
     assert(failProbe, 'failing probe created');
-    await api(page, 'POST', '/api/entities/binding',
-              'fn-id=' + failProbe.id + '&slot-id=' + actualSlot.id + '&value=4');
-    await api(page, 'POST', '/api/entities/binding',
-              'fn-id=' + failProbe.id + '&slot-id=' + expectedSlot.id + '&value=5');
+    await bindAssertion(failProbe, 5);
 
     // ====================================================================
     // Phase A: run via API, read status.

@@ -1,12 +1,11 @@
 // Service lifecycle e2e — full Phase-1 service flow through the
 // editor's ⚙ popover.
 //
-// A scalar-returning ref into a `[:fn ...]` slot type-checks (the
-// synthesized callable signature is a fn-subtype of the slot), so a
-// from-scratch service-eligible probe is constructable in tests:
+// A function with all inputs bound can supply the callable body of future.
+// The worker receives a reference and calls the thunk when it starts.
 //
-//   {:parent :const :args {:value "tick"}}   ; thunk
-//   {:parent :future :args {:body :thunk}}   ; service-eligible
+//   {:parent :core.logic/const :bind {:value [:value "tick"]}}
+//   {:parent :core.concurrency/future :bind {:body [:ref :thunk]}}
 //
 // Coverage (Phase A–E):
 //   A. ⚙ button enabled on the probe; popover opens in CREATE mode.
@@ -28,6 +27,7 @@ const {chromium} = require('playwright');
 const {assert, newContext, api, getEntities, deleteFnByName, waitFor,
        waitForServerHealthy} =
   require('./edit-test-helpers');
+const {readInput, writeInput} = require('./structured-input-helpers');
 const {openRowActionsFor} = require('./tutorial-tour-helpers');
 
 
@@ -106,56 +106,31 @@ async function openServicePopover(page) {
     await cleanup(page);
 
     // ===================================================================
-    // Seed: const-parented thunk (`:value "tick"`) + future-parented
-    // probe binding `:body` to the thunk. The HOF-forwarding type-check
-    // accepts this binding (thunk's static signature [:fn {} :text] is
-    // a subtype of :body's [:fn {} :any] slot). Zero free args + :process
-    // effect transitively from :future → service-eligible.
-    // ===================================================================
-    const ents = await getEntities(page); // full-dump: resolves two unrelated baselines (:future + :const), probe not yet created
-    const future = ents.fns.find((f) => f.name === 'future');
-    const constFn = ents.fns.find(
-      (f) => f.name === 'const' && (f['parent-ids'] || []).length === 0);
+    // Bind a closed thunk to the worker. The worker inherits the process effect.
+    const future = (await getEntities(page, 'future')).fns.find(f => f.name === 'future' && !f['parent-ids']?.length);
+    const constFn = (await getEntities(page, 'const')).fns.find(f => f.name === 'const' && !f['parent-ids']?.length);
     assert(future && constFn, ':future + :const baselines resolved');
 
     await api(page, 'POST', '/api/entities/fn',
               'name=' + TICK_FN + '&parent-ids=' + constFn.id);
-    const tickEnts = await getEntities(page, TICK_FN); // ancestor :const's fn-slots/slots are in TICK_FN's subtree closure
-    const tick = tickEnts.fns.find((f) => f.name === TICK_FN);
+    const tick = (await getEntities(page, TICK_FN)).fns.find(f => f.name === TICK_FN);
     assert(tick, 'thunk fn-def created');
-    const constSlots = tickEnts['fn-slots'].filter(
-      (fs) => fs['fn-id'] === constFn.id);
-    const constSlotsById = Object.fromEntries(
-      tickEnts.slots.map((s) => [s.id, s]));
-    const valueSlot = constSlots
-      .map((fs) => constSlotsById[fs['slot-id']])
-      .find((s) => s.name === 'value');
-    assert(valueSlot, ':const.value slot resolved');
-    const valueBindResp = await api(page, 'POST', '/api/entities/binding',
-              'fn-id=' + tick.id + '&slot-id=' + valueSlot.id
-              + '&value=' + encodeURIComponent('"tick"'));
-    assert(JSON.stringify(valueBindResp).includes('created successfully'),
-           'thunk :value bound to literal "tick"');
+    const value = await writeInput(page, {action: 'bind', 'fn-id': tick.id, path: ['value'], value: 'tick'});
+    const thunk = await readInput(page, tick.id);
+    assert(thunk.fields.length === 0 && thunk.occupied.some(field =>
+      field['binding-id'] === value['binding-id'] && field.path.length === 1 && field.path[0] === 'value'),
+      'thunk value bound to literal "tick"');
 
     await api(page, 'POST', '/api/entities/fn',
               'name=' + PROBE_FN + '&parent-ids=' + future.id);
-    const probeEnts = await getEntities(page, PROBE_FN); // ancestor :future's fn-slots/slots are in PROBE_FN's subtree closure
-    const probe = probeEnts.fns.find((f) => f.name === PROBE_FN);
+    const probe = (await getEntities(page, PROBE_FN)).fns.find(f => f.name === PROBE_FN);
     assert(probe, 'probe fn-def created');
-    const futureFnSlots = probeEnts['fn-slots'].filter(
-      (fs) => fs['fn-id'] === future.id);
-    const slotsById = Object.fromEntries(
-      probeEnts.slots.map((s) => [s.id, s]));
-    const bodySlot = futureFnSlots
-      .map((fs) => slotsById[fs['slot-id']])
-      .find((s) => s.name === 'body');
-    assert(bodySlot, ':future.body slot resolved');
-    const bodyBindResp = await api(page, 'POST', '/api/entities/binding',
-              'fn-id=' + probe.id + '&slot-id=' + bodySlot.id
-              + '&ref-fn-id=' + tick.id);
-    assert(JSON.stringify(bodyBindResp).includes('created successfully'),
-           'probe :body bound to thunk via ref (HOF-forwarding accepted): '
-           + JSON.stringify(bodyBindResp).slice(0, 200));
+    const body = await writeInput(page,
+      {action: 'bind', 'fn-id': probe.id, path: ['body'], 'ref-fn-id': tick.id});
+    const worker = await readInput(page, probe.id);
+    assert(worker.occupied.some(field => field['binding-id'] === body['binding-id']
+      && field.path.length === 1 && field.path[0] === 'body' && field['edit-ref']?.id === tick.id),
+      'worker body holds the thunk reference');
 
     // ===================================================================
     // Phase A: open the popover via the actual ⚙ gear button.

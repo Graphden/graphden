@@ -4,7 +4,8 @@ const {execFileSync} = require('node:child_process');
 const path = require('node:path');
 const {isDeepStrictEqual} = require('node:util');
 const {assert, newContext, api, waitForServerHealthy, AUTH, BASE} = require('./edit-test-helpers');
-const {removeUseSiteBinding, bindPlaceholderOn, editBoundValue} = require('./tutorial-tour-helpers');
+const {changeTourInput} = require('./tutorial-tour-helpers');
+const {readInput} = require('./structured-input-helpers');
 const {captureFixtureNamespaces, cleanupGraphFixture} = require('./ui-graph-fixture-cleanup');
 const branch = 'account-menu-' + process.pid + '-' + Date.now().toString(36);
 
@@ -189,14 +190,23 @@ const branch = 'account-menu-' + process.pid + '-' + Date.now().toString(36);
     const graphUrl = new URL(prepared.url);
     graphUrl.hash = prepared.namespace + '.theme-canvas-background';
     await page.goto(graphUrl.toString());
-    await page.waitForSelector('.arg-value-editable', {timeout: 120000});
-    await removeUseSiteBinding(page, '_theme-base-canvas-background');
-    const [savedTheme] = await Promise.all([
-      page.waitForResponse((response) => response.request().method() === 'POST'
-        && new URL(response.url()).pathname === '/api/entities/binding', {timeout: 120000}),
-      bindPlaceholderOn(page, 'theme-canvas-background', 'value', 'literal', '#ddeedd'),
-    ]);
-    assert(savedTheme.ok(), 'theme binding save completes before reloading');
+    await page.waitForSelector('.node-overlay[data-fn-name="theme-canvas-background"]', {timeout: 120000});
+    const headers = {'X-Graphden-Branch': branch};
+    const getInput = async (name) => {
+      const qualified = prepared.namespace + '/' + name;
+      const id = await page.evaluate(async ref => (await resolveFnByName(ref))?.id, qualified);
+      assert(id, 'personal input owner resolved: ' + name);
+      return readInput(page, id, headers);
+    };
+    const replaceColor = async (name, previous, color) => {
+      const input = await getInput(name);
+      const field = input.occupied.find(row => row.path.length === 1 && row.path[0] === 'value');
+      assert(field?.['edit-ref']?.name === previous, 'personal color references ' + previous);
+      const removed = await changeTourInput(page, name, 'value', 'Remove');
+      assert(removed === field['binding-id'], 'removed the exact reference to ' + previous);
+      await changeTourInput(page, name, 'value', 'Bind', color);
+    };
+    await replaceColor('theme-canvas-background', '_theme-base-canvas-background', '#ddeedd');
     await page.goto(prepared.url);
     await page.reload();
     await page.waitForFunction(() => window.gdShellMenuGraph?.ready, null, {timeout: 120000});
@@ -216,8 +226,7 @@ const branch = 'account-menu-' + process.pid + '-' + Date.now().toString(36);
     await page.goto(graphUrl.toString());
     await page.waitForSelector('.node-overlay[data-fn-name="account-menu-hover"]', {timeout: 120000});
     await page.waitForSelector('.node-overlay[data-fn-name="theme-canvas-background"]', {timeout: 120000});
-    await removeUseSiteBinding(page, 'theme-canvas-background');
-    await bindPlaceholderOn(page, 'account-menu-hover', 'value', 'literal', '#ffedcc');
+    await replaceColor('account-menu-hover', 'theme-canvas-background', '#ffedcc');
     await page.goto(prepared.url);
     await page.reload();
     await page.waitForFunction(() => window.gdShellMenuGraph?.ready, null, {timeout: 120000});
@@ -232,9 +241,17 @@ const branch = 'account-menu-' + process.pid + '-' + Date.now().toString(36);
     graphUrl.hash = prepared.namespace + '.account-menu-key-map';
     await page.goto(graphUrl.toString());
     await page.waitForSelector('.node-overlay[data-fn-name="account-menu-key-map"]', {timeout: 120000});
-    await page.waitForSelector('.arg-value-editable', {timeout: 120000});
-    assert((await page.locator('.arg-value-editable').first().textContent()).includes('ArrowUp'), 'the real menu exposes its key mapping in the graph');
-    await editBoundValue(page, 'k');
+    const keyMap = await getInput('account-menu-key-map');
+    const keys = keyMap.occupied.find(row => row.path.length === 1 && row.path[0] === 'keys');
+    assert(keys?.['edit-ref']?.id, 'the key list has a readable source');
+    const list = await readInput(page, keys['edit-ref'].id, headers);
+    const previousKeys = list.occupied.map((_, i) => list.occupied.find(
+      field => field.path.length === 1 && field.path[0] === 'item-' + i)?.['edit-value']);
+    assert(isDeepStrictEqual(previousKeys, ['ArrowUp', 'ArrowDown', 'Home', 'End', 'Escape', 'Tab']),
+      'the real menu exposes its complete ordered key mapping in the graph');
+    const removed = await changeTourInput(page, 'account-menu-key-map', 'keys', 'Remove');
+    assert(removed === keys['binding-id'], 'removed the exact list reference');
+    await changeTourInput(page, 'account-menu-key-map', 'keys', 'Bind', ['k', ...previousKeys.slice(1)]);
     await page.goto(prepared.url);
     await page.reload();
     await page.waitForFunction(() => window.gdShellMenuGraph?.ready, null, {timeout: 120000});

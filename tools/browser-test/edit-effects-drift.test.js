@@ -19,6 +19,7 @@
 const {chromium} = require('playwright');
 const {assert, newContext, api, getEntities, deleteFnByName} =
   require('./edit-test-helpers');
+const {readInput, writeInput} = require('./structured-input-helpers');
 
 
 const RUN_ID = '-' + process.pid + '-' + Date.now().toString(36);
@@ -46,12 +47,8 @@ async function cleanup(page) {
     // ===================================================================
     // Seed both probes.
     // ===================================================================
-    // full-dump: resolves two unrelated baseline fns (:env + :const)
-    // plus :env's own slots/fn-slots — not a single fn's closure.
-    const ents = await getEntities(page);
-    const envFn = ents.fns.find(
-      (f) => f.name === 'env' && (f['parent-ids'] || []).length === 0);
-    const constFn = ents.fns.find((f) => f.name === 'const');
+    const envFn = (await getEntities(page, 'env')).fns.find(f => f.name === 'env' && !f['parent-ids']?.length);
+    const constFn = (await getEntities(page, 'const')).fns.find(f => f.name === 'const' && !f['parent-ids']?.length);
     assert(envFn && constFn, ':env + :const baselines resolved');
 
     // DRIFT — env-parented with empty declared. The form-parser
@@ -63,16 +60,8 @@ async function cleanup(page) {
     const driftProbe = (await getEntities(page, DRIFT_FN)).fns.find(
       (f) => f.name === DRIFT_FN);
     assert(driftProbe, 'drift probe created');
-    // Bind :name slot so the fn has zero free args (clean render).
-    const slotsById = Object.fromEntries(
-      ents.slots.map((s) => [s.id, s]));
-    const envNameSlot = ents['fn-slots']
-      .filter((fs) => fs['fn-id'] === envFn.id)
-      .map((fs) => slotsById[fs['slot-id']])
-      .find((s) => s.name === 'name');
-    await api(page, 'POST', '/api/entities/binding',
-              'fn-id=' + driftProbe.id + '&slot-id=' + envNameSlot.id
-              + '&value=' + encodeURIComponent('"MY_VAR"'));
+    await writeInput(page, {action: 'bind', 'fn-id': driftProbe.id, path: ['name'], value: 'MY_VAR'});
+    assert((await readInput(page, driftProbe.id)).fields.length === 0, 'environment lookup has no remaining inputs');
 
     // GHOST — const-parented with declared `:network` (no actual
     // network call).

@@ -17,6 +17,7 @@
 const {chromium} = require('playwright');
 const {assert, newContext, api, getEntities, nodeApi, closeInspectorSheet} =
   require('./edit-test-helpers');
+const {readInput, writeInput} = require('./structured-input-helpers');
 
 const RUN_ID = process.pid + '-' + Date.now().toString(36);
 const CONST_FN = 'pt-trace-const-' + RUN_ID;
@@ -59,38 +60,14 @@ async function createProbe(page, name, parentId) {
   return row;
 }
 
-// Open the ▶ execute popover from the fn card whose data-original-fn-id
-// matches (NOT the first `⋯` in the DOM — the ref target's card also
-// carries one). The trigger fires on mousedown.
+// The selected root owns Run. Its bound reference has a separate card.
 async function openExecutePopoverForCard(page, fnId) {
-  await page.waitForFunction(
-    (id) => graphReady() && gdGraphEditsReady() && !graph.animating
-            && !!document.querySelector(
-              '.node-overlay[data-original-fn-id="' + id + '"] button.more-actions-trigger'),
-    fnId,
-    {timeout: 30000, polling: 100});
-  await page.evaluate((id) => {
-    document.querySelector(
-      '.node-overlay[data-original-fn-id="' + id + '"] button.more-actions-trigger')
-      .dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
-  }, fnId);
-  await page.waitForSelector('.row-actions-popover button', {timeout: 30000});
-  const opened = await page.evaluate(() => {
-    const popover = document.querySelector('.row-actions-popover');
-    const runBtn = popover
-      && Array.from(popover.querySelectorAll('button'))
-        .find(b => b.textContent.trim() === '▶');
-    if (!runBtn) return false;
-    runBtn.dispatchEvent(new MouseEvent('click', {bubbles: true}));
-    return true;
-  });
-  if (!opened) throw new Error('▶ button not surfaced in row-actions');
-  // The chain is fully bound — no arg forms; wait for the options row.
-  await page.waitForFunction(
-    () => !!document.querySelector(
-      '.execute-popover.visible .execute-trace-checkbox'),
-    null,
-    {timeout: 15000, polling: 100});
+  await page.waitForFunction(() => graphReady() && gdGraphEditsReady() && !graph.animating,
+    null, {timeout: 30000, polling: 100});
+  const run = page.locator('.node-overlay[data-original-fn-id="' + fnId
+    + '"] .ancestor-line[data-level="0"] .fn-run-trigger');
+  await run.click({timeout: 30000});
+  await page.waitForSelector('.execute-popover.visible .execute-run-btn:enabled', {timeout: 15000});
   const options = page.locator('.execute-popover.visible .execute-options');
   assert(!(await options.evaluate(element => element.open)), 'Run options start collapsed');
   await options.locator('summary').focus();
@@ -119,30 +96,19 @@ async function openExecutePopoverForCard(page, fnId) {
 
     // ===================================================================
     // Seed via API: const-parented leaf (value=41) + const-parented
-    // wrapper whose :value slot is REF-bound to the leaf — gives the
+    // wrapper whose value input references the leaf — gives the
     // execution one `:ref` frame for the path-trace seam to record.
     // ===================================================================
     const ents = await getEntities(page, 'const');
-    const constFn = ents.fns.find((f) => f.name === 'const')
-      || (await getEntities(page, 'const')).fns.find((f) => f.name === 'const');
+    const constFn = ents.fns.find(f => f.name === 'const' && !f['parent-ids']?.length);
     assert(constFn, ':const baseline resolved');
-    const valueSlotId = (() => {
-      const fnSlots = ents['fn-slots'] || [];
-      const slots = new Map((ents.slots || []).map((s) => [s.id, s]));
-      const fs = fnSlots.find((x) => x['fn-id'] === constFn.id
-                                     && slots.get(x['slot-id'])?.name === 'value');
-      return fs && fs['slot-id'];
-    })();
-    assert(valueSlotId, ':const `value` slot resolved');
-
     const probeConst = await createProbe(page, CONST_FN, constFn.id);
     const probeWrap = await createProbe(page, WRAP_FN, constFn.id);
     assert(probeConst && probeWrap, 'probe chain fns created');
-    await api(page, 'POST', '/api/entities/binding',
-              'fn-id=' + probeConst.id + '&slot-id=' + valueSlotId + '&value=41');
-    await api(page, 'POST', '/api/entities/binding',
-              'fn-id=' + probeWrap.id + '&slot-id=' + valueSlotId
-              + '&ref-fn-id=' + probeConst.id);
+    const leaf = await writeInput(page,
+      {action: 'bind', 'fn-id': probeConst.id, path: ['value'], value: 41}, headers);
+    await writeInput(page,
+      {action: 'bind', 'fn-id': probeWrap.id, path: ['value'], 'ref-fn-id': probeConst.id}, headers);
     console.log('  ✓ ref chain seeded: ' + WRAP_FN + ' → ' + CONST_FN);
 
     // ===================================================================
@@ -326,13 +292,14 @@ async function openExecutePopoverForCard(page, fnId) {
            + JSON.stringify(clearedValues));
 
     // Width depends on glyphs and the card, not only character count.
-    const leafBinding = (await getEntities(page, probeConst.id)).bindings
-      .find((binding) => binding['fn-id'] === probeConst.id
-        && binding['slot-id'] === valueSlotId);
-    assert(leafBinding, 'captured leaf binding located');
+    const leafBinding = (await readInput(page, probeConst.id, headers)).occupied.find(
+      field => field.path.length === 1 && field.path[0] === 'value');
+    assert(leafBinding && leafBinding['binding-id'] === leaf['binding-id']
+      && leafBinding['version-id'] === leaf['version-id'], 'captured leaf binding located');
+    const editLeaf = value => writeInput(page, {action: 'edit', 'fn-id': probeConst.id,
+      'binding-id': leafBinding['binding-id'], value}, headers);
     for (const value of ['界'.repeat(20), 'trace-value-'.repeat(20)]) {
-      await api(page, 'PUT', '/api/entities/binding/' + leafBinding.id,
-        'value=' + encodeURIComponent(JSON.stringify(value)));
+      await editLeaf(value);
       const run = await api(page, 'POST', '/api/execute', {
         'fn-id': probeWrap.id, args: {}, 'persist?': true, 'trace?': true, 'capture-values?': true,
       });
@@ -387,8 +354,7 @@ async function openExecutePopoverForCard(page, fnId) {
     }
 
     // Capture caps cannot promise a recoverable full value.
-    await api(page, 'PUT', '/api/entities/binding/' + leafBinding.id,
-      'value=' + encodeURIComponent(JSON.stringify('x'.repeat(5000))));
+    await editLeaf('x'.repeat(5000));
     const cappedRun = await api(page, 'POST', '/api/execute', {
       'fn-id': probeWrap.id, args: {}, 'trace?': true, 'capture-values?': true,
     });

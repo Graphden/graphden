@@ -15,6 +15,7 @@
 
 'use strict';
 
+const {readInput, writeInput} = require('./structured-input-helpers');
 const {chromium} = require('playwright');
 const {assert, newContext, api, BASE} = require('./edit-test-helpers');
 
@@ -121,22 +122,15 @@ const PROBE_FN = 'e2e-uses-const-probe-' + RUN_ID;
       '▶ Run of the view fn = the same member list (' + run.status + ', ' + ran.length + ')');
 
     // 6. a second view that `also`s the first + a name axis, bound by hand
-    // through the entity API (what "Save in the graph…" does), then
+    // through structured inputs, then
     // applied from the popover: a "view" chip and the intersection.
     const evId = await page.evaluate(async () => {
       const r = await authFetch(API.api_graph_entities + '?scope=search&q=explorer-view');
       return (await r.json()).fns.find((f) => f.name === 'explorer-view').id;
     });
-    const slots = await page.evaluate(async (id) => {
-      const r = await authFetch(API.api_graph_entities + '?scope=subtree&root-id=' + id);
-      const d = await r.json();
-      const byId = new Map(d.slots.map(slot => [slot.id, slot]));
-      return Object.fromEntries(d['fn-slots'].filter(link => link['fn-id'] === id)
-        .map(link => byId.get(link['slot-id']))
-        .filter(Boolean)
-        .map(slot => [slot.name, slot.id]));
-    }, evId);
-    assert(slots.also && slots.name, 'public explorer-view owns the also and name slots');
+    const viewInputs = (await readInput(page, evId)).fields;
+    assert(['also', 'name'].every(name => viewInputs.some(field => field.name === name)),
+      'public explorer-view exposes the also and name inputs');
     const createdView = await api(page, 'POST', '/api/entities/fn', 'name=' + VIEW_B + '&parent-ids=' + evId);
     assert(!(createdView.status >= 400) && createdView.ok !== false,
       'second view creation accepted: ' + JSON.stringify(createdView).slice(0, 200));
@@ -144,19 +138,19 @@ const PROBE_FN = 'e2e-uses-const-probe-' + RUN_ID;
       .find((f) => f.name === VIEW_B)?.id;
     assert(bId, 'the second view fn was created');
     if (bId) ownedViews.add(bId);
-    const alsoWrite = await api(page, 'POST', '/api/entities/binding',
-      'fn-id=' + bId + '&slot-id=' + slots.also + '&ref-fn-id=' + a.id);
-    const nameWrite = await api(page, 'POST', '/api/entities/binding',
-      'fn-id=' + bId + '&slot-id=' + slots.name + '&value=' + encodeURIComponent('"handler"'));
-    assert(!(alsoWrite.status >= 400) && alsoWrite.ok !== false,
-      'second view also binding accepted: ' + JSON.stringify(alsoWrite).slice(0, 200));
-    assert(!(nameWrite.status >= 400) && nameWrite.ok !== false,
-      'second view name binding accepted: ' + JSON.stringify(nameWrite).slice(0, 200));
+    const alsoWrite = await writeInput(page, {
+      action: 'bind', 'fn-id': bId, path: ['also'], 'ref-fn-id': a.id,
+    });
+    const nameWrite = await writeInput(page, {
+      action: 'bind', 'fn-id': bId, path: ['name'], value: 'handler',
+    });
+    assert(alsoWrite.committed && nameWrite.committed && alsoWrite['binding-id'] !== nameWrite['binding-id'],
+      'second view has separate also and name bindings');
     const listedB = (await api(page, 'GET', '/api/views')).find(view => view.id === bId);
     if (!listedB?.filters?.also?.includes(a.id) || listedB?.filters?.name !== 'handler') {
       const bGraph = await api(page, 'GET', '/api/graph/entities?scope=subtree&root-id=' + bId);
       console.log('Second view diagnostic:', JSON.stringify({
-        listedB, slotIds: {also: slots.also, name: slots.name},
+        listedB, bindingIds: {also: alsoWrite['binding-id'], name: nameWrite['binding-id']},
         ownFns: (bGraph.fns || []).filter(row => row.id === bId),
         ownBindings: (bGraph.bindings || []).filter(row => row['fn-id'] === bId),
       }));
@@ -238,9 +232,10 @@ const PROBE_FN = 'e2e-uses-const-probe-' + RUN_ID;
     const strRows = await api(page, 'GET', '/api/graph/entities?scope=search&q=str');
     const strId = strRows.fns.find(row => row.name === 'str' && !row['parent-ids']?.length)?.id;
     assert(strId, 'computed text source identity is installed');
-    const bindingResult = await api(page, 'POST', '/api/entities/binding',
-      'fn-id=' + computed.id + '&slot-id=' + slots.name + '&ref-fn-id=' + strId);
-    assert(!(bindingResult.status >= 400) && bindingResult.ok !== false, 'computed name binding saved through real graph API');
+    const bindingResult = await writeInput(page, {
+      action: 'bind', 'fn-id': computed.id, path: ['name'], 'ref-fn-id': strId,
+    });
+    assert(bindingResult.committed, 'computed name binding saved through real graph API');
     await page.evaluate(async () => { gdInvalidateSharedViews(); await gdFetchSharedViews(true); });
     await page.click('#gd-ws-chip');
     const unsupportedEdit = page.locator('#gd-ws-pop [data-edit-view="' + computed.id + '"]');

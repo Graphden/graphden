@@ -6,7 +6,7 @@ const {chromium} = require('playwright');
 const {execFileSync} = require('node:child_process');
 const path = require('node:path');
 const {assert, newContext, api, waitForServerHealthy, AUTH, BASE} = require('./edit-test-helpers');
-const {removeUseSiteBinding, bindPlaceholderOn, pickIncompatFnRef} = require('./tutorial-tour-helpers');
+const {readInput, openInputs, submitInputDialog} = require('./structured-input-helpers');
 const {captureFixtureNamespaces, cleanupGraphFixture} = require('./ui-graph-fixture-cleanup');
 const {components} = require('./selective-copy-errors');
 const branch = 'color-values-' + process.pid + '-' + Date.now().toString(36);
@@ -14,6 +14,7 @@ const branch = 'color-values-' + process.pid + '-' + Date.now().toString(36);
 (async () => {
   await waitForServerHealthy();
   const {browser, page} = await newContext(chromium, {boot: false});
+  page.setDefaultTimeout(120000);
   const errors = [];
   let prepared;
   let baseline;
@@ -57,19 +58,46 @@ const branch = 'color-values-' + process.pid + '-' + Date.now().toString(36);
     checkpoint('initial-boot');
     await page.goto(prepared.url);
     await page.waitForFunction(() => window.gdShellMenuGraph?.ready);
-    await removeUseSiteBinding(page, '_theme-base-canvas-background');
-    const typeLabel = await page.locator('.edge-label-overlay[data-arg-name="value"] .arg-type-chip > .gd-canvas-body-host').innerText();
-    assert(typeLabel.startsWith('color') && !typeLabel.includes('matches'),
-      'the type chip shows the nominal type without a regex covering the bind button');
-    await bindPlaceholderOn(page, 'theme-canvas-background', 'value', 'literal', '#1234');
-    const preview = page.locator('.arg-literal-preview svg rect');
+    await page.waitForFunction(() => typeof selectedFnId !== 'undefined' && selectedFnId
+      && window.gdStructuredInputFor?.(selectedFnId)?.status === 'available'
+      && lookups.fnMap.get(selectedFnId)?.name === 'theme-canvas-background');
+    const root = await page.evaluate(() => selectedFnId);
+    const headers = {'X-Graphden-Branch': branch};
+    const valueField = async () => (await readInput(page, root, headers)).occupied
+      .find(row => row.path.length === 1 && row.path[0] === 'value');
+    const button = name => page.getByRole('button', {name: name + ' value', exact: true});
+    const dialog = name => page.getByRole('dialog', {name: name + ' value', exact: true});
+    const remove = async binding => {
+      await button('Remove').press('Enter');
+      const {command} = await submitInputDialog(page, dialog('Remove'), 'Remove', root, 'remove');
+      assert(command['binding-id'] === binding['binding-id']
+        && command['expected-version'] === binding['version-id'], 'only the current color binding is removed');
+      await button('Bind').waitFor();
+      assert(!await valueField(), 'the input is free after removal');
+    };
+    const source = await valueField();
+    assert(source?.['edit-ref']?.name === '_theme-base-canvas-background', 'the imported color source is selected');
+    await openInputs(page, root);
+    await remove(source);
+    const free = page.locator('.type-inline-host[data-structured-inputs]:visible').filter({has: button('Bind')});
+    const typeLabel = await free.innerText();
+    assert(/\bcolor\b/i.test(typeLabel) && !typeLabel.includes('matches'),
+      'the input shows its color type without a regex covering the bind button');
+    await button('Bind').press('Enter');
+    const bind = dialog('Bind');
+    await bind.getByRole('textbox', {name: 'Value for value', exact: true}).fill('#1234');
+    await bind.locator('.arg-value-edit-status.ok:not(.err)').waitFor();
+    const seeded = await submitInputDialog(page, bind, 'Bind', root, 'bind');
+    assert(seeded.command.value === '#1234', 'short HEX with alpha is saved as text');
+    const occupied = page.locator('.structured-bound-row').filter({has: button('Edit')});
+    const preview = occupied.locator('.arg-literal-preview svg rect');
     await preview.waitFor();
     assert(await preview.getAttribute('fill') === '#1234', 'canvas preview uses the actual value');
-    const formResponse = page.waitForResponse(r => r.url().includes('/api/value-form'));
-    await page.locator('.arg-value-editable').first().click();
-    const form = await formResponse;
-    assert(form.ok(), 'the value form loads in the edited branch');
-    const widget = page.locator('[data-form-widget="color"]');
+    const formResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/value-form');
+    await button('Edit').click();
+    assert((await formResponse).ok(), 'the color value form loads on the edited branch');
+    const popover = dialog('Edit');
+    const widget = popover.locator('[data-form-widget="color"]');
     const text = widget.getByRole('textbox', {name: 'HEX color'});
     const alpha = widget.getByRole('spinbutton', {name: 'Alpha (0–255)'});
     await text.waitFor();
@@ -78,12 +106,18 @@ const branch = 'color-values-' + process.pid + '-' + Date.now().toString(36);
     assert(await text.inputValue() === '#1234', 'manual notation and alpha are preserved on open');
     assert(await alpha.inputValue() === '68', 'short HEX alpha expands correctly');
     checkpoint('ui-invalid-not-sent');
+    const attempts = [];
+    const capture = request => {
+      if (new URL(request.url()).pathname.startsWith('/api/structured-input/')) attempts.push(request);
+    };
+    page.on('request', capture);
     await text.fill('wrong');
     assert(await text.evaluate(el => el.validity.customError), 'invalid manual text has a form error');
-    const popover = page.locator('.arg-value-edit-popover');
     const save = popover.getByRole('button', {name: 'Save', exact: true});
     if (await save.isEnabled()) await save.click();
-    assert(await widget.count() === 1, 'invalid value is not saved through the form');
+    await popover.locator('.arg-value-edit-status.err:not(.ok)').waitFor();
+    assert(await widget.count() === 1 && attempts.length === 0, 'invalid color never reaches preview or apply');
+    page.off('request', capture);
     await text.fill('#11223380');
     const saveError = popover.locator('.arg-value-edit-error');
     assert(await saveError.getAttribute('role') === 'alert' && await saveError.getAttribute('aria-live') === 'polite',
@@ -101,58 +135,49 @@ const branch = 'color-values-' + process.pid + '-' + Date.now().toString(36);
     assert(await text.inputValue() === '#aabbcc40', 'alpha input updates the shared field');
     await page.screenshot({path: '/tmp/graphden-a3-color-editor.png', fullPage: true});
     checkpoint('valid-save');
-    const saved = page.waitForResponse(response => response.request().method() === 'PUT'
-      && new URL(response.url()).pathname.startsWith('/api/entities/binding/'));
-    await save.click();
-    const savedResponse = await saved;
-    assert(savedResponse.ok(), 'valid color binding save succeeds');
+    const {command, receipt} = await submitInputDialog(page, popover, 'Save', root, 'edit');
+    assert(command['binding-id'] === seeded.receipt['binding-id']
+      && command['expected-version'] === seeded.receipt['version-id'], 'the edited color matches the chosen binding');
     checkpoint('valid-save-ack');
-    const savedBinding = new URL(savedResponse.url()).pathname.split('/').pop();
-    const root = await page.evaluate(() => selectedFnId);
-    const persisted = await api(page, 'GET', '/api/graph/entities?scope=subtree&root-id=' + root,
-      undefined, {'X-Graphden-Branch': branch});
-    const savedRow = persisted.bindings?.find(row => row.id === savedBinding);
-    console.log('valid color persistence', JSON.stringify({present: !!savedRow, valueValid: savedRow?.value === '#aabbcc40',
-      binding: uuid(savedBinding), owner: uuid(savedRow?.['fn-id'])}));
-    assert(savedRow?.value === '#aabbcc40', 'valid color is persisted before reload');
+    const saved = await valueField();
+    assert(saved?.['binding-id'] === receipt['binding-id'] && saved['version-id'] === receipt['version-id']
+      && saved['edit-value'] === '#aabbcc40', 'valid color is persisted before reload');
     await widget.waitFor({state: 'detached'});
     checkpoint('valid-reload');
     await page.reload();
     await page.waitForFunction(() => window.gdShellMenuGraph?.ready);
     assert(await page.evaluate(() => getComputedStyle(document.body).getPropertyValue('--bg').trim()) === '#aabbcc40',
       'saved color feeds the actual UI graph');
+    await page.waitForFunction(id => window.gdStructuredInputFor?.(id)?.status === 'available'
+      && selectedFnId === id, root);
+    await openInputs(page, root);
     await preview.waitFor();
     assert(await preview.getAttribute('fill') === '#aabbcc40', 'saved preview preserves alpha');
-    const bindingId = await page.evaluate(() => {
-      const row = [...lookups.bindingMap.values()].find(b => b.value === '#aabbcc40');
-      return row?.id;
-    });
-    assert(!!bindingId, 'edited binding can be addressed by identity');
     checkpoint('intentional-api-invalid');
-    const warned = await api(page, 'PUT', '/api/entities/binding/' + bindingId,
-      'value=' + encodeURIComponent(JSON.stringify('wrong')), {'X-Graphden-Branch': branch});
-    assert(warned['type-warnings']?.length > 0, 'API retains the existing error-tolerance diagnostics');
+    const invalid = await api(page, 'POST', '/api/structured-input/preview',
+      {action: 'edit', 'fn-id': root, 'binding-id': saved['binding-id'], value: 'wrong'}, headers);
+    assert(invalid.status === 422, 'invalid color is rejected during preview');
+    const refusal = JSON.parse(invalid.body);
+    assert(refusal.ok === false && refusal.error && !refusal['expected-state'], 'invalid color cannot be applied');
+    const retained = await valueField();
+    assert(retained['version-id'] === saved['version-id'] && retained['edit-value'] === '#aabbcc40',
+      'failed preview preserves the version used by the UI');
     const planQuery = new URLSearchParams({branch, initial: prepared.entries.initial,
       update: prepared.entries.update, view: prepared.entries.view});
-    const rejectedPlan = await page.request.get(BASE + '/ui-preview/plan?' + planQuery,
+    const plan = await page.request.get(BASE + '/ui-preview/plan?' + planQuery,
       {headers: {Authorization: 'Bearer ' + AUTH}});
-    assert(rejectedPlan.status() === 422, 'an invalid typed graph is rejected by browser-plan export');
-    await api(page, 'PUT', '/api/entities/binding/' + bindingId,
-      'value=' + encodeURIComponent(JSON.stringify('#aabbcc40')), {'X-Graphden-Branch': branch});
+    assert(plan.ok(), 'the validated UI plan still exports after the rejected change');
     checkpoint('view-is-not-a-color-value');
-    // The initial fn-ref was replaced by this literal; delete its current
-    // use-site binding through the value editor, not the historical ref card.
-    await page.locator('.arg-value-editable').first().click();
-    await page.locator('.arg-value-edit-popover').getByRole('button', {name: 'Delete', exact: true}).click();
-    await pickIncompatFnRef(page, 'as-ui-view');
+    await remove(retained);
+    await button('Bind').press('Enter');
+    await bind.getByRole('button', {name: 'Choose function', exact: true}).click();
+    const picker = page.locator('.fn-picker-popover');
+    await picker.getByPlaceholder('Filter fns…').fill('as-ui-view');
+    await picker.locator('.fn-picker-row-incompat[data-fn-name$=".as-ui-view"]:visible').click();
     const mismatch = await page.locator('.mismatch-explainer.visible').innerText();
     assert(/ui-view|UiView/i.test(mismatch), 'a view is rejected by the precise Color sink before execution');
     await page.screenshot({path: '/tmp/graphden-a3-color-view-refusal.png', fullPage: true});
-    const afterRefusal = await api(page, 'GET', '/api/graph/entities?scope=subtree&root-id=' + root,
-      undefined, {'X-Graphden-Branch': branch});
-    const viewIds = new Set((afterRefusal.fns || []).filter(fn => fn.name === 'as-ui-view').map(fn => fn.id));
-    assert(!(afterRefusal.bindings || []).some(binding => binding['fn-id'] === root && viewIds.has(binding['ref-fn-id'])),
-      'the refused view connection does not become a saved Color binding');
+    assert(!await valueField(), 'the refused view does not become a saved color binding');
     assert(errors.length === 0, 'color editing has no browser exceptions');
   } catch (error) {
     await Promise.all(pendingReceipts);

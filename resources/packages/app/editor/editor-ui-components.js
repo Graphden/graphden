@@ -8,7 +8,8 @@
   const organization = () => typeof graphdenCurrentOrg === 'string' && graphdenCurrentOrg ? graphdenCurrentOrg : 'public';
   let configuration = null;
   let generation = 0;
-  let planQueue = [];
+  const planQueue = [];
+  const maxPlanRequests = 3;
   const planBatches = new Set();
   const branch = () => typeof getCurrentBranchName === 'function' ? getCurrentBranchName() : 'main';
   function contextStamp() {
@@ -92,16 +93,13 @@
         }
       }
       if (items.size !== components.length) {
-        // A global refusal or older server cannot suppress otherwise valid
-        // independent components. Retry each read once through its old path.
-        await Promise.all(entries.map(async entry => {
-          if (entry.done || entry.started !== stamp()) { settlePlan(entry, null, cancelled()); return; }
-          const independent = new AbortController();
-          entry.transport = independent;
-          entry.peers = [entry];
-          try { settlePlan(entry, await directPlan(entry.component, independent.signal)); }
-          catch (error) { settlePlan(entry, null, error); }
-        }));
+        // A refused batch may contain individually authorized components.
+        // Retry each once within the same concurrency limit.
+        for (const entry of entries) {
+          entry.independent = true;
+          entry.transport = null;
+          planQueue.push(entry);
+        }
         return;
       }
       for (const entry of entries) {
@@ -112,24 +110,23 @@
       for (const entry of entries) settlePlan(entry, null, error);
     } finally {
       planBatches.delete(entries);
+      if (planQueue.length) flushPlans();
     }
   }
   function flushPlans() {
-    const queued = planQueue;
-    planQueue = [];
-    const groups = new Map();
-    for (const entry of queued) {
-      if (entry.done || entry.started !== stamp()) { settlePlan(entry, null, cancelled()); continue; }
-      const group = groups.get(entry.started) || [];
-      group.push(entry);
-      groups.set(entry.started, group);
-    }
-    for (const group of groups.values()) {
-      // Three roles per snapshot preserve parallel work and leave capacity
-      // for a root read beside the eight legacy hosts. Ordinary deployments
-      // keep their individual requests unless the fresh preferences opt in.
-      const size = window.gdUIPlanBatchMax === 3 ? 3 : 1;
-      for (let index = 0; index < group.length; index += size) void sendPlans(group.slice(index, index + size));
+    // Leave room for foreground actions when a graph edit refreshes every
+    // component. Recheck the selection when a queued request actually starts.
+    const size = window.gdUIPlanBatchMax === 3 ? 3 : 1;
+    while (planQueue.length && planBatches.size < maxPlanRequests) {
+      const entries = [];
+      while (planQueue.length && entries.length < size) {
+        if (entries.length && planQueue[0].independent) break;
+        const entry = planQueue.shift();
+        if (entry.done || entry.started !== stamp()) settlePlan(entry, null, cancelled());
+        else entries.push(entry);
+        if (entry.independent) break;
+      }
+      if (entries.length) void sendPlans(entries);
     }
   }
   function requestPlan(component, started, signal) {

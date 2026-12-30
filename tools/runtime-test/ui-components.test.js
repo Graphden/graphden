@@ -546,5 +546,45 @@ const deadline = setTimeout(() => { console.error("UI component test did not set
     }
     await Promise.all(loads);
   }
+  {
+    const f = fixture();
+    f.window.gdUIPlanBatchMax = 1;
+    const components = ['canvas', 'canvas-values', 'canvas-metadata', 'inspector', 'explorer', 'feedback'];
+    const owners = components.map(() => new AbortController());
+    const loads = components.map((component, index) =>
+      f.window.gdLoadUIComponentRuntime(component, plan, {}, owners[index].signal));
+    const done = Promise.allSettled(loads);
+    await settle();
+    assert.equal(f.requests.length, 3, 'a graph refresh leaves capacity for interactive actions');
+    owners[3].abort();
+    f.finish(f.requests[0], {ok: true, 'selection-id': first, plan});
+    await settle();
+    assert.equal(f.requests.length, 4);
+    assert.deepEqual(JSON.parse(f.requests[3].options.body), {component: 'explorer'});
+    f.choose();
+    for (const request of f.requests.slice(1)) f.finish(request, {ok: true, 'selection-id': first, plan});
+    const results = await done;
+    assert.equal(results[0].status, 'fulfilled');
+    assert(results.slice(1).every(item => item.status === 'rejected' && item.reason.name === 'AbortError'));
+    assert.equal(f.requests.length, 4, 'retired selections never start queued reads');
+  }
+  {
+    const f = fixture();
+    const components = ['canvas', 'canvas-values', 'canvas-metadata', 'inspector', 'explorer', 'feedback'];
+    const loads = components.map(component => f.window.gdLoadUIComponentRuntime(component, plan));
+    await settle();
+    assert.equal(f.requests.length, 2);
+    for (const request of f.requests) f.finish(request, {ok: false}, false, 403);
+    await settle();
+    assert.equal(f.requests.length, 5, 'independent retries share the three-request limit');
+    for (const index of [2, 5]) {
+      const group = f.requests.slice(index);
+      assert.equal(group.length, 3);
+      for (const request of group) f.finish(request, {ok: true, 'selection-id': first, plan});
+      await settle();
+    }
+    await Promise.all(loads);
+    assert.deepEqual(f.requests.slice(2).map(r => JSON.parse(r.options.body).component), components);
+  }
   console.log('PASS personal UI plans: scoped requests, bounded batches, independent cancellation, partial fallback and input contract');
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => clearTimeout(deadline));

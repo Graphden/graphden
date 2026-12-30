@@ -56,6 +56,10 @@
     else if (error) entry.reject(error);
     else entry.resolve(response);
   }
+  function needsPolicyRefresh(response, result) {
+    return response.status === 422 && !response.ok && result.ok === false
+      && result.code === 'policy-refresh-required' && result.retryable === true;
+  }
   async function sendPlans(entries) {
     const controller = new AbortController();
     planBatches.add(entries);
@@ -71,6 +75,13 @@
         headers: {'Content-Type': 'application/json'}, body: JSON.stringify({components}),
       });
       const result = await response.json();
+      // All roles read the same stale snapshot. Let their bounded policy
+      // waits run before any new reads instead of fanning out immediately.
+      if (needsPolicyRefresh(response, result)) {
+        const refusal = {status: response.status, ok: false, json: async () => result};
+        for (const entry of entries) settlePlan(entry, refusal);
+        return;
+      }
       const items = new Map();
       if (response.ok && result.ok === true && Array.isArray(result.items)) {
         for (const item of result.items) {
@@ -137,8 +148,7 @@
   async function loadPlan(component, started, signal) {
     return window.gdReadGraphResponse(
       () => requestPlan(component, started, signal), signal, () => started === stamp(),
-      (response, result) => response.status === 422 && !response.ok && result.ok === false
-        && result.code === 'policy-refresh-required' && result.retryable === true);
+      needsPolicyRefresh);
   }
   function acceptConfiguration(response, result, started) {
     if (!response.ok || !result.ok || !uuid.test(result['selection-id'] || '')

@@ -142,7 +142,11 @@ function toggleBranchPopover() {
   else closeBranchPopover();
 }
 
+let branchPopoverRead = null;
+
 function closeBranchPopover() {
+  branchPopoverRead?.abort();
+  branchPopoverRead = null;
   closeProtectionMenu();   // don't orphan the ⚙ menu over a hidden popover
   closeBranchMoreMenus();
   const popover = document.getElementById('branch-popover');
@@ -222,17 +226,33 @@ function positionBranchPopover() {
 async function openBranchPopover() {
   const popover = document.getElementById('branch-popover');
   if (!popover) return;
+  branchPopoverRead?.abort();
+  const controller = new AbortController();
+  branchPopoverRead = controller;
+  const {signal} = controller;
+  const branch = getCurrentBranchName();
+  const current = () => !signal.aborted && branch === getCurrentBranchName()
+    && document.getElementById('branch-popover') === popover;
   popover.classList.remove('hidden');
   popover.innerHTML = '<div class="branch-popover-loading">Loading branches…</div>';
   positionBranchPopover();
   try {
-    const resp = await window.authFetch('/partials/branch-popover');
+    const read = () => window.authFetch('/partials/branch-popover', {signal});
+    // A connection can close while the editor refreshes. Retry only this
+    // idempotent read, never the branch mutation that triggered it.
+    const resp = await read().catch(error => {
+      if (error?.name !== 'TypeError' || !current()) throw error;
+      return read();
+    });
+    if (!current()) return;
     if (resp.status === 401) {
       throw Object.assign(new Error('Sign in to manage branches'), { code: 'unauth' });
     }
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    popover.innerHTML = await resp.text();
-    wireBranchPopoverHandlers(popover, getCurrentBranchName());
+    const markup = await resp.text();
+    if (!current()) return;
+    popover.innerHTML = markup;
+    wireBranchPopoverHandlers(popover, branch);
     // A list plus a create form is a dialog, not a short menu: a visible
     // way out, and focus inside once the content has landed (only when
     // the reader is not already typing somewhere else in it).
@@ -243,9 +263,13 @@ async function openBranchPopover() {
       focusIntoDialog(popover);
     }
   } catch (err) {
-    popover.innerHTML = '<div class="branch-popover-error">'
-      + 'Failed to load branches: ' + (err?.message || 'unknown error')
-      + '</div>';
+    if (!current()) return;
+    const message = document.createElement('div');
+    message.className = 'branch-popover-error';
+    message.textContent = 'Failed to load branches: ' + (err?.message || 'unknown error');
+    popover.replaceChildren(message);
+  } finally {
+    if (branchPopoverRead === controller) branchPopoverRead = null;
   }
   // Re-anchor — content size changed after the loading → list swap.
   positionBranchPopover();

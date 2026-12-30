@@ -28,6 +28,8 @@ const ctx = vm.createContext({
   API: {api_graph_entities: '/api/graph/entities', api_entities_type_id: (type, id) => '/api/entities/' + type + '/' + id},
 });
 vm.runInContext(read('editor-tour.js'), ctx);
+vm.runInContext(read('editor-tour-session.js'), ctx);
+ctx._tourSessionBranch = () => 'review-inheritance';
 vm.runInContext(read('editor-tour-checks.js'), ctx);
 vm.runInContext(read('editor-tour-cleanup.js'), ctx);
 vm.runInContext(`

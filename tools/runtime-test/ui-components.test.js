@@ -435,6 +435,20 @@ const deadline = setTimeout(() => { console.error("UI component test did not set
     const f = fixture();
     const loads = ['canvas', 'canvas-values'].map(component => f.window.gdLoadUIComponentRuntime(component, plan));
     await settle();
+    f.finish(f.requests[0], waiting, false);
+    await settle();
+    assert.equal(f.requests.length, 1, 'a stale batch must not trigger immediate independent reads');
+    assert.equal(f.timers.size, 2);
+    f.choose();
+    for (const timer of f.timers.values()) timer.callback();
+    const settled = await Promise.allSettled(loads);
+    assert(settled.every(item => item.status === 'rejected' && item.reason.name === 'AbortError'));
+    assert.equal(f.requests.length, 1, 'an obsolete policy cannot reload after a scope change');
+  }
+  {
+    const f = fixture();
+    const loads = ['canvas', 'canvas-values'].map(component => f.window.gdLoadUIComponentRuntime(component, plan));
+    await settle();
     f.finish(f.requests[0], {ok: false}, false, 403);
     await settle();
     assert.equal(f.requests.length, 3, 'a batch refusal falls back to independently authorized reads once');

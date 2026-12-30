@@ -455,3 +455,31 @@ function _tourTrackHttpPublication(id, fn) {
     branch: _tourSessionBranch(), principal: _tourSessionPrincipal()});
   _tourSaveState();
 }
+
+function _tourSaveState() {
+  try {
+    if (_tourState) localStorage.setItem(TOUR_STORE_KEY, JSON.stringify(_tourState));
+    else localStorage.removeItem(TOUR_STORE_KEY);
+  } catch (_) { /* private mode — tour still works, just won't survive reload */ }
+}
+
+function _tourLoadState() {
+  try {
+    const raw = localStorage.getItem(TOUR_STORE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) { return null; }
+}
+
+function _tourQueueNext(lessonId) {
+  try { localStorage.setItem(TOUR_NEXT_KEY, lessonId); } catch (_) { /* private mode */ }
+}
+
+// Read-and-clear: a queued lesson that survived a failed start would re-fire on
+// every load after it, which is a tour nobody asked for.
+function _tourTakeNext() {
+  try {
+    const queued = localStorage.getItem(TOUR_NEXT_KEY);
+    if (queued) localStorage.removeItem(TOUR_NEXT_KEY);
+    return queued || null;
+  } catch (_) { return null; }
+}

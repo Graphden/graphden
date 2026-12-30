@@ -345,6 +345,11 @@
                                              :name "b-only" :group-key "B" :created-at solo})
           result (sp/query-latest-per-group storage :user {} [:group-key])]
       (try
+        (let [ids (conj (vec (repeatedly 65535 random-uuid))
+                        #uuid "11111111-1111-1111-1111-111111111111"
+                        #uuid "22222222-2222-2222-2222-222222222222")]
+          (is (= ["a-new"] (mapv :name (sp/query-latest-per-group storage :user {:id ids} [:group-key]))))
+          (is (= #{"a-old" "a-new"} (set (map :name (sp/query-entities storage :user {:id ids}))))))
         (is (= 2 (count result))
             "DISTINCT ON group-key collapses A's two rows to one")
         (is (= #{"a-new" "b-only"} (set (map :name result)))

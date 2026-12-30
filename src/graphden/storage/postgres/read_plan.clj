@@ -1,9 +1,21 @@
 (ns graphden.storage.postgres.read-plan
   "Shared HoneySQL read plans. Scalar and grouped execution retain one query contract."
   (:require
+    [clojure.string :as str]
     [graphden.storage.postgres.codec :as codec]
     [graphden.storage.postgres.util :as util]
     [graphden.storage.protocol.core :as sp]))
+
+
+(defn- membership
+  [col values field-spec]
+  (let [encoded (mapv #(codec/encode-value % field-spec) values)]
+    ;; A branch comparison can exceed PostgreSQL's 65,535 bind parameters.
+    ;; Keep a single statement so ordering, limits and DISTINCT ON apply
+    ;; globally. Only UUIDs have the delimiter-free representation used here.
+    (if (and (> (count encoded) 1024) (every? uuid? encoded))
+      [:= col [:any [:cast (str "{" (str/join "," encoded) "}") [:raw "uuid[]"]]]]
+      [:in col encoded])))
 
 
 (defn where-clause
@@ -30,7 +42,7 @@
                           (not (map? v)))
                      (if (empty? v)
                        [:= [:inline 1] [:inline 0]]
-                       [:in col (vec (map #(codec/encode-value % field-spec) v))])
+                       (membership col v field-spec))
 
                      :else
                      [:= col encoded-v])))

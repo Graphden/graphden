@@ -545,9 +545,13 @@ async function filterAndSelect(page, filterText, fnName) {
   const row = await page.waitForFunction(name => {
     const ids = new Set(graphData.fns.filter(fn => fn.name === name).map(fn => fn.id));
     return Array.from(document.querySelectorAll('#entity-list .entity-item'))
-      .find(el => !el.hidden && ids.has(el.dataset.fnId))?.dataset.fnId;
+      .find(el => !el.hidden && !el.closest('[inert]') && ids.has(el.dataset.fnId))?.dataset.fnId;
   }, fnName, {timeout: 150000, polling: 100});
   const selectedId = await row.jsonValue();
+  if (process.env.GRAPHDEN_TOUR_AUDIT && await page.evaluate(name => {
+    const check = typeof _tourStep === 'function' && _tourStep()?.check;
+    return check?.kind === 'selected' && check.name === name;
+  }, fnName)) await settleTourRing(page, 20000);
   await page.evaluate(id => selectFnByName('fn:' + id), selectedId);
   await page.waitForFunction(({id, branch}) => selectedFnId === id
     && (new URL(location.href).searchParams.get('branch') || null) === branch

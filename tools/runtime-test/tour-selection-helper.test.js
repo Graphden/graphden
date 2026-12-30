@@ -8,12 +8,13 @@ const start = source.indexOf('async function filterAndSelect(');
 const body = source.slice(start, source.indexOf('// `expectOwner`', start));
 test('selection waits for its exact navigation-root canvas, without an animation gate', async () => {
   const id = '11111111-1111-4111-8111-111111111111';
-  const row = {dataset: {fnId: id}, querySelector: () => ({textContent: 'same-name'}), hasAttribute: () => false};
+  const row = {closest: () => null, dataset: {fnId: id}, querySelector: () => ({textContent: 'same-name'}), hasAttribute: () => false};
   let painted = 'old-root';
   let reads = 0;
-  const world = {URL, location: {href: 'http://editor/?branch=owned'},
-    graphData: {fns: [{id, name: 'same-name'}]}, selectedFnId: 'previous-selection',
-    document: {querySelectorAll: () => [row], querySelector: selector => {
+  const busy = {closest: selector => selector === '[inert]' ? {} : null, dataset: {fnId: 'stale'}};
+  const world = {URL, process: {env: {}}, location: {href: 'http://editor/?branch=owned'},
+    graphData: {fns: [{id: 'stale', name: 'same-name'}, {id, name: 'same-name'}]}, selectedFnId: 'previous-selection',
+    document: {querySelectorAll: () => [busy, row], querySelector: selector => {
       if (!selector.includes(id)) return null;
       reads++;
       return painted === id ? {} : null;

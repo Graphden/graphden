@@ -517,6 +517,8 @@ function tourProgress(page) {
 // sometimes short — the next assertion then read the PREVIOUS step, which is
 // exactly the class of "e2e flake" that costs a whole gate run.
 async function clickTourAdvance(page, label, timeoutMs) {
+  // Consecutive reading steps may advance before the next audit sample.
+  await settleTourRing(page);
   const before = await tourProgress(page);
   if (!(await clickTourButton(page, label))) return false;
   await page.waitForFunction((prev) => {

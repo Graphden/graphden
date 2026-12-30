@@ -226,12 +226,14 @@ wait_for_server() {
   done
 }
 
+# Use the same bounded sidebar read as waitForServerHealthy. The full graph
+# index is sampled separately by graph_counts for leak detection.
 # 200 from a REAL compiled-path read, bounded. Used by wait_for_server and by
 # the retry diagnostic triage below.
 probe_compiled_path() {
-  curl -fsS -o /dev/null --max-time 5 \
+  curl -fsS -o /dev/null --max-time 15 \
        -H "Authorization: Bearer ${AUTH_TOKEN:-}" \
-       "$URL/api/graph/entities?scope=index" 2>/dev/null
+       "$URL/api/graph/entities?scope=tree" 2>/dev/null
 }
 
 # --- instrumentation --------------------------------------------------------

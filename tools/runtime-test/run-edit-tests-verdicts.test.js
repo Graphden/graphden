@@ -88,11 +88,11 @@ function runSuite(tests, env = {}, phases = [{}]) {
   stub('date', 'cat "$STUB_STATE/clock" 2>/dev/null || echo 100\n');
   if (env.STUB_RESTART) fs.writeFileSync(path.join(state, 'rebuilds'), '2');
   stub('docker', 'exit 1\n');
-  // The probe is the `-o /dev/null --max-time 5 …scope=index` call; a stub
+  // The probe is the `-o /dev/null --max-time 15 …scope=tree` call; a stub
   // test failing with `envfail` kills it for exactly one call.
   stub('curl', `out=""; url=""; probe=0
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; --max-time|-H) shift ;; http*) url="$1" ;; esac; shift; done
-case "$url" in *scope=index*) [ "$out" = /dev/null ] && probe=1 ;; esac
+case "$url" in *scope=tree*) [ "$out" = /dev/null ] && probe=1 ;; esac
 if [ "$probe" = 1 ] && [ -e "$STUB_STATE/probe-dead-once" ]; then rm -f "$STUB_STATE/probe-dead-once"; exit 22; fi
 case "$url" in
   *scope=index*) rows=$(cat "$STUB_STATE/graph-rows" 2>/dev/null || echo 0); body=$(printf '{"fns":[%s],"namespaces":[]}' "$(seq -s, 1 "$rows" 2>/dev/null)") ;;

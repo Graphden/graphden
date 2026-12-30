@@ -66,7 +66,7 @@
         (is (thrown? clojure.lang.ExceptionInfo
               (structured/verify-skipped-definitions! *ctx* (:storage *ctx*)
                                                       (conj fns (assoc-in handler [:installed :id] (random-uuid))))))))
-    (is (not-any? #(and (or (:parent %) (:parents %)) (contains? % :args)) fns))))
+    (is (not-any? #(contains? % :args) fns))))
 
 
 (deftest export-graph-bundle-shape

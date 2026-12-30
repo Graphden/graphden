@@ -38,7 +38,7 @@
   (let [shape [:fn {} [:list [:map :text :int]] #{:db} [:execution-var 'E]]
         rows (parse/parse-module
                [{:name :callback-source :namespace "wire"
-                 :args {:callback {:type shape}} :return-type :int}])
+                 :input {:callback {:type shape}} :return-type :int}])
         type-row (first (filter #(= shape (:constraint %)) rows))
         saved (update type-row :constraint persisted-constraint)
         slot (first (filter #(= :slot (:kind %)) rows))
@@ -68,7 +68,7 @@
           shape [[:map :keyword [:fn {} :int #{:db} execution]]
                  [:list [:fn {} :int :any execution]]
                  [:list [:map :keyword [:fn {} :int #{} execution]]]]]
-    (let [source [{:name :contracts :namespace "wire" :args {:handlers {:type shape}}}]
+    (let [source [{:name :contracts :namespace "wire" :input {:handlers {:type shape}} :return-type :any}]
           rows (parse/parse-module source)
           saved (mapv #(cond-> % (:constraint %) (update :constraint persisted-constraint)) rows)
           exported (export/records->fn-defs saved)

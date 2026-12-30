@@ -121,30 +121,25 @@
   (id->type-ref (:type-fn-id slot) ctx))
 
 
-(defn- arg-spec
-  "Surface form for a declared slot (base-fn arg or record field): a
-   bare type keyword when `required` is the default (true) and there is
-   no description, else the explicit `{:type T :required B :description
-   D}` map. Mirrors `emit-composite-records`' defaults so the round-trip
-   is exact."
-  [slot ctx]
-  (let [t (declared-type slot ctx)
-        req (:required slot)
-        desc (:description slot)]
-    (if (and (not= req false) (nil? desc))
+(defn- field-spec
+  "Keep bare record fields for exact structural type identities. Native
+   inputs use explicit specs so a composite type cannot look like options."
+  [{:keys [required description] :as slot} ctx native?]
+  (let [t (declared-type slot ctx)]
+    (if (and (not native?) (not= required false) (nil? description))
       t
       (cond-> {:type t}
-        (false? req) (assoc :required false)
-        (some? desc)  (assoc :description desc)))))
+        (false? required) (assoc :required false)
+        (some? description) (assoc :description description)))))
 
 
 (defn- record-shape
-  "`{field-name arg-spec …}` array-map for a record-type / base-fn's
-   own slots, in position order."
-  [fn-id ctx]
-  (apply array-map
-         (mapcat (fn [s] [(keyword (:name s)) (arg-spec s ctx)])
-                 (slots-of fn-id ctx))))
+  "Fields in the declaration's position order."
+  [row ctx]
+  (let [native? (some? (:return-type-fn-id row))]
+    (apply array-map
+           (mapcat (fn [s] [(keyword (:name s)) (field-spec s ctx native?)])
+                   (slots-of (:id row) ctx)))))
 
 
 (defn- export-type-row
@@ -183,15 +178,13 @@
                   [(nth c 1 {}) (nth c 2 nil)]
                   (vec (rest c)))}
 
-      ;; base-fn: has a return-type-fn-id (type-rows never do). Args from slots.
       (:return-type-fn-id fnr)
-      (cond-> {:args (record-shape (:id fnr) ctx)}
-        (:return-type-fn-id fnr)
-        (assoc :return-type (id->type-ref (:return-type-fn-id fnr) ctx)))
+      {:input (record-shape fnr ctx)
+       :return-type (id->type-ref (:return-type-fn-id fnr) ctx)}
 
       ;; record-type: own slots, no markers
       (seq (slots-of (:id fnr) ctx))
-      {:type (record-shape (:id fnr) ctx)}
+      {:type (record-shape fnr ctx)}
 
       :else {})))
 
@@ -209,7 +202,7 @@
       ;; export); `[]` = pinned purity, a present key that must
       ;; round-trip — gate on `some?`, not `seq`.
       (some? (:expects-effects fnr))
-      (assoc :expects-effects (mapv keyword (:expects-effects fnr)))
+      (assoc :expects-effects (into (if (:input body) #{} []) (map keyword) (:expects-effects fnr)))
       (some? (:lambda-params fnr))
       (assoc :lambda-params (mapv keyword (:lambda-params fnr)))
       (contains? fnr :branch-local?)

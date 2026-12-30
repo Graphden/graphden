@@ -3,6 +3,7 @@
     [clojure.edn :as edn]
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing]]
+    [graphden.input.native-declaration :as native]
     [graphden.packages.export :as export]
     [graphden.packages.records :as records]
     [graphden.packages.records.parse :as parse]
@@ -49,18 +50,29 @@
 
 (deftest inline-set-domains-retain-their-record-identities
   (doseq [shape [[:set :text] [:union :null [:set :keyword]] [:tuple :int [:set :text]]]]
-    (let [defs [{:name :unique :namespace "ex" :args {:xs shape} :return-type shape}]
+    (let [defs [{:name :unique :namespace "ex" :input {:xs {:type shape}} :return-type shape}]
           exported (first (export/records->fn-defs (parse/parse-module defs)))]
+      (is (native/module? {:namespace "ex" :input-format 2 :fns [(dissoc exported :namespace)]}))
       (is (= shape (:return-type exported)))
       (is (roundtrips-exactly? defs) (pr-str (diff-report defs))))))
 
 
+(deftest native-export-preserves-optional-fields-and-explicit-purity
+  (let [definition {:name :lookup :namespace "example" :return-type :text :expects-effects #{}
+                    :input {:options {:type {:tag :text} :required false :description "Search options"}}}
+        rows (parse/parse-module [definition])
+        exported (export/records->fn-defs rows)]
+    (is (= [definition] exported))
+    (is (native/module? {:namespace "example" :input-format 2 :fns [(dissoc (first exported) :namespace)]}))
+    (is (= (norm rows) (norm (parse/parse-module exported))))))
+
+
 (deftest stored-field-type-survives-without-parser-metadata
   (let [shape '[:union :null [:map a :any] [:list :any] [:set :any]]
-        defs [{:name :custom-read :namespace "example" :args {:coll shape} :return-type :any}]
+        defs [{:name :custom-read :namespace "example" :input {:coll {:type shape}} :return-type :any}]
         rows (parse/parse-module defs)]
-    (is (= shape (get-in (export/records->fn-defs rows) [0 :args :coll])))
-    (is (= shape (get-in (export/records->fn-defs (mapv #(with-meta % nil) rows)) [0 :args :coll])))
+    (is (= shape (get-in (export/records->fn-defs rows) [0 :input :coll :type])))
+    (is (= shape (get-in (export/records->fn-defs (mapv #(with-meta % nil) rows)) [0 :input :coll :type])))
     (is (roundtrips-exactly? defs) (pr-str (diff-report defs)))))
 
 

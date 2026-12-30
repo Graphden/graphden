@@ -89,3 +89,54 @@
       (is (every? #(and (= 2 (count (:target-path %))) (= field (peek (:target-path %)))) links)))
     (is (true? (pin/in-use? storage #{target})))
     (is (= #{visible hidden} (last @reads)))))
+
+
+(deftest incoming-counts-use-two-batches-and-respect-visibility
+  (let [[visible hidden resolver unrelated target other contract] (repeatedly 7 random-uuid)
+        targets [target other]
+        reads (atom [])
+        unexpected #(throw (ex-info "Unexpected storage access" {:method %}))
+        storage (reify
+                  sp/StorageCRUD
+                  (create-entity [_ _ _] (unexpected :create-entity))
+
+                  (read-entity [_ _ _] (unexpected :read-entity))
+
+                  (update-entity [_ _ _ _] (unexpected :update-entity))
+
+                  (delete-entity [_ _ _] (unexpected :delete-entity))
+
+                  (query-entities [_ _ _ _] (unexpected :query-entities))
+
+                  (query-latest-per-group [_ _ _ _] (unexpected :query-latest-per-group))
+
+                  (query-entities
+                    [_ entity where]
+                    (is (= :input-binding entity))
+                    (swap! reads conj where)
+                    (case (ffirst where)
+                      :ref-fn-id [{:fn-id visible} {:fn-id hidden}]
+                      :resolver-fn-id [{:fn-id resolver}]))
+
+
+                  sp/StorageBoundedQuery
+
+                  (query-identity-candidates [_ _ _ _ _] (unexpected :query-identity-candidates))
+
+                  (query-bounded-entities
+                    [_ _ where _]
+                    (is (= #{visible resolver} (set (:fn-id where))))
+                    [{:fn-id visible :target-path [] :ref-fn-id target}
+                     {:fn-id resolver :target-path [] :resolver-fn-id other}]))
+        snapshot {:fns (into [{:id target} {:id other}]
+                             (map #(hash-map :id % :input-type-fn-id contract))
+                             [visible hidden resolver unrelated])}
+        graph (types/usage-graph {:storage storage} #(listing/strip-impl-of % #{hidden}) snapshot {:count-targets targets})]
+    (is (empty? @reads))
+    (is (= #{[visible target] [resolver other]}
+           (into #{} (comp (filter #(#{:ref-of :resolver-of} (:kind %)))
+                           (map (juxt :fn-id :target-id)))
+                 (types/usage-edges graph))))
+    (is (= [{:ref-fn-id targets} {:resolver-fn-id targets}] @reads))
+    (is (= #{} (view/incoming-owners storage #{visible} [])))
+    (is (= 2 (count @reads)))))

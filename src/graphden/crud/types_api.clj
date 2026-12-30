@@ -699,17 +699,25 @@
    read structured links for owners whose implementation survived. Neither
    the probes nor the links enter the shared graph cache. Explorer filters
    only force this request-local projection for uses and unused queries."
-  [ctx conceal snapshot]
-  (let [probes (for [{:keys [id input-type-fn-id]} (:fns snapshot)
-                     :when input-type-fn-id]
-                 {:fn-id id ::probe true})
-        graph (conceal (cond-> snapshot (seq probes) (update :input-bindings into probes)))]
-    (if (seq probes)
-      (let [owners (into #{} (comp (filter ::probe) (map :fn-id)) (:input-bindings graph))
-            links (delay (input-view/reference-bindings (request/require-storage ctx) owners))]
-        (assoc graph :input-bindings (filterv (complement ::probe) (:input-bindings graph))
-               ::input-links links))
-      graph)))
+  ([ctx conceal snapshot]
+   (usage-graph ctx conceal snapshot nil))
+  ([ctx conceal snapshot {:keys [count-targets closure]}]
+   (let [probes (for [{:keys [id input-type-fn-id]} (:fns snapshot)
+                      :when input-type-fn-id]
+                  {:fn-id id ::probe true})
+         graph (conceal (cond-> snapshot (seq probes) (update :input-bindings into probes)))]
+     (if (seq probes)
+       (let [owners (into #{} (comp (filter ::probe) (map :fn-id)) (:input-bindings graph))
+             links (delay
+                     (let [storage (request/require-storage ctx)]
+                       (input-view/reference-bindings storage
+                                                      (cond
+                                                        closure (into #{} (filter owners) closure)
+                                                        count-targets (input-view/incoming-owners storage owners count-targets)
+                                                        :else owners))))]
+         (assoc graph :input-bindings (filterv (complement ::probe) (:input-bindings graph))
+                ::input-links links))
+       graph))))
 
 
 (defn usage-edges

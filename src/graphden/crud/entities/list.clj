@@ -622,16 +622,8 @@
    type-fn-ids, plus the rows they own — annotated with whole-graph
    reverse-ref counts (the graph-view delete/edit gate reads them off
    the fn row) and `:type-error-count` where diagnostics exist."
-  [{:keys [base roled-fns rev-index diag-counts namespaces]} root-id]
-  (let [roled-by-id (into {} (map (juxt :id identity)) @roled-fns)
-        sub (visible-subtree base root-id)
-        sub-roled-fns (mapv (fn [f]
-                              (let [row (with-ref-counts @rev-index
-                                          (or (get roled-by-id (:id f)) f))
-                                    errs (get @diag-counts (:id row) 0)]
-                                (cond-> row
-                                  (pos? errs) (assoc :type-error-count errs))))
-                            (:fns sub))
+  [{:keys [role-of namespaces]} sub rev]
+  (let [sub-roled-fns (mapv (comp (partial with-ref-counts rev) role-of) (:fns sub))
         ;; Include each fn's namespace AND its parent chain so
         ;; the sidebar can render the full path (e.g. `web.crud
         ;; .branches` needs `web` + `web.crud` + `web.crud
@@ -704,7 +696,6 @@
                                     ((juxt :id :name :namespace-id :description) %)) rows)
                :paths (if namespaces? (ns-path/path-map (:namespaces visible)) {})
                :limit limit}
-        rev @rev-index
         _ @rich-snapshot
         _ @diag-counts
         selected (select-facts facts)
@@ -716,7 +707,13 @@
                    (every? #(contains? by-id %) ids))
       (throw (ex-info "Invalid graph selection"
                       {:type :crud/invalid-graph-selection})))
-    (let [projected (mapv (comp (partial light-fn-row rev) role-of by-id) ids)]
+    ;; Reverse counts need incoming references only for returned rows.
+    ;; Keep the full projection for unbounded namespace listings.
+    (let [rev (cond
+                (empty? ids) {}
+                capped? (reverse-ref-index (types-api/usage-graph ctx apply-view-impl-filter visible {:count-targets (vec ids)}))
+                :else @rev-index)
+          projected (mapv (comp (partial light-fn-row rev) role-of by-id) ids)]
       (assoc (apply-view-impl-filter {:fns projected})
              :truncated? (:truncated? selected)))))
 
@@ -754,20 +751,36 @@
       {:graph graph})))
 
 
+(defn- subtree-projection
+  "The checked input closure bounds the outgoing read. A structural edge
+   outside that closure requires the full walk. Counts include incoming
+   references from visible callers outside the subtree in either case."
+  [ctx e graph root-id owners]
+  (let [walk (fn [usage]
+               (let [links (some-> (::types-api/input-links usage) deref)]
+                 (visible-subtree (cond-> graph (seq links) (update :input-bindings into links)) root-id)))
+        visible (delay (tctx/apply-graph-read-filter (:base e)))
+        sub (when owners
+              (walk (types-api/usage-graph ctx apply-view-impl-filter @visible {:closure owners})))
+        ids (mapv :id (:fns sub))]
+    (if (and (seq ids) (<= (count ids) *default-search-limit*)
+             (every? #(or (nil? (:input-type-fn-id %)) (owners (:id %))) (:fns sub)))
+      (list-scope-subtree e sub (reverse-ref-index
+                                  (types-api/usage-graph ctx apply-view-impl-filter @visible {:count-targets ids})))
+      (list-scope-subtree e (walk @(:usage e)) @(:rev-index e)))))
+
+
 (defn graph-subtree
   "The fn-view slice reachable from root-id, empty for an unknown root."
   [ctx root-id]
   (let [e (env ctx)
         root (some #(when (= root-id (:id %)) %) (:fns (:base e)))
-        {:keys [input links]} (when (:input-type-fn-id root)
-                                (structured-input/read-subtree-input (:storage ctx) root-id ctx (impl-visible? root)))
+        {:keys [input links owners]} (when (:input-type-fn-id root)
+                                       (structured-input/read-subtree-input (:storage ctx) root-id ctx (impl-visible? root)))
         {:keys [graph labels]} (with-visible-links (:base e) root-id links)
         ;; Traversal uses only authorized identities. Never send the backing
         ;; expressions, resolver arguments or hidden implementation rows.
-        usage @(:usage e)
-        dependencies (some-> (::types-api/input-links usage) deref)
-        graph (cond-> graph (seq dependencies) (update :input-bindings into dependencies))
-        subtree (dissoc (list-scope-subtree (assoc e :base graph) root-id) :input-bindings)]
+        subtree (dissoc (subtree-projection ctx e graph root-id owners) :input-bindings)]
     (if (and input (some #(and (= root-id (:id %)) (:input-type-fn-id %)) (:fns subtree)))
       (let [view (cond-> input
                    (and (= :unavailable (:status input)) (seq labels)) (assoc :direct-inputs labels))]

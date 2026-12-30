@@ -67,6 +67,18 @@
     (into #{} (keep :fn-id) (sp/query-entities storage :input-binding {field target}))))
 
 
+(defn incoming-owners
+  "Narrow incoming reference counts to a selected cohort. A reverse lookup
+   can remove owners, never grant access to one. Decorated source authorities
+   continue to use their normal bounded owner reads."
+  [storage owners targets]
+  (if (or (empty? owners) (empty? targets))
+    #{}
+    (if-let [refs (reference-candidates storage :ref-fn-id targets)]
+      (set/intersection owners (into refs (reference-candidates storage :resolver-fn-id targets)))
+      owners)))
+
+
 (defn reference-bindings
   "Project only graph links for the caller's already visible owners. Keep the
    branch and tenant operation of an ordinary source read. A whole-graph

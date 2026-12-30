@@ -570,7 +570,8 @@
                                                    (editor-policies ctx graph view fields))
                                         labels (when (and editor? (not editable?) (= :available (:status view)))
                                                  (mapv #(select-keys % [:path :type]) fields))]
-                                    {:links (when links? (checked-links ctx fields))
+                                    {:owners (when links? (set (keys (:fns ctx))))
+                                     :links (when links? (checked-links ctx fields))
                                      :input (cond-> view
                                               rule (assoc :return-rule rule)
                                               runnable? (assoc :run-available true)
@@ -598,11 +599,12 @@
   "Keep checked traversal links outside the client view. Only a root with
    unavailable analysis may fall back to a detached, read-only declaration."
   [storage root exec-ctx visible?]
-  (let [{:keys [input links]} (read-projection storage root true exec-ctx visible?)]
-    {:input input
-     :links (if (and visible? (= :unavailable (:status input)))
-              (direct-inputs storage root)
-              links)}))
+  (let [{:keys [input links owners]} (read-projection storage root true exec-ctx visible?)]
+    (cond-> {:input input
+             :links (if (and visible? (= :unavailable (:status input)))
+                      (direct-inputs storage root)
+                      links)}
+      owners (assoc :owners owners))))
 
 
 (defn read-input

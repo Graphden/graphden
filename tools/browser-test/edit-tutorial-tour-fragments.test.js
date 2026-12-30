@@ -8,8 +8,7 @@ const {assert, newContext, BASE} = require('./edit-test-helpers');
 const {handlerPreviewTestOptions} = require('./handler-preview-test-options');
 const {
   waitTourTitle, clickTourButton, filterAndSelect, extendViaRowActions,
-  bindPlaceholderOn, bindSeqAnchorPlaceholder, appendFnRefViaChip,
-  bindOptionalArgChip, changeTourInput, finishAndDelete, openTutorialCatalog,
+  bindTourFunction, changeTourInput, finishAndDelete, openTutorialCatalog,
 } = require('./tutorial-tour-helpers');
 
 const handler = 'tutorial-fragment-handler';
@@ -146,32 +145,29 @@ const {walkLesson30} = require('./tutorial-app-helpers');
     await closePopover(page);
 
     stage = 'server clock composition';
-    // The written lesson converts the clock to text before composing HTML.
+    // Exercise a dynamic body as well as the literal page used in the lesson.
     await filterAndSelect(page, 'to-str', 'to-str');
     await extendViaRowActions(page, clockText, 'to-str');
     await filterAndSelect(page, clockText, clockText);
-    createdIds.push(await selectedIdentity(page));
-    await bindPlaceholderOn(page, clockText, 'value', 'fn-ref', 'current-time-ms');
-    await filterAndSelect(page, 'str-join', 'str-join');
-    await extendViaRowActions(page, clockBody, 'str-join');
+    const clockTextId = await selectedIdentity(page);
+    createdIds.push(clockTextId);
+    await bindTourFunction(page, clockText, 'value', 'current-time-ms', {qualified: 'core.system.current-time-ms'});
+    await filterAndSelect(page, 'str-replace', 'str-replace');
+    await extendViaRowActions(page, clockBody, 'str-replace');
     await filterAndSelect(page, clockBody, clockBody);
-    createdIds.push(await selectedIdentity(page));
-    // An HTTP response graph may leave only :request free, even when
-    // another slot has an optional default in ordinary execution.
-    await bindOptionalArgChip(page, 'separator', '');
+    const clockBodyId = await selectedIdentity(page);
+    createdIds.push(clockBodyId);
+    const marker = '{{timestamp}}';
+    await changeTourInput(page, clockBody, 'string', 'Bind', prefix + marker + suffix);
     await filterAndSelect(page, clockBody, clockBody);
-    await bindSeqAnchorPlaceholder(page, prefix);
-    // Every append reloads the selected subgraph asynchronously. Resolve
-    // that same owned body again before opening its next list-tail picker.
+    await changeTourInput(page, clockBody, 'match', 'Bind', marker);
     await filterAndSelect(page, clockBody, clockBody);
-    await appendFnRefViaChip(page, 'coll', clockText);
-    await filterAndSelect(page, clockBody, clockBody);
-    await bindSeqAnchorPlaceholder(page, suffix);
+    await bindTourFunction(page, clockBody, 'replacement', clockText, {selectedId: clockTextId});
     await filterAndSelect(page, 'html-ok-response', 'html-ok-response');
     await extendViaRowActions(page, clockHandler, 'html-ok-response');
     await filterAndSelect(page, clockHandler, clockHandler);
     createdIds.push(await selectedIdentity(page));
-    await bindPlaceholderOn(page, clockHandler, 'body', 'fn-ref', clockBody);
+    await bindTourFunction(page, clockHandler, 'body', clockBody, {selectedId: clockBodyId});
     await mint(page, clockHandler);
     clockPage = await openPreview(page);
     const firstClock = await clockPage.locator('#out #fragment').textContent();

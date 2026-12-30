@@ -679,8 +679,8 @@ async function runSavedInputs(page, owner, expected, args = {}) {
 }
 
 
-async function bindTourFunction(page, owner, field, target, {qualified} = {}) {
-  const id = qualified ? null : await page.evaluate(name => _tourState.created.find(
+async function bindTourFunction(page, owner, field, target, {qualified, selectedId} = {}) {
+  const id = qualified ? null : selectedId ?? await page.evaluate(name => _tourState.created.find(
     row => row.type === 'fn' && row.name === name && row.receipt !== 'removed')?.id, target);
   if (!qualified) assert(id, 'lesson owns ' + target);
   const card = page.locator('.node-overlay[data-fn-name="' + owner + '"]');

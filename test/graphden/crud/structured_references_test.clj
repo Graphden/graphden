@@ -182,3 +182,26 @@
       #(do
          (is (= (zipmap ids (repeat [])) (view/bindings-by-owner nil ids (constantly nil))))
          (is (= [4 2 2] @calls))))))
+
+
+(deftest negative-incoming-lookups-avoid-reading-unrelated-function-bodies
+  (let [[owner target contract] (repeatedly 3 random-uuid)
+        reads (atom [])
+        probes (atom [])
+        snapshot {:fns [{:id owner :input-type-fn-id contract} {:id target}]}
+        ctx {:storage :test}
+        graph #(types/usage-graph ctx identity snapshot)]
+    (with-redefs [view/reference-bindings (fn [_ owners]
+                                            (swap! reads conj owners)
+                                            [{:fn-id owner :type-override-fn-id target}])]
+      (with-redefs [view/reference-candidates (fn [_ field id]
+                                                (is (= id target))
+                                                (swap! probes conj field)
+                                                #{})]
+        (is (empty? (filter #(= target (:target-id %)) (#'types/target-usage-edges ctx (graph) target))))
+        (is (= [:ref-fn-id :resolver-fn-id :type-override-fn-id] @probes))
+        (is (empty? @reads)))
+      (doseq [result [nil #{owner}]]
+        (with-redefs [view/reference-candidates (fn [_ field _] (if (= field :type-override-fn-id) result #{}))]
+          (is (some #(= :binding-of (:kind %)) (#'types/target-usage-edges ctx (graph) target)))))
+      (is (= [#{owner} #{owner}] @reads)))))

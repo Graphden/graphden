@@ -750,6 +750,22 @@
         []))))
 
 
+(defn- target-usage-edges
+  "A path from any other root needs a final incoming edge. When the snapshot
+   and every reverse lookup exclude that edge, no owner bodies are needed.
+   A nil candidate set means the authority requires normal authorized reads."
+  [ctx graph target]
+  (let [structural (refs/edges graph)]
+    (if (or (not (::input-links graph))
+            (and (not-any? #(= target (:target-id %)) structural)
+                 (every? (fn [field]
+                           (let [ids (input-view/reference-candidates (request/require-storage ctx) field target)]
+                             (and (some? ids) (empty? ids))))
+                         [:ref-fn-id :resolver-fn-id :type-override-fn-id])))
+      structural
+      (usage-edges graph))))
+
+
 (defn types-usages-facts
   "One concealed snapshot for graph-side incoming-link selection and summaries.
    Shared edge/constraint walks and shortest-path computation stay native.
@@ -761,10 +777,10 @@
         target-id (:target-id parsed)
         target-name (:name (get fn-by-id target-id))
         paths (ns-path/path-map (:namespaces graph))
-        links (usage-edges graph)
+        visible? (contains? fn-by-id target-id)
+        links (if visible? (target-usage-edges ctx graph target-id) [])
         roots (reachability-roots parsed ctx fn-by-id)
         reachability (reachability-facts parsed graph links roots)
-        visible? (contains? fn-by-id target-id)
         incoming (if visible?
                    (into [] (comp (filter #(= target-id (:target-id %))) (map usage-link-facts)) links)
                    [])

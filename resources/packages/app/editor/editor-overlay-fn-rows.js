@@ -340,7 +340,11 @@ function renderMiRow(line, levelInfo, idx, ctx) {
 // click target. Cascades expansion to `groupMaxDepth` so empty grouped
 // followers expand together.
 function fnRowChrome(isRoot, entity) {
-  const run = !!(isRoot && entity && typeof isAuthenticated === 'function' && isAuthenticated());
+  const descriptor = isRoot && entity ? window.gdStructuredInputFor?.(entity.id) : null;
+  const runnable = descriptor?.status === 'available' && descriptor.kind === 'input-record'
+    && (descriptor['run-available'] === true || descriptor['run-reference-paths']?.length > 0);
+  const run = !!(isRoot && entity && typeof isAuthenticated === 'function' && isAuthenticated()
+    && (runnable || (!descriptor && !entity['input-type-fn-id'])));
   const runLabel = '▶ Run';
   const runWidth = run ? Math.ceil(measureCanvasText(runLabel, '11px "SF Mono", Monaco, monospace')) + 12 : 0;
   const icon = typeof overlayCssWidth === 'function' ? overlayCssWidth('--icon-size', 15) : 15;

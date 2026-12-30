@@ -79,6 +79,18 @@ for (const options of [{}, {signedIn: false}, {isNavRoot: false}, {depth: 1}, {k
     assert.equal(f.calls[0][1], run, 'Inspector execution popover anchors to Run');
   }
 }
+for (const [descriptor, expected] of [
+  [null, false], [{status: 'unavailable'}, false],
+  [{status: 'available', kind: 'input-record'}, false],
+  [{status: 'available', kind: 'input-record', 'run-available': true}, true],
+  [{status: 'available', kind: 'input-record', 'run-reference-paths': [['callback']]}, true],
+]) {
+  const f = fixture(), line = element();
+  f.entity['input-type-fn-id'] = 'descriptor';
+  f.context.window.gdStructuredInputFor = id => id === f.entity.id ? descriptor : null;
+  f.context.renderSingleFnRow(line, f.level, f.ctx);
+  assert.equal(line.children.some(child => child.className === 'fn-run-trigger'), expected, JSON.stringify(descriptor));
+}
 console.log('overlay fn Run trigger: MI rendering and selected-root dispatch passed');
 
 // The sizing contract must reserve the same actual chrome as the rendered row.

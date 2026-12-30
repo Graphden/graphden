@@ -319,9 +319,15 @@ const finishedOn = (id, extra) => {
     const w = makeWorld({state: finishedOn('01', {created}), failedItems});
     await w.ctx._tourEnd();
     w.btn('Start 02 · Slots').click();
+    assert(w.btn('Delete them').disabled && w.btn('Keep & close').disabled,
+      'all exits pause while the ledger is in use');
+    w.btn('Delete them').click();
+    w.btn('Keep & close').click();
     await new Promise((r) => setTimeout(r, 0));
     assert(!w.calls.includes('startIsolated 02'), 'refused cleanup does not start another lesson');
-    assert(w.btn('Delete them'), 'the cleanup action remains available for retry');
+    assert(w.calls.filter(c => c === 'deleteCreated greet').length === 1,
+      'competing clicks do not submit another cleanup');
+    assert(!w.btn('Delete them').disabled, 'the cleanup action becomes available for retry');
     assert(vm.runInContext('_tourState.created.length', w.ctx) === 1,
       'the session retains the original cleanup ledger');
     failedItems.length = 0;

@@ -365,6 +365,9 @@ async function installSpotlightAudit(page) {
           return;
         }
         window.__gdTourAuditKey = key;
+        // Retain every diagnostic sample, but let the driver advance only
+        // after a person could interact with the highlighted control.
+        window.__gdTourAuditReady = !eff || (!busy && reachable && lit);
         let under = null;
         if (sr) {
           const hits = document.elementsFromPoint(sr[0] + sr[2] / 2, sr[1] + sr[3] / 2)
@@ -464,7 +467,7 @@ async function settleTourRing(page, timeoutMs) {
     const lesson = (typeof _tourLesson === 'function') ? _tourLesson() : null;
     const recorded = window.__gdTourAuditKey || '';
     return recorded.startsWith([lesson?.id, step.title, eff, _tourState.step].join('|') + '|')
-      && (!eff || recorded.endsWith('|1'));
+      && window.__gdTourAuditReady === true;
   }, null, {timeout: timeoutMs || 5000, polling: 50}).catch(() => {});
 }
 

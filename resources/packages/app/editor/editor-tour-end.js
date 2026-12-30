@@ -289,8 +289,26 @@ function _tourDialog({ title, body, primary, quiet, next }) {
   // `primary` is optional: a card whose real action is "read the next lesson"
   // has no decision to make here, and dressing its Close up as the answer
   // would say otherwise.
-  if (primary) foot.appendChild(_tourBtn(primary[0], 'gd-tour-btn-primary', primary[1]));
-  if (quiet) foot.appendChild(_tourBtn(quiet[0], 'gd-tour-btn-quiet', quiet[1]));
+  // Every exit shares the same receipts. A second choice while deletion is
+  // pending could discard the ledger or submit the same deletes twice.
+  const choices = [];
+  function choice(label, cls, action) {
+    const button = _tourBtn(label, cls, async () => {
+      if (button.disabled) return;
+      for (const item of choices) item.disabled = true;
+      foot.setAttribute('aria-busy', 'true');
+      try {
+        await action();
+      } finally {
+        foot.removeAttribute('aria-busy');
+        for (const item of choices) item.disabled = false;
+      }
+    });
+    choices.push(button);
+    return button;
+  }
+  if (primary) foot.appendChild(choice(primary[0], 'gd-tour-btn-primary', primary[1]));
+  if (quiet) foot.appendChild(choice(quiet[0], 'gd-tour-btn-quiet', quiet[1]));
   pop.appendChild(titleEl);
   pop.appendChild(bodyEl);
   pop.appendChild(foot);
@@ -302,7 +320,7 @@ function _tourDialog({ title, body, primary, quiet, next }) {
     const box = view.next;
     const note = box.querySelector('.gd-tour-next-note');
     for (const [text, cls, onClick] of next.actions) {
-      box.insertBefore(_tourBtn(text, cls, onClick), note);
+      box.insertBefore(choice(text, cls, onClick), note);
     }
     pop.appendChild(box);
   }

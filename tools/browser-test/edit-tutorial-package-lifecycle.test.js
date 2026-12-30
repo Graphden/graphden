@@ -16,13 +16,13 @@ async function publish(page, version) {
     .click();
   await page.fill('#gd-nspub-name', 'tutorial-greet');
   await page.fill('#gd-nspub-version', version);
-  await page.locator('#gd-nspub-go').dispatchEvent('click');
+  await page.locator('#gd-nspub-go').click();
   await waitTourTitle(page, 'Close the publish form', 120000);
   await page.getByRole('button', {name: 'Close publish form', exact: true}).click();
 }
 
 async function openPackages(page) {
-  await page.locator('#gd-pkg-chip').dispatchEvent('click');
+  await page.locator('#gd-pkg-chip').click();
   await page.waitForSelector('[data-packages-panel]', {timeout: 30000});
 }
 
@@ -36,16 +36,16 @@ async function movePin(page, version) {
   const form = page.locator('.packages-update-form')
     .filter({has: page.locator('input[name="name"][value="tutorial-greet"]')});
   await form.locator('.packages-version-input').fill(version);
-  await form.locator('.packages-update-btn').dispatchEvent('click');
+  await form.locator('.packages-update-btn').click();
   await closePackages(page);
 }
 
 async function runWelcome(page) {
   await filterAndSelect(page, 'tutorial-shop.welcome', 'welcome');
   await page.locator('.node-overlay[data-fn-name="welcome"] '
-    + '.ancestor-line[data-level="0"] .fn-run-trigger').dispatchEvent('click');
+    + '.ancestor-line[data-level="0"] .fn-run-trigger').click();
   await page.waitForSelector('.execute-popover.visible .execute-run-btn', {timeout: 30000});
-  await page.locator('.execute-popover.visible .execute-run-btn').dispatchEvent('click');
+  await page.locator('.execute-popover.visible .execute-run-btn').click();
 }
 
 async function ledger(page) {
@@ -58,7 +58,7 @@ async function ledger(page) {
   page.on('pageerror', error => errors.push(error.message));
   page.on('dialog', dialog => { void dialog.accept(); });
   let owned = [];
-  let finished = false;
+  let cleanupStarted = false;
   try {
     const branchRows = await api(page, 'GET', '/api/branches');
     const branches = Array.isArray(branchRows) ? branchRows : branchRows.branches;
@@ -73,7 +73,7 @@ async function ledger(page) {
 
     await page.goto(BASE + '/?branch=main');
     await openTutorialCatalog(page);
-    await page.locator('[data-lesson-id="41"] .gd-tour-btn-primary').dispatchEvent('click');
+    await page.locator('[data-lesson-id="41"] .gd-tour-btn-primary').click();
     await waitTourTitle(page, 'Author and consumer', 150000);
     assert(await clickTourButton(page, 'Next'), 'start the author/consumer loop');
     await waitTourTitle(page, 'Create the author branch');
@@ -94,9 +94,10 @@ async function ledger(page) {
     await createBranchViaChip(page, 'tutorial-site');
     await waitTourTitle(page, 'Install 1.0.0');
     await openPackages(page);
-    await page.locator('[data-packages-panel] details').evaluate(element => { element.open = true; });
+    const closed = page.locator('[data-packages-panel] details:not([open])');
+    if (await closed.count()) await closed.locator('summary').click();
     await page.locator('[hx-post="/api/packages/panel-install?name=tutorial-greet&version=1.0.0"]')
-      .dispatchEvent('click');
+      .click();
     await closePackages(page);
     await waitTourTitle(page, 'Create tutorial-shop');
     await createRootNamespace(page, 'tutorial-shop');
@@ -121,7 +122,7 @@ async function ledger(page) {
     await waitTourTitle(page, 'Set the source to 2');
     await changeTourInput(page, 'greet', 'string', 'Edit', '2');
     await waitTourTitle(page, 'Show the source namespace');
-    await page.locator('#search-clear').dispatchEvent('click');
+    await page.locator('#search-clear').click();
     await waitTourTitle(page, 'Publish 1.0.1');
     await publish(page, '1.0.1');
     await waitTourTitle(page, 'Back to the consumer');
@@ -153,8 +154,10 @@ async function ledger(page) {
     await switchBranchViaChip(page, 'main');
     await waitTourTitle(page, 'That is the version loop');
     await page.screenshot({path: '/tmp/tutorial-package-lifecycle.png'});
-    await finishAndDelete(page);
-    finished = true;
+    // Two branches and their package installs are removed sequentially.
+    // Never re-enter the cleanup dialog while those requests are in flight.
+    cleanupStarted = true;
+    await finishAndDelete(page, 120000);
     const after = await api(page, 'GET', '/api/branches');
     const afterRows = Array.isArray(after) ? after : after.branches;
     assert(!afterRows.some(row => owned.some(entry => entry.type === 'branch' && entry.id === row.id)),
@@ -174,7 +177,7 @@ async function ledger(page) {
     console.error('Tour:', await tourWhere(page).catch(() => 'unavailable'));
     await page.screenshot({path: '/tmp/tutorial-package-lifecycle-fail.png'}).catch(() => {});
   } finally {
-    if (!finished) {
+    if (!cleanupStarted) {
       // Reuse production cleanup on its saved principal/branch/UUID ledger.
       // Unknown replies remain visible in Lessons; never synthesize ownership.
       const saved = await ledger(page).catch(() => owned);
@@ -185,7 +188,7 @@ async function ledger(page) {
           // The cleanup title and buttons render asynchronously. Reuse the
           // success-path wait through confirmed deletion, not a visibility
           // snapshot that can close the browser before cleanup even starts.
-          await finishAndDelete(page, 20000, {alreadyFinished: true});
+          await finishAndDelete(page, 120000, {alreadyFinished: true});
         } catch (cleanupError) {
           console.error('Exact receipt cleanup did not finish:', cleanupError.message);
         }

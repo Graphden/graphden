@@ -140,3 +140,45 @@
     (is (= [{:ref-fn-id targets} {:resolver-fn-id targets}] @reads))
     (is (= #{} (view/incoming-owners storage #{visible} [])))
     (is (= 2 (count @reads)))))
+
+
+(deftest visible-view-clauses-are-read-in-authorized-batches
+  (let [ids (vec (repeatedly 100 random-uuid))
+        owner (first ids)
+        binding {:id (random-uuid) :fn-id owner :scope-path [] :target-path [(random-uuid)]
+                 :expression-kind "value" :value-present true :value 1}
+        reads (atom [])
+        authorized (atom #{})]
+    (with-redefs-fn
+      {#'view/exact-rows (fn [_ entity requested]
+                           (is (= entity :fn))
+                           (into {} (map (fn [id] [id {:id id}])) requested))
+       #'view/owned-rows (fn [_ entity owners limit]
+                           (is (= entity :input-binding))
+                           (is (= @authorized owners))
+                           (swap! reads conj owners)
+                           [[binding] (dec limit)])}
+      #(let [result (view/bindings-by-owner nil (conj ids owner)
+                                            (fn [{:keys [id]}] (swap! authorized conj id) nil))]
+         (is (= [(set ids)] @reads))
+         (is (= (set ids) (set (keys result))))
+         (is (= [1] (mapv :value (get result owner))))
+         (is (= [] (get result (second ids))))
+         (is (thrown? clojure.lang.ExceptionInfo
+               (view/bindings-by-owner nil ids (fn [_] :denied))))
+         (is (= 1 (count @reads)))))))
+
+
+(deftest view-read-splits-only-on-the-candidate-budget
+  (let [ids (vec (repeatedly 4 random-uuid))
+        calls (atom [])]
+    (with-redefs-fn
+      {#'view/exact-rows (fn [_ _ requested] (zipmap requested (repeat {})))
+       #'view/owned-rows (fn [_ _ owners limit]
+                           (swap! calls conj (count owners))
+                           (if (> (count owners) 2)
+                             (throw (ex-info "over budget" {:type :storage-error/candidate-limit}))
+                             [[] limit]))}
+      #(do
+         (is (= (zipmap ids (repeat [])) (view/bindings-by-owner nil ids (constantly nil))))
+         (is (= [4 2 2] @calls))))))

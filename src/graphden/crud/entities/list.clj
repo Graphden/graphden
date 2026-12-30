@@ -597,23 +597,25 @@
    ship the concealed `:parent-ids`. Roles stay those of the full rows
    (a hidden composed fn still reads `:composed`, as in every other light
    scope). The same env when nothing is hidden."
-  [ctx env]
+  [env]
   (let [base (:base env)
-        seen (types-api/usage-graph ctx apply-view-impl-filter base)]
+        seen @(:usage env)]
     (if (identical? seen base)
       env
-      (let [parents-of (into {} (map (juxt :id :parent-ids)) (:fns seen))
+      (let [visible (into {} (map (juxt :id identity)) (:fns seen))
             roled (:roled-fns env)]
         (assoc env
                :base seen
-               :roled-fns (delay (mapv #(assoc % :parent-ids (get parents-of (:id %) []))
+               :roled-fns (delay (into [] (keep (fn [row]
+                                                  (when-let [source (visible (:id row))]
+                                                    (assoc row :parent-ids (:parent-ids source [])))))
                                        @roled)))))))
 
 
 (defn filter-env
   "Shared graph projections over the current viewer's visible composition."
   [ctx]
-  (concealed-list-env ctx (graph-list-env ctx (:storage ctx))))
+  (concealed-list-env (graph-list-env ctx (:storage ctx))))
 
 
 (defn- list-scope-subtree
@@ -684,6 +686,16 @@
 (def ^:private reverse-target-batch 1024)
 
 
+(defn selection-counts
+  "Reuse the full dependency walk for reachability filters. For a small
+   result without those filters, read only its incoming references."
+  [ctx {:keys [base rev-index]} ids walked?]
+  (cond
+    (empty? ids) {}
+    (or walked? (> (count ids) reverse-target-batch)) @rev-index
+    :else (reverse-ref-index (types-api/usage-graph ctx apply-view-impl-filter base {:count-targets (vec ids)}))))
+
+
 (defn project-graph-cohort
   "Run a pure data selector over one authorized snapshot, then annotate only
    its selected IDs. The callback cannot observe context, implementations,
@@ -714,11 +726,7 @@
     ;; Reverse counts need incoming references only for returned rows.
     ;; Most namespaces also fit a single reverse lookup. Use the actual
     ;; selection size here without truncating larger namespace listings.
-    (let [rev (cond
-                (empty? ids) {}
-                (<= (count ids) reverse-target-batch)
-                (reverse-ref-index (types-api/usage-graph ctx apply-view-impl-filter visible {:count-targets (vec ids)}))
-                :else @rev-index)
+    (let [rev (selection-counts ctx {:base visible :rev-index rev-index} ids false)
           projected (mapv (comp (partial light-fn-row rev) role-of by-id) ids)]
       (assoc (apply-view-impl-filter {:fns projected})
              :truncated? (:truncated? selected)))))

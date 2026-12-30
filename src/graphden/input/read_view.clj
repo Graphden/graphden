@@ -397,16 +397,47 @@
           (partition-all 128 ids)))
 
 
+(defn- binding-batch
+  [storage owners authorize!]
+  (let [[bindings remaining] (owned-rows storage :input-binding owners max-relations)]
+    (when (neg? remaining)
+      (context/reject! :stored-input-function-limit {}))
+    (when-not (every? #(contains? owners (:fn-id %)) bindings)
+      (context/reject! :invalid-owner {}))
+    (verify-rows! authorize! :input-binding owners bindings)
+    (mapv rows/normalize bindings)))
+
+
+(defn- bounded-bindings
+  "Split oversized batches without increasing the candidate allowance of any owner."
+  [storage ids authorize!]
+  (try
+    (binding-batch storage (set ids) authorize!)
+    (catch clojure.lang.ExceptionInfo error
+      (if (and (= :storage-error/candidate-limit (:type (ex-data error))) (< 1 (count ids)))
+        (let [[left right] (split-at (quot (count ids) 2) ids)]
+          (into (bounded-bindings storage left authorize!) (bounded-bindings storage right authorize!)))
+        (throw error)))))
+
+
+(defn bindings-by-owner
+  "Authorize every owner before reading its rows. Never follow reference targets."
+  [storage ids authorize!]
+  (into {}
+        (mapcat (fn [batch]
+                  (let [requested (set batch)
+                        {:keys [owners]} (authorized-source storage authorize! (exact-rows storage :fn requested))]
+                    (when-not (= owners requested)
+                      (context/reject! :input-source-interface-only {}))
+                    (let [rows (group-by :fn-id (bounded-bindings storage batch authorize!))]
+                      (map (fn [id] [id (get rows id [])]) batch)))))
+        (partition-all max-functions (distinct ids))))
+
+
 (defn owner-bindings
   "Read one checked owner's V2 rows without opening its reference targets."
   [storage owner authorize!]
-  (let [{:keys [owners]} (authorized-source storage authorize! (exact-rows storage :fn #{owner}))]
-    (when-not (contains? owners owner)
-      (context/reject! :input-source-interface-only {}))
-    (let [[bindings remaining] (owned-rows storage :input-binding owners max-relations)]
-      (when (neg? remaining) (context/reject! :stored-input-function-limit {}))
-      (verify-rows! authorize! :input-binding owners bindings)
-      (mapv rows/normalize bindings))))
+  (get (bindings-by-owner storage [owner] authorize!) owner))
 
 
 (defn collect-for-removals

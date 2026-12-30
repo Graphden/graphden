@@ -297,12 +297,17 @@
                          (if (seen id)
                            (recur (subvec queue 1) seen)
                            (recur (into (subvec queue 1) (get children-of id)) (conj seen id)))
-                         seen))]
-        (->> view-ids
-             (keep by-id)
-             (mapv (fn [f]
-                     (merge (select-keys f [:id :name :namespace-id])
-                            (decode-view indices (:id f))))))))))
+                         seen))
+            views (vec (keep by-id (disj view-ids base-id)))
+            hidden (entity-list/hidden-fn-ids views)
+            ids (remove hidden (map :id views))
+            inputs (when (seq ids)
+                     (input-view/bindings-by-owner (:storage ctx) ids (tenancy/browser-source-policy (:storage ctx))))
+            snapshot (assoc indices :read-inputs #(get inputs %))]
+        (mapv (fn [f]
+                (merge (select-keys f [:id :name :namespace-id])
+                       (decode-view snapshot (:id f))))
+              views)))))
 
 
 (defn explorer-view-facts
@@ -423,7 +428,6 @@
                                                                    (when (contains? members (:id row))
                                                                      [target true]))) users)
                                     :unused? (when unused? (empty? (get @adj (:id row))))}) rows))
-        rev @(:rev-index env)
         result (select-facts facts)
         selected (:ids result)]
     (when-not (and (map? result) (sequential? selected)
@@ -433,9 +437,10 @@
                    (every? #(contains? by-id %) selected)
                    (<= (count selected) (:total result) (count rows)))
       (throw (ex-info "Invalid view selection" {:type :crud/invalid-graph-selection})))
-    (-> (select-keys result [:total :truncated? :missing :unsupported-views])
-        (assoc :fns (mapv (comp (partial entity-list/light-fn-row rev) by-id) selected))
-        entity-list/apply-view-impl-filter)))
+    (let [rev (entity-list/selection-counts ctx env selected (realized? adj))]
+      (-> (select-keys result [:total :truncated? :missing :unsupported-views])
+          (assoc :fns (mapv (comp (partial entity-list/light-fn-row rev) by-id) selected))
+          entity-list/apply-view-impl-filter))))
 
 
 (defn view-members

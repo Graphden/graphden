@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.crud.entities.list :as listing]
     [graphden.crud.types-api :as types]
+    [graphden.input.authority :as authority]
     [graphden.input.read-view :as view]
     [graphden.packages.pin-usage :as pin]
     [graphden.storage.protocol.core :as sp]))
@@ -205,3 +206,21 @@
         (with-redefs [view/reference-candidates (fn [_ field _] (if (= field :type-override-fn-id) result #{}))]
           (is (some #(= :binding-of (:kind %)) (#'types/target-usage-edges ctx (graph) target)))))
       (is (= [#{owner} #{owner}] @reads)))))
+
+
+(deftest decorated-incoming-lookup-only-narrows-the-authorized-set
+  (let [[branch visible hidden unrelated target] (repeatedly 5 random-uuid)
+        allowed #{visible unrelated}
+        reject (fn [& _] (throw (ex-info "Unexpected source read" {})))
+        ops {:source-bindings reject :validate-candidates! reject :version-ids reject}
+        storage {:branch-id branch ::authority/operations ops}
+        narrow (fn [base id owners targets]
+                 (is (= branch id))
+                 (is (= {:operation :incoming :branch branch :owners allowed :targets [target]}
+                        (authority/current base)))
+                 (is (= [allowed [target]] [owners targets]))
+                 #{visible hidden})
+        decorated (assoc-in storage [::authority/operations :incoming-owners] narrow)]
+    (is (= allowed (view/incoming-owners storage allowed [target])))
+    (is (= #{visible} (view/incoming-owners decorated allowed [target])))
+    (is (nil? (authority/current decorated)))))

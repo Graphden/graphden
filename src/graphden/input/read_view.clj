@@ -90,14 +90,21 @@
 
 (defn incoming-owners
   "Narrow incoming reference counts to a selected cohort. A reverse lookup
-   can remove owners, never grant access to one. Decorated source authorities
-   continue to use their normal bounded owner reads."
+   can remove owners, never grant access to one. A decorated source may
+   narrow this set under the same branch and principal before the ordinary
+   bounded owner reads."
   [storage owners targets]
   (if (or (empty? owners) (empty? targets))
     #{}
-    (if-let [refs (reference-candidates storage :ref-fn-id targets)]
-      (set/intersection owners (into refs (reference-candidates storage :resolver-fn-id targets)))
-      owners)))
+    (let [base (vs/unwrap storage)
+          ops (authority/operations base)]
+      (if-let [narrow (:incoming-owners ops)]
+        (let [branch (vs/current-branch-id storage)
+              facts {:operation :incoming :owners owners :targets targets}]
+          (set/intersection owners (authority/call base branch facts #(narrow base branch owners targets))))
+        (if-let [refs (reference-candidates storage :ref-fn-id targets)]
+          (set/intersection owners (into refs (reference-candidates storage :resolver-fn-id targets)))
+          owners)))))
 
 
 (defn reference-bindings

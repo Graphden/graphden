@@ -19,6 +19,7 @@
     [graphden.test-infra.lesson-profile :as lesson]
     [graphden.test-infra.native-packages :as native-packages]
     [graphden.versioning.storage.core :as vs]
+    [graphden.versioning.storage.input :as invariant]
     [graphden.versioning.storage.resolution :as resolution]))
 
 
@@ -232,8 +233,14 @@
         (is (= old-id (:ref-fn-id (winner second-edge))))
         (is (= 1 (count (history))))))
     (let [args {:profile {:id "1" :email "a@example.org"}}
-          queued (run/plan ctx owner args)]
-      (is (= 2 (rewrite ctx new)))
+          queued (run/plan ctx owner args)
+          reads (atom 0)
+          read-view invariant/read-view]
+      (with-redefs [invariant/read-view (fn [storage branch]
+                                          (swap! reads inc)
+                                          (read-view storage branch))]
+        (is (= 2 (rewrite ctx new)))
+        (is (= 2 @reads) "Each edited reference gets one fresh preimage"))
       (is (= :stored-input-changed
              (try ((:invoke queued) args ctx)
                   (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))

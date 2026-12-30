@@ -127,9 +127,8 @@
 
 
 (defn- write-plan!
-  [ctx storage action {:keys [fn-id binding-id] :as command}]
-  (let [{:keys [owner patch proof]} (plan ctx storage action command)
-        result (input-storage/binding-call storage :write fn-id binding-id proof
+  [storage action {:keys [fn-id binding-id]} {:keys [owner patch proof]}]
+  (let [result (input-storage/binding-call storage :write fn-id binding-id proof
                                            #(access/with-binding-write fn-id binding-id
                                                                        (fn []
                                                                          (case action
@@ -143,10 +142,10 @@
 
 (defn- apply-plan!
   [ctx storage action command]
-  (if (= :edit action)
-    (invariant/with-edit-view storage (vs/current-branch-id storage) (:binding-id command)
-                              #(write-plan! ctx storage action command))
-    (write-plan! ctx storage action command)))
+  (let [write! #(write-plan! storage action command (plan ctx storage action command))]
+    (if (= :edit action)
+      (invariant/with-edit-view storage (vs/current-branch-id storage) (:binding-id command) write!)
+      (write!))))
 
 
 (defn edit-in-transaction!
@@ -159,15 +158,18 @@
 
 (defn- retarget!
   [ctx storage {:keys [from] :as candidate}]
-  (let [command (normalize-command :edit :preview (dissoc candidate :from))
-        proposal (plan ctx storage :edit command)]
-    (when-not (and (uuid? from) (= from (:prior-ref proposal)))
-      (reject! :input/stale-preview "The reference target changed"))
-    (apply-plan! ctx storage :edit (merge command (select-keys proposal [:expected-version :expected-state])))))
+  (let [command (normalize-command :edit :preview (dissoc candidate :from))]
+    (invariant/with-edit-view
+      storage (vs/current-branch-id storage) (:binding-id command)
+      (fn []
+        (let [proposal (plan ctx storage :edit command)]
+          (when-not (and (uuid? from) (= from (:prior-ref proposal)))
+            (reject! :input/stale-preview "The reference target changed"))
+          (write-plan! storage :edit command proposal))))))
 
 
 (defn retarget-references!
-  "Discover references under the binding lock. Preview and reauthorize each
+  "Discover references under the binding lock. Authorize and apply each
    exact edit in one transaction. The caller publishes the committed owners."
   [ctx candidates]
   (bind/with-input-write

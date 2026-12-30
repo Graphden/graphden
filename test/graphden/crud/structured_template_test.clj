@@ -24,6 +24,19 @@
                                         {:fields [{:name :value :type :any}]})))))
 
 
+(deftest pure-generic-inputs-can-be-bound-before-run
+  (let [check (fn [t result effects]
+                (#'run/check-template!
+                 {:args {:x t} :return result :effects effects :execution #{:jvm-server}}
+                 {:type {:x t} :fields [{:name :x :type t}]}))]
+    (doseq [t ['a :any [:list :any]]]
+      (is (check t :text #{}))
+      (is (thrown? clojure.lang.ExceptionInfo (check t :text #{:env})))
+      (is (thrown? clojure.lang.ExceptionInfo (check t :any #{})))
+      (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! t))))
+    (is (thrown? clojure.lang.ExceptionInfo (check 'a 'b #{})))))
+
+
 (deftest extending-an-empty-child-checks-its-original-donor
   (let [[parent child input t] (repeatedly 4 random-uuid)
         field (ids/slot-id parent "value")

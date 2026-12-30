@@ -474,6 +474,20 @@
          (= variables (set (filter types/type-var? outputs))))))
 
 
+(defn- template-fields
+  "Pure declarations can leave generic values for a later binding. The
+   binding compiler and Run still validate the concrete graph separately."
+  [{:keys [args effects]} fields]
+  (let [generic? (and (= #{} effects) (= args (into {} (map (juxt :name :type)) fields)))]
+    (filterv (fn [{:keys [type]}]
+               (not (or (= :fn-ref type)
+                        (and generic?
+                             (or (types/type-var? type)
+                                 (= :any type)
+                                 (and (types/list-type? type) (= :any (types/list-elem type))))))))
+             fields)))
+
+
 (defn- check-template!
   "Identity fields can be filled from the picker and JSON results can feed
    other graph nodes. Neither permission opens the HTTP Run boundary."
@@ -482,7 +496,7 @@
   (when-not (parameter-template? signature configured-contract)
     (let [template (cond-> configured-contract
                      (:fields configured-contract)
-                     (update :fields #(filterv (fn [field] (not= :fn-ref (:type field))) %)))]
+                     (update :fields #(template-fields signature %)))]
       (check-configured-fields! nil (constantly true) nil [] template))
     (when-not (= :jsonb (:return signature))
       (values/contract (:return signature))))

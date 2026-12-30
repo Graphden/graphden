@@ -48,20 +48,20 @@
    Root orchestration remains graphden.executor.compile-runtime/execute."
   [frame scope ctx]
   (executor/check-cancel!)
-  (let [{:keys [impl argument-paths record-constructor? root-entry] :as descriptor} (get-in frame [:ir :scopes scope])
+  (let [{:keys [impl argument-paths record-constructor? root-entry] :as descriptor} (get (:scopes (:ir frame)) scope)
         args (if record-constructor?
                ;; The registry constructor expects IDeref values, unlike defbase's
                ;; tagged thunks. Missing native fields still contribute a nil key.
                (into {} (map (fn [[name path]]
                                (let [address [scope path]]
-                                 [name (delay (when (get-in frame [:present address])
-                                                @(get-in frame [:cells address])))]))) argument-paths)
+                                 [name (delay (when (get (:present frame) address)
+                                                @(get (:cells frame) address)))]))) argument-paths)
                (native-arguments frame scope argument-paths))
-        captured (get-in frame [:ir ::raw-ring/captured-keys scope])
+        captured (get (::raw-ring/captured-keys (:ir frame)) scope)
         args (if (and captured (contains? (:supplied frame) captured)) (dissoc args :secondary) args)
-        fallback (get-in frame [:ir ::raw-ring/captured-fallbacks scope])
+        fallback (get (::raw-ring/captured-fallbacks (:ir frame)) scope)
         args (if (and fallback (contains? (:supplied frame) fallback))
-               (assoc args :fallback (input/field-thunk (get-in frame [:cells fallback])))
+               (assoc args :fallback (input/field-thunk (get (:cells frame) fallback)))
                args)
         result (impl args (cond-> ctx
                             (:request-body-reader? root-entry)
@@ -163,7 +163,7 @@
   [frame address target-id ctx]
   (let [{:keys [scope parameters raw-envelope-parameters detachable? external-addresses literal-addresses
                 original-mapped-callback? invocation-local-memo?] :as plan}
-        (get-in frame [:ir :closures address])
+        (get (:closures (:ir frame)) address)
         omitted? (and (:detach-if-absent? plan) (omitted-captures? frame external-addresses))
         detachable? (or detachable? omitted?)
         ;; Keep only the cells and presence of checked supplied leaves and
@@ -208,9 +208,9 @@
 
 (defn- fallback-record
   [frame address source fields]
-  (let [value @(get-in frame [:cells source])
+  (let [value @(get (:cells frame) source)
         required (set (get-in frame [:ir :expressions address :required-fields]))
-        view (if (= :any (get-in frame [:ir :whole-record-inputs address])) input/dictionary-view input/record-view)]
+        view (if (= :any (get (:whole-record-inputs (:ir frame)) address)) input/dictionary-view input/record-view)]
     (when-not (and (map? value) (every? (fn [[name child]] (or (not (required child)) (contains? value name))) fields))
       (ir/reject! :missing-required-input {:address address}))
     (let [by-name (into {} fields)
@@ -232,7 +232,7 @@
 (defn- resolve-expression
   [frame address ctx]
   (let [{:keys [op value source fields scope target-id default default-source nil-when-absent? resolver-call?]}
-        (get-in frame [:ir :expressions address])]
+        (get (:expressions (:ir frame)) address)]
     (case op
       :literal value
       :closure (lexical-callable frame address target-id ctx)
@@ -241,30 +241,30 @@
                   (if-let [entry (find (:supplied frame) address)]
                     (val entry)
                     (if default-source
-                      @(get-in frame [:cells default-source])
+                      @(get (:cells frame) default-source)
                       default)))
-      :read (when (or (not nil-when-absent?) (get-in frame [:present source]))
-              (let [selected (if (and default-source (not (get-in frame [:present source]))) default-source source)
-                    v @(get-in frame [:cells selected])]
-                (if (contains? (get-in frame [:ir ::keyword-lookup/operands]) address)
+      :read (when (or (not nil-when-absent?) (get (:present frame) source))
+              (let [selected (if (and default-source (not (get (:present frame) source))) default-source source)
+                    v @(get (:cells frame) selected)]
+                (if (contains? (::keyword-lookup/operands (:ir frame)) address)
                   (keyword-lookup/collection-value v)
                   v)))
       :record (if (and default-source
                        (not (ir/record-override-supplied? (:supplied frame) address fields)))
                 (fallback-record frame address default-source fields)
-                (let [view (if (= :any (get-in frame [:ir :whole-record-inputs address]))
+                (let [view (if (= :any (get (:whole-record-inputs (:ir frame)) address))
                              input/dictionary-view input/record-view)
                       extras (get (:supplied frame) address {})
                       extra-cells (if (input/record-view? extras) (input/cache-token extras) (update-vals extras input/value-cell))]
                   (view (into extra-cells (keep (fn [[name child]]
-                                                  (when (get-in frame [:present child])
-                                                    [name (get-in frame [:cells child])])))
+                                                  (when (get (:present frame) child)
+                                                    [name (get (:cells frame) child)])))
                               fields))))
-      :invoke (let [{:keys [base-fn-id argument-paths name delayed-list? effects]} (get-in frame [:ir :scopes scope])
-                    shared-key (when (contains? (get-in frame [:ir ::memo/constant-reads]) scope)
+      :invoke (let [{:keys [base-fn-id argument-paths name delayed-list? effects]} (get (:scopes (:ir frame)) scope)
+                    shared-key (when (contains? (::memo/constant-reads (:ir frame)) scope)
                                  (:constant-read-key frame))
                     local-memo? (and (:invocation-local-memo? frame) (nil? shared-key))
-                    clocks (get-in frame [:ir ::memo/time-inputs scope])
+                    clocks (get (::memo/time-inputs (:ir frame)) scope)
                     captured (when (and clocks (every? (:cells frame) clocks)) (mapv (:cells frame) clocks))]
                 (executor/check-cancel!)
                 (if resolver-call?
@@ -367,7 +367,7 @@
                (let [check (get validators address)]
                  (if (and parent (< 1 (count (second address))) (contains? supplied address)
                           (not (contains? input-sources address))
-                          (= :supplied (get-in ir [:expressions address :op])))
+                          (= :supplied (:op (get (:expressions ir) address))))
                    (supplied-field (get supplied address) check)
                    (let [read-value (fn []
                                       (when parent (check-callback-lifetime! (:lifetime parent) scope))
@@ -505,7 +505,7 @@
   [frame scope ctx]
   (if-let [open? (get-in frame [:lifetime :open?])]
     (try (let [result (invoke-scope frame scope ctx)]
-           (when (get-in frame [:ir ::form-result]) (realize-form! result))
+           (when (::form-result (:ir frame)) (realize-form! result))
            result)
          (finally (vreset! open? false)))
     (invoke-scope frame scope ctx)))
@@ -514,4 +514,4 @@
 (defn invoke-root
   "Close the synchronous callback lifetime as the enclosing invocation exits."
   [frame ctx]
-  (invoke-frame frame (get-in frame [:ir :root-scope]) ctx))
+  (invoke-frame frame (:root-scope (:ir frame)) ctx))

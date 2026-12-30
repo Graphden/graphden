@@ -128,6 +128,32 @@ function nextPollDelay(attempt) {
 }
 
 
+function markSuccessfulRun(host, fnId) {
+  host.gdExecutionFnId = fnId;
+  // Copy only the text already rendered in this result. Never read a
+  // response payload, execution history, or another pane's current value.
+  const scalar = host.querySelector?.('.execute-result-scalar');
+  if (!scalar || !scalar.textContent) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'execute-copy-result';
+  button.textContent = 'Copy result';
+  button.addEventListener('click', async () => {
+    if (!host.contains(scalar)) return;
+    try {
+      await navigator.clipboard.writeText(scalar.textContent);
+      button.textContent = 'Copied';
+    } catch (_) {
+      if (!host.contains(scalar)) return;
+      window.getSelection()?.selectAllChildren(scalar);
+      button.textContent = 'Use the Copy command';
+    }
+    setTimeout(() => { button.textContent = 'Copy result'; }, 1600);
+  });
+  scalar.after(button);
+}
+
+
 async function pollOnce(execId, resultHostEl) {
   // The popover may have been dismissed (stopPolling nulls pollState), OR
   // a newer Run replaced pollState with a different execId, while an await
@@ -166,7 +192,7 @@ async function pollOnce(execId, resultHostEl) {
         resultHostEl.textContent = '';
         if (bodyResp.ok) {
           resultHostEl.innerHTML = html;
-          if (status === 'succeeded') resultHostEl.gdExecutionFnId = row['fn-id'];
+          if (status === 'succeeded') markSuccessfulRun(resultHostEl, row['fn-id']);
         } else {
           resultHostEl.appendChild(renderErrorPane('Load error: HTTP '
                                                    + bodyResp.status));
@@ -374,7 +400,7 @@ async function submitExecution(fnEntity, args, persist, trace, captureValues,
           resultHostEl.innerHTML = html;
           // Inline responses are correlated with the immutable submitted UUID;
           // they contain no fn-id. A selection change cannot relabel this run.
-          if (status === 'succeeded') resultHostEl.gdExecutionFnId = fnId;
+          if (status === 'succeeded') markSuccessfulRun(resultHostEl, fnId);
         } else {
           resultHostEl.appendChild(renderErrorPane('Load error: HTTP '
                                                    + bodyResp.status));

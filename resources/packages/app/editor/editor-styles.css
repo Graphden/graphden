@@ -5008,7 +5008,18 @@ body.editor-busy .fn-action-toolbar { cursor: progress; }
   font-family: monospace; font-size: 0.7188rem;
   overflow-x: auto;
 }
+.execute-copy-result {
+  margin-top: 4px;
+  padding: 4px 8px;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+}
 .execute-result-scalar {
+  user-select: text;
   padding: 6px 8px;
   background: var(--card-row-highlight);
   border-radius: 2px;

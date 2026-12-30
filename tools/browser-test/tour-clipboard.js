@@ -10,6 +10,18 @@ async function checkCopies(lessons) {
     const page = await browser.newPage({permissions: ['clipboard-read', 'clipboard-write']});
     await page.route('http://localhost/', route => route.fulfill({contentType: 'text/html', body: '<main></main>'}));
     await page.goto('http://localhost/');
+    await page.addScriptTag({path: path.resolve(__dirname, '../../resources/packages/app/editor/editor-execute.js')});
+    const channel = await page.evaluate(() => {
+      const host = document.querySelector('main');
+      host.innerHTML = '<div class="execute-result-scalar"></div>';
+      const text = crypto.randomUUID();
+      host.firstChild.textContent = text;
+      markSuccessfulRun(host, crypto.randomUUID());
+      return text;
+    });
+    await page.getByRole('button', {name: 'Copy result'}).click();
+    await page.getByRole('button', {name: 'Copied', exact: true}).waitFor();
+    if (await page.evaluate(() => navigator.clipboard.readText()) !== channel) throw Error('Run result copy mismatch');
     await page.addScriptTag({path: path.resolve(__dirname, '../../resources/packages/app/editor/editor-tour.js')});
     return await page.evaluate(async course => {
       const result = {lessons: 0, steps: 0, copies: 0};

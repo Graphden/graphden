@@ -55,9 +55,17 @@
 (deftest only-anonymous-platform-templates-use-installed-source
   (let [ctx {:storage :caller :stock-source :installed}
         render #(run/execute-server-presentation ctx "render" {})]
-    (with-redefs [stock/with-snapshot (fn [current _] (is (= ctx current)) (throw (ex-info "Installed" {})))
+    (with-redefs [stock/with-snapshot (fn [current _]
+                                        (is (nil? tenancy/*current-principal*))
+                                        (is (= ctx current))
+                                        (throw (ex-info "Installed" {})))
                   source/with-snapshot (fn [storage _] (is (= :caller storage)) (throw (ex-info "Caller" {})))]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Installed" (render)))
+      (binding [tenancy/*current-principal* {:authenticated? false}]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Installed" (render)))
+        (is (= {:authenticated? false} tenancy/*current-principal*))
+        (tenancy/with-org "personal"
+                          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Caller" (render)))))
       (binding [tenancy/*current-principal* {:user-id "reader"}]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Caller" (render))))
       (tenancy/with-org "personal"

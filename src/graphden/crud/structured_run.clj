@@ -201,8 +201,14 @@
   "Server-selected templates can run before a request has a principal.
    Verify the installed graph on main. Personal reads keep the caller's policy."
   [ctx fn-name args]
-  (if (and (:stock-source ctx) (nil? tenancy/*current-principal*) (tenancy/current-platform-tier?))
-    (render-presentation ctx fn-name args (partial stock/with-snapshot ctx))
+  (if (and (:stock-source ctx)
+           (tenancy/current-platform-tier?)
+           (or (nil? tenancy/*current-principal*)
+               (= {:authenticated? false} tenancy/*current-principal*)))
+    ;; Only the server selects the template. The installed snapshot checks
+    ;; the release pin and the renderer forbids effects.
+    (binding [tenancy/*current-principal* nil]
+      (render-presentation ctx fn-name args (partial stock/with-snapshot ctx)))
     (execute-presentation ctx fn-name args)))
 
 

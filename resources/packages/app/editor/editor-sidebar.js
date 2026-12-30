@@ -205,7 +205,7 @@ function onSearchInput(value) {
 // Query the server for the current `searchFilter`; `seq` drops a response a
 // newer keystroke (or a clear) superseded.
 function runSearch(seq) {
-  if (typeof searchFns !== 'function') return;
+  if (seq !== _searchSeq || !searchFilter || typeof searchFns !== 'function') return;
   const query = searchFilter;
   searchFns(query).then(({ fns, truncated }) => {
     if (seq !== _searchSeq) return;   // a newer keystroke superseded this

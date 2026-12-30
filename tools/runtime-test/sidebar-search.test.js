@@ -61,6 +61,22 @@ function boot(searchFns) {
     assert(/Search failed/.test(t.list.innerHTML), 'got "' + t.list.innerHTML + '"');
   }
 
+  console.log(' a stale timer cannot repeat a refresh or search after clearing');
+  {
+    const queries = [];
+    const t = boot(q => { queries.push(q); return new Promise(() => {}); });
+    t.ctx.onSearchInput('a');
+    t.ctx.onSearchInput('adder');
+    t.ctx.requerySearch();
+    for (const tick of t.timers.splice(0)) tick();
+    assert(queries.join() === 'adder', 'only the explicit refresh reaches the server');
+    t.ctx.onSearchInput('unused');
+    t.ctx.updateEntityList = () => {};
+    t.ctx.clearSearch();
+    t.timers.shift()();
+    assert(queries.length === 1, 'no search after clearing');
+  }
+
   console.log(' requerySearch asks the server again for the active query');
   {
     const queries = [];

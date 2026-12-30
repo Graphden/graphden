@@ -90,6 +90,32 @@ const deadline = setTimeout(() => { console.error("UI component test did not set
   const settle = () => new Promise(resolve => setImmediate(resolve));
   {
     const f = fixture();
+    const send = verb => {
+      const xhr = new EventTarget();
+      f.events.get('htmx:beforeSend')({detail: {xhr, requestConfig: {verb}}});
+      xhr.dispatchEvent(new Event('loadstart'));
+      return xhr;
+    };
+    const firstWrite = send('post');
+    const secondWrite = send('DELETE');
+    send('get');
+    const load = f.window.gdLoadUIComponentRuntime('canvas', plan);
+    await settle();
+    assert.equal(f.requests.length, 1, 'panel writes never block the first read');
+    f.finish(f.requests[0], waiting, false);
+    await settle();
+    await f.advance();
+    firstWrite.dispatchEvent(new Event('loadend'));
+    await f.advance();
+    assert.equal(f.requests.length, 1, 'another panel mutation is still pending');
+    secondWrite.dispatchEvent(new Event('loadend'));
+    await f.advance();
+    assert.equal(f.requests.length, 2, 'pending GET does not block the retry');
+    f.finish(f.requests[1], {ok: true, 'selection-id': first, plan});
+    await load;
+  }
+  {
+    const f = fixture();
     let loading = true;
     f.window.gdEditorRoot = {isLoading: () => loading};
     const load = f.window.gdLoadUIComponentRuntime('canvas', plan);

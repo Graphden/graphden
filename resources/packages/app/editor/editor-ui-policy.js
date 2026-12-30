@@ -15,6 +15,17 @@ window.gdWaitForGraphPolicy = (signal, delay = 1000) => {
   });
 };
 
+// A panel mutation can invalidate the graph while its response is still
+// pending. Only defer retries of an explicitly stale read. Listen on the
+// transport because an HTMX swap can remove the submitting element.
+const gdPendingPanelWrites = new Set();
+window.addEventListener?.('htmx:beforeSend', event => {
+  const {xhr, requestConfig} = event.detail || {};
+  if (!xhr || !/^(post|put|patch|delete)$/i.test(requestConfig?.verb)) return;
+  xhr.addEventListener('loadstart', () => gdPendingPanelWrites.add(xhr), {once: true});
+  xhr.addEventListener('loadend', () => gdPendingPanelWrites.delete(xhr), {once: true});
+});
+
 // Read-only graph plans share one bounded transport/policy retry. A lost
 // response to a mutation must never be retried here: its commit is unknown.
 window.gdReadGraphResponse = async (request, signal, current, retryResponse,
@@ -55,7 +66,7 @@ window.gdReadGraphResponse = async (request, signal, current, retryResponse,
       await window.gdWaitForGraphPolicy(signal, Math.min(delay, Math.max(1000, remaining - 1000)));
       assertCurrent();
       while (performance.now() < deadline && (globalThis.gdInputWritePending?.()
-        || (retryPending?.() && performance.now() + 1000 < deadline))) {
+        || ((gdPendingPanelWrites.size || retryPending?.()) && performance.now() + 1000 < deadline))) {
         await window.gdWaitForGraphPolicy(signal);
         assertCurrent();
       }

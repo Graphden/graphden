@@ -288,6 +288,19 @@
            (true? (:required (descriptor/find-node (:configured-contract root) path)))))))
 
 
+(defn- input-type-reader
+  "Index sibling reads within one scope. Wrapped records still need the
+   container-aware reader to propagate marker and refinement semantics."
+  [contract]
+  (if (types/record-type? (:type contract))
+    (let [fields (into {} (map (juxt :id identity)) (:fields contract))]
+      (fn [path]
+        (if-let [field (get fields (first path))]
+          (descriptor/read-type-at field (subvec path 1))
+          (descriptor/read-type-at contract path))))
+    (partial descriptor/read-type-at contract)))
+
+
 (defn prepare
   "Resolve every projection to an existing typed source address. Dependency
    cycles include paths that cross evaluated reference uses. No source value
@@ -330,9 +343,10 @@
          by-scope (into {} (map (juxt :to identity)) (:dependencies graph))
          routes (mapv #(if (callback-only-source? graph by-source by-scope %)
                          (assoc % :callback-only? true) %) routes)
-         input-routes (mapv (fn [{:keys [source] :as route}]
+         reader (memoize #(input-type-reader (contract-at graph %)))
+         input-routes (mapv (fn [{[scope path :as source] :source :as route}]
                               (assoc route :actual-type
-                                     (source-read-type graph by-writer source (descriptor/read-type-at (contract-at graph (first source)) (second source)))))
+                                     (source-read-type graph by-writer source ((reader scope) path))))
                             (:input-routes graph))
          graph (assoc graph :input-routes input-routes)]
      (value-order (value-dependencies graph (concat routes input-routes)))
@@ -374,6 +388,30 @@
                (= :value (get-in binding [:expression :kind])))))))
 
 
+(defn- require-fields
+  "Each demanded leaf requires its ancestors too. Presence flags do not
+   change rich types, so keep the original record and all its wrappers."
+  [node demands]
+  (if (seq demands)
+    (update node :fields
+            (fn [fields]
+              (mapv (fn [child]
+                      (if-let [nested (get demands (:id child))]
+                        (require-fields (assoc child :required true) nested)
+                        child)) fields)))
+    node))
+
+
+(defn- demanded-contract
+  [graph contract requests]
+  (let [demands (reduce (fn [tree [_ path]]
+                          (if (or (empty? path) (concrete-default? graph (descriptor/node-at contract path)))
+                            tree
+                            (update-in tree path #(or % {}))))
+                        {} requests)]
+    (require-fields contract demands)))
+
+
 (defn apply-demands
   "A required projected value requires its source, including optional record
    ancestors, unless the source has a concrete default. Existing source
@@ -384,15 +422,7 @@
         hidden (group-by first (:hidden-input-addresses graph))
         scopes (into {}
                      (map (fn [[path node]]
-                            (let [contract (reduce (fn [contract [_ field-path]]
-                                                     (if (concrete-default? graph (descriptor/node-at contract field-path))
-                                                       contract
-                                                       (reduce (fn [contract length]
-                                                                 (descriptor/update-node
-                                                                   contract (subvec field-path 0 length)
-                                                                   #(assoc % :required true)))
-                                                               contract (range 1 (inc (count field-path))))))
-                                                   (:configured-contract node) (get demands path))
+                            (let [contract (demanded-contract graph (:configured-contract node) (get demands path))
                                   scope [(:fn-id graph) path]
                                   remaining (input/remaining-input contract (:bindings node) scope)
                                   visible? (fn [field-path]

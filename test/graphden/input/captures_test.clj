@@ -196,3 +196,24 @@
     (is (= (address [outer]) (read-source (update hidden :lexical-boundaries disj [outer inner]) child)))
     (is (nil? (read-source (assoc-in graph [:scopes [outer inner] :bindings (address [outer inner])]
                                      {:reference {:mode :value} :binding-id edge}) child)))))
+
+
+(deftest wide-callable-infers-only-the-uncaptured-parameter
+  (let [{:keys [owner target root target-input callable body config context]} (fixture)
+        extra (vec (repeatedly 256 random-uuid))
+        members (mapv (fn [position id] {:slot-id id :position (+ 2 position)}) (range) extra)
+        fields (map-indexed (fn [i id]
+                              [id (assoc (get-in context [:fields config]) :id id :name (str "field" i))])
+                            extra)
+        ctx (-> context
+                (update-in [:fns target] dissoc :lambda-params)
+                (assoc-in [:type-bodies callable] [:fn {:argument :int} :text #{}])
+                (update :fields into fields)
+                (update-in [:members root] into members)
+                (update-in [:members target-input] into members))
+        graph (analysis/analyze-effective-input ctx owner)
+        closure (get-in graph [:closures [[owner []] [body]]])]
+    (is (= [:item] (:parameters closure)))
+    (is (empty? (:external-captures closure)))
+    (is (= (into #{[[owner []] [config]]} (map #(vector [owner []] [%])) extra)
+           (set (map :source (:captures closure)))))))

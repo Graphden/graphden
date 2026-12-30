@@ -56,18 +56,17 @@
 
 
 (defn- fully-sourced?
-  [node routes]
-  (let [sources (set (map :from routes))]
-    (or (contains? sources (:address node))
-        (and (seq (:fields node)) (every? #(fully-sourced? % routes) (:fields node))))))
+  [node sources]
+  (or (contains? sources (:address node))
+      (and (seq (:fields node)) (every? #(fully-sourced? % sources) (:fields node)))))
 
 
 (defn- supplied-by?
-  [address routes]
-  (some (fn [{[scope path] :from}]
-          (let [[target-scope target-path] address]
-            (and (= scope target-scope) (<= (count path) (count target-path))
-                 (= path (subvec target-path 0 (count path)))))) routes))
+  [[scope path] sources]
+  ;; A whole-record capture supplies its descendants only in the same scope.
+  (loop [prefix path]
+    (or (contains? sources [scope prefix])
+        (and (seq prefix) (recur (pop prefix))))))
 
 
 (defn- declared-params
@@ -207,20 +206,21 @@
 
 (defn- implicit-candidates
   [ctx graph fields lexical]
-  (into []
-        (comp (remove #(fully-sourced? % lexical))
-              (remove (fn [field]
-                        (let [leaves (seq (direct-routes field []))]
-                          (and leaves (every? (partial list-append-control? ctx graph) leaves)))))
-              (map :name))
-        fields))
+  (let [sources (into #{} (comp (mapcat deref) (map :from)) lexical)]
+    (into []
+          (comp (remove #(fully-sourced? % sources))
+                (remove (fn [field]
+                          (let [leaves (seq (direct-routes field []))]
+                            (and leaves (every? (partial list-append-control? ctx graph) leaves)))))
+                (map :name))
+          fields)))
 
 
 (defn- callable-plan
   [ctx graph {:keys [from to binding-id target-fn-id] :as edge} fields]
   (let [entry (get-in graph [:scopes (second (first from)) :bindings from])
         expected (reference/expected-callable (:expected-type entry))
-        lexical (into [] (mapcat #(lexical-routes graph % :capture binding-id)) fields)
+        lexical (mapv #(delay (vec (lexical-routes graph % :capture binding-id))) fields)
         original-params (declared-params ctx target-fn-id)
         direct (into {} (map (juxt :name identity)) fields)
         raw-parameters (callback-map/parameters ctx edge original-params direct expected)
@@ -251,13 +251,17 @@
                            declared (explicit-parameter-fields direct nested declared target-fn-id lookup-type)
                            :else (into (filterv #(contains? selected (:name %)) fields)
                                        (mapcat structural-readers) params))
-        captured-fields (remove (set parameter-fields) fields)
+        parameter-set (set parameter-fields)
+        captured-fields (remove parameter-set fields)
         call-sites (into [] (mapcat (fn [field]
                                       (map #(assoc % :parameter (:name field)) (direct-routes field [])))) parameter-fields)
         parameter-addresses (set (map :target call-sites))
-        captures (into [] (comp (mapcat #(lexical-routes graph % :capture binding-id))
+        captures (into [] (comp (keep-indexed (fn [i field]
+                                                (when-not (parameter-set field) @(lexical i))))
+                                cat
                                 (remove #(parameter-addresses (:from %))))
-                       captured-fields)
+                       fields)
+        sources (into #{} (map :from) captures)
         target-info (or (get-in graph [:scopes (second to) :signature])
                         (variables/signature-in-scope to (get-in ctx [:signatures target-fn-id])))
         parameter-types (if recursive
@@ -274,7 +278,7 @@
     (cond-> {:parameters params :call-sites call-sites :captures captures :callable-type callable
              :external-captures (into [] (comp (mapcat #(direct-routes % []))
                                                (remove #(or (parameter-addresses (:target %))
-                                                            (supplied-by? (:target %) captures)))) captured-fields)
+                                                            (supplied-by? (:target %) sources)))) captured-fields)
              :hidden (into parameter-addresses (keep :address) parameter-fields)}
       raw-parameters (assoc :raw-envelope-parameters raw-parameters)
       lookup-type (assoc :original-parameters (get-in ctx [:source-scoped-references binding-id :original-parameters]))

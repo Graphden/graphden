@@ -280,3 +280,21 @@
     (is (= graph (#'analysis/remove-replaced-sources graph ctx (assoc-in impl [owner :argument-paths :arg] [source]))))
     (doseq [kind [:projections :input-routes]]
       (is (= node ((prune (assoc graph kind [{:source (update address 1 conj target)}])) [edge]))))))
+
+
+(deftest grouped-demands-preserve-wrappers-defaults-and-sibling-independence
+  (let [[parent first-id second-id sibling] (repeatedly 4 random-uuid)
+        field {:id parent :required false
+               :type [:secret {:a :text :b :int}]
+               :fields [{:id first-id :name :a :type :text :default nil :required false}
+                        {:id second-id :name :b :type :int :required false}]}
+        contract {:type {:group (:type field) :other :int}
+                  :fields [field {:id sibling :type :int :required false}]}
+        demand (fn [& paths]
+                 (#'projections/demanded-contract {} contract (map #(vector nil %) paths)))
+        expected (-> contract
+                     (assoc-in [:fields 0 :required] true)
+                     (assoc-in [:fields 0 :fields 1 :required] true))]
+    (is (= contract (demand [parent first-id])))
+    (is (= expected (demand [parent first-id] [parent second-id] [parent])))
+    (is (= expected (demand [parent] [parent second-id] [parent first-id])))))

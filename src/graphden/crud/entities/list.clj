@@ -705,7 +705,9 @@
   (let [{:keys [base namespaces role-of rev-index rich-snapshot diag-counts]} (env ctx)
         visible (tctx/apply-graph-read-filter
                   (cond-> base namespaces? (assoc :namespaces @namespaces)))
-        rows (:fns visible)
+        ;; Neither a namespace listing nor a name search can display
+        ;; anonymous declarations. Keep them in visible for reference counts.
+        rows (filterv :name (:fns visible))
         by-id (into {} (map (juxt :id identity)) rows)
         limit (if capped? *default-search-limit* (count rows))
         facts {:rows (mapv #(zipmap [:id :name :namespace-id :description]

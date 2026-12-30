@@ -86,3 +86,16 @@
          (is (not (realized? full)))
          (is (= ids (mapv :id (:fns (project ids)))))
          (is (realized? full))))))
+
+
+(deftest anonymous-descriptors-never-enter-the-name-selector
+  (let [id (random-uuid)
+        rows [{:id (random-uuid) :name nil} {:id id :name "_named"}]
+        env {:base {:fns rows} :namespaces (delay []) :role-of identity
+             :rich-snapshot (delay {}) :diag-counts (delay {})}
+        select (fn [{:keys [rows]}]
+                 (is (= [id] (mapv :id rows)))
+                 {:ids [id] :truncated? false})]
+    (with-env env
+      #(doseq [search? [false true]]
+         (is (= [id] (mapv :id (:fns (listing/project-graph-cohort {} select search? search?)))))))))

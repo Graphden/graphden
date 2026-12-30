@@ -71,6 +71,10 @@ console.log(' a matching selector alone cannot prove a usable spotlight');
   const misplaced = rec({el: {tag: 'button'}, lit: false, reachable: true});
   assert(analyze([blocked, misplaced]).neverRinged.length === 1, 'neither sample is usable');
   assert(analyze([blocked, {...blocked, reachable: true}]).neverRinged.length === 0, 'later clear sample');
+  const refreshing = {...blocked, busy: true};
+  assert(flagsOf(refreshing).includes('TARGET-BUSY') && !flagsOf(refreshing).includes('TARGET-OBSCURED'),
+    'an inert editor during refresh is distinct from an overlap');
+  assert(analyze([refreshing]).neverRinged.length === 1, 'a busy control alone cannot pass the check');
   assert(flagsOf(blocked).includes('TARGET-OBSCURED'), 'another element intercepts the target');
   assert(flagsOf(misplaced).includes('OUTSIDE-RING'), 'the target lies outside the ring');
   const issues = flagsOf(rec({copyReady: false, viewport: [400, 600], popRect: [20, 10, 390, 180]}));

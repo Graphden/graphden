@@ -43,7 +43,8 @@ function flagsOf(r) {
   if ((r.target || r.eff) && !r.el) flags.push('NO-ELEMENT');
   if (r.popOverTarget) flags.push('POPOVER-COVERS-TARGET');
   if (r.eff && r.lit === false) flags.push('OUTSIDE-RING');
-  if (r.eff && r.reachable === false) flags.push('TARGET-OBSCURED');
+  if (r.busy) flags.push('TARGET-BUSY');
+  else if (r.el && r.eff && r.reachable === false) flags.push('TARGET-OBSCURED');
   if (r.copyReady === false) flags.push('COPY-MISMATCH');
   if (r.viewport && r.popRect) {
     const [x, y, width, height] = r.popRect;

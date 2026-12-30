@@ -351,9 +351,10 @@ async function installSpotlightAudit(page) {
         const x = inView && (Math.max(0, tr[0]) + Math.min(innerWidth, tr[0] + tr[2])) / 2;
         const y = inView && (Math.max(0, tr[1]) + Math.min(innerHeight, tr[1] + tr[3])) / 2;
         const hit = inView && document.elementFromPoint(x, y);
+        const busy = !!el?.closest('[inert][aria-busy="true"]');
         const reachable = !!hit && el.contains(hit);
         const lit = !!(sr && inView && x >= sr[0] && x <= sr[0] + sr[2] && y >= sr[1] && y <= sr[1] + sr[3]);
-        const key = [lesson?.id, step.title, eff, _tourState.step, sr, pr, tr, reachable, lit, el ? 1 : 0].join('|');
+        const key = [lesson?.id, step.title, eff, _tourState.step, sr, pr, tr, busy, reachable, lit, el ? 1 : 0].join('|');
         if (key === window.__gdTourAuditKey) return;
         // A ring is reported once it has HELD for two samples (~500 ms, a
         // tour tick): the first sample after a popover opens sees the step
@@ -385,7 +386,7 @@ async function installSpotlightAudit(page) {
         window.__gdTourAuditSink({
           lesson: lesson?.id || null, step: (typeof _tourState !== 'undefined' && _tourState) ? _tourState.step + 1 : null,
           title: step.title, target: step.target || null, eff,
-          el: desc(el), elRect: tr, ring: sr, under, matches, reachable, lit,
+          el: desc(el), elRect: tr, ring: sr, under, matches, busy, reachable, lit,
           popRect: pr, viewport: [innerWidth, innerHeight], copyCount: chips.length, copyReady,
           centered: pop.classList.contains('gd-tour-centered'), popOverTarget: overlap(pr, tr),
         });

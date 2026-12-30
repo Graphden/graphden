@@ -1,3 +1,4 @@
+const {createLintPair} = require('./structured-input-helpers');
 // Problem ACTIONS in the Inspector (stage 2 of the lens epic):
 //
 // 1. Lint — a duplicate pair; selecting one shows the finding under the
@@ -8,14 +9,14 @@
 // 2. Runs — a persisted failed run; the Runs tab lists it under
 //    "Unresolved failures" with ✕; clicking ✕ dismisses it (the block
 //    empties, the failed chip drops to 0).
-// 3. Bindings — a type-breaking binding; the arg's row in the Bindings tab
-//    carries the checker's message.
+// 3. Bindings — invalid values are rejected by preview. The inspector
+//    reports the error while editing and clears it on correction.
 //
 // Run from this directory:  node edit-inspector-problems.test.js
 // Exit code 0 = PASS, 1 = FAIL.
 
 const {chromium} = require('playwright');
-const {assert, newContext, api, getEntities, synthArgs, nodeApi,
+const {assert, newContext, api, getEntities, nodeApi,
        deleteFnByName, waitFor} = require('./edit-test-helpers');
 
 const RUN = '-' + process.pid.toString(36) + '-' + Date.now().toString(36);
@@ -37,7 +38,6 @@ async function cleanup(page) {
 // live on Bindings, the failures on Runs.
 async function selectFn(page, name, tab) {
   await page.goto(BASE + '/#' + name);
-  await page.reload();
   await page.waitForFunction(
     () => graphReady() && !!document.querySelector('button.more-actions-trigger') && !graph.animating,
     null, {timeout: 30000, polling: 100});
@@ -57,23 +57,7 @@ const chipCount = (page, kind) => page.evaluate((k) => {
     await cleanup(page);
 
     // --- fixtures ----------------------------------------------------------
-    const ents = await getEntities(page, 'assoc');
-    const assocFn = ents.fns.find(f => f.name === 'assoc');
-    const slot = (nm) => synthArgs(ents).find(
-      a => a['fn-id'] === assocFn.id && a.name === nm && !a['source-id']);
-    const constFn = (await getEntities(page, 'const')).fns.find(f => f.name === 'const');
-    assert(assocFn && slot('map') && constFn, 'assoc / const baseline resolved');
-    const mk = async (name) => {
-      await api(page, 'POST', '/api/entities/fn', 'name=' + name + '&parent-ids=' + assocFn.id);
-      const fn = (await getEntities(page, name)).fns.find(f => f.name === name);
-      assert(fn, name + ' created');
-      await api(page, 'POST', '/api/entities/binding', 'fn-id=' + fn.id + '&slot-id=' + slot('map')['slot-id'] + '&value=' + encodeURIComponent('{"class":"x"}'));
-      await api(page, 'POST', '/api/entities/binding', 'fn-id=' + fn.id + '&slot-id=' + slot('key')['slot-id'] + '&value=' + encodeURIComponent('"title"'));
-      await api(page, 'POST', '/api/entities/binding', 'fn-id=' + fn.id + '&slot-id=' + slot('value')['slot-id'] + '&ref-fn-id=' + constFn.id);
-      return fn;
-    };
-    const fnA = await mk(NAME_A);
-    await mk(NAME_B);
+    await createLintPair(page, [NAME_A, NAME_B]);
 
     const pj = (await getEntities(page, 'parse-json')).fns.find(f => f.name === 'parse-json');
     await api(page, 'POST', '/api/entities/fn', 'name=' + NAME_F + '&parent-ids=' + pj.id);
@@ -84,11 +68,11 @@ const chipCount = (page, kind) => page.evaluate((k) => {
 
     const hs = await getEntities(page, 'http-server');
     const httpServer = hs.fns.find(f => f.name === 'http-server');
-    const portArg = synthArgs(hs).find(a => a['fn-id'] === httpServer.id && a.name === 'port' && !a['source-id']);
     await api(page, 'POST', '/api/entities/fn', 'name=' + NAME_T + '&parent-ids=' + httpServer.id);
     const fnT = (await getEntities(page, NAME_T)).fns.find(f => f.name === NAME_T);
-    await api(page, 'POST', '/api/entities/binding',
-      'fn-id=' + fnT.id + '&slot-id=' + portArg['slot-id'] + '&value=' + encodeURIComponent('"oops"'));
+    const invalid = await api(page, 'POST', '/api/structured-input/preview',
+      {action: 'bind', 'fn-id': fnT.id, path: ['port'], value: -1});
+    assert(invalid.status === 422, 'invalid port is rejected before mutation');
 
     // --- 1. Lint section -----------------------------------------------------
     await selectFn(page, NAME_A, 'bindings');
@@ -152,13 +136,18 @@ const chipCount = (page, kind) => page.evaluate((k) => {
 
     // --- 3. Bindings tab diagnostics ---------------------------------------------
     await selectFn(page, NAME_T, 'bindings');
-    const diag = await waitFor(() => page.evaluate(() => {
-      const rows = [...document.querySelectorAll('#gd-insp-detail .gd-bind-row')];
-      const row = rows.find(r => r.querySelector('.gd-bind-name')?.textContent === 'port');
-      const d = row?.querySelector('.gd-bind-diag');
-      return !!d && /oops|Type-check failed|expects/.test(d.textContent);
-    }), 20000);
-    assert(diag, 'the port arg row carries the recorded type diagnostic');
+    const inputs = page.locator('#gd-inspector [data-inspector-inputs]');
+    await inputs.getByRole('button', {name: 'Bind port', exact: true}).click();
+    const dialog = page.getByRole('dialog', {name: 'Bind port', exact: true});
+    const port = dialog.getByLabel('Value for port', {exact: true});
+    await port.fill('-1');
+    const diagnostic = dialog.locator('.arg-value-edit-status.err');
+    await diagnostic.waitFor();
+    assert((await diagnostic.innerText()).length > 0, 'input editor identifies the invalid port');
+    await port.fill('8080');
+    await dialog.locator('.arg-value-edit-status.ok').waitFor();
+    await dialog.getByRole('button', {name: 'Cancel'}).click();
+    await inputs.getByRole('button', {name: 'Bind port', exact: true}).waitFor();
 
     console.log('PASS');
     process.exitCode = 0;

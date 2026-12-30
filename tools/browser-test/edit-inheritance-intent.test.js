@@ -1,3 +1,4 @@
+const {readInput, writeInput} = require('./structured-input-helpers');
 // Real editor intent menu + atomic API: preserve own composition and source,
 // UUID navigation, both variation kinds, all-consumer semantics and cleanup.
 const { chromium } = require('playwright');
@@ -20,10 +21,8 @@ async function makeFn(page, name, parentId, namespaceId) {
   return fn;
 }
 
-async function binding(page, fnId, slotId, fields) {
-  await api(page, 'POST', '/api/entities/binding', new URLSearchParams({
-    'fn-id': fnId, 'slot-id': slotId, ...fields,
-  }).toString());
+function endPolicy(input) {
+  return input.policies?.find(entry => entry.path.length === 1 && entry.path[0] === 'end')?.policy;
 }
 
 async function openIntent(page, fnName, depth = 1) {
@@ -74,16 +73,15 @@ async function revealTrigger(page, fnName) {
     const subs = await getEntities(page, 'subs');
     const baseFn = subs.fns.find(row => row.name === 'subs' && !(row['parent-ids'] || []).length);
     assert(baseFn, 'subs identity resolved');
-    const slot = name => subs.slots.find(row => row.name === name)?.id;
     const P = await makeFn(page, names.P, baseFn.id, namespaceId);
-    await binding(page, P.id, slot('end'), { terminal: 'true' });
+    await writeInput(page, {action: 'configure', 'fn-id': P.id, path: ['end'], previous: {}, policy: {terminal: true}});
     const F = await makeFn(page, names.F, P.id, namespaceId);
-    await binding(page, F.id, slot('string'), { value: '"graphden"' });
-    await binding(page, F.id, slot('start'), { value: '5' });
+    await writeInput(page, {action: 'bind', 'fn-id': F.id, path: ['string'], value: 'graphden'});
+    await writeInput(page, {action: 'bind', 'fn-id': F.id, path: ['start'], value: 5});
     const Q = await makeFn(page, names.Q, P.id, namespaceId);
     const R = await makeFn(page, names.R, F.id, namespaceId);
-    const before = await getEntities(page, F.id);
-    const ownBefore = before.bindings.filter(row => row['fn-id'] === F.id);
+    const ownBefore = (await readInput(page, F.id)).occupied;
+    assert(ownBefore.length === 2, 'two owned inputs before reparenting');
 
     await page.goto(base + '/#' + nsName + '.' + names.F);
     await page.waitForSelector('.node-overlay[data-fn-name="' + names.F + '"]');
@@ -153,25 +151,24 @@ async function revealTrigger(page, fnName) {
     assert(copy && copy.id !== P.id && copy['namespace-id'] === namespaceId, 'named sibling has new identity');
     assert(JSON.stringify(copy['parent-ids']) === JSON.stringify(P['parent-ids']), 'copy is sibling of source');
     assert(after.fns.find(row => row.id === F.id)['parent-ids'][0] === copy.id, 'target points to sibling');
-    assert(JSON.stringify(after.bindings.filter(row => row['fn-id'] === F.id)) === JSON.stringify(ownBefore),
+    assert(JSON.stringify(after.fns.find(row => row.id === F.id)['structured-input'].occupied) === JSON.stringify(ownBefore),
       'target own composition preserved');
-    const copiedSeal = after.bindings.find(row => row['fn-id'] === copy.id && row['slot-id'] === slot('end'));
+    const copiedSeal = endPolicy(await readInput(page, copy.id));
     assert(copiedSeal?.terminal, 'source own seal copied');
-    await api(page, 'PUT', '/api/entities/binding/' + copiedSeal.id, 'terminal=false');
-    await binding(page, F.id, slot('end'), { value: '7' });
+    await writeInput(page, {action: 'configure', 'fn-id': copy.id, path: ['end'], previous: copiedSeal, policy: {}});
+    await writeInput(page, {action: 'bind', 'fn-id': F.id, path: ['end'], value: 7});
     const runF = await api(page, 'POST', '/api/execute', { 'fn-id': F.id, args: {} });
     const runR = await api(page, 'POST', '/api/execute', { 'fn-id': R.id, args: {} });
     assert(runF.result === 'de' && runR.result === 'de', 'second consumer of target sees changed identity');
     const original = await getEntities(page, Q.id);
     assert(original.fns.find(row => row.id === Q.id)['parent-ids'][0] === P.id
-      && original.bindings.find(row => row['fn-id'] === P.id && row['slot-id'] === slot('end')).terminal,
+      && endPolicy(await readInput(page, P.id))?.terminal,
     'original source and its second consumer stay unchanged');
 
     const constGraph = await getEntities(page, 'const');
     const constFn = constGraph.fns.find(row => row.name === 'const' && !(row['parent-ids'] || []).length);
-    const valueSlot = constGraph.slots.find(row => row.name === 'value');
     const O = await makeFn(page, names.O, constFn.id, namespaceId);
-    await binding(page, O.id, valueSlot.id, { 'ref-fn-id': P.id });
+    const reference = await writeInput(page, {action: 'bind', 'fn-id': O.id, path: ['value'], 'ref-fn-id': P.id});
     const O2 = await makeFn(page, names.O2, O.id, namespaceId);
     await page.goto(base + '/#' + nsName + '.' + names.O);
     await page.waitForSelector('.node-overlay[data-fn-name="' + names.P + '"]');
@@ -181,9 +178,9 @@ async function revealTrigger(page, fnName) {
     await page.waitForSelector('.node-overlay[data-fn-name="' + names.refCopy + '"]');
     const ownerAfter = await getEntities(page, O2.id);
     const refCopy = ownerAfter.fns.find(row => row.name === names.refCopy);
-    assert(ownerAfter.bindings.find(row => row['fn-id'] === O.id && row['slot-id'] === valueSlot.id)['ref-fn-id'] === refCopy.id,
+    assert((await readInput(page, O.id)).occupied.find(row => row['binding-id'] === reference['binding-id'])?.['edit-ref']?.id === refCopy.id,
       'own-ref changes exact owner binding, visible to owner consumer');
-    assert((await getEntities(page, P.id)).bindings.some(row => row['fn-id'] === P.id && row.terminal),
+    assert(endPolicy(await readInput(page, P.id))?.terminal,
       'own-ref preserves original source seal');
 
     const descriptor = { type: 'fn', id: refCopy.id, name: refCopy.name, 'namespace-id': namespaceId };

@@ -121,4 +121,27 @@ async function submitInputDialog(page, dialog, verb, fnId, action) {
   return {command, receipt};
 }
 
-module.exports = {readInput, writeInput, withInputProbe, openInputs, submitInputDialog};
+// A duplicate finding requires at least three bound values. Keep the
+// fixtures pure and independent of optional marketplace packages.
+async function createLintPair(page, names) {
+  const find = async name => {
+    const data = await api(page, 'GET', '/api/graph/entities?scope=search&q=' + encodeURIComponent(name));
+    const matches = data.fns.filter(row => row.name === name);
+    assert.equal(matches.length, 1, 'unique fixture function ' + name);
+    return matches[0];
+  };
+  const parent = await find('str-replace');
+  const pair = [];
+  for (const name of names) {
+    await api(page, 'POST', '/api/entities/fn', new URLSearchParams({name, 'parent-ids': parent.id}).toString());
+    const fn = await find(name);
+    assert.deepEqual(fn['parent-ids'], [parent.id]);
+    for (const [field, value] of Object.entries({string: names.join(' '), match: ' ', replacement: '_'})) {
+      await writeInput(page, {action: 'bind', 'fn-id': fn.id, path: [field], value});
+    }
+    pair.push(fn);
+  }
+  return pair;
+}
+
+module.exports = {createLintPair, readInput, writeInput, withInputProbe, openInputs, submitInputDialog};

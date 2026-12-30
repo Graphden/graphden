@@ -1,3 +1,4 @@
+const {createLintPair} = require('./structured-input-helpers');
 // The Explorer's PROBLEM lenses (failed / type errors / lint):
 //
 // 1. Two duplicating fn-defs (same parent, same three bindings) written
@@ -14,7 +15,7 @@
 // Exit code 0 = PASS, 1 = FAIL.
 
 const {chromium} = require('playwright');
-const {assert, newContext, api, getEntities, synthArgs, nodeApi,
+const {assert, newContext, api, getEntities, nodeApi,
        deleteFnByName, waitFor} = require('./edit-test-helpers');
 
 const RUN = '-' + process.pid.toString(36) + '-' + Date.now().toString(36);
@@ -40,24 +41,7 @@ async function cleanup(page) {
     await cleanup(page);
 
     // --- lint pair -------------------------------------------------------
-    const ents = await getEntities(page, 'assoc');
-    const assocFn = ents.fns.find(f => f.name === 'assoc');
-    const slot = (nm) => synthArgs(ents).find(
-      a => a['fn-id'] === assocFn.id && a.name === nm && !a['source-id']);
-    const [mapSlot, keySlot, valueSlot] = [slot('map'), slot('key'), slot('value')];
-    assert(assocFn && mapSlot && keySlot && valueSlot, 'assoc baseline resolved');
-    const constFn = (await getEntities(page, 'const')).fns.find(f => f.name === 'const');
-    const mk = async (name) => {
-      await api(page, 'POST', '/api/entities/fn', 'name=' + name + '&parent-ids=' + assocFn.id);
-      const fn = (await getEntities(page, name)).fns.find(f => f.name === name);
-      assert(fn, name + ' created');
-      await api(page, 'POST', '/api/entities/binding', 'fn-id=' + fn.id + '&slot-id=' + mapSlot['slot-id'] + '&value=' + encodeURIComponent('{"class":"x"}'));
-      await api(page, 'POST', '/api/entities/binding', 'fn-id=' + fn.id + '&slot-id=' + keySlot['slot-id'] + '&value=' + encodeURIComponent('"title"'));
-      await api(page, 'POST', '/api/entities/binding', 'fn-id=' + fn.id + '&slot-id=' + valueSlot['slot-id'] + '&ref-fn-id=' + constFn.id);
-      return fn;
-    };
-    const fnA = await mk(NAME_A);
-    const fnB = await mk(NAME_B);
+    const [fnA, fnB] = await createLintPair(page, [NAME_A, NAME_B]);
     const lintListed = await waitFor(async () => {
       const rows = await jsonApi('/api/lint');
       return rows.some(r => (r['fn-ids'] || []).includes(fnA.id) && (r['fn-ids'] || []).includes(fnB.id));

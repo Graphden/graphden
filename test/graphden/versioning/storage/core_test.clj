@@ -1405,6 +1405,11 @@
             fb (sp/create-entity vb :fn {:name "sib-fn" :parent-ids []
                                          :namespace-id (:id ns-row)
                                          :description "b"})]
+        (testing "qualified lookup filters historical candidates by branch and namespace"
+          (let [query {:name "sib-fn" :namespace-id (:id ns-row)}]
+            (is (= [(:id fa)] (mapv :id (sp/query-entities va :fn query))))
+            (is (= [(:id fb)] (mapv :id (sp/query-entities vb :fn query))))
+            (is (empty? (sp/query-entities va :fn (assoc query :namespace-id nil))))))
         (testing "both siblings created their own identity"
           (is (not= (:id fa) (:id fb))))
         (testing "each branch resolves exactly its own fn"

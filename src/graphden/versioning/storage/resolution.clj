@@ -338,12 +338,15 @@
    behaviour for every call). Three strata, safest first:
 
    1. `:id` — the entity ids verbatim (immutable, exact).
-   2. Identity-level keys (present in `where`, absent from
+   2. An indexed function name before namespace membership. A single
+      root namespace can contain most anonymous declarations. Matching
+      historical names only supplies candidates for the full check.
+   3. Identity-level keys (present in `where`, absent from
       `version-data-fields`, not the ref-many `:parent-ids`) — one SQL
       query on the identity table. Exact: identity columns cannot drift
       across versions (that is what makes the raw-read gotcha in
       feedback_raw_storage_query_reads_are_create_time SAFE here).
-   3. One `:candidate-bound-keys` key — every entity-id with ANY version
+   4. One `:candidate-bound-keys` key — every entity-id with ANY version
       row matching it. A SUPERSET of the truth (an old version on some
       branch may match while the resolved row does not), which is safe
       because the caller re-applies the FULL where in memory after
@@ -362,14 +365,13 @@
         (vec (if (and (coll? v) (not (map? v))) v [v])))
 
       :else
-      (let [identity-keys (into []
-                                (comp (remove #(contains? version-data-fields %))
-                                      (remove #{:parent-ids}))
-                                (keys where))]
-        (if (seq identity-keys)
+      (let [indexed-name? (and (= entity-name :fn) (some? (:name where)))
+            identity-keys (remove #(or (contains? version-data-fields %) (= :parent-ids %))
+                                  (keys where))]
+        (if (and (not indexed-name?) (seq identity-keys))
           (mapv :id (sp/query-entities base-storage entity-name
                                        (select-keys where identity-keys)))
-          (when-some [k (some candidate-bound-keys (keys where))]
+          (when-some [k (if indexed-name? :name (some candidate-bound-keys (keys where)))]
             (into []
                   (comp (map version-id-field) (distinct))
                   (sp/query-entities base-storage version-entity

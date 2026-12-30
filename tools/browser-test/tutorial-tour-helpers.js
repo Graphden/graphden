@@ -901,7 +901,9 @@ async function cleanupRecordedTutorialBranches(page, recorded = []) {
   const owned = [...new Map([...recorded, ...saved].filter(item => item.type === 'branch' && item.id)
     .map(item => [item.id, item])).values()].reverse();
   if (!owned.length) return;
-  await page.goto((process.env.GRAPHDEN_URL || 'http://localhost:9002') + '/');
+  // Branch cleanup uses the authenticated Node client. Leave the lesson
+  // without starting another editor whose graph reads race the deletions.
+  await page.goto('about:blank');
   const response = await api(page, 'GET', '/api/branches');
   const branches = Array.isArray(response) ? response : response.branches;
   for (const item of owned) {

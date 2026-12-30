@@ -53,3 +53,22 @@ for (const title of ['Clean up tutorial items?', 'Delete the tutorial branch?'])
     await assert.rejects(finish(page));
   });
 }
+
+test('owned branch cleanup leaves the lesson without booting another editor', async () => {
+  const events = [];
+  const branch = {type: 'branch', id: 'fixture', name: 'lesson', 'base-branch-id': 'base'};
+  const page = {evaluate: async () => [branch], goto: async url => events.push(url)};
+  const api = async (_, method, path) => {
+    events.push(method + ' ' + path);
+    return method === 'GET' ? [branch] : {ok: true};
+  };
+  const helper = source.slice(source.indexOf('async function cleanupRecordedTutorialBranches('),
+    source.indexOf('async function compareBranchViaChip('));
+  const cleanup = vm.runInNewContext(helper + '\ncleanupRecordedTutorialBranches', {api, assert: assert.ok});
+  await cleanup(page, [branch]);
+  assert.deepEqual(events, ['about:blank', 'GET /api/branches', 'DELETE /api/branches/fixture']);
+  events.length = 0;
+  page.evaluate = async () => [{...branch, name: 'replaced'}];
+  await assert.rejects(cleanup(page), /identity unchanged/);
+  assert.deepEqual(events, ['about:blank', 'GET /api/branches']);
+});

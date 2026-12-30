@@ -125,6 +125,38 @@ function navigation() {
     assert.equal(result === null, obsolete);
     assert.equal(requests, 1);
   }
+  {
+    let generation = 1;
+    let branch = 'main';
+    const replies = [];
+    const ctx = vm.createContext({
+      console, structuredClone, selectedFnId: 'A', expansionState: new Map(), previewState: new Map(),
+      API: {api_graph_layout: '/layout'}, graphTypeGeneration: () => generation,
+      getCurrentBranchName: () => branch,
+      fetch: () => new Promise(resolve => replies.push(() =>
+        resolve({ok: true, json: async () => ({nodes: [], edges: []})}))),
+    });
+    vm.runInContext(source('editor-layout.js'), ctx);
+    const first = ctx.fetchBackendLayout();
+    const duplicate = ctx.fetchBackendLayout();
+    assert.equal(replies.length, 1);
+    replies[0]();
+    assert.ok(await first);
+    assert.ok(await duplicate);
+    const fresh = ctx.fetchBackendLayout();
+    generation++;
+    const reloaded = ctx.fetchBackendLayout();
+    branch = 'other';
+    const switched = ctx.fetchBackendLayout();
+    ctx.previewState.set('node', {fullDepth: 2});
+    const expanded = ctx.fetchBackendLayout();
+    assert.equal(replies.length, 5);
+    replies.slice(1).forEach(reply => reply());
+    assert.equal(await fresh, null);
+    assert.equal(await reloaded, null);
+    assert.ok(await switched);
+    assert.ok(await expanded);
+  }
   for (const failure of ['network', 'offline', 'http', 'abort', 'root', 'branch', 'generation']) {
     let branch = 'main';
     let generation = 1;

@@ -343,6 +343,48 @@ function calculateNodeSize(nodeData) {
 // BACKEND LAYOUT API
 // ============================================================================
 
+// A reload and a manual selection can request the same layout concurrently.
+// Reloads (including auth changes) advance the graph generation. Keep only
+// outstanding reads and give each renderer its own mutable node data.
+const pendingLayouts = new Map();
+
+async function readLayoutOnce(body, branch, generation, current) {
+  const key = JSON.stringify([branch, generation, body]);
+  const pending = pendingLayouts.get(key);
+  if (pending) return structuredClone(await pending);
+  const request = requestLayout(body, current);
+  pendingLayouts.set(key, request);
+  try {
+    return await request;
+  } finally {
+    pendingLayouts.delete(key);
+  }
+}
+
+async function requestLayout(body, current) {
+  const readLayout = () => fetch(API.api_graph_layout, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body
+  });
+  let response;
+  try {
+    response = await readLayout();
+  } catch (error) {
+    // A network change can interrupt the read after a binding was saved.
+    // Retry the read once, keeping the write and HTTP errors out of this path.
+    if (error?.name !== 'TypeError' || !current()) throw error;
+    response = await readLayout();
+  }
+
+  if (!response.ok) {
+    console.error('Backend layout API failed:', response.status);
+    return null;
+  }
+
+  return response.json();
+}
+
 /**
  * Fetch layout from backend API
  * @returns {Promise<{nodes: Array, edges: Array, layout: Map}>}
@@ -383,27 +425,8 @@ async function fetchBackendLayout() {
     const current = () => rootId === selectedFnId && branch() === requestedBranch
       && (generation == null || generation === graphTypeGeneration());
     const body = JSON.stringify(requestBody);
-    const readLayout = () => fetch(API.api_graph_layout, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body
-    });
-    let response;
-    try {
-      response = await readLayout();
-    } catch (error) {
-      // A network change can interrupt the read after a binding was saved.
-      // Retry the read once, keeping the write and HTTP errors out of this path.
-      if (error?.name !== 'TypeError' || !current()) throw error;
-      response = await readLayout();
-    }
-
-    if (!response.ok) {
-      console.error('Backend layout API failed:', response.status);
-      return null;
-    }
-
-    const data = await response.json();
+    const data = await readLayoutOnce(body, requestedBranch, generation, current);
+    if (!data) return null;
     // Dispatch layout immediately, but size cards only against this boot's
     // fresh types. This avoids a second layout request when metadata arrives.
     if (typeof gdWaitForGraphMetadata === 'function' && !await gdWaitForGraphMetadata()) return null;

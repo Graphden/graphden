@@ -1,7 +1,5 @@
 // Editor Fn-Picker — type-aware popover for picking a fn from the graph.
-// Opened by a slot's `+` (bind / append a fn-ref), by re-parent / MI-add
-// and by Wrap. Mounts as a fixed overlay anchored to a caller-supplied
-// element.
+// Bind, reparent and Wrap open the picker next to the active control.
 //
 // Public API:
 //   openFnPicker({anchorEl, excludeIds, fnNamespaceId,
@@ -64,18 +62,11 @@ function closeFnPicker() {
   }
 }
 
-// Look up a fn's RICH return type + effects from /api/types when
-// available — that's the structural shape (records, lists,
-// refinements) that the type-checker actually uses, plus the
-// computed effect set. Falls back to the flat `return-type` column
-// for fns the registry hasn't snapshot'd yet.
-function fnRichInfo(f) {
-  const rich = (typeof richTypeEntryOf === 'function')
-               ? richTypeEntryOf(f) : null;
-  return {
-    return: (rich && rich.return != null) ? rich.return : (f['return-type'] || null),
-    effects: (rich && Array.isArray(rich.effects)) ? rich.effects : [],
-  };
+// Dots belong to the display label. Resolve the server's two identity
+// fields directly, including an explicit empty namespace at the root.
+async function resolvePickerCandidate(candidate) {
+  if (!candidate.name || typeof resolveFnByName !== 'function') return null;
+  return resolveFnByName((candidate.ns || '') + '/' + candidate.name);
 }
 
 // graph-first-exception: the candidate list is filtered + rendered from the
@@ -330,18 +321,16 @@ function openFnPicker(opts) {
 
   async function pickFn(c) {
     if (fnPickerEl !== el) return;
-    let fn = c.id ? (graphData.fns || []).find(f => f.id === c.id) : null;
-    // A server-sourced candidate carries a name but no id yet (it may be
-    // outside the loaded set) — resolve it by QUALIFIED name on pick, so
-    // two fns sharing a bare name cannot be confused.
-    if (!fn && !c.id && c.qualified && typeof resolveFnByName === 'function') {
-      try { fn = await resolveFnByName(c.qualified); } catch (_) { /* fall through */ }
-    }
+    const fn = c.id
+      ? (graphData.fns || []).find(f => f.id === c.id) || {id: c.id, name: c.name}
+      : await resolvePickerCandidate(c).catch(() => null);
     if (fnPickerEl !== el) return;
-    closeFnPicker();
-    if (typeof opts.onPick === 'function') {
-      opts.onPick(fn || { id: c.id, name: c.name }, c);
+    if (!fn?.id) {
+      status.textContent = 'This function is unavailable. Choose another function or refresh the list.';
+      return;
     }
+    closeFnPicker();
+    if (typeof opts.onPick === 'function') opts.onPick(fn, c);
   }
 
   // Open the server-rendered explainer popover for an incompatible row.

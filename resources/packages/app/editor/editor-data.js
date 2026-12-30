@@ -567,3 +567,17 @@ function buildAncestorLevels(levels, useSite = false) {
     groupMaxDepth: maxDepthByGroup.get(row.group), blockIsRoot: row.root,
     followsMI: row['follows-mi'] < 0 ? -1 : receiptIndex.get(row['follows-mi'])}));
 }
+
+// Look up a fn's RICH return type + effects from /api/types when
+// available — that's the structural shape (records, lists,
+// refinements) that the type-checker actually uses, plus the
+// computed effect set. Falls back to the flat `return-type` column
+// for fns the registry hasn't snapshot'd yet.
+function fnRichInfo(f) {
+  const rich = (typeof richTypeEntryOf === 'function')
+               ? richTypeEntryOf(f) : null;
+  return {
+    return: (rich && rich.return != null) ? rich.return : (f['return-type'] || null),
+    effects: (rich && Array.isArray(rich.effects)) ? rich.effects : [],
+  };
+}

@@ -121,6 +121,14 @@ async function exercise(graph) {
 }
 
 (async () => {
+  const requested = [];
+  const ctx = vm.createContext({window: {}, installTabTrap() {}, onViewportChanged() {},
+    resolveFnByName(name) { requested.push(name); return null; }});
+  vm.runInContext(source, ctx);
+  for (const ns of ['a.b', null]) {
+    assert.equal(await ctx.resolvePickerCandidate({ns, name: 'dotted.fn'}), null);
+  }
+  assert.deepEqual(requested, ['a.b/dotted.fn', '/dotted.fn']);
   await exercise(false);
   await exercise(true);
   console.log('✓ inheritance picker: graph + fallback, blocked reason, UUID selection, no binding-fit badges');

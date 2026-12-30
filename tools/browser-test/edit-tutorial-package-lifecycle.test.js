@@ -5,7 +5,7 @@ const {assert, newContext, api, BASE} = require('./edit-test-helpers');
 const {
   waitTourTitle, clickTourButton, createBranchViaChip, switchBranchViaChip,
   createRootNamespace, createFnInNamespace, setParentViaStrip,
-  bindPlaceholderOn, editBoundValue, filterAndSelect, finishAndDelete,
+  changeTourInput, bindTourFunction, filterAndSelect, finishAndDelete,
   tourWhere, openTutorialCatalog,
 } = require('./tutorial-tour-helpers');
 
@@ -83,9 +83,9 @@ async function ledger(page) {
     await waitTourTitle(page, 'Create greet');
     await createFnInNamespace(page, 'tutorial-greetings', 'greet');
     await waitTourTitle(page, 'Give greet its parent');
-    await setParentViaStrip(page, 'const');
+    await setParentViaStrip(page, 'str-upper');
     await waitTourTitle(page, 'Set the source to 1');
-    await bindPlaceholderOn(page, 'greet', 'value', 'literal', '1');
+    await changeTourInput(page, 'greet', 'string', 'Bind', '1');
     await waitTourTitle(page, 'Publish 1.0.0');
     await publish(page, '1.0.0');
     await waitTourTitle(page, 'Return to main');
@@ -103,9 +103,9 @@ async function ledger(page) {
     await waitTourTitle(page, 'Create welcome');
     await createFnInNamespace(page, 'tutorial-shop', 'welcome');
     await waitTourTitle(page, 'Give welcome its parent');
-    await setParentViaStrip(page, 'to-str');
+    await setParentViaStrip(page, 'str-upper');
     await waitTourTitle(page, 'Reference the installed graph');
-    await bindPlaceholderOn(page, 'welcome', 'value', 'fn-ref', 'tutorial-greetings@1-0-0.greet');
+    await bindTourFunction(page, 'welcome', 'string', 'greet', {qualified: 'tutorial-greetings@1-0-0.greet'});
     await waitTourTitle(page, 'Run the first release');
     await runWelcome(page);
     await waitTourTitle(page, 'Back to the author');
@@ -119,7 +119,7 @@ async function ledger(page) {
     await waitTourTitle(page, 'Open your source graph');
     await filterAndSelect(page, 'tutorial-greetings.greet', 'greet');
     await waitTourTitle(page, 'Set the source to 2');
-    await editBoundValue(page, '2');
+    await changeTourInput(page, 'greet', 'string', 'Edit', '2');
     await waitTourTitle(page, 'Show the source namespace');
     await page.locator('#search-clear').dispatchEvent('click');
     await waitTourTitle(page, 'Publish 1.0.1');

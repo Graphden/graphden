@@ -10,7 +10,7 @@ const state = {created: [], activeBranch: 'main', principal: {accountId: 'accoun
 const context = vm.createContext({window: {}, _tourState: state,
   _tourStep: () => ({creates: {type: 'fn', name: 'tutorial-function-view'}}),
   _tourPrincipalMatches: () => true,
-  _tourSaveState: () => persisted.push(JSON.parse(JSON.stringify(state))),
+  TOUR_STORE_KEY: 'tour', localStorage: {setItem(_, value) { persisted.push(JSON.parse(value)); }},
   getCurrentBranchName: () => 'main'});
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../../resources/packages/app/editor/editor-tour-session.js'), 'utf8'), context);
 // Use the production principal guard, defined in that module.

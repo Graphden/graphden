@@ -668,10 +668,10 @@ async function runSavedInputs(page, owner, expected, args = {}) {
 }
 
 
-async function bindTourFunction(page, owner, field, target) {
-  const id = await page.evaluate(name => _tourState.created.find(
+async function bindTourFunction(page, owner, field, target, {qualified} = {}) {
+  const id = qualified ? null : await page.evaluate(name => _tourState.created.find(
     row => row.type === 'fn' && row.name === name && row.receipt !== 'removed')?.id, target);
-  assert(id, 'lesson owns ' + target);
+  if (!qualified) assert(id, 'lesson owns ' + target);
   const card = page.locator('.node-overlay[data-fn-name="' + owner + '"]');
   const inputs = card.getByRole('button', {name: /^(Remaining inputs|Structured inputs)$/});
   if (await inputs.getAttribute('aria-expanded') !== 'true') await inputs.press('Enter');
@@ -680,14 +680,18 @@ async function bindTourFunction(page, owner, field, target) {
   const dialog = page.getByRole('dialog', {name, exact: true});
   await dialog.getByRole('button', {name: 'Choose function'}).press('Enter');
   await page.getByPlaceholder('Filter fns…').fill(target);
-  await page.locator('.fn-picker-row', {hasText: target}).click();
+  if (qualified) await page.locator('.fn-picker-row[data-fn-name="' + qualified + '"]').click();
+  else await page.locator('.fn-picker-row', {hasText: target}).click();
   const [response] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === '/api/structured-input/apply'
       && r.request().method() === 'POST', {timeout: 150000}),
     dialog.getByRole('button', {name: 'Bind', exact: true}).click(),
   ]);
   const command = response.request().postDataJSON();
-  assert(command['ref-fn-id'] === id && JSON.stringify(command.path) === JSON.stringify([field])
+  const expectedId = qualified
+    ? await page.evaluate(async name => (await resolveFnByName(name))?.id, qualified.slice(0, -target.length - 1) + '/' + target)
+    : id;
+  assert(expectedId && command['ref-fn-id'] === expectedId && JSON.stringify(command.path) === JSON.stringify([field])
     && response.ok() && (await response.json()).committed, 'bound ' + field + ' to ' + target);
 }
 

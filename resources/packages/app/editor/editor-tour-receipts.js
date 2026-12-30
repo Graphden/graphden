@@ -221,12 +221,14 @@ function _tourPackageReferencePasses(check) {
   const namespaces = _tourState?.created?.filter(row => row.type === 'ns' && row.materialized
     && row['package-name'] === check.name && row.version === check.version && row.receipt === 'created') || [];
   if (!owner || !_tourPrincipalMatches(_tourState) || !namespaces.length || typeof lookups === 'undefined' || !lookups) return false;
-  return (lookups.bindingsByFn?.get(owner.id) || []).some(binding => {
-    const slot = lookups.slotMap?.get(binding['slot-id']);
-    const referenced = lookups.fnMap?.get(binding['ref-fn-id']);
-    return binding['fn-id'] === owner.id && slot?.name === check.slot && referenced?.name === check.fn
-      && namespaces.some(namespace => namespace.id === referenced['namespace-id']);
-  });
+  const input = window.gdStructuredInputFor?.(owner.id);
+  if (input?.status !== 'available' || !Array.isArray(input.occupied)
+    || !Array.isArray(check.path) || !check.path.length) return false;
+  const matches = input.occupied.filter(field => _tourJsonEquals(field.path, check.path));
+  if (matches.length !== 1 || !matches[0]['binding-id'] || !matches[0]['version-id']) return false;
+  const referenced = lookups.fnMap?.get(matches[0]['edit-ref']?.id);
+  return referenced?.name === check.fn
+    && namespaces.some(namespace => namespace.id === referenced['namespace-id']);
 }
 
 function _tourOwnedEntityPasses(check) {

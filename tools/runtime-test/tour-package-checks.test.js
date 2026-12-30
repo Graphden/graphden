@@ -35,9 +35,7 @@ function boot() {
     selectedFnId: owner.id,
     lookups: {fnMap: new Map([[foreign.id, foreign], [owner.id, owner], ['const', {id: 'const', name: 'const'}],
         ['installed', {id: 'installed', name: 'greet', 'namespace-id': 'materialized'}],
-        ['same-name', {id: 'same-name', name: 'greet', 'namespace-id': 'foreign-ns'}]]),
-      slotMap: new Map([['value', {id: 'value', name: 'value'}]]),
-      bindingsByFn: new Map([['owner', [{id: 'binding', 'fn-id': 'owner', 'slot-id': 'value', 'ref-fn-id': 'installed'}]]])},
+        ['same-name', {id: 'same-name', name: 'greet', 'namespace-id': 'foreign-ns'}]])},
     document: {addEventListener() {},
       querySelector: selector => dom.get(selector) || null,
       querySelectorAll: selector => dom.has(selector)
@@ -72,13 +70,20 @@ function boot() {
 
   const r = boot();
   const reference = {kind: 'package-reference', name: 'greetings', version: '1.0.0',
-    owner: 'welcome', slot: 'value', fn: 'greet'};
+    owner: 'welcome', path: ['string'], fn: 'greet'};
+  const field = {path: ['string'], 'binding-id': 'binding', 'version-id': 'v1', 'edit-ref': {id: 'installed'}};
+  const input = {status: 'available', occupied: [field]};
+  r.ctx.window.gdStructuredInputFor = id => id === 'owner' ? input : null;
   assert.equal(r.ctx._tourCheckPasses(reference), true);
-  r.ctx.lookups.bindingsByFn.get('owner')[0]['ref-fn-id'] = 'same-name';
+  field['edit-ref'].id = 'same-name';
   assert.equal(r.ctx._tourCheckPasses(reference), false, 'same name in another namespace is not the version reference');
-  r.ctx.lookups.bindingsByFn.get('owner')[0]['ref-fn-id'] = 'installed';
-  r.ctx.lookups.bindingsByFn.get('owner')[0]['fn-id'] = 'foreign';
-  assert.equal(r.ctx._tourCheckPasses(reference), false, 'inherited/foreign binding is not the owning use site');
+  field['edit-ref'].id = 'installed';
+  assert.equal(r.ctx._tourCheckPasses({...reference, path: ['nested', 'string']}), false);
+  input.occupied.push({...field});
+  assert.equal(r.ctx._tourCheckPasses(reference), false, 'ambiguous path');
+  input.occupied.pop();
+  delete field['version-id'];
+  assert.equal(r.ctx._tourCheckPasses(reference), false, 'no current binding version');
   assert.equal(r.ctx._tourCheckPasses({kind: 'fn-parent', name: 'welcome', parent: 'const'}), true,
     'legacy checks keep their ordinary name behavior');
   assert.equal(r.ctx._tourCheckPasses({kind: 'fn-parent', name: 'welcome', parent: 'const', 'owned?': true}), false,

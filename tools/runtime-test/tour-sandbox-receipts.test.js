@@ -15,7 +15,7 @@ function boot(outcome, lessonId = '32', templateId = null) {
     _tourStartTicket: () => ({}), _tourStartCurrent: () => true,
     _tourFetchLessons: async () => ({lessons: [{id: lessonId, 'template-id': templateId, steps: [{check: {kind: 'manual'}}]}]}),
     _tourStep: () => null,
-    _tourSaveState: () => {saves.push(JSON.parse(JSON.stringify(ctx._tourState)));},
+    TOUR_STORE_KEY: 'tour', localStorage: {setItem(_, value) { saves.push(JSON.parse(value)); }},
     startTutorial: id => {calls.push('in-place ' + id); return true;},
     switchToBranch: branch => {calls.push('switch ' + branch);},
     gdToast: message => {calls.push('toast ' + message);},

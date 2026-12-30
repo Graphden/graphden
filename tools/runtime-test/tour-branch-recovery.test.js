@@ -25,7 +25,7 @@ function fixture() {
     document: {removeEventListener() {}},
     _tourState: null, _tourTimer: null, _tourStartGeneration: 0,
     _tourStartTicket: () => ({}), _tourStartCurrent: () => true,
-    _tourSaveState: () => {saves++;}, _tourStopFollowing() {}, _tourOnKey() {},
+    TOUR_STORE_KEY: 'tour', localStorage: {setItem() {saves++;}, removeItem() {saves++;}}, _tourStopFollowing() {}, _tourOnKey() {},
     _tourDialog: options => dialogs.push(options),
     _tourTeardown: () => {context._tourState = null;},
     _tourFetchLessons: async () => ({lessons: [{id: '01', version: 3}]}),

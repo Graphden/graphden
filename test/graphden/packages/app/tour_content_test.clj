@@ -246,7 +246,9 @@
                  (not (str/blank? (get-in s [:check :version]))))
             "package receipt check needs an exact name and version")
         "package-reference"
-        (is (every? #(not (str/blank? (get-in s [:check %]))) [:name :version :owner :slot :fn])
+        (is (and (every? #(not (str/blank? (get-in s [:check %]))) [:name :version :owner :fn])
+                 (seq (get-in s [:check :path]))
+                 (every? #(and (string? %) (not (str/blank? %))) (get-in s [:check :path])))
             "package-reference needs coordinates and the owning use site")
         "package-run"
         (is (and (not (str/blank? (get-in s [:check :name]))) (contains? (:check s) :value))

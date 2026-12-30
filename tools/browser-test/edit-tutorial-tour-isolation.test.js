@@ -104,40 +104,17 @@ const {
       + JSON.stringify(nextUp && nextUp.buttons) + ')');
     assert(/Deletes this branch first/.test(nextUp.text),
       'and saying what continuing does to this one');
-    assert(await clickTourButton(page, 'Delete branch & return'),
-      'Delete branch & return button');
-    await page.waitForFunction(() => !/[?&]branch=/.test(location.search),
-      null, {timeout: 120000, polling: 300});
-
-    // Rollback is COMPLETE: no tutorial-* branch survives (the lesson-11
-    // leak class), and main never saw the lesson's rows.
-    const branchesAfter = await api(page, 'GET', '/api/branches');
-    const leakedTutorial = (branchesAfter.branches || [])
-      .filter((b) => /^tutorial-/.test(b.name || ''));
-    assert(leakedTutorial.length === 0,
-      'no tutorial-* branch leaked (got: '
-      + JSON.stringify(leakedTutorial.map((b) => b.name)) + ')');
-    const mainTree = await api(page, 'GET', '/api/graph/entities?scope=tree');
-    const leakedNamespaces = (mainTree.namespaces || []).filter((n) => n.name === NS_NAME);
-    if (leakedNamespaces.length) console.error('  visible namespace vs receipt: '
-      + JSON.stringify({createdNamespaces, leakedNamespaces}));
-    assert(leakedNamespaces.length === 0, 'main never saw the lesson namespace');
-    console.log('  branch isolation: rolled back — branch deleted, main clean');
-
-    // ---------- and straight into the next lesson --------------------------
-    // Continuing from that dialog cannot be a function call: the rollback ends
-    // in a branch switch, which RELOADS. The id is parked in
-    // `graphden.tour.next` and picked up on the other side — this is that
-    // other side, the half no unit test can reach (it needs a real load, a
-    // real branch create and the boot hook). The parking half is asserted
-    // above (the button) and in tools/runtime-test/tour-end.test.js.
-    await page.evaluate(() => localStorage.setItem('graphden.tour.next', '02'));
-    await page.goto(BASE + '/');
-    await page.waitForFunction(() => /[?&]branch=tutorial-02-/.test(location.search)
-      && !!document.querySelector('#gd-tour-pop .gd-tour-title'),
-      null, {timeout: 120000, polling: 300});
+    // Use the reader's actual continuation button. The first sandbox must
+    // be retired before the browser starts a new one across the page load.
+    const next = page.locator('.gd-tour-next').getByRole('button', {name: /^Start 02 · /});
+    await next.click();
+    await page.waitForURL(url => url.searchParams.get('branch')?.startsWith('tutorial-02-'),
+      {waitUntil: 'domcontentloaded', timeout: 120000});
+    await waitTourTitle(page, 'Reading a card', 120000);
     const handoff = await page.evaluate(() => ({
       branch: new URLSearchParams(location.search).get('branch'),
+      id: _tourState.sandboxBranchId,
+      base: _tourState.sandboxBaseBranchId,
       step: document.querySelector('#gd-tour-pop .gd-tour-progress')
         ?.textContent.trim() || null,
       queued: localStorage.getItem('graphden.tour.next'),
@@ -147,24 +124,18 @@ const {
       + ' (got: ' + handoff.queued + ')');
     assert(/^Lesson 02 · step 1\//.test(handoff.step || ''),
       'and it opens at lesson 02\'s FIRST step (got: ' + handoff.step + ')');
-    // Leave nothing behind: end the tour, drop the branch it made, and take
-    // the browser OFF that branch before the next load — a page booted on a
-    // deleted branch is the 2026-08-20 dead-editor 400, not a test failure
-    // worth debugging twice.
-    await page.keyboard.press('Escape');
-    await page.evaluate(() => {
-      localStorage.removeItem('graphden.tour');
-      localStorage.removeItem('graphden.tour.done');
-      localStorage.removeItem('graphden.branch');
-    });
-    // Off the branch FIRST, delete it SECOND. The other order raced: with the
-    // page still standing on the branch, its next request after the DELETE
-    // came back 400 (dead branch), `maybeRecoverFromDeletedBranch` answered
-    // with its own reload to main, and that reload aborted this goto
-    // (`net::ERR_ABORTED`) — a 1-in-2 flake that blamed nothing real.
-    await page.goto(BASE + '/');
-    await page.waitForSelector('#entity-list', {timeout: 20000}).catch(() => {});
-    await api(page, 'DELETE', '/api/branches/' + handoff.branch);
+    const branchesAfter = await api(page, 'GET', '/api/branches');
+    const active = branchesAfter.branches.filter(row => row.name.startsWith('tutorial-'));
+    assert(active.length === 1 && active[0].name !== isoBranch && active[0].name === handoff.branch
+      && active[0].id === handoff.id && active[0]['base-branch-id'] === handoff.base,
+      'only the exact new sandbox is present');
+    const mainTree = await api(page, 'GET', '/api/graph/entities?scope=tree', undefined, {'X-Graphden-Branch': 'main'});
+    assert(!mainTree.namespaces.some(ns => ns.name === NS_NAME || ns.id === exactNamespace.id),
+      'the previous lesson removed its namespace');
+    await page.getByRole('button', {name: 'End tour', exact: true}).click();
+    await waitTourTitle(page, 'Delete the tutorial branch?');
+    assert(await clickTourButton(page, 'Delete branch & return'), 'delete the second sandbox');
+    await page.waitForURL(url => !url.searchParams.has('branch'), {timeout: 120000});
     const leftOver = await api(page, 'GET', '/api/branches');
     assert(!(leftOver.branches || []).some((b) => /^tutorial-/.test(b.name || '')),
       'and the handoff leaks no branch either (got: '

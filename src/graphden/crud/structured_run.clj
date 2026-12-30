@@ -264,9 +264,16 @@
   [ctx frozen root]
   (let [{:keys [analysis] :as prepared}
         (authorize-input ctx (compile/prepare-boot-stored (:base-fns ctx) frozen root))]
-    (if (and (= :checked (:status analysis)) (some callable-leaf? (public-leaves analysis)))
-      {:analysis analysis}
-      (assoc-in (compile/compile-prepared prepared) [:analysis :compiled-input?] true))))
+    (try
+      (assoc-in (compile/compile-prepared prepared) [:analysis :compiled-input?] true)
+      (catch clojure.lang.ExceptionInfo e
+        (let [{:keys [type code]} (ex-data e)]
+          (if (and (= :input/compile-rejected type)
+                   (= :supplied-callable-validation-required code)
+                   (= :checked (:status analysis))
+                   (some callable-leaf? (public-leaves analysis)))
+            {:analysis analysis}
+            (throw e)))))))
 
 
 (defn- public-surface

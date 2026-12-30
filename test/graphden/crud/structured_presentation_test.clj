@@ -59,6 +59,15 @@
         visited (atom #{})
         ctx {:execute-guard (fn [_ id] (swap! visited conj id))}]
     (with-redefs [compile/prepare-boot-stored (fn [_ _ _] {:analysis analysis :subprogram-targets #{program}})
-                  compile/compile-prepared (fn [_] (throw (AssertionError. "Callable needs a reference first")))]
+                  compile/compile-prepared (fn [_]
+                                             (throw (ex-info "Callable needs a reference first"
+                                                             {:type :input/compile-rejected
+                                                              :code :supplied-callable-validation-required})))]
       (is (= {:analysis analysis :runnable nil} (run/editor-input ctx {} root)))
-      (is (= #{root target program} @visited)))))
+      (is (= #{root target program} @visited))
+      (with-redefs [compile/compile-prepared identity]
+        (is (true? (get-in (run/editor-input ctx {} root) [:analysis :compiled-input?]))))
+      (with-redefs [compile/compile-prepared (fn [_]
+                                               (throw (ex-info "Other error"
+                                                               {:type :input/compile-rejected :code :other})))]
+        (is (nil? (run/editor-input ctx {} root)))))))

@@ -161,6 +161,30 @@ const chipLabels = chips => chips.children.map(chip => chip.children[0].children
     assert(announced.some((m) => /1 functions match/.test(m)), 'announced the count');
   });
 
+  await test('identical pending filters share reads until a graph change or sign out', async () => {
+    const {ctx} = filtersCtx();
+    const reads = [];
+    ctx.authFetch = () => new Promise(resolve => reads.push(resolve));
+    const filter = {name: 'sample', filters: {uses: [{id: 'target', name: 'item'}]}};
+    await ctx.gdApplyView(filter);
+    await ctx.gdApplyView(filter);
+    assert(reads.length === 1, 'same filter shares membership');
+    ctx.gdRefreshViewMembers();
+    await ctx.gdApplyView(filter);
+    assert(reads.length === 2, 'post-write read replaces pending snapshot');
+    reads[0]({ok: true, json: async () => ({fns: [{id: 'stale'}]})});
+    await tick();
+    await ctx.gdApplyView(filter);
+    assert(reads.length === 2 && ctx.gdViewMembers() === null, 'old response cannot retire the new request');
+    ctx.gdInvalidateViewAuth();
+    await ctx.gdApplyView(filter);
+    assert(reads.length === 3, 'authentication invalidates the request');
+    reads[2]({ok: true, json: async () => ({fns: [{id: 'fresh'}]})});
+    reads[1]({ok: true, json: async () => ({fns: [{id: 'stale'}]})});
+    await tick();
+    assert(ctx.gdViewMembers()[0].id === 'fresh', 'only the live response renders');
+  });
+
   await test('clearing server axes retires an in-flight members response', async () => {
     const {ctx, updates} = filtersCtx();
     let release;

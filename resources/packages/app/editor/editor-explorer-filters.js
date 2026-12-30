@@ -63,6 +63,7 @@ let _viewMembers = null;        // [{id,name,…}] | null while loading | undefi
 let _viewTotal = null;          // the server's count before the 500 cap (null = not truncated)
 let _viewMissing = null;        // {uses:[ids], views:[ids]} — chips naming a deleted fn / view
 let _viewSeq = 0;
+let _pendingMembers = null;
 let _sharedViews = null;        // GET /api/views cache: [{id,name,filters}] | null
 let _sharedViewsAuthEpoch = 0;
 let _viewApplySeq = 0;
@@ -246,6 +247,7 @@ function _afterChange(announce, kindsOnly) {
     // A request from the previous set may still be in flight. Clearing its
     // server axes must retire that response before it can repopulate the tree.
     _viewSeq += 1;
+    _pendingMembers = null;
     _viewMembers = undefined;
     _viewTotal = null;
     _viewMissing = null;
@@ -452,12 +454,20 @@ function _fetchViewMembers(quiet) {
     namespaces: _filters.namespaces,
     exclude: _filters.exclude,
   };
-  authFetch(API.api_views_members, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-    .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
+  // Reapplying the same chips during a save must not run the graph again.
+  // Refreshes after a write always acquire a fresh snapshot.
+  const key = JSON.stringify(body);
+  const owner = _filterOwner();
+  if (quiet || _pendingMembers?.key !== key || _pendingMembers.owner !== owner) {
+    const read = authFetch(API.api_views_members, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: key,
+    }).then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)));
+    _pendingMembers = {key, owner, read};
+  }
+  const pending = _pendingMembers;
+  pending.read
     .then((d) => {
       if (seq !== _viewSeq) return;
       _viewMembers = d?.fns || [];
@@ -485,6 +495,9 @@ function _fetchViewMembers(quiet) {
       _viewMembers = [];
       if (typeof gdToast === 'function') gdToast('Could not evaluate the filters — check your connection');
       if (typeof updateEntityList === 'function') updateEntityList(graphData);
+    })
+    .finally(() => {
+      if (_pendingMembers === pending) _pendingMembers = null;
     });
 }
 
@@ -525,6 +538,7 @@ async function gdFetchSharedViews(force) {
 function gdInvalidateSharedViews() { _sharedViews = null; }
 function gdInvalidateViewAuth() {
   _viewSeq++;
+  _pendingMembers = null;
   _sharedViewsAuthEpoch++;
   _viewMembers = null;
   _viewTotal = null;

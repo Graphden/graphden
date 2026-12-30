@@ -103,6 +103,11 @@ test('search spotlight chooses one visible instance of a matching function', () 
   document.querySelector = sel => sel === step.target ? {id: 'search-input'} : visible.has(sel)
     ? {getBoundingClientRect: () => ({width: 80, height: 20, top: 5, bottom: 25, left: 0, right: 80})} : null;
   assert(ctx._tourEffTarget(step) === pinned, 'the exact match takes precedence');
+  const exact = {...step, check: {...step.check, 'fn-id': 'template'}};
+  const template = tree.replace('selected', 'template');
+  assert(ctx._tourEffTarget(exact) === step.target, 'a namesake cannot satisfy an exact selection');
+  visible.add(template);
+  assert(ctx._tourEffTarget(exact) === template, 'spotlight follows the same identity as the check');
   visible.delete(pinned);
   assert(ctx._tourEffTarget(step) === tree, 'a visible namespace row remains usable after scrolling');
   visible.clear();

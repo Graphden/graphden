@@ -278,10 +278,10 @@ function _tourWantedRowSel(step) {
   const check = step?.check;
   const name = check?.kind === 'selected' ? check.name
     : check?.kind === 'fn-parent' ? check.parent : null;
-  if (!name || typeof _tourFindFn !== 'function') return null;
-  const fn = _tourFindFn(name);
-  if (!fn?.id) return null;
-  const item = '.entity-item[data-fn-id="' + fn.id + '"]';
+  const exactId = check?.kind === 'selected' && check['fn-id'];
+  const id = exactId || (name && typeof _tourFindFn === 'function' && _tourFindFn(name)?.id);
+  if (!id) return null;
+  const item = '.entity-item[data-fn-id="' + id + '"]';
   // An exact match appears twice, once pinned and once under its namespace.
   const pinned = '#entity-list .search-exact-section ' + item;
   return _tourTargetVisible(pinned) ? pinned : '#entity-list ' + item + ':not(.search-exact-section *)';

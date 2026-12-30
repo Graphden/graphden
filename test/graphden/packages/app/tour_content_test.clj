@@ -286,6 +286,9 @@
           :let [where (str "lesson " (:id l) " / “" (:title s) "”: ")
                 target (:target s)
                 body (:body s)]]
+    (when (and (= "selected" (get-in s [:check :kind])) target)
+      (is (contains? #{"#search-input" "input[placeholder=\"Filter...\"]"} target)
+          (str where "start Explorer selection at the search field")))
     (testing "a filter-anchored step does not also open the ⋯ menu"
       (is (not (and (string? target)
                     (str/includes? target "placeholder=\"Filter...\"")

@@ -9,6 +9,7 @@
 // Run from this directory:  node edit-tutorial-tour.test.js
 // Exit code 0 = PASS, 1 = FAIL.
 
+const {ancestryNames} = require('./tutorial-card-readers');
 const {chromium} = require('playwright');
 const {assert, newContext, api} = require('./edit-test-helpers');
 const {
@@ -101,9 +102,9 @@ const {
     await page.waitForFunction(() => document.querySelectorAll(
       '.node-overlay[data-fn-name="health"] .ancestor-line[data-level]').length > 0,
     null, {timeout: 30000}).catch(() => {});
-    const rows = await page.locator('.node-overlay[data-fn-name="health"] .ancestor-line[data-level] .gd-canvas-name')
-      .allTextContents();
-    assert(rows.map(name => name.trim()).slice(0, 3).join(',') === 'health,get-route,route',
+    const rows = await page.locator('.node-overlay[data-fn-name="health"] .ancestor-line[data-level]')
+      .evaluateAll(ancestryNames);
+    assert(rows.slice(0, 3).join(',') === 'health,get-route,route',
       'health inherits the GET method through get-route');
     assert(await clickTourButton(page, 'Next'), 'lesson 02 ancestry Next');
     await waitTourTitle(page, 'A namespace has one too', 150000);

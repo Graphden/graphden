@@ -9,7 +9,7 @@ const {handlerPreviewTestOptions} = require('./handler-preview-test-options');
 const {
   waitTourTitle, clickTourButton, filterAndSelect, extendViaRowActions,
   bindPlaceholderOn, bindSeqAnchorPlaceholder, appendFnRefViaChip,
-  bindOptionalArgChip, editBoundValue, finishAndDelete, openTutorialCatalog,
+  bindOptionalArgChip, changeTourInput, finishAndDelete, openTutorialCatalog,
 } = require('./tutorial-tour-helpers');
 
 const handler = 'tutorial-fragment-handler';
@@ -90,7 +90,7 @@ const {walkLesson30} = require('./tutorial-app-helpers');
       'handler is authored on this exact owned lesson branch');
     assert(!await exactFnPresent(page, handlerId, 'main'),
       'the preview handler does not exist on main');
-    await bindPlaceholderOn(page, handler, 'body', 'literal', prefix + 'First fragment' + suffix);
+    await changeTourInput(page, handler, 'body', 'Bind', prefix + 'First fragment' + suffix);
     await waitTourTitle(page, "Open your handler's Apps");
 
     stage = 'ordinary app creation';
@@ -121,7 +121,7 @@ const {walkLesson30} = require('./tutorial-app-helpers');
     await clickTourButton(page, 'Next');
     await waitTourTitle(page, 'Edit the server response');
     await closePopover(page);
-    await editBoundValue(page, prefix + 'Second fragment' + suffix);
+    await changeTourInput(page, handler, 'body', 'Edit', prefix + 'Second fragment' + suffix);
     await clickTourButton(page, 'Next');
     await waitTourTitle(page, 'Fetch the changed fragment');
     await refreshFragment(external, 'Second fragment');

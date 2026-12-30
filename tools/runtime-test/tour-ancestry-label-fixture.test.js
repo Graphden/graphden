@@ -1,15 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-const source = fs.readFileSync(require.resolve('../browser-test/edit-tutorial-tour.test.js'), 'utf8');
+const {ancestryNames} = require('../browser-test/tutorial-card-readers');
 const {createDocument} = require('./mini-dom');
-const marker = '.map((l) =>';
-const start = source.indexOf(marker) + '.map('.length;
-const end = source.indexOf('),\n      handlerCard:', start);
-assert(source.includes(marker) && end > start, 'the browser fixture exposes its ancestry label reader');
-const label = vm.runInNewContext('(' + source.slice(start, end) + ')');
 test('nested passive ancestry names exclude native controls and diagnostic siblings', () => {
   const document = createDocument();
   const rows = ['health', 'get-route', 'route', 'list'].map(text => {
@@ -38,9 +31,9 @@ test('nested passive ancestry names exclude native controls and diagnostic sibli
     return row;
   });
   assert(rows[0].textContent.includes('▶ Run') && rows[0].textContent.includes('⚠'));
-  assert.deepEqual(rows.map(label), ['health', 'get-route', 'route', 'list']);
+  assert.deepEqual(ancestryNames(rows), ['health', 'get-route', 'route', 'list']);
   rows[0].querySelector('.gd-canvas-name').textContent = 'other';
-  assert.notEqual(rows.map(label).join(','), 'health,get-route,route,list');
+  assert.notEqual(ancestryNames(rows).join(','), 'health,get-route,route,list');
   rows[0].querySelector('.gd-canvas-name').remove();
-  assert.equal(label(rows[0]), '', 'missing names cannot fall back to native control text');
+  assert.equal(ancestryNames(rows)[0], '', 'missing names cannot fall back to native control text');
 });

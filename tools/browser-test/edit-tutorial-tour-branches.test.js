@@ -1,5 +1,6 @@
 // Lesson 23: existing fn edits, additions, sibling merge/remerge, exact cleanup.
 // Own file keeps the real reload/merge sequence within the runner's file cap.
+const {selectedBranchCard} = require('./tutorial-card-readers');
 const {chromium} = require('playwright');
 const {assert, newContext, api, openBranchPopover} = require('./edit-test-helpers');
 const {
@@ -127,7 +128,7 @@ async function switchToOwnedBranch(page, branch) {
     await switchToOwnedBranch(page, sourceBranch);
     await filterAndSelect(page, 'branch-demo', 'branch-demo');
     await waitTourTitle(page, 'Make a later edit', 150000);
-    assert(await page.evaluate(({id, name}) => selectedFnId === id && getCurrentBranchName() === name,
+    assert(await page.evaluate(selectedBranchCard,
       {id: fnId, name: sourceBranch.name}), 'editing the original function on the source');
     await changeTourInput(page, 'branch-demo', 'string', 'Edit', 'second branch version');
     await waitTourTitle(page, 'Back to the merge target', 150000);

@@ -182,9 +182,8 @@ async function pollOnce(execId, resultHostEl) {
       if (typeof appendPathViewAffordance === 'function') {
         appendPathViewAffordance(resultHostEl, row['path-trace'], row['fn-id']);
       }
-      // The submit-time re-read ran while this row was still pending —
-      // the failed lens's counts only know the outcome from here.
-      if (typeof window.refreshProblemCaches === 'function') window.refreshProblemCaches();
+      // A pending run changes failure counts only after it settles.
+      if (typeof window.refreshProblemCaches === 'function') window.refreshProblemCaches('failures');
       stopPolling();
       return;
     }
@@ -338,7 +337,9 @@ async function submitExecution(fnEntity, args, persist, trace, captureValues,
       document.body.dataset.gdPersistedRun = String(execId || 'yes');
       // A persisted run can add (failed) or resolve (a later success)
       // an unresolved failure — the failed lens's counts re-read.
-      if (typeof window.refreshProblemCaches === 'function') window.refreshProblemCaches();
+      if (status !== 'pending' && typeof window.refreshProblemCaches === 'function') {
+        window.refreshProblemCaches('failures');
+      }
     }
     if (status === 'rejected') {
       resultHostEl.appendChild(renderErrorPane(body.error, body['error-data']));

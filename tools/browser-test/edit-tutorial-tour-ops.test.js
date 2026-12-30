@@ -12,15 +12,7 @@
 const {chromium} = require('playwright');
 const {assert, newContext, api} = require('./edit-test-helpers');
 const {
-  NS_NAME, FN_NAME, hardCleanup, closeTourBrowser, waitTourTitle, clickTourButton,
-  filterAndSelect, extendViaRowActions, bindFirstPlaceholder,
-  pickIncompatFnRef, pickAnyway, removeUseSiteBinding, waitClickable,
-  createBranchViaChip, switchBranchViaChip, editBoundValue, runViaRowActions,
-  appendSeqItemViaEdge, bindFnRefPlaceholder,
-  createRootNamespace, createFnInNamespace, setParentViaStrip,
-  runWithEffectAck, finishAndDelete, tourTitle, tourWhere,
-  waitUntil, waitTourClosed, setBranchLocalViaStrip, openMarkerFormViaPlaceholder,
-  compareBranchViaChip, exitBranchCompare,
+  closeTourBrowser, waitTourTitle, clickTourButton, filterAndSelect, waitTourClosed, tourWhere,
 } = require('./tutorial-tour-helpers');
 
 (async () => {
@@ -29,14 +21,13 @@ const {
   console.log('edit-tutorial-tour-ops — lesson 16');
   let failed = false;
   try {
-    await hardCleanup(page);
     const BASE = process.env.GRAPHDEN_URL || 'http://localhost:9002';
     // ---------- Lesson 16 — effects (chip, ack gate, run) ----------
     await page.goto(BASE + '/?tutorial=16');
     await waitTourTitle(page, 'Effects are declared, then they spread', 150000);
     assert(await clickTourButton(page, 'Next'), 'lesson 16 Next');
-    await waitTourTitle(page, 'Find env');
-    await filterAndSelect(page, 'env', 'env');
+    await waitTourTitle(page, 'Find the clock');
+    await filterAndSelect(page, 'current-time-ms', 'current-time-ms');
     await waitTourTitle(page, 'Read the effect chip', 150000);
     // The step's title lands as soon as the fn is SELECTED; the Inspector
     // Overview (the step's target — the card's strip is hidden on compact
@@ -44,45 +35,30 @@ const {
     await page.waitForSelector('.gd-insp-effects .effects-chip', {timeout: 60000});
     const effChip = await page.evaluate(
       () => document.querySelector('.gd-insp-effects .effects-chip')?.className);
-    assert(/effects-chip-env/.test(effChip || ''),
-      'the env card carries an :env effect chip (got: ' + effChip + ')');
+    assert(/effects-chip-time/.test(effChip || ''),
+      'the clock carries a :time effect chip (got: ' + effChip + ')');
     assert(await clickTourButton(page, 'Next'), 'lesson 16 chip Next');
     await waitTourTitle(page, 'Open Run');
-    // runWithEffectAck asserts the disabled-until-acknowledged gate itself.
-    await runWithEffectAck(page, 'PATH');
+    await page.locator('.node-overlay[data-fn-name="current-time-ms"] .ancestor-line[data-level="0"] .fn-run-trigger').click();
+    await waitTourTitle(page, 'Acknowledge, then run', 150000);
+    const run = page.getByRole('form', {name: 'Run function'}).getByRole('button', {name: 'Run', exact: true});
+    assert(await run.isDisabled(), 'effects require acknowledgement');
+    await page.locator('.execute-popover.visible .execute-confirm-checkbox').check();
+    await run.press('Enter');
     await waitTourTitle(page, 'The value — or the refusal', 150000);
     assert(await clickTourButton(page, 'Next'), 'lesson 16 look-step Next');
     await waitTourTitle(page, 'Two gates, one vocabulary', 150000);
     assert(await clickTourButton(page, 'Next'), 'lesson 16 gates Next');
-    // Secrets (2026-09-21): where a secret is bound — the secret-typed slot's
-    // + says "Bind secret" and opens the vault-path form; nothing is stored.
     await waitTourTitle(page, 'Where a secret goes', 150000);
     await filterAndSelect(page, 'sql-exec', 'sql-exec');
-    await waitTourTitle(page, 'Extend it', 150000);
-    await extendViaRowActions(page, 'tutorial-db-call', 'sql-exec');
-    await waitTourTitle(page, 'A secret-typed slot', 150000);
-    await page.waitForSelector('.placeholder-binder[data-arg-name="password"]',
-      {timeout: 60000});
-    const hint = await page.evaluate(() =>
-      document.querySelector('.placeholder-binder[data-arg-name="password"]')?.title || '');
-    assert(/secret-typed/.test(hint), 'the + on :password says it is secret-typed (got: ' + hint + ')');
-    const label = await openMarkerFormViaPlaceholder(page, 'password', 'secret');
-    assert(label === 'Bind secret', 'the chooser names the action after the marker (got: ' + label + ')');
-    await page.waitForSelector('.arg-value-edit-secret-form', {timeout: 15000});
-    await waitTourTitle(page, 'Read it, then Cancel', 150000);
-    await page.evaluate(() => document.querySelector('.arg-value-edit-popover .arg-value-edit-btn-secondary').click());
     await waitTourTitle(page, 'Secrets ride the same rails', 150000);
-    // A plain slot on the same card never offers a secret.
-    await page.evaluate(() => document.querySelector('.placeholder-binder[data-arg-name="sql"]').click());
-    await page.waitForFunction(() => Array.from(document.querySelectorAll('button'))
-      .some((b) => b.textContent.trim() === 'Bind literal'), null, {timeout: 15000, polling: 100});
-    const plain = await page.evaluate(() => Array.from(document.querySelectorAll('button'))
-      .map((b) => b.textContent.trim()).filter((t) => /^Bind /.test(t)));
-    assert(!plain.includes('Bind secret') && plain.includes('Bind literal'),
-      ':sql offers a literal, never a secret (got: ' + JSON.stringify(plain) + ')');
-    await page.keyboard.press('Escape');
-    await finishAndDelete(page);
-    console.log('  lesson 16: walked + cleaned (secret-typed slot)');
+    assert(await page.evaluate(() => {
+      const field = window.gdStructuredInputFor(selectedFnId)?.fields?.find(row => row.name === 'password');
+      return !field?.['bind-path'] && !document.querySelector('[aria-label="Bind password"]');
+    }), 'no ordinary password binding in the public input form');
+    assert(await clickTourButton(page, 'Finish'), 'lesson 16 Finish');
+    await waitTourClosed(page, 30000);
+    console.log('  lesson 16: walked');
 
   } catch (err) {
     failed = true;

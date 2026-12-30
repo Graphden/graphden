@@ -7,7 +7,7 @@ const {handlerPreviewTestOptions} = require('./handler-preview-test-options');
 const {
   hardCleanup, closeTourBrowser, waitTourTitle, clickTourButton, filterAndSelect,
   extendViaRowActions, finishAndDelete, bindPlaceholderOn,
-  runWithEffectAck, editBoundValue, tourWhere,
+  runWithEffectAck, changeTourInput, tourWhere,
 } = require('./tutorial-tour-helpers');
 const {
   trackPublications, createPublication, openPublicResponse, stopPublication,
@@ -48,7 +48,7 @@ const {
       await waitTourTitle(page, 'Open tutorial-contract-answer');
       await filterAndSelect(page, 'tutorial-contract-answer', 'tutorial-contract-answer');
       await waitTourTitle(page, 'Change the response graph');
-      await editBoundValue(page, 'updated');
+      await changeTourInput(page, 'tutorial-contract-answer', 'body', 'Edit', 'updated');
       assert(await clickTourButton(page, 'Next'), 'changed graph saved');
       await waitTourTitle(page, 'Read the changed response');
       const changed = await external.reload();

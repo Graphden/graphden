@@ -143,6 +143,9 @@ async function newContext(chromium, opts = {}) {
     }
   }, {auth: SESSION_COOKIE ? null : AUTH, compactPass: !!process.env.GRAPHDEN_CARDS_COMPACT});
   const page = await ctx.newPage();
+  if (process.env.GRAPHDEN_TOUR_TIMINGS && process.env.GRAPHDEN_TOUR_AUDIT) {
+    await require('./tutorial-tour-helpers').installSpotlightAudit(page);
+  }
   // JS-coverage snapshot (Chromium block coverage). Opt-in via
   // GRAPHDEN_JS_COVERAGE=<dir>: V8 precise coverage runs for the page's
   // whole life (across navigations) and is dumped at `browser.close()` —

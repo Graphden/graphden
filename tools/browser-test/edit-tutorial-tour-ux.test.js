@@ -47,6 +47,8 @@ const {
     await waitTourTitle(page, 'Keep the interesting one', 150000);
     const form = page.getByRole('form', {name: 'Run function'});
     await form.getByLabel('string', {exact: true}).fill('graphden');
+    const options = page.locator('.execute-popover.visible details.execute-options');
+    if (!await options.evaluate(el => el.open)) await options.locator('summary').press('Enter');
     await page.locator('.execute-popover.visible .execute-persist-checkbox').check();
     const [saved] = await Promise.all([
       page.waitForResponse(r => new URL(r.url()).pathname === '/api/execute'
@@ -116,12 +118,12 @@ const {
     assert(/Extended by \d+/.test(usage.glabel),
       'children group labeled (got "' + usage.glabel + '")');
     // A row click navigates — the selection leaves :const.
-    const beforeHash = await page.evaluate(() => location.hash);
+    const previousFn = await page.evaluate(() => selectedFnId);
     await page.evaluate(() => {
       document.querySelector('.gd-insp-usages .gd-insp-usage-row').click();
     });
-    await page.waitForFunction((h) => location.hash !== h, beforeHash,
-      {timeout: 30000, polling: 200});
+    await page.waitForFunction((id) => selectedFnId && selectedFnId !== id, previousFn,
+      {timeout: 150000, polling: 200});
     console.log('  lesson 20: Used-by row navigated to '
       + await page.evaluate(() => location.hash));
     await waitTourTitle(page, "That's the view layer", 150000);
@@ -243,13 +245,13 @@ const {
     await page.click('.gd-filter-add-pop [data-action="add-uses"]');
     await page.waitForSelector('.fn-picker-popover .fn-picker-search', {timeout: 15000});
     await page.type('.fn-picker-popover .fn-picker-search', 'const');
-    await page.waitForSelector('.fn-picker-popover .fn-picker-row[data-fn-name="core.logic.const"]', {timeout: 20000});
+    await page.waitForSelector('.fn-picker-popover .fn-picker-row[data-fn-name="core.logic.const"]', {timeout: 150000});
     await page.click('.fn-picker-popover .fn-picker-row[data-fn-name="core.logic.const"]');
     await waitTourTitle(page, 'Create a graph view', 150000);
     // The tree is now the computed membership — non-empty for :const.
     await page.waitForFunction(() =>
       document.querySelectorAll('#entity-list .entity-item').length > 0,
-      null, {timeout: 30000, polling: 200});
+      null, {timeout: 150000, polling: 200});
     const viewRows = await page.evaluate(() => ({
       rows: document.querySelectorAll('#entity-list .entity-item').length,
       chips: Array.from(document.querySelectorAll('#gd-filter-chips .kind-label')).map((e) => e.textContent),

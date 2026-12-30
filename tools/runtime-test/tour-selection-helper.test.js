@@ -12,7 +12,7 @@ test('selection waits for its exact navigation-root canvas, without an animation
   let painted = 'old-root';
   let reads = 0;
   const world = {URL, location: {href: 'http://editor/?branch=owned'},
-    graphData: {fns: [{id}]}, selectedFnId: 'previous-selection',
+    graphData: {fns: [{id, name: 'same-name'}]}, selectedFnId: 'previous-selection',
     document: {querySelectorAll: () => [row], querySelector: selector => {
       if (!selector.includes(id)) return null;
       reads++;
@@ -26,7 +26,8 @@ test('selection waits for its exact navigation-root canvas, without an animation
   const select = vm.runInNewContext(body + '\nfilterAndSelect', world);
   const page = {url: () => world.location.href, fill: async () => {}, evaluate: async (fn, arg) => fn(arg),
     waitForFunction: async (fn, arg) => {
-      if (fn(arg)) return;
+      const result = fn(arg);
+      if (result) return {jsonValue: async () => result};
       assert.equal(world.selectedFnId, id);
       assert.equal(painted, 'old-root', 'selection metadata alone cannot authorize the stale canvas');
       painted = id;

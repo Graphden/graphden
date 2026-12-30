@@ -12,7 +12,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { analyze, flagsOf, loadRecords } = require('../browser-test/tour-spotlight-report.js');
+const { analyze, flagsOf, loadRecords, missingEvidence } = require('../browser-test/tour-spotlight-report.js');
 
 let failures = 0;
 let passes = 0;
@@ -53,6 +53,28 @@ console.log(' steps are keyed per lesson and index, and a second walk of the sam
   ]);
   assert(a.steps.length === 2, 'two steps (two lessons)');
   assert(a.neverRinged.length === 0, 'lesson 18 step 3 was ringed on its second walk');
+}
+
+{
+  const course = [{id: '13', steps: [{title: 'Start', body: 'Enter `one`'}, {title: 'End', body: ''}]}];
+  const start = {lesson: '13', step: 1, title: 'Start', copyReady: true, copyCount: 1,
+    viewport: [800, 600], popRect: [0, 0, 100, 100]};
+  const gaps = missingEvidence(course, [start]);
+  assert(gaps.length === 1 && gaps[0].reason === 'UNOBSERVED', 'missing step tracked');
+  assert(missingEvidence(course, [{...start, copyCount: 0}]).length === 2, 'missing copy');
+  assert(missingEvidence(course, [{...start, popOverTarget: true}]).length === 2, 'covered target');
+}
+
+console.log(' a matching selector alone cannot prove a usable spotlight');
+{
+  const blocked = rec({el: {tag: 'button'}, lit: true, reachable: false});
+  const misplaced = rec({el: {tag: 'button'}, lit: false, reachable: true});
+  assert(analyze([blocked, misplaced]).neverRinged.length === 1, 'neither sample is usable');
+  assert(analyze([blocked, {...blocked, reachable: true}]).neverRinged.length === 0, 'later clear sample');
+  assert(flagsOf(blocked).includes('TARGET-OBSCURED'), 'another element intercepts the target');
+  assert(flagsOf(misplaced).includes('OUTSIDE-RING'), 'the target lies outside the ring');
+  const issues = flagsOf(rec({copyReady: false, viewport: [400, 600], popRect: [20, 10, 390, 180]}));
+  assert(issues.includes('COPY-MISMATCH') && issues.includes('CARD-CLIPPED'), 'copy and card defects');
 }
 
 console.log(' flags: ambiguous and popover-covers-target are listed, not gated');

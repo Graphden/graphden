@@ -89,11 +89,14 @@ function getTypeErrorTotal() {
   return n;
 }
 
+let failureRequest = 0;
 function loadFailureCounts() {
   if (!(window.API && API.api_failures)) return Promise.resolve(null);
+  const request = ++failureRequest;
   return authFetch(API.api_failures)
     .then((r) => (r.ok ? r.json() : []))
     .then((rows) => {
+      if (request !== failureRequest) return null;
       _failureCounts = new Map((rows || []).map((row) => [row['fn-id'],
         { count: row.count || 0, name: row['fn-name'], nsId: row['namespace-id'] ?? null }]));
       return _failureCounts;
@@ -136,10 +139,10 @@ function nsIdForPath(path) {
   return undefined;
 }
 
-// Prime both caches, then repaint what reads them (tree markers, chip
-// counts, the drawer badges).
-function loadProblemCaches() {
-  return Promise.all([loadFailureCounts(), loadLintRows()]).then(() => {
+// Running a function changes its failure history, not its definition.
+function loadProblemCaches(scope) {
+  const reads = scope === 'failures' ? loadFailureCounts() : Promise.all([loadFailureCounts(), loadLintRows()]);
+  return reads.then(() => {
     if (typeof syncKindFilterBar === 'function') syncKindFilterBar();
     if (typeof window.gdDiagUpdateBadges === 'function') window.gdDiagUpdateBadges();
     return true;
@@ -171,16 +174,16 @@ function gdAckAllFailures(btn) {
   if (btn) btn.disabled = true;
   authFetch(API.api_failures_ack_all, { method: 'POST' })
     .catch(() => null)
-    .then(() => refreshProblemCaches())
+    .then(() => refreshProblemCaches('failures'))
     .then(() => { if (btn) btn.disabled = false; });
 }
 window.gdAckAllFailures = gdAckAllFailures;
 
 // A run just finished (or the drawer re-fetched): failures may have
 // changed without a graph write.
-function refreshProblemCaches() {
+function refreshProblemCaches(scope) {
   if (typeof isAuthenticated !== 'function' || !isAuthenticated()) return Promise.resolve(null);
-  return loadProblemCaches().then(() => {
+  return loadProblemCaches(scope).then(() => {
     if (typeof repaintAfterPrime === 'function') repaintAfterPrime();
   });
 }
@@ -193,7 +196,9 @@ if (typeof document !== 'undefined') {
   document.addEventListener('htmx:afterSettle', (ev) => {
     const t = ev.target;
     if (!t || typeof t.closest !== 'function') return;
-    if (t.closest('.gd-insp-lint, .execute-history-failures, .lint-body, .error-log-body')) {
+    if (t.closest('.execute-history-failures, .error-log-body')) {
+      refreshProblemCaches('failures');
+    } else if (t.closest('.gd-insp-lint, .lint-body')) {
       refreshProblemCaches();
     }
   });

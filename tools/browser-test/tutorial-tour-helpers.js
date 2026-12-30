@@ -97,7 +97,7 @@ async function hardCleanup(page) {
       }
     }
   } catch (_) { /* best-effort */ }
-  const leftovers = ['tutorial-versioned', 'tutorial-bad-json',
+  const leftovers = ['tutorial-versioned', 'tutorial-bad-number',
                      // lesson 01 (1 + 1), lesson 17's fn under test
                      'one-plus-one', 'tutorial-sum',
                      'tutorial-b', 'tutorial-a', 'tutorial-arrival',
@@ -290,6 +290,9 @@ async function installSpotlightAudit(page) {
   const state = {records: [], n: 0,
     file: path.join(dir, 'spotlight-audit-' + process.pid + '-' + _tourAuditPages + '.json')};
   _tourAuditState.set(page, state);
+  if (process.env.GRAPHDEN_TOUR_TIMINGS) {
+    await require('./tour-performance').observeTourPerformance(page, dir, process.pid + '-' + _tourAuditPages);
+  }
   const flush = () => {
     try {
       fs.writeFileSync(state.file, JSON.stringify(state.records, null, 1));
@@ -298,6 +301,7 @@ async function installSpotlightAudit(page) {
   await page.exposeFunction('__gdTourAuditSink', async (rec) => {
     state.n += 1;
     rec.n = state.n;
+    rec.time = Date.now();
     state.records.push(rec);
     if (process.env.GRAPHDEN_TOUR_AUDIT_SHOTS) {
       try {
@@ -339,7 +343,17 @@ async function installSpotlightAudit(page) {
         const el = eff ? document.querySelector(eff) : null;
         const spot = document.getElementById('gd-tour-spot');
         const spotVis = !!spot && spot.classList.contains('gd-tour-visible');
-        const key = [lesson?.id, step.title, eff, spotVis, el ? 1 : 0].join('|');
+        const sr = spotVis ? rr(spot) : null;
+        const pr = rr(pop);
+        const tr = rr(el);
+        const inView = tr && tr[2] > 0 && tr[3] > 0 && tr[0] < innerWidth && tr[1] < innerHeight
+          && tr[0] + tr[2] > 0 && tr[1] + tr[3] > 0;
+        const x = inView && (Math.max(0, tr[0]) + Math.min(innerWidth, tr[0] + tr[2])) / 2;
+        const y = inView && (Math.max(0, tr[1]) + Math.min(innerHeight, tr[1] + tr[3])) / 2;
+        const hit = inView && document.elementFromPoint(x, y);
+        const reachable = !!hit && el.contains(hit);
+        const lit = !!(sr && inView && x >= sr[0] && x <= sr[0] + sr[2] && y >= sr[1] && y <= sr[1] + sr[3]);
+        const key = [lesson?.id, step.title, eff, _tourState.step, sr, pr, tr, reachable, lit, el ? 1 : 0].join('|');
         if (key === window.__gdTourAuditKey) return;
         // A ring is reported once it has HELD for two samples (~500 ms, a
         // tour tick): the first sample after a popover opens sees the step
@@ -350,23 +364,29 @@ async function installSpotlightAudit(page) {
           return;
         }
         window.__gdTourAuditKey = key;
-        const sr = spotVis ? rr(spot) : null;
         let under = null;
         if (sr) {
           const hits = document.elementsFromPoint(sr[0] + sr[2] / 2, sr[1] + sr[3] / 2)
             .filter((e) => !['gd-tour-spot', 'gd-tour-dim', 'gd-tour-pop'].includes(e.id));
           under = desc(hits[0]);
         }
-        const pr = rr(pop);
-        const tr = rr(el);
         const overlap = (a, b) => !!(a && b && a[0] < b[0] + b[2] && a[0] + a[2] > b[0]
           && a[1] < b[1] + b[3] && a[1] + a[3] > b[1]);
         const matches = eff ? Array.from(document.querySelectorAll(eff))
           .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length : 0;
+        // Record only counts and booleans. A rendered copy chip can contain
+        // dynamic user data that must never appear in the report.
+        const chips = [...pop.querySelectorAll('#gd-tour-body .gd-tour-copy')];
+        const expected = [...String(step.body || '').matchAll(/`([^`\n]+)`/g)];
+        const copyReady = chips.length === expected.length && chips.every((chip, i) =>
+          !chip.disabled && chip.getClientRects().length > 0
+          && chip.querySelector('.gd-tour-copy-text')?.textContent === expected[i][1]
+          && chip.getAttribute('aria-label') === 'Copy to clipboard: ' + expected[i][1]);
         window.__gdTourAuditSink({
           lesson: lesson?.id || null, step: (typeof _tourState !== 'undefined' && _tourState) ? _tourState.step + 1 : null,
           title: step.title, target: step.target || null, eff,
-          el: desc(el), elRect: tr, ring: sr, under, matches,
+          el: desc(el), elRect: tr, ring: sr, under, matches, reachable, lit,
+          popRect: pr, viewport: [innerWidth, innerHeight], copyCount: chips.length, copyReady,
           centered: pop.classList.contains('gd-tour-centered'), popOverTarget: overlap(pr, tr),
         });
       } catch (_) { /* keep sampling */ }
@@ -429,10 +449,8 @@ async function waitTourTitle(page, title, timeoutMs) {
 // It used to wait for the target and then sleep a flat 650 ms (two 250 ms
 // samples plus slack) on every step — ~370 steps a gate, ~4 minutes, most of
 // it after the sampler had long committed. The sampler publishes what it
-// committed in `window.__gdTourAuditKey` (`lesson|title|eff|spotVisible|el?`),
-// so wait for exactly that: the same "held for two samples" guarantee the
-// NEVER-RINGED verdict reads (a record with an element), no sooner and no
-// later. A step with no target has nothing to ring and returns at once.
+// committed in window.__gdTourAuditKey. Include steps without targets so
+// their copy controls and card bounds are checked too.
 async function settleTourRing(page, timeoutMs) {
   if (!process.env.GRAPHDEN_TOUR_AUDIT) return;
   await installSpotlightAudit(page);
@@ -441,12 +459,11 @@ async function settleTourRing(page, timeoutMs) {
     const step = _tourStep();
     if (!step) return true;
     const eff = _tourEffTarget(step);
-    if (!eff) return true;
-    if (!document.querySelector(eff)) return false;
+    if (eff && !document.querySelector(eff)) return false;
     const lesson = (typeof _tourLesson === 'function') ? _tourLesson() : null;
     const recorded = window.__gdTourAuditKey || '';
-    return recorded.startsWith([lesson?.id, step.title, eff].join('|') + '|')
-      && recorded.endsWith('|1');
+    return recorded.startsWith([lesson?.id, step.title, eff, _tourState.step].join('|') + '|')
+      && (!eff || recorded.endsWith('|1'));
   }, null, {timeout: timeoutMs || 5000, polling: 50}).catch(() => {});
 }
 

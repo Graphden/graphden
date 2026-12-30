@@ -3,7 +3,7 @@ const {randomBytes} = require('node:crypto');
 const {assert} = require('./edit-test-helpers');
 const {openCatalog} = require('./tutorial-actions');
 const {waitTourTitle, clickTourButton, filterAndSelect, extendViaRowActions,
-  bindPlaceholderOn, finishAndDelete} = require('./tutorial-tour-helpers');
+  changeTourInput, finishAndDelete} = require('./tutorial-tour-helpers');
 const {rootAction, apps, closePopover, mint, openPreview, exactFnPresent} = require('./tutorial-handler-preview-helpers');
 
 async function walkLesson30(page, base, {label = 'native-app-' + randomBytes(6).toString('hex'),
@@ -33,7 +33,7 @@ async function walkLesson30(page, base, {label = 'native-app-' + randomBytes(6).
     'lesson 30 records its typed handler on its exact owned branch');
   onHandler(creation);
   assert(!await exactFnPresent(page, creation.id, 'main'), 'lesson handler is not silently written to main');
-  await bindPlaceholderOn(page, name, 'body', 'literal', '<h1>Hello from my app</h1>');
+  await changeTourInput(page, name, 'body', 'Bind', '<h1>Hello from my app</h1>');
   await waitTourTitle(page, 'Open its Apps');
   await rootAction(page, name, 'apps');
   await waitTourTitle(page, 'Publish it');

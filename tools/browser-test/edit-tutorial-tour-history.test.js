@@ -190,58 +190,18 @@ async function openVersionHistory(page) {
     assert(await clickTourButton(page, 'Next'), 'lesson 19 opening Next');
 
     await waitTourTitle(page, 'Something that fails', 30000);
-    await filterAndSelect(page, 'parse-json', 'parse-json');
+    await filterAndSelect(page, 'parse-int', 'parse-int');
     await waitTourTitle(page, 'Make it yours', 150000);
-    await extendViaRowActions(page, 'tutorial-bad-json');
+    await extendViaRowActions(page, 'tutorial-bad-number', 'parse-int');
     await waitTourTitle(page, 'Break it on purpose', 150000);
-
-    // Run it with a non-JSON string AND "Save to history" ticked — an
-    // unticked run leaves no audit row, so the Errors panel would stay
-    // empty and the lesson would be teaching something untrue.
-    // Open the ⋯ of the CHILD's row, not "the first trigger on the card":
-    // the card carries a row per fn in the inheritance chain, and running
-    // the parent records the failure against `parse-json` — a package fn the
-    // reader cannot edit, in a panel that is supposed to point at theirs.
-    await openRowActionsFor(page, 'tutorial-bad-json', 60000, {root: true});
-    await page.locator('.row-actions-popover [data-action="run-fn"]').click();
-    await page.waitForSelector('.execute-popover.visible .execute-run-btn', {timeout: 20000});
-    // The free-arg form arrives from /api/value-form AFTER the popover — set
-    // the field only once it exists, or the run goes out with `string` unset
-    // and parse-json of nothing SUCCEEDS (nil in, nil out). A run that
-    // succeeds teaches the opposite of this lesson.
-    // …and target the `string` field BY SLOT. `parse-json` has two free
-    // slots and `keywordize` (a checkbox) renders FIRST, so a bare
-    // `[data-form-field]` sets the checkbox and leaves `string` empty —
-    // which parse-json accepts, returning nil, succeeding, and teaching the
-    // opposite of the lesson.
-    await page.waitForSelector(
-      '.execute-popover.visible [data-slot-name="string"] [data-form-field]',
-      {timeout: 20000});
-    await page.evaluate(() => {
-      const pop = document.querySelector('.execute-popover.visible');
-      const f = pop.querySelector('[data-slot-name="string"] [data-form-field]');
-      f.value = 'not json at all';
-      f.dispatchEvent(new Event('input', {bubbles: true}));
-      f.dispatchEvent(new Event('change', {bubbles: true}));
-      const persist = pop.querySelector('.execute-persist-checkbox');
-      if (persist && !persist.checked) persist.click();
-    });
-    const runReady = await page.evaluate(() => {
-      const pop = document.querySelector('.execute-popover.visible');
-      return {
-        value: pop.querySelector('[data-slot-name="string"] [data-form-field]')?.value,
-        persisted: !!pop.querySelector('.execute-persist-checkbox')?.checked,
-      };
-    });
-    assert(runReady.value === 'not json at all',
-      'the arg field carries the malformed input (got: ' + runReady.value + ')');
-    assert(runReady.persisted,
-      '“Save to history” is ticked — an unticked failure never reaches Errors');
-    // An UNTICKED run shows the same error pane but leaves no audit row — the
-    // step must hold (a reader who missed the tick would otherwise reach the
-    // ✕ lens with a chip that never moved). Untick, run, watch it hold; then
-    // tick again for the real run.
-    await page.evaluate(() => document.querySelector('.execute-popover.visible .execute-persist-checkbox').click());
+    const child = page.locator('.node-overlay[data-fn-name="tutorial-bad-number"]');
+    await child.locator('.ancestor-line[data-level="0"] .fn-run-trigger').click();
+    const runForm = page.getByRole('form', {name: 'Run function'});
+    await runForm.getByLabel('s', {exact: true}).fill('oops');
+    const options = page.locator('.execute-popover.visible details.execute-options');
+    if (!await options.evaluate(el => el.open)) await options.locator('summary').press('Enter');
+    const persist = page.locator('.execute-popover.visible .execute-persist-checkbox');
+    await persist.uncheck();
     await page.click('.execute-popover.visible .execute-run-btn');
     await page.waitForSelector('.execute-popover.visible .execute-result-host .execute-error-pane', {timeout: 30000});
     await page.waitForTimeout(2500);
@@ -249,7 +209,7 @@ async function openVersionHistory(page) {
     assert(heldTitle === 'Break it on purpose',
       'an unticked failed run does not complete the run step (title: ' + heldTitle + ')');
     const chipBefore = await page.evaluate(() => document.querySelector('#kind-filters .kind-toggle[data-kind="failed"] .kind-count')?.textContent);
-    await page.evaluate(() => document.querySelector('.execute-popover.visible .execute-persist-checkbox').click());
+    await persist.check();
     await page.click('.execute-popover.visible .execute-run-btn');
     await waitTourTitle(page, 'Read the message', 150000);
     // The failed chip re-reads after a persisted run — no reload, no lens
@@ -262,7 +222,7 @@ async function openVersionHistory(page) {
     assert(parseInt(chipAfter, 10) === parseInt(chipBefore || '0', 10) + 1,
       'the ✕ failed chip counts the saved run (' + chipBefore + ' → ' + chipAfter + ')');
     assert(await clickTourButton(page, 'Next'), 'lesson 19 look-step Next');
-    // The filter still says `parse-json` — clearing it is a step of its own,
+    // The filter still says `parse-int` — clearing it is a step of its own,
     // ringed on the ×, so the failed lens is read over the whole tree.
     await waitTourTitle(page, 'Clear the filter', 150000);
     await page.evaluate(() => document.querySelector('#search-clear')?.click());
@@ -274,12 +234,19 @@ async function openVersionHistory(page) {
     // Under the lens: the row carries ✕1, Dismiss all is offered, and the
     // Recent trail (seeded above) steps aside so the match list sits right
     // under the chips.
+    for (const path of ['core', 'core.system']) {
+      const header = page.locator('#entity-list .ns-header[data-ns-path="' + path + '"]');
+      await header.waitFor({state: 'visible', timeout: 60000});
+      if (await header.getAttribute('aria-expanded') === 'false') await header.click();
+    }
+    await page.locator('#entity-list .entity-item').filter({hasText: 'tutorial-bad-number'})
+      .filter({hasText: /✕\s*1/}).first().waitFor({state: 'visible', timeout: 60000});
     const lensView = await page.evaluate(() => ({
       ackAllHidden: document.getElementById('failed-ack-all-btn')?.hidden,
       ackAllText: document.getElementById('failed-ack-all-btn')?.textContent?.trim(),
       recentHidden: document.getElementById('gd-recent-fns')?.hidden,
       rowMarked: Array.from(document.querySelectorAll('#entity-list [role="treeitem"]'))
-        .some((r) => /tutorial-bad-json/.test(r.textContent) && /✕\s*1/.test(r.textContent)),
+        .some((r) => /tutorial-bad-number/.test(r.textContent) && /✕\s*1/.test(r.textContent)),
     }));
     assert(lensView.ackAllHidden === false, 'Dismiss all is offered under the ✕ lens');
     // textContent joins the glyph and label spans without the CSS gap.
@@ -305,12 +272,12 @@ async function openVersionHistory(page) {
     const remaining = 25000 - (Date.now() - historyStarted);
     if (remaining > 0) {
       await waitUntil(page, fnId => document.getElementById('gd-inspector')?.dataset.fnId === fnId
-        && /Malformed JSON/i.test(document.querySelector('#gd-insp-runs .execute-history-failures')?.textContent || ''),
+        && /oops/i.test(document.querySelector('#gd-insp-runs .execute-history-failures')?.textContent || ''),
       historyFnId, remaining);
     }
     const failText = await page.evaluate(() =>
       document.querySelector('#gd-insp-runs .execute-history-failures')?.textContent || '');
-    if (historyStatus !== 200 || !/Malformed JSON/i.test(failText)) {
+    if (historyStatus !== 200 || !/oops/i.test(failText)) {
       const state = await page.evaluate(fnId => ({
         selectedMatches: document.getElementById('gd-inspector')?.dataset.fnId === fnId,
         tab: document.querySelector('[data-insp-tab][aria-selected="true"]')?.dataset.inspTab,
@@ -321,7 +288,7 @@ async function openVersionHistory(page) {
         elapsedMs: Date.now() - historyStarted, ...state}));
     }
     assert(historyStatus === 200, 'the selected function history request completed successfully');
-    assert(/Malformed JSON/i.test(failText),
+    assert(/oops/i.test(failText),
       'the Runs tab lists the unresolved failure with its message (got: ' + failText.slice(0, 160) + ')');
     const dismissBtn = await page.evaluate(() => {
       const b = document.querySelector('#gd-insp-runs .execute-history-failure button.error-log-ack');

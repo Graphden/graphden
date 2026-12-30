@@ -90,6 +90,19 @@ function assert(cond, msg) {
   await new Promise((r) => setTimeout(r, 10));
   assert(fetched.length === 2, 'same graph → no second prime');
 
+  fetched.length = 0;
+  await ctx.refreshProblemCaches('failures');
+  assert(fetched.length === 1 && fetched[0] === '/api/failures', 'a saved run does not reload lint');
+  let release;
+  const fetch = ctx.authFetch;
+  ctx.authFetch = () => new Promise(resolve => { release = resolve; });
+  const slow = ctx.loadFailureCounts();
+  ctx.authFetch = fetch;
+  await ctx.refreshProblemCaches('failures');
+  release({ok: true, json: async () => []});
+  await slow;
+  assert(ctx.getFailureCountForFnId('f1') === 2, 'late startup data cannot erase a newer failure');
+
   console.log(fails === 0 ? 'PASS (' + passes + ' assertions)' : 'FAIL (' + fails + ' failed)');
   process.exitCode = fails === 0 ? 0 : 1;
 })();

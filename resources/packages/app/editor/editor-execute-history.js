@@ -161,6 +161,9 @@ function bindHistoryActions(panel, fnEntity, resultHostEl, repeat) {
     });
   });
   panel.querySelectorAll('.execute-history-row[data-execution-id]').forEach((row) => {
+    const saved = document.body?.dataset?.gdPersistedRun;
+    if (saved && row.getAttribute('data-execution-id') === saved) row.setAttribute('data-latest-run', '');
+    else row.removeAttribute('data-latest-run');
     row.addEventListener('click', (e) => {
       if (e.target.closest('button')) return;
       e.stopPropagation();

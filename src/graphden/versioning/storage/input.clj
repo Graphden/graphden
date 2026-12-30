@@ -9,6 +9,7 @@
     [graphden.input.native-input-links :as links]
     [graphden.input.rows :as rows]
     [graphden.storage.protocol.core :as sp]
+    [graphden.storage.tx :as tx]
     [graphden.tenancy.context :as tenancy]
     [graphden.versioning.storage.resolution :as res]))
 
@@ -245,11 +246,40 @@
   (validate-revivals! storage branch [id]))
 
 
+(def ^:private ^:dynamic *edit-view* nil)
+
+
+(defn with-edit-view
+  "Share the immutable preimage between the vacancy check and the replacement
+   of one binding under the graph writer lock. No write may intervene. Each
+   candidate still goes through authorization and full postimage validation."
+  [storage branch id f]
+  (let [connection (tx/datasource storage)]
+    (if (and (instance? java.sql.Connection connection) (not (.getAutoCommit ^java.sql.Connection connection)))
+      (binding [*edit-view* {:connection connection :branch branch :id id :snapshot (volatile! nil)}]
+        (f))
+      (f))))
+
+
+(defn- candidate-view
+  [storage branch-id candidates]
+  (let [{:keys [connection branch id snapshot]} *edit-view*]
+    (if (and snapshot (= branch branch-id) (identical? connection (tx/datasource storage))
+             (= 1 (count candidates)) (= id (:id (first candidates))))
+      (if-let [view @snapshot]
+        (do (vreset! snapshot nil) view)
+        (let [view (read-view storage branch-id)]
+          (when (nil? (:expression-kind (first candidates)))
+            (vreset! snapshot view))
+          view))
+      (read-view storage branch-id))))
+
+
 (defn validate-candidates!
   "Check the complete resolved postimage in the writer transaction. The only
    result is acceptance or rejection. The caller cannot export any rows."
   [storage branch-id candidates]
-  (let [view (read-view storage branch-id)]
+  (let [view (candidate-view storage branch-id candidates)]
     (validate-view! (update view :bindings merge (index-by-id candidates)))
     nil))
 

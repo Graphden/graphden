@@ -748,3 +748,41 @@
         (is (= [] (read-value))))
       (is (:committed (change/apply! ctx :remove (command :remove target))))
       (is (nil? (sp/read-entity storage :input-binding id))))))
+
+
+(deftest vacancy-and-replacement-share-one-locked-read
+  (with-storage [base (base-storage)]
+    (let [v (vs/wrap-with-versioning base)
+          {:keys [owner user name input]} (seed! v)
+          target (sp/create-entity v :fn {:name "shared" :input-type-fn-id input})
+          edge (sp/create-entity v :input-binding
+                                 {:fn-id owner :scope-path [] :target-path [user name]
+                                  :expression-kind "ref" :ref-fn-id (:id target)})
+          id (:id edge)
+          branch (vs/current-branch-id v)
+          vacant (assoc edge :expression-kind nil :ref-fn-id nil)
+          reads (atom 0)
+          read! input-storage/read-view]
+      (with-redefs [input-storage/read-view (fn [storage b] (swap! reads inc) (read! storage b))]
+        (input-edit/with-binding-transaction!
+          v
+          (fn [storage]
+            (input-storage/with-edit-view
+              storage branch id
+              (fn []
+                (input-storage/check-collisions! (vs/unwrap storage) branch :input-binding [vacant])
+                (sp/update-entity storage :input-binding id
+                                  {:expression-kind "value" :ref-fn-id nil :value-present true :value "after"})))))
+        (is (= 1 @reads))
+        (is (= "after" (:value (sp/read-entity v :input-binding id))))
+        (input-edit/with-binding-transaction!
+          v
+          (fn [storage]
+            (let [st (vs/unwrap storage)]
+              (input-storage/with-edit-view
+                storage branch id
+                (fn []
+                  (input-storage/check-collisions! st branch :input-binding [vacant])
+                  (is (thrown? clojure.lang.ExceptionInfo
+                        (input-storage/check-collisions! st branch :input-binding [(assoc edge :ref-fn-id (random-uuid))]))))))))
+        (is (= 2 @reads))))))

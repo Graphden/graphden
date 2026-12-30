@@ -126,7 +126,7 @@
                                     (select-keys (plan ctx snapshot action command) [:expected-state :expected-version]))))))
 
 
-(defn- apply-plan!
+(defn- write-plan!
   [ctx storage action {:keys [fn-id binding-id] :as command}]
   (let [{:keys [owner patch proof]} (plan ctx storage action command)
         result (input-storage/binding-call storage :write fn-id binding-id proof
@@ -139,6 +139,14 @@
     (when-not result
       (reject! :input/write-refused "The input binding was not changed"))
     owner))
+
+
+(defn- apply-plan!
+  [ctx storage action command]
+  (if (= :edit action)
+    (invariant/with-edit-view storage (vs/current-branch-id storage) (:binding-id command)
+                              #(write-plan! ctx storage action command))
+    (write-plan! ctx storage action command)))
 
 
 (defn edit-in-transaction!

@@ -12,7 +12,7 @@
 
 const {chromium} = require('playwright');
 const {assert, newContext, nodeApi} = require('./edit-test-helpers');
-const {waitTourTitle, clickTourButton, finishAndDelete, tourWhere} = require('./tutorial-tour-helpers');
+const {waitTourTitle, settleTourRing, clickTourButton, finishAndDelete, tourWhere} = require('./tutorial-tour-helpers');
 
 (async () => {
   const {browser, page} = await newContext(chromium, {boot: false});
@@ -117,10 +117,17 @@ const {waitTourTitle, clickTourButton, finishAndDelete, tourWhere} = require('./
       'successful publication has exact canonical cleanup receipt');
     console.log('  step 4: my-board saved');
     // The dialog stays open on success (the reader sees the outcome) — close it.
-    await page.evaluate(() => document.getElementById('gd-mkpub-cancel').click());
+    await page.getByRole('button', {name: 'Close', exact: true}).and(page.locator('#gd-mkpub-cancel')).click();
     await page.waitForFunction(() => !document.querySelector('#gd-mkpub-pop'), null, {timeout: 15000, polling: 200});
     assert(await page.evaluate(() => ![...document.body.children].some((e) => e.hasAttribute('inert'))),
            'closing the share dialog lifts the inert');
+    await page.waitForFunction(value => {
+      const field = document.getElementById('gd-theme-select');
+      const rect = field?.getBoundingClientRect();
+      return field?.value === value && rect.top >= 0 && rect.bottom <= innerHeight
+        && document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === field;
+    }, ownedPackage.name + '@' + ownedPackage.version, {timeout: 30000});
+    await settleTourRing(page, 20000);
     assert(await clickTourButton(page, 'Next'), 'roll-back Next');
 
     // --- Now the keys: rebind graph-fit to f f.
@@ -140,7 +147,8 @@ const {waitTourTitle, clickTourButton, finishAndDelete, tourWhere} = require('./
     // the Themes tab the step rings — opening straight on the theme kind
     // would pass the step's check at the very instant its target appeared,
     // and the spotlight audit would rightly report the tab as never ringed.
-    await page.evaluate(() => window.gdShellSurface('market'));
+    await page.locator('#auth-lock-btn').click();
+    await page.locator('.auth-menu-item[data-item="Marketplace"]').click();
     await page.waitForSelector('#gd-market-root .mk-tab[data-mk-tab="theme"]', {timeout: 30000});
     await new Promise((r) => setTimeout(r, 700));
     await page.click('#gd-market-root .mk-tab[data-mk-tab="theme"]');

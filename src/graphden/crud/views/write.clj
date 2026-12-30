@@ -7,6 +7,7 @@
     [graphden.crud.views.command :as command]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.input.access :as access]
+    [graphden.input.authority :as authority]
     [graphden.input.storage :as inputs]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
@@ -110,7 +111,7 @@
                                        (checked (sp/create-entity storage :fn child)))))))))
 
 
-(defn- write-value!
+(defn- prepare-value!
   [storage indices owner axis value]
   (let [axes (case axis :uses [:uses :uses-all] :views [:also :also-all] [axis])
         fields (into {} (map (fn [[id field]] [field id])) (:axes indices))
@@ -131,9 +132,23 @@
                                                        (fn []
                                                          (binding [vs/*tombstone-delete?* true]
                                                            (checked (sp/delete-entity storage :input-binding old-id)))))))
-    (inputs/binding-call storage :write owner id
-                         #(access/with-binding-write owner id
-                                                     (fn [] (checked (sp/create-entity storage :input-binding row)))))))
+    row))
+
+
+(defn- create-values!
+  "Check the complete replacement in one postimage. A decorated storage
+   authority still requires its individual binding operation and proof."
+  [storage owner rows]
+  (when (seq rows)
+    (if (authority/operations (vs/unwrap storage))
+      (doseq [{:keys [id] :as row} rows]
+        (inputs/binding-call storage :write owner id
+                             #(access/with-binding-write owner id
+                                                         (fn [] (checked (sp/create-entity storage :input-binding row))))))
+      (let [created (access/with-binding-creates (vs/current-branch-id storage) rows
+                                                 #(sp/create-entities storage :input-binding rows))]
+        (when-not (= (mapv :id rows) (mapv :id created))
+          (command/reject! "The storage refused the view inputs"))))))
 
 
 (defn- assert-targets!
@@ -191,7 +206,8 @@
         old (views/normalise-filters (:filters previous))
         changed (filter #(not= (clause-value (get old %)) (clause-value (get filters %))) (keys filters))
         _ (try
-            (doseq [axis changed] (write-value! storage indices (:id owner) axis (get filters axis)))
+            (create-values! storage (:id owner)
+                            (mapv #(prepare-value! storage indices (:id owner) % (get filters %)) changed))
             (catch clojure.lang.ExceptionInfo e
               (if (= [:input/invalid-binding :occupied] ((juxt :type :code) (ex-data e)))
                 (command/reject! "Inherited clauses prevent this filter replacement; save a new view instead")

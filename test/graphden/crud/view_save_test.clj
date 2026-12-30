@@ -20,6 +20,7 @@
     [graphden.storage.tx :as tx]
     [graphden.util.counters :as counters]
     [graphden.versioning.storage.core :as vs]
+    [graphden.versioning.storage.input :as input-storage]
     [next.jdbc :as jdbc]))
 
 
@@ -164,7 +165,13 @@
             filters {:uses [(:id a) (:id b)] :views [(:id view-a) (:id view-b)]
                      :problems ["type-errors" "failed"]}
             before-cold-save (counters/snapshot)
-            result (save! ctx {:name "saved-view" :filters filters})
+            batches (atom [])
+            validate! input-storage/validate-candidates!
+            result (with-redefs [input-storage/validate-candidates!
+                                 (fn [base branch rows]
+                                   (swap! batches conj (count rows))
+                                   (validate! base branch rows))]
+                     (save! ctx {:name "saved-view" :filters filters}))
             after-cold-save (counters/snapshot)
             saved-id (get-in result [:view :id])
             initial (sp/query-entities storage :input-binding {:fn-id saved-id})]
@@ -173,6 +180,7 @@
         ;; graph cache once. Later writes must reuse and splice that snapshot.
         (is (= 1 (get (counters/delta-since before-cold-save) :registry/delta-read-graph 0)))
         (is (= 3 (count initial)))
+        (is (= [3] @batches) "All three clauses share one structural validation")
         (is (= (read-views/normalise-filters filters)
                (read-views/normalise-filters (get-in result [:view :filters]))))
         (sp/update-entity storage :fn (:id a) {:name "renamed-target"})

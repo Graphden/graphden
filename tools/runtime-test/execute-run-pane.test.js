@@ -434,12 +434,19 @@ function boot({ effects = false } = {}) {
       'Repeat preserves an explicitly empty optional record');
     includeConfig.checked = false;
     assert(!Object.hasOwn(form.read(), 'config'), 'the empty record can be omitted again');
+    saved = {...row, status: 'cancelled'};
+    input.value = '7';
+    await repeat('run');
+    assert(input.value === '42' && !t.posts.length, 'cancelled run restores verified values without resubmitting');
     input.value = '7';
     for (const drift of [
       {...row, 'fn-id': 'other'},
       {...row, 'branch-id': 'other'},
       {...row, 'graph-hash': 'old'},
       {...row, status: 'failed'},
+      {...row, status: 'pending'},
+      {...row, status: 'cancelled', 'touched-secret?': true},
+      {...row, 'touched-secret?': true},
       {...row, 'tainted?': true},
       {...row, args: [{...row.args[0], 'slot-id': 'unknown-slot'}]},
       {...row, args: [{...row.args[0], value: {id: 99, occupied: 'private'}}]},
@@ -501,6 +508,20 @@ function boot({ effects = false } = {}) {
     assert(prevented && t.posts.length === 1, 'text input Enter still submits once');
     t.ctx.__releasePost();
     await t.flush();
+  }
+
+  console.log(' a mounted draft cannot run after its checked input is replaced or cleared');
+  for (const cleared of [false, true]) {
+    const t = boot();
+    await mountA(t);
+    const button = t.doc.querySelector('.execute-run-btn');
+    assert(!button.disabled, 'the draft was runnable before refresh');
+    if (cleared) t.descriptors.delete('A');
+    else t.descriptors.set('A', {...t.descriptors.get('A')});
+    button.click();
+    await t.flush();
+    assert(!t.posts.length && button.disabled, 'the stale draft cannot submit');
+    assert(t.doc.querySelector('.err'), 'the user sees why the draft was blocked');
   }
 
   console.log(' focus and Enter target the active structured control');

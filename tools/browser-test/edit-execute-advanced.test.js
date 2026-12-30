@@ -28,7 +28,7 @@ const {openRowActionsFor} = require('./tutorial-tour-helpers');
 const duration = '.execute-popover.visible .execute-popover-body input[type="number"]';
 
 async function openExecutePopover(page, fnName) {
-  await page.goto((process.env.GRAPHDEN_URL || 'http://localhost:9002') + '/#core.concurrency.' + fnName);
+  await page.goto((process.env.GRAPHDEN_URL || 'http://localhost:9002') + '/#core.concurrency/' + fnName);
   await page.waitForFunction(() => graphReady() && gdGraphEditsReady() && !graph.animating,
     null, {timeout: 30000});
   await openRowActionsFor(page, fnName, 30000, {root: true});
@@ -51,6 +51,14 @@ async function openExecutePopover(page, fnName) {
     await openExecutePopover(page, TARGET_FN);
     // Keep the Runs tab selected while a fresh subtree is pending. The
     // old form must never submit values under a new descriptor.
+    const run = page.locator('.execute-popover.visible .execute-run-btn');
+    await page.locator(duration).fill('1');
+    await page.locator('.execute-popover.visible .execute-confirm-checkbox').check();
+    assert(await run.isEnabled(), 'old form can run before refresh');
+    let submissions = 0;
+    page.on('request', request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/execute') submissions++;
+    });
     let release;
     const pending = new Promise(resolve => { release = resolve; });
     const subtree = '**/api/graph/entities?scope=subtree*';
@@ -61,12 +69,19 @@ async function openExecutePopover(page, fnName) {
       await requested;
       assert(await page.evaluate(() => !window.gdStructuredInputFor(selectedFnId)),
         'the previous input descriptor is unavailable during refresh');
+      // A real pointer must not reach the old form. Locator.click would
+      // wait for the refresh to finish and then click the new form.
+      const bounds = await run.boundingBox();
+      assert(bounds && await run.evaluate(el => !!el.closest('[inert]')),
+        'the pending refresh keeps the old form visible but inert');
+      await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
     } finally {
       release();
     }
     await page.waitForFunction(() => window.gdStructuredInputFor(selectedFnId)?.['run-available'] === true,
       null, {timeout: 45000});
     await page.unroute(subtree);
+    assert(submissions === 0, 'no stale run was sent');
     await page.locator(duration).fill(String(SLEEP_MS));
     await page.locator('.execute-popover.visible .execute-confirm-checkbox').check();
     const formState = await page.evaluate(() => {
@@ -102,6 +117,7 @@ async function openExecutePopover(page, fnName) {
       null,
       {timeout: 20000});
 
+    assert(submissions === 1, 'only the fresh form submitted a run');
     const beforeCancel = await page.evaluate(() => {
       const cb = document.querySelector(
         '.execute-popover .execute-cancel-btn');

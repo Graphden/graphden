@@ -519,7 +519,8 @@ function mountStructuredRunInputs(body, descriptor, fnId) {
 
 function structuredHistoryArgs(row, execId, fnId, basis) {
   if (row?.id !== execId || row['fn-id'] !== fnId || row['branch-id'] !== basis['branch-id']
-      || row['graph-hash'] !== basis['graph-hash'] || row.status !== 'succeeded' || row['tainted?']
+      || row['graph-hash'] !== basis['graph-hash'] || row['tainted?'] || row['touched-secret?']
+      || !['succeeded', 'cancelled'].includes(row.status)
       || !Array.isArray(row.args)) return null;
   const names = new Map(Object.entries(basis.slots).map(([name, slot]) => [slot, name]));
   const values = new Map();

@@ -25,7 +25,12 @@ async function openExecutePopoverFor(page, fnNameHash) {
 
 async function fillNumsAndRun(page, jsonText, persistFlag) {
   await page.locator(nums).fill(jsonText);
-  await page.locator('.execute-popover.visible .execute-persist-checkbox').setChecked(persistFlag);
+  const options = page.locator('.execute-popover.visible details.execute-options');
+  const persist = options.locator('.execute-persist-checkbox');
+  if (await persist.isChecked() !== persistFlag) {
+    if (!await persist.isVisible()) await options.locator('summary').click();
+    await persist.setChecked(persistFlag);
+  }
   await page.locator('.execute-popover.visible .execute-run-btn').click();
 }
 
@@ -58,11 +63,15 @@ async function readResult(page) {
   console.log('edit-execute — ▶ popover, fill args, Run, History panel');
   try {
     // === Phase A: inline run (no persist) ===
-    await openExecutePopoverFor(page, 'core.arithmetic.add');
+    await openExecutePopoverFor(page, 'core.arithmetic/add');
     const titleA = await page.locator('.execute-popover-title').textContent();
     assert(titleA.includes(':add'),
            'popover title reads "Run :add" (got ' + titleA + ')');
     assert(await page.locator(nums).count() === 1, 'one numeric sequence input');
+    const format = page.locator('.execute-popover.visible .execute-popover-body select[aria-label^="Value format"]');
+    await page.waitForFunction(() => document.activeElement?.matches(
+      '.execute-popover.visible .execute-popover-body select[aria-label^="Value format"]'), null, {timeout: 3000});
+    await format.press('Tab');
     await page.waitForFunction(selector => document.activeElement === document.querySelector(selector),
       nums, {timeout: 3000});
     await fillNumsAndRun(page, '[1, 2, 3]', false);
@@ -74,7 +83,7 @@ async function readResult(page) {
     // === Phase B: persist run + history list reveals row ===
     // The run pane lives in the inspector's Runs tab now — nothing to
     // close; re-navigating remounts it fresh.
-    await openExecutePopoverFor(page, 'core.arithmetic.add');
+    await openExecutePopoverFor(page, 'core.arithmetic/add');
     await fillNumsAndRun(page, '[10, 20]', true);
     const resultB = await readResult(page);
     assert(resultB.scalarText === '30',

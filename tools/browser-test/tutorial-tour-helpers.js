@@ -601,7 +601,7 @@ async function openRowActionsFor(page, ownerName, timeoutMs, opts = {}) {
       && rowActionsPopoverAnchor.dataset.rootFnId === expected
       && rowActionsPopoverEl?.style.opacity === '1'
       && rowActionsPopoverEl.getBoundingClientRect().width > 0,
-    id, {timeout: 15000, polling: 100});
+    id, {timeout: timeoutMs || 90000, polling: 100});
   } else {
     await page.evaluate(({name, root, src}) => {
       const ov = (new Function('return (' + src + ')')())({name, root});

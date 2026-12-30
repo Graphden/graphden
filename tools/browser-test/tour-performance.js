@@ -25,7 +25,8 @@ async function observeTourPerformance(page, dir, id) {
     const [, , group] = url.pathname.split('/');
     const route = ['/api/ui/root/plan', '/api/ui/configuration/plan', '/api/ui/server-call',
       '/api/graph/layout', '/api/graph/entities', '/api/structured-input/preview',
-      '/api/structured-input/apply'].includes(url.pathname) ? url.pathname : null;
+      '/api/structured-input/apply', '/api/orgs/quota', '/api/orgs/apps',
+      '/api/orgs/services'].includes(url.pathname) ? url.pathname : null;
     const scope = url.searchParams.get('scope');
     const record = {start: Date.now(), method: request.method(), token, route,
       scope: ['tree', 'index', 'search', 'subtree', 'namespace'].includes(scope) ? scope : null,

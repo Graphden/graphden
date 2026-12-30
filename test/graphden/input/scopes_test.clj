@@ -121,3 +121,29 @@
             (-> context (assoc-in [:fields left :type-fn-id] identity-type)
                 (assoc-in [:fields right :type-fn-id] identity-type)
                 (assoc-in [:bindings id] (assoc overlay :scope-path [a]))) owner)))))
+
+
+(deftest reference-depth-includes-the-final-required-field
+  (let [[root field] (repeatedly 2 random-uuid)
+        owners (vec (repeatedly 66 random-uuid))
+        links (vec (repeatedly 65 random-uuid))
+        rows (mapv (fn [id owner target]
+                     [id {:id id :fn-id owner :scope-path [] :target-path [field]
+                          :expression-kind "ref" :ref-fn-id target}])
+                   links owners (rest owners))
+        walk (fn [depth]
+               (analysis/analyze-effective-input
+                 (context/build-context
+                   {:fns (zipmap owners (repeat {:input-type-fn-id root}))
+                    :signatures (zipmap owners (repeat {:return :text}))
+                    :members {root [{:slot-id field :position 0}]}
+                    :fields {field {:id field :name "name" :required true
+                                    :type-fn-id (:text (ids/primitive-fn-ids))}}
+                    :bindings (into {} (take depth rows))})
+                 (first owners)))
+        result (walk 64)]
+    (is (= 65 (count (:scopes result))))
+    (is (= [[[(first owners) (subvec links 0 64)] [field]]] (:required-addresses result)))
+    (is (= :reference-analysis-budget
+           (try (walk 65)
+                (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))))

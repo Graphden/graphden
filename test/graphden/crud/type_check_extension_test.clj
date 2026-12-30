@@ -69,11 +69,16 @@
       (let [parent (ga/fn-id :text-ok-response)
             storage (:storage ctx)
             frozen (view/collect storage parent (tenancy/browser-source-policy storage))
-            offer (fn [context graph] (authoring/root-extend-offer context storage graph parent false))
+            offer (fn [context graph] (authoring/root-extend-offer context storage graph parent nil))
             denied (assoc ctx :execute-guard
                           (fn [_ id]
                             (when (not= parent id)
                               (throw (ex-info "Denied" {:type :authz/forbidden})))))]
+        (let [inspection (run/editor-input ctx frozen parent)]
+          (with-redefs [run/compiled-analysis (fn [& _] (throw (AssertionError. "Duplicate compilation")))]
+            (is (:extend-available (authoring/root-extend-offer ctx storage frozen parent inspection)))
+            (is (nil? (authoring/root-extend-offer ctx storage frozen parent
+                                                   (assoc-in inspection [:analysis :compiled-input?] false))))))
         (is (:extend-available (offer ctx frozen)))
         (is (nil? (offer ctx (assoc-in frozen [:fns parent :parent-ids] [(random-uuid)]))))
         (is (nil? (offer denied frozen)))))))

@@ -95,3 +95,15 @@
   (testing "preserves already snake_case names"
     (is (= [:already_snake :text [:not nil]]
            (ddl/build-column-spec :already_snake {:type :text :nullable? false})))))
+
+
+(deftest explicitly-indexed-references-reuse-the-reference-index
+  (let [fields {:owner {:type :ref :indexed? true}
+                :source {:type :uuid :indexed? true}
+                :other {:type :ref}}
+        indexes (atom #{})]
+    (with-redefs [ddl/create-ref-index! (fn [_ table field] (swap! indexes conj [table field :ref]))
+                  ddl/create-field-index! (fn [_ table field] (swap! indexes conj [table field :plain]))]
+      (ddl/create-ref-indexes! nil :item fields)
+      (dotimes [_ 2] (ddl/create-field-indexes! nil :item fields))
+      (is (= #{[:item :owner :ref] [:item :source :plain] [:item :other :ref]} @indexes)))))

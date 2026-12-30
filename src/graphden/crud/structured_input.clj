@@ -577,7 +577,8 @@
                                               (and reference-offer (= :available (:status view)))
                                               (assoc :run-reference-paths (:paths reference-offer))
                                               (and exec-ctx editor? (= :available (:status view)))
-                                              (merge (authoring/root-extend-offer exec-ctx snapshot ctx root runnable?))
+                                              (merge (authoring/root-extend-offer exec-ctx snapshot ctx root
+                                                                                  {:analysis analysis :runnable runnable?}))
                                               basis (assoc :run-repeat basis)
                                               (seq labels) (assoc :bound-fields labels)
                                               (seq policies) (assoc :policies policies)

@@ -269,6 +269,8 @@ const popover = (doc) => doc.querySelector('.service-popover');
     assert(requests.some(row => row.url === '/api/orgs/services'), consumer + ' uses tenant service route after plan readiness');
     assert(!requests.some(row => row.url === '/api/services' || row.url.startsWith('/partials/service-popover')),
       consumer + ' never requests the platform route');
+    if (consumer === 'list') assert(requests.filter(row => row.url === '/api/orgs/services').length === 1,
+      'sidebar and startup badges share one service list request');
     if (consumer === 'dialog') assert(!!popover(t.doc).querySelector('.service-popover-save-btn'), 'delayed plan still opens tenant form');
   }
   {

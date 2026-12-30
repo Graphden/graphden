@@ -264,11 +264,14 @@
 
 
 (defn create-field-indexes!
-  "Creates indexes for all `:indexed? true` fields in an entity."
+  "Recheck explicitly indexed fields on existing tables. Reuse the index
+   created for a reference when its table or column was first added."
   [ds entity-name fields]
   (run! (fn [[field-name field-spec]]
           (when (:indexed? field-spec)
-            (create-field-index! ds entity-name field-name)))
+            (if (= :ref (:type field-spec))
+              (create-ref-index! ds entity-name field-name)
+              (create-field-index! ds entity-name field-name))))
         fields))
 
 

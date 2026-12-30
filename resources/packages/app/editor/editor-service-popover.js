@@ -236,7 +236,7 @@ async function refreshServicesCache(context) {
 // items survive the prune. Returns an empty set when the API is
 // unreachable so callers see "no services" instead of crashing.
 async function loadAllServiceFnIds() {
-  const cache = servicesCache || await refreshServicesCache();
+  const cache = servicesCache || await loadServicesEager();
   if (!cache?.services) return new Set();
   return new Set(cache.services.map((s) => s['fn-id']));
 }
@@ -323,18 +323,21 @@ function serviceBadgeState(svc) {
 }
 
 
-// Called from editor-main.js once at startup so the badge has data
-// to render against. Cheap (~30B per service); the cache is shared
-// with the sidebar filter and per-fn popover so the page pays one
-// HTTP roundtrip total.
-async function loadServicesEager() {
-  // Prime the plan tier BEFORE the first services fetch so `fetchServices`
-  // routes to the tenant vs platform list endpoint correctly (a real tenant's
-  // `/api/services` would 403).
-  const epoch = _serviceAuthEpoch;
+// The sidebar and startup badges need the same list. Explicit refreshes
+// after edits still start a new request and supersede any pending read.
+let _serviceListPending = null;
+function loadServicesEager() {
   const session = serviceSessionKey();
-  if (!await primeTenantPlan() || epoch !== _serviceAuthEpoch || session !== serviceSessionKey()) return;
-  await refreshServicesCache();
+  if (_serviceListPending?.session === session && _serviceListPending.request === _serviceCacheRequest) {
+    return _serviceListPending.promise;
+  }
+  const promise = refreshServicesCache();
+  const pending = {session, request: _serviceCacheRequest};
+  pending.promise = promise.finally(() => {
+    if (_serviceListPending === pending) _serviceListPending = null;
+  });
+  _serviceListPending = pending;
+  return pending.promise;
 }
 
 
@@ -708,6 +711,7 @@ installPopoverDismiss({
 
 window.addEventListener?.('gd-auth-changed', () => {
   _serviceAuthEpoch++;
+  _serviceListPending = null;
   _serviceCacheRequest++;
   _tenantPlanRequest++;
   _tenantPlanTier = undefined;

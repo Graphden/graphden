@@ -72,18 +72,20 @@
 (defn- extendable?
   "Accept a composed template only from the verified installation. The
    caller's snapshot and execution guard still govern every dependency."
-  [ctx frozen parent runnable?]
+  [ctx frozen parent {:keys [analysis runnable] :as inspection}]
   (let [row (get-in frozen [:fns parent])
         catalog (or (:stock-source ctx) (:stock-application-source ctx))]
     (if (and catalog (seq (:parent-ids row)) (owned/owned-fn-id? parent))
       (try
         (stock/verify-authorized! catalog frozen)
         (and (uuid? (:input-type-fn-id row))
-             (or runnable? (= :checked (:status (run/compiled-analysis ctx frozen parent)))))
+             (if inspection
+               (and (:compiled-input? analysis) (= :checked (:status analysis)))
+               (= :checked (:status (run/compiled-analysis ctx frozen parent)))))
         (catch clojure.lang.ExceptionInfo error
           (if (= :authz/forbidden (:type (ex-data error))) false (throw error))))
       (and (extension-contract? ctx frozen parent)
-           (or runnable? (run/authorable-package-root? ctx frozen parent))))))
+           (or runnable (run/authorable-package-root? ctx frozen parent))))))
 
 
 (defn- child-call
@@ -93,10 +95,11 @@
 
 (defn root-extend-offer
   "An authenticated creation offer in the root namespace of this branch.
-   The actual Extend rechecks the selected namespace inside its writer."
-  [ctx storage frozen parent runnable?]
+   Reuse only the authorized editor inspection of this frozen snapshot.
+   The actual Extend rechecks the selected namespace and compiles inside its writer."
+  [ctx storage frozen parent inspection]
   (when (and (:authenticated? (principal/current)) (vs/versioned-storage? storage)
-             (extendable? ctx frozen parent runnable?))
+             (extendable? ctx frozen parent inspection))
     (try
       (binding [vs/*enforce-require-merge?* true]
         (let [child {:id (random-uuid) :namespace-id nil :parent-ids [parent]
@@ -194,7 +197,7 @@
               child (assoc data :id id :input-type-fn-id input)]
           (when-not (and (if admin-secret?
                            (secret-leaf-contract? ctx frozen parent)
-                           (extendable? ctx frozen parent false))
+                           (extendable? ctx frozen parent nil))
                          (not (owned/owned-fn-id? id)) (nil? (sp/read-entity (vs/unwrap storage) :fn id)))
             (deny!))
           (binding [vs/*enforce-require-merge?* true access/*package-input-types* {id input}]

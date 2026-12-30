@@ -49,6 +49,18 @@
              (vals (get-in analysis [:public-input :routes])))))
 
 
+(defn- domain-validator
+  "A callable nested in a record can reach frame preparation without a
+   separate field-read obligation. Report the missing callable validator
+   only after trying the supported runtime domains."
+  [analysis address domain]
+  (when (and (types/fn-type? domain)
+             (some #(and (= address (:address %)) (= domain (:type %)))
+                   (vals (get-in analysis [:public-input :routes]))))
+    (ir/reject! :supplied-callable-validation-required {:address address}))
+  (validator/build domain))
+
+
 (defn- field-validator
   [analysis scopes address types]
   (let [checks (mapv #(or (mapped-records/build-check %)
@@ -57,11 +69,12 @@
                           (type-expression/build-check %)
                           (host/build-check %)
                           (host/build-list-check %)
-                          (validator/build (or (when (identity-field? analysis address %) :uuid)
-                                               (callback-input/every-read-type scopes address %)
-                                               (generic/read-type analysis scopes address %)
-                                               (generic/projected-domain analysis scopes address %)
-                                               (generic/filtered-lookup-domain analysis scopes address %) %))) (distinct types))]
+                          (domain-validator analysis address
+                                            (or (when (identity-field? analysis address %) :uuid)
+                                                (callback-input/every-read-type scopes address %)
+                                                (generic/read-type analysis scopes address %)
+                                                (generic/projected-domain analysis scopes address %)
+                                                (generic/filtered-lookup-domain analysis scopes address %) %))) (distinct types))]
     (fn [value]
       (reduce (fn [checked check] (check checked)) value checks))))
 

@@ -439,3 +439,13 @@
                      (assoc-in signed [:physical-abi :arguments :tasks :field-id] (random-uuid))
                      (assoc-in signed [:args :tasks 1 4] #{:jvm-server})]]
       (is (= :implementation-signature-mismatch (code #(resolve-row invalid)))))))
+
+
+(deftest nested-callable-contracts-require-a-function-before-invocation
+  (let [{:keys [source stored]}
+        (fixture {:name :decorate :input {:options {:suffix :text :transform [:fn {:s :text} :text #{}]}}
+                  :return-type :text}
+                 {:name :open :parent :decorate}
+                 (fn [_ _] (throw (ex-info "Must never execute" {}))))]
+    (is (= :supplied-callable-validation-required (code source)))
+    (is (= :supplied-callable-validation-required (code stored)))))

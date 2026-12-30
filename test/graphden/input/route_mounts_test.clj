@@ -167,7 +167,8 @@
   (let [target (random-uuid)
         cache (atom {})
         base {:native identity}
-        frozen (atom {:fns {target {:id target}} :bindings {:literal {:value [1]}}})
+        frozen (atom {:fns {target {:id target}} :bindings {:literal {:value [1]}}
+                      :members {target [{:id (random-uuid) :position 1} {:id (random-uuid) :position 0}]}})
         collected (atom [])
         compiled-count (atom 0)
         policy (with-meta (fn [storage]
@@ -188,6 +189,7 @@
                   runtime/defer-handler-call-cache identity
                   runtime/execute (fn [ctx _ input] [(:storage ctx) input])]
       (is (= [:main [1 1]] ((mount :main 1 base policy))))
+      (swap! frozen update-in [:members target] (comp vec reverse))
       (is (= [:child [2 1]] ((mount :child 2 base policy))))
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Denied" (mount :denied 3 base policy)))
       (is (= [:main :child :denied] @collected))
@@ -198,7 +200,10 @@
       (is (= [:child [5 3]] ((mount :child 5 base policy))))
       (is (= [:child [6 4]] ((mount :child 6 (with-meta base {:change true}) policy))))
       (is (= [:child [7 5]] ((mount :child 7 base (with-meta policy {})))))
-      (is (= [:child [8 6]] ((mount :child 8 base (with-meta policy {}))))))))
+      (is (= [:child [8 6]] ((mount :child 8 base (with-meta policy {})))))
+      (is (= [:child [9 7]] ((mount :child 9 base policy))))
+      (swap! frozen update-in [:members target] (fn [[a b]] [(assoc a :position 1) (assoc b :position 0)]))
+      (is (= [:child [10 8]] ((mount :child 10 base policy)))))))
 
 
 (deftest method-defaults-require-the-original-native-switch-and-selector

@@ -311,7 +311,14 @@
    A stock installation owns one entry per route target. Bind the branch,
    backend, request cache and occurrence inputs separately on every mount."
   [base frozen target cache application?]
-  (let [source (when cache (dissoc frozen :snapshot-id))
+  ;; A shared snapshot can fetch the same fields in different SQL batches.
+  ;; Use descriptor order for both compilation and cache comparison. Preserve
+  ;; every membership row, including its position and default value.
+  (let [frozen (if cache
+                 (update frozen :members update-vals
+                         #(vec (sort-by (juxt :position (comp str :id)) %)))
+                 frozen)
+        source (when cache (dissoc frozen :snapshot-id))
         entry (when cache (get @cache target))]
     (if (and entry (= application? (:application? entry))
              (same-runtime? base frozen entry)

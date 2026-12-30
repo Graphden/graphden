@@ -90,6 +90,39 @@ const deadline = setTimeout(() => { console.error("UI component test did not set
   const settle = () => new Promise(resolve => setImmediate(resolve));
   {
     const f = fixture();
+    let loading = true;
+    f.window.gdEditorRoot = {isLoading: () => loading};
+    const load = f.window.gdLoadUIComponentRuntime('canvas', plan);
+    await settle();
+    assert.equal(f.requests.length, 1, 'first component read runs in parallel with root');
+    f.finish(f.requests[0], waiting, false);
+    await settle();
+    await f.advance();
+    await f.advance();
+    assert.equal(f.requests.length, 1, 'stale components defer repeated reads while root is pending');
+    loading = false;
+    await f.advance();
+    assert.equal(f.requests.length, 2);
+    f.finish(f.requests[1], {ok: true, 'selection-id': first, plan});
+    await load;
+    assert.equal(f.window.gdUIComponentRuntimeIdentity('canvas'), first);
+  }
+  {
+    const f = fixture();
+    f.window.gdEditorRoot = {isLoading: () => true};
+    const load = f.window.gdLoadUIComponentRuntime('canvas', plan);
+    await settle();
+    f.finish(f.requests[0], waiting, false);
+    await settle();
+    f.elapse(28000);
+    await f.advance();
+    assert.equal(f.requests.length, 2, 'a slow root cannot consume the entire component retry budget');
+    f.finish(f.requests[1], {ok: true, 'selection-id': second, plan});
+    await load;
+    assert.equal(f.window.gdUIComponentRuntimeIdentity('canvas'), second);
+  }
+  {
+    const f = fixture();
     const personal = f.window.gdLoadUIComponentRuntime('recents', plan);
     await settle();
     f.finish(f.requests[0], {ok: true, 'selection-id': first, plan});

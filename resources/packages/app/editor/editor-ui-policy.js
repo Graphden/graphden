@@ -17,7 +17,8 @@ window.gdWaitForGraphPolicy = signal => {
 
 // Read-only graph plans share one bounded transport/policy retry. A lost
 // response to a mutation must never be retried here: its commit is unknown.
-window.gdReadGraphResponse = async (request, signal, current, retryResponse, maxResponseRetries = Number.POSITIVE_INFINITY) => {
+window.gdReadGraphResponse = async (request, signal, current, retryResponse,
+  maxResponseRetries = Number.POSITIVE_INFINITY, retryPending = null) => {
   const deadline = performance.now() + 30000;
   let networkRetries = 0;
   let responseRetries = 0;
@@ -52,7 +53,9 @@ window.gdReadGraphResponse = async (request, signal, current, retryResponse, max
       do {
         await window.gdWaitForGraphPolicy(signal);
         assertCurrent();
-      } while (globalThis.gdInputWritePending?.() && performance.now() < deadline);
+      } while (performance.now() < deadline && (globalThis.gdInputWritePending?.()
+        // Leave time for an independent attempt if the root remains busy.
+        || (retryPending?.() && performance.now() + 1000 < deadline)));
       if (performance.now() < deadline) continue;
     }
     return {response, result};

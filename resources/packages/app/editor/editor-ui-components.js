@@ -148,7 +148,9 @@
   async function loadPlan(component, started, signal) {
     return window.gdReadGraphResponse(
       () => requestPlan(component, started, signal), signal, () => started === stamp(),
-      needsPolicyRefresh);
+      // After a stale-policy refusal, let the root read make progress
+      // before repeating the same snapshot check for every component.
+      needsPolicyRefresh, undefined, () => window.gdEditorRoot?.isLoading?.());
   }
   function acceptConfiguration(response, result, started) {
     if (!response.ok || !result.ok || !uuid.test(result['selection-id'] || '')

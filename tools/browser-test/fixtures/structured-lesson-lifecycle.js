@@ -2,12 +2,7 @@
 
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
-const [origin, templateId, id = '43'] = process.argv.slice(2);
-const token = process.env.GD_BROWSER_FIXTURE_TOKEN;
-assert.equal(new URL(origin).hostname, '127.0.0.1');
-assert.ok(templateId && token);
-
-const lesson = {
+const lessons = {
   '43': {templateName: 'lesson-profile', childName: 'tutorial-structured-profile',
     select: 'Select the template', extend: 'Create your editable sample', first: 'Find the name field'},
   '44': {templateName: 'lesson-contact-route', childName: 'tutorial-contact-route',
@@ -18,9 +13,7 @@ const lesson = {
     select: 'Select the profile template', extend: 'Create your whole-profile sample', first: 'Find the whole record'},
   '47': {templateName: 'lesson-computed-greeting', childName: 'tutorial-computed-greeting',
     select: 'Select the greeting template', extend: 'Create your greeting sample', first: 'Find the callback field'},
-}[id];
-assert.ok(lesson, 'known structured input lesson');
-const {templateName, childName} = lesson;
+};
 
 async function openDisclosure(button, key = 'Space') {
   if (await button.getAttribute('aria-expanded') !== 'true') await button.press(key);
@@ -61,7 +54,7 @@ async function runWithArgs(page, form, fnId, expectedArgs) {
 }
 
 async function removeInput(page, path, binding) {
-  await page.getByRole('button', {name: 'Remove ' + path, exact: true}).press('Enter');
+  await page.getByRole('button', {name: 'Remove ' + path, exact: true, disabled: false}).press('Enter');
   const dialog = page.getByRole('dialog', {name: 'Remove ' + path});
   const [response] = await Promise.all([
     page.waitForResponse(res => new URL(res.url()).pathname === '/api/structured-input/apply' && res.request().method() === 'POST'),
@@ -131,7 +124,7 @@ async function readInput(page, owner) {
 
 async function renameInput(page, path, newName) {
   const label = 'Rename ' + path;
-  await page.getByRole('button', {name: label, exact: true}).press('Enter');
+  await page.getByRole('button', {name: label, exact: true, disabled: false}).press('Enter');
   const dialog = page.getByRole('dialog', {name: label});
   const name = dialog.getByRole('textbox', {name: 'New name for ' + path});
   assert.equal(await name.inputValue(), path.split('.').at(-1));
@@ -207,7 +200,7 @@ async function exerciseScopedEdit(page, sampleCard, owner) {
   await page.getByText('Has configured inputs', {exact: true}).waitFor();
   assert.equal(await page.getByRole('button', {name: 'Edit profile', exact: true}).count(), 0);
 
-  await page.getByRole('button', {name: 'Edit ' + path, exact: true}).press('Enter');
+  await page.getByRole('button', {name: 'Edit ' + path, exact: true, disabled: false}).press('Enter');
   const edit = page.getByRole('dialog', {name: 'Edit ' + path});
   await edit.getByRole('textbox').fill('Revised name');
   const [response] = await Promise.all([
@@ -377,7 +370,7 @@ async function exerciseComputed(page, reach, sampleCard, sample, branch) {
   await exerciseScopedEdit(page, sampleCard, sample.id);
 }
 
-async function exerciseRecord(page, reach, sampleCard, sample, branch) {
+async function exerciseRecord(page, reach, sampleCard, sample, branch, id) {
   const contactLesson = id === '44';
   await openDisclosure(sampleCard.getByRole('button', {name: 'Remaining inputs', exact: true}), 'Enter');
   if (contactLesson) {
@@ -420,7 +413,80 @@ async function exerciseRecord(page, reach, sampleCard, sample, branch) {
     ? 'Ada in London → Bea in Paris' : {id: '42', name: 'Ada', email: 'ada@example.test'});
 }
 
+async function walkLesson(page, origin, templateId, id, reach) {
+  const lesson = lessons[id];
+  assert.ok(lesson && templateId, 'known structured input lesson');
+  const {templateName, childName} = lesson;
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  const failedResponses = [];
+  page.on('response', response => {
+    if (response.status() >= 400) failedResponses.push([new URL(response.url()).pathname, response.status()]);
+  });
+  const doc = await page.goto(origin + '/?tutorial=' + id, {waitUntil: 'domcontentloaded'});
+  assert.equal(doc.status(), 200, 'the fixture serves the normal editor document');
+  try {
+    await page.waitForFunction(() => window.API?.api_tour && window.API?.api_graph_entities);
+    await page.waitForURL(url => url.searchParams.get('branch')?.startsWith('tutorial-' + id + '-'), {waitUntil: 'domcontentloaded'});
+  } catch (error) {
+    console.error('Editor startup', {pageErrors, failedResponses});
+    throw error;
+  }
+  const branch = new URL(page.url()).searchParams.get('branch');
+  await reach(lesson.select);
+  await page.getByPlaceholder('Filter...', {exact: true}).fill(templateName);
+  // Search and namespace rows can both display the exact same function.
+  await page.locator(`#entity-list .entity-item[data-fn-id="${templateId}"]:visible`).first().click();
+  await reach(lesson.extend);
+  // The title responds to selection before the editor has installed the
+  // selected subtree and enabled the root card's actions.
+  await page.waitForFunction(id => selectedFnId === id && graphTypesReady()
+    && graphRenderReady() && gdGraphEditsReady(), templateId);
+
+  const template = page.locator(`.node-overlay[data-fn-name="${templateName}"] .ancestor-line[data-level="0"]`);
+  await template.locator('button.more-actions-trigger').click();
+  await page.locator('.row-actions-popover [data-action="extend-fn"]').click();
+  const extend = page.getByRole('dialog', {name: 'Extend (create child fn)'});
+  await extend.getByPlaceholder('New fn name').fill(childName);
+  assert.equal(await extend.locator('.extend-ns-select').inputValue(), '');
+  await extend.getByRole('button', {name: 'Save', exact: true}).click();
+  await reach(lesson.first);
+
+  const receipt = await page.evaluate(() => JSON.parse(localStorage.getItem('graphden.tour')));
+  const sample = receipt.created.find(row => row.type === 'fn' && row.receipt === 'created');
+  assert.ok(sample.id);
+  assert.equal(sample['parent-id'], templateId);
+  assert.equal(sample['branch-id'], receipt.sandboxBranchId);
+  const sampleCard = page.locator(`.node-overlay[data-fn-name="${childName}"]`);
+  if (id === '45') await exerciseOptional(page, reach, sampleCard, sample);
+  else if (id === '46') await exerciseWhole(page, reach, sampleCard, sample, branch);
+  else if (id === '47') await exerciseComputed(page, reach, sampleCard, sample, branch);
+  else await exerciseRecord(page, reach, sampleCard, sample, branch, id);
+  await reach('Finish the lesson');
+  await page.getByRole('button', {name: 'Finish', exact: true}).click();
+  const [deletion] = await Promise.all([
+    page.waitForResponse(res => new URL(res.url()).pathname === '/api/branches/' + receipt.sandboxBranchId
+      && res.request().method() === 'DELETE'),
+    page.getByRole('button', {name: 'Delete branch & return', exact: true}).click(),
+  ]);
+  assert.equal(deletion.ok(), true);
+  await page.waitForURL(url => !url.searchParams.has('branch'), {waitUntil: 'domcontentloaded'});
+  const branches = await page.evaluate(async () => {
+    const response = await window.authFetch('/api/branches');
+    return response.json();
+  });
+  assert.ok(!(branches.branches ?? branches).some(row => row.id === receipt.sandboxBranchId));
+  assert.deepEqual(pageErrors, []);
+  console.log('Ordinary lesson ' + id + ' passed: Extend, Bind, reload, Run and exact branch cleanup');
+}
+
+module.exports = {walkLesson, lessonIds: Object.keys(lessons)};
+
 async function exercise() {
+  const [origin, templateId, id = '43'] = process.argv.slice(2);
+  const token = process.env.GD_BROWSER_FIXTURE_TOKEN;
+  assert.equal(new URL(origin).hostname, '127.0.0.1');
+  assert.ok(templateId && token);
   const browser = await chromium.launch({
     executablePath: process.env.GD_LESSON_CHROMIUM || undefined, args: ['--no-sandbox'],
   });
@@ -431,80 +497,18 @@ async function exercise() {
     await page.addInitScript(({origin, token}) => {
       if (location.origin === origin) localStorage.setItem('graphden.auth.password', token);
     }, {origin, token});
-    const pageErrors = [];
-    page.on('pageerror', error => pageErrors.push(error.message));
-    const failedResponses = [];
-    page.on('response', response => {
-      if (response.status() >= 400) failedResponses.push([new URL(response.url()).pathname, response.status()]);
-    });
     page.setDefaultTimeout(15000);
     const step = title => page.locator('#gd-tour-pop .gd-tour-title').filter({hasText: new RegExp('^' + title + '$')});
     const reach = async title => {
       await step(title).waitFor();
       console.log('Lesson ' + id + ' reached', title);
     };
-    const diagnostic = setTimeout(() => {
-      console.error('Lesson ' + id + ' browser deadline', {pageErrors, failedResponses, pathname: new URL(page.url()).pathname});
-    }, id === '47' ? 112000 : ['45', '46'].includes(id) ? 82000 : 52000).unref();
-    browser.on('disconnected', () => clearTimeout(diagnostic));
-    const doc = await page.goto(origin + '/?tutorial=' + id, {waitUntil: 'domcontentloaded'});
-    assert.equal(doc.status(), 200, 'the fixture serves the normal editor document');
-    try {
-      await page.waitForFunction(() => window.API?.api_tour && window.API?.api_graph_entities);
-      await page.waitForURL(url => url.searchParams.get('branch')?.startsWith('tutorial-' + id + '-'), {waitUntil: 'domcontentloaded'});
-    } catch (error) {
-      console.error('Editor startup', {pageErrors, failedResponses});
-      throw error;
-    }
-    const branch = new URL(page.url()).searchParams.get('branch');
-    await reach(lesson.select);
-    await page.getByPlaceholder('Filter...', {exact: true}).fill(templateName);
-    // Search and namespace rows can both display the exact same function.
-    await page.locator(`#entity-list .entity-item[data-fn-id="${templateId}"]:visible`).first().click();
-    await reach(lesson.extend);
-    // The title responds to selection before the editor has installed the
-    // selected subtree and enabled the root card's actions.
-    await page.waitForFunction(id => selectedFnId === id && graphTypesReady()
-      && graphRenderReady() && gdGraphEditsReady(), templateId);
-
-    const template = page.locator(`.node-overlay[data-fn-name="${templateName}"] .ancestor-line[data-level="0"]`);
-    await template.locator('button.more-actions-trigger').click();
-    await page.locator('.row-actions-popover [data-action="extend-fn"]').click();
-    const extend = page.getByRole('dialog', {name: 'Extend (create child fn)'});
-    await extend.getByPlaceholder('New fn name').fill(childName);
-    assert.equal(await extend.locator('.extend-ns-select').inputValue(), '');
-    await extend.getByRole('button', {name: 'Save', exact: true}).click();
-    await reach(lesson.first);
-
-    const receipt = await page.evaluate(() => JSON.parse(localStorage.getItem('graphden.tour')));
-    const sample = receipt.created.find(row => row.type === 'fn' && row.receipt === 'created');
-    assert.ok(sample.id);
-    assert.equal(sample['parent-id'], templateId);
-    assert.equal(sample['branch-id'], receipt.sandboxBranchId);
-    const sampleCard = page.locator(`.node-overlay[data-fn-name="${childName}"]`);
-    if (id === '45') await exerciseOptional(page, reach, sampleCard, sample);
-    else if (id === '46') await exerciseWhole(page, reach, sampleCard, sample, branch);
-    else if (id === '47') await exerciseComputed(page, reach, sampleCard, sample, branch);
-    else await exerciseRecord(page, reach, sampleCard, sample, branch);
-    await reach('Finish the lesson');
-    await page.getByRole('button', {name: 'Finish', exact: true}).click();
-    const [deletion] = await Promise.all([
-      page.waitForResponse(res => new URL(res.url()).pathname === '/api/branches/' + receipt.sandboxBranchId
-        && res.request().method() === 'DELETE'),
-      page.getByRole('button', {name: 'Delete branch & return', exact: true}).click(),
-    ]);
-    assert.equal(deletion.ok(), true);
-    await page.waitForURL(url => !url.searchParams.has('branch'), {waitUntil: 'domcontentloaded'});
-    const branches = await page.evaluate(async () => {
-      const response = await window.authFetch('/api/branches');
-      return response.json();
-    });
-    assert.ok(!(branches.branches ?? branches).some(row => row.id === receipt.sandboxBranchId));
-    assert.deepEqual(pageErrors, []);
-    console.log('Ordinary lesson ' + id + ' passed: Extend, Bind, reload, Run and exact branch cleanup');
+    await walkLesson(page, origin, templateId, id, reach);
   } finally {
     await browser.close();
   }
 }
 
-exercise().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) {
+  exercise().catch(error => { console.error(error); process.exitCode = 1; });
+}

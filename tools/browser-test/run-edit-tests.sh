@@ -530,6 +530,8 @@ timeout_for() {
   # that migration took 902s, including 93s of cleanup. Keep a 20-minute
   # hard bound for this journey; ordinary files remain bounded at 300s.
   case "$1" in
+    # Five independent sandboxes, each with a reload, Run and branch cleanup.
+    edit-tutorial-tour-structured.test.js) printf '%s' "${PER_TEST_TIMEOUT:-1800}" ;;
     edit-ui-components-selective.test.js) printf '%s' "${PER_TEST_TIMEOUT:-1200}" ;;
     *) printf '%s' "${PER_TEST_TIMEOUT:-300}" ;;
   esac

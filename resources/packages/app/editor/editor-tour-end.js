@@ -100,6 +100,7 @@ async function _tourEnd(nextLessonId = null) {
       if (!await _tourConfirmCleanupContext(cleanupBranch)) return;
       return withDeletedBranchRecoverySuspended(async () => {
         let ok = true;
+        let resumePlans;
         try {
           const appFailures = created.some(row => row.type === 'app-route')
             ? await _tourDeleteAppRoutes(created) : [];
@@ -126,11 +127,13 @@ async function _tourEnd(nextLessonId = null) {
             && row.id === _tourState.sandboxBranchId));
           const failedBranches = await _tourDeleteCreatedBranches(children);
           if (failedBranches.length) ok = false;
+          if (ok) resumePlans = window.gdSuspendUIPlans?.();
           if (ok) ok = _tourState?.sandboxBranchId
             ? await _tourDeleteOwnedBranch({type: 'branch', name: branch, id: _tourState.sandboxBranchId,
               'base-branch-id': _tourState.sandboxBaseBranchId})
             : await _tourDeleteBranch(branch);
           if (ok) {
+            resumePlans = null;
             // Namespace identities and published artifacts outlive branch rows.
             // The deleted sandbox cannot route requests; finish via main while
             // retaining exact receipts and the original principal.
@@ -155,6 +158,7 @@ async function _tourEnd(nextLessonId = null) {
           }
         } catch (_) { ok = false; }
         if (!ok) {
+          resumePlans?.();
           _tourReport(false, _tourCopy('branch-failed',
             'Branch “{branch}” could not be deleted', { branch }));
           return;

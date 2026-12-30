@@ -74,6 +74,7 @@
     return candidate && candidate['source-id'] === sourceId ? candidate['editable-id'] : null;
   }
   function reload() {
+    if (window.gdUIPlansSuspended?.()) return Promise.resolve(false);
     const own = ++generation;
     pending?.abort();
     pending = new AbortController();

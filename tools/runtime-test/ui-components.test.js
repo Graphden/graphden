@@ -481,6 +481,19 @@ const deadline = setTimeout(() => { console.error("UI component test did not set
   }
   {
     const f = fixture();
+    const load = () => f.window.gdLoadUIComponentRuntime('canvas', plan);
+    const pending = assert.rejects(load(), {name: 'AbortError'});
+    await settle();
+    const resume = f.window.gdSuspendUIPlans();
+    await pending;
+    assert.equal(f.requests[0].options.signal.aborted, true);
+    await assert.rejects(load(), {name: 'AbortError'});
+    assert.equal(f.requests.length, 1, 'no retry while the branch is disappearing');
+    resume();
+    assert.equal(f.window.gdUIPlansSuspended(), false);
+  }
+  {
+    const f = fixture();
     const loads = ['canvas', 'canvas-values'].map(component => f.window.gdLoadUIComponentRuntime(component, plan));
     const settled = Promise.allSettled(loads);
     await settle();

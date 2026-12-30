@@ -113,6 +113,10 @@ function makeWorld(opts) {
       return { ok: true, json: async () => ({ ok: !o.branchFailure }) };
     },
     switchToBranch: (b) => calls.push('switchToBranch ' + b),
+    gdSuspendUIPlans: () => {
+      calls.push('pause plans');
+      return () => calls.push('resume plans');
+    },
     withDeletedBranchRecoverySuspended: async (operation) => {
       calls.push('suspend branch recovery');
       try { return await operation(); }
@@ -231,6 +235,8 @@ const finishedOn = (id, extra) => {
     assert(w.calls.indexOf('suspend branch recovery') < w.calls.indexOf('DELETE /api/branches/sandbox-id')
       && w.calls.indexOf('resume branch recovery') > w.calls.indexOf('switchToBranch null'),
     'automatic recovery stays paused through branch and namespace cleanup');
+    assert(w.calls.includes('pause plans') && w.calls.indexOf('pause plans') < w.calls.indexOf('DELETE /api/branches/sandbox-id'));
+    assert(!w.calls.includes('resume plans'));
     assert(w.queued() === '02',
       'the next lesson is parked for after the reload (got: ' + w.queued() + ')');
     assert(!w.calls.some((c) => /^startIsolated/.test(c)),
@@ -272,6 +278,7 @@ const finishedOn = (id, extra) => {
       assert(w.queued() === null, 'no next lesson starts after failed cleanup');
       assert(w.btn('Delete branch & return'), 'the reader can retry cleanup');
       assert(w.calls.some((c) => c.includes('could not be deleted')), 'failure is reported');
+      if (failure.branchFailure) assert(w.calls.includes('resume plans'));
       if (failure.failedBranches) assert(!w.calls.includes('DELETE /api/branches/sandbox-id'),
         'the sandbox is retained when a child could not be removed');
     });

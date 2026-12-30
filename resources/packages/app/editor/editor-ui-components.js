@@ -8,6 +8,7 @@
   const organization = () => typeof graphdenCurrentOrg === 'string' && graphdenCurrentOrg ? graphdenCurrentOrg : 'public';
   let configuration = null;
   let generation = 0;
+  let suspended = false;
   const planQueue = [];
   const maxPlanRequests = 3;
   const planBatches = new Set();
@@ -130,6 +131,7 @@
     }
   }
   function requestPlan(component, started, signal) {
+    if (suspended || started !== stamp()) return Promise.reject(cancelled());
     return new Promise((resolve, reject) => {
       const entry = {component, started, signal, resolve, reject, done: false, transport: null};
       entry.abort = () => {
@@ -203,6 +205,7 @@
     catalog = null;
     runtimeIdentities.clear();
     clearTimeout(refreshTimer);
+    if (suspended) return;
     refreshTimer = setTimeout(() => {
       void window.gdInspectorGraph?.reload();
       void window.gdExplorerGraph?.reload();
@@ -247,6 +250,18 @@
     acceptConfiguration(response, result, started);
     window.dispatchEvent(new Event('gd-ui-components-status'));
     return window.gdUIConfigurationState();
+  };
+  // A deleted branch can no longer serve plans, even during navigation.
+  // Resume only when the branch survives a failed removal.
+  window.gdUIPlansSuspended = () => suspended;
+  window.gdSuspendUIPlans = () => {
+    suspended = true;
+    window.gdEditorRoot?.dispose?.();
+    refresh(false);
+    return () => {
+      suspended = false;
+      refresh();
+    };
   };
   window.gdRefreshUIConfiguration = refresh;
   const editableRoles = {'menu-id': ['account-menu', 'view'], 'menu-update-id': ['account-menu', 'update'],

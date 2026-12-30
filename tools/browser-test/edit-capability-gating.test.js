@@ -30,7 +30,7 @@ const BASE = process.env.GRAPHDEN_URL || 'http://localhost:9002';
   }, [write, exec]);
 
   try {
-    await page.goto(BASE + '/#web-server');
+    await page.goto(BASE + '/#app.server/web-server');
     await page.waitForSelector('#gd-brand-home', {timeout: 30000});
     await page.waitForFunction(() => !!document.querySelector('.node-overlay'),
                               null, {timeout: 30000, polling: 100});

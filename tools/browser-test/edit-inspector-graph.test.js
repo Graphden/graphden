@@ -16,7 +16,7 @@ let phase = 'boot';
   });
   page.on('console', message => { if (message.type() === 'error') errors.push('console-error'); });
   try {
-    await page.goto(BASE + '/#web-server');
+    await page.goto(BASE + '/#app.server/web-server');
     await page.waitForFunction(() => typeof lookups !== 'undefined' && lookups?.fnMap?.size > 1 && typeof graphReady === 'function' && graphReady() && !graph.animating);
     phase = 'selection';
     const ids = await page.evaluate(() => [...lookups.fnMap.values()].filter(fn => fn.name).slice(0, 2).map(fn => fn.id));

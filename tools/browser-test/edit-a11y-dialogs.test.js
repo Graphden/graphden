@@ -24,7 +24,7 @@
 const {chromium} = require('playwright');
 const {assert, newContext, waitForServerHealthy, BASE} = require('./edit-test-helpers');
 
-const PROBE_FN = 'web-server';
+const PROBE_FN = 'app.server/web-server';
 
 // Describe the active element well enough to tell "inside the dialog" from
 // "back on the trigger" without leaking implementation detail into asserts.

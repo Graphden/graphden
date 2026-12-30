@@ -56,7 +56,7 @@ const { observeRootServerCalls, withoutRecoveredServerErrors, withoutRecoveredRo
     }
   });
   try {
-    await page.goto(BASE + '/#web-server');
+    await page.goto(BASE + '/#app.server/web-server');
     await page.waitForFunction(
       () =>
         window.gdPrefsReady &&

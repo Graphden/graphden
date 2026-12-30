@@ -88,7 +88,7 @@ const gate = () => { let release; return {promise: new Promise(resolve => { rele
       && ['auto', 'scroll'].includes(geometry.overflow), phase + ' full catalogue stays inside the viewport and scrolls within Explorer');
   }
   try {
-    await page.goto(BASE + '/#web-server');
+    await page.goto(BASE + '/#app.server/web-server');
     await waitForEditorReady(page);
     await page.waitForFunction(() => document.querySelector('[data-ui-loading-component="canvas-values"][data-ui-loading][data-ui-loading-indicator]'));
     const rootStatus = page.locator('#gd-ui-loading-editor');

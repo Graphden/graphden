@@ -23,7 +23,7 @@
 const {chromium} = require('playwright');
 const {assert, newContext, waitForServerHealthy, BASE} = require('./edit-test-helpers');
 
-const PROBE_FN = 'web-server';
+const PROBE_FN = 'app.server/web-server';
 
 // A close control counts only if a user can actually see and hit it.
 // Installed as a page global (before any document loads) so each in-page

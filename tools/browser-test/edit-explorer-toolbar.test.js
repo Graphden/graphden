@@ -9,7 +9,7 @@ const {assert, newContext, BASE} = require('./edit-test-helpers');
   page.on('console', message => { if (message.type() === 'error') errors.push('console-error'); });
   let release;
   try {
-    await page.goto(BASE + '/#web-server');
+    await page.goto(BASE + '/#app.server/web-server');
     await page.waitForFunction(() => graphData && lookups?.fnMap?.size > 1
       && document.querySelector('#kind-filters .gd-explorer-kinds')
       && document.querySelector('.node-overlay[data-original-fn-id]'));

@@ -104,7 +104,7 @@ const {captureLoadedUIComponents, waitForLoadedUIComponents, drainUIPlanReplies}
           body: JSON.stringify({ok: false, code: 'policy-refresh-required', retryable: true})});
       } else await route.continue();
     });
-    await page.goto(BASE + '/#web-server');
+    await page.goto(BASE + '/#app.server/web-server');
     await page.waitForFunction(() => gdPrefsReady && gdPrefOwner && gdUIConfigurationState?.()?.revision
       && graphReady() && !graph.animating, null, {timeout: 60000});
     original = await captureLoadedUIComponents(page);
@@ -274,7 +274,7 @@ const {captureLoadedUIComponents, waitForLoadedUIComponents, drainUIPlanReplies}
           || first.response.status === 422 && first.metadata.code === 'policy-refresh-required' && first.metadata.retryable === true,
         'post-delete source has a successful or known retryable policy receipt');
         phase = 'post-delete-policy-settle';
-        await page.goto(BASE + '/#web-server');
+        await page.goto(BASE + '/#app.server/web-server');
         await page.waitForFunction(() => gdPrefsReady && gdPrefOwner && gdUIConfigurationState?.()?.revision
           && graphReady() && !graph.animating, null, {timeout: 60000});
         await page.evaluate(() => gdWaitForGraphPolicy());

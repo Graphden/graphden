@@ -21,7 +21,7 @@ const BASE = process.env.GRAPHDEN_URL || 'http://localhost:9002';
   console.log('edit-redesign-shell — rail / inspector / workspace / details toggle');
 
   try {
-    await page.goto(BASE + '/#web-server');
+    await page.goto(BASE + '/#app.server/web-server');
     // Shell + a rendered graph + the inspector are all up.
     await page.waitForSelector('#gd-brand-home', {timeout: 30000});
     await page.waitForFunction(

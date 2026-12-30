@@ -21,7 +21,7 @@
 const {chromium} = require('playwright');
 const {assert, newContext, waitForServerHealthy, BASE} = require('./edit-test-helpers');
 
-const PROBE_FN = 'web-server';
+const PROBE_FN = 'app.server/web-server';
 
 (async () => {
   await waitForServerHealthy();

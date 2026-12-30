@@ -19,7 +19,7 @@ let phase = 'boot';
   try {
     const emptyUsages = page.waitForResponse(response => response.request().method() === 'POST'
       && new URL(response.url()).pathname === '/api/fns/usages');
-    await page.goto(BASE + '/#web-server');
+    await page.goto(BASE + '/#app.server/web-server');
     await page.waitForFunction(() => typeof lookups !== 'undefined' && lookups?.fnMap?.size > 1
       && typeof graphReady === 'function' && graphReady() && !graph.animating);
     const emptyPayload = await (await emptyUsages).json();

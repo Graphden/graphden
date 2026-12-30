@@ -19,7 +19,7 @@ const {assert, newContext} = require('./edit-test-helpers');
     // marks fns that spawn supervised background work — the
     // service-eligibility flag; :raw-sql marks the raw-SQL escape hatches
     // blocked for cloud/tenant graphs.)
-    await page.goto((process.env.GRAPHDEN_URL || 'http://localhost:9002')+'/#web-server');
+    await page.goto((process.env.GRAPHDEN_URL || 'http://localhost:9002')+'/#app.server/web-server');
     await page.waitForFunction(
       () => graphReady()
             && !!document.querySelector('button.more-actions-trigger')

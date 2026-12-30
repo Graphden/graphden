@@ -125,7 +125,7 @@ const {observeUIPlanLoads, captureLoadedUIComponents, waitForLoadedUIComponents,
     assert(fn, 'exact created presentation probe'); probes.push(fn.id); return fn;
   }
   try {
-    await page.goto(BASE + '/#web-server');
+    await page.goto(BASE + '/#app.server/web-server');
     await page.waitForFunction(() => gdPrefsReady && gdPrefOwner && gdUIConfigurationState?.()?.revision
       && graphReady() && !graph.animating, null, {timeout: 60000});
     originalRuntimes = await captureLoadedUIComponents(page);

@@ -21,7 +21,7 @@ const {assert, newContext, waitForServerHealthy, BASE} = require('./edit-test-he
 
 // Any fn whose graph has labelled edges. `web-server` composes a router and a
 // handler, so its card fans out several named-arg edges.
-const PROBE_FN = 'web-server';
+const PROBE_FN = 'app.server/web-server';
 
 // How far right to drag the source node. Must exceed the widest plausible
 // column so `srcRight` overtakes the stale `colRightX` and the clamp engages.

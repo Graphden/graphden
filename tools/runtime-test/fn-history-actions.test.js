@@ -62,6 +62,26 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,
   assert.equal(put.url, '/fn/owner');
   assert.equal(put.options.body, 'description=historic', 'Only historic function fields are written');
   assert.equal(refreshed, 1, 'Successful restore refreshes live graph data');
+  const historic = {id: 'older', 'restore-needed?': true, description: 'historic',
+    constraint: ['list', 'text'], 'base-fn-id': null, 'expects-effects': []};
+  const visible = {...historic, id: 'visible', 'restore-needed?': false,
+    description: 'edited', constraint: ['list', 'text'], 'expects-effects': []};
+  const versions = [{...historic, id: 'newer'}, historic, visible];
+  ctx.authFetch = async (url, options) => {
+    requests.push({url, options});
+    return {ok: true, json: async () => ({versions})};
+  };
+  const restoreBody = async () => {
+    await ctx.restoreFnVersion({id: 'owner'}, 'older');
+    return Object.fromEntries(new URLSearchParams(requests.at(-1).options.body));
+  };
+  assert.deepEqual(await restoreBody(), {description: 'historic'});
+  visible['base-fn-id'] = 'another';
+  historic.constraint = ['list', 'int'];
+  assert.deepEqual(await restoreBody(), {description: 'historic', constraint: '["list","int"]', 'base-fn-id': 'null'});
+  versions.pop();
+  assert.deepEqual(await restoreBody(), {description: 'historic', constraint: '["list","int"]',
+    'base-fn-id': 'null', 'expects-effects': '[]'});
   let finishSlow;
   let calls = 0;
   ctx.authFetch = () => ++calls === 1

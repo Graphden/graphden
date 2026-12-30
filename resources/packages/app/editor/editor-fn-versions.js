@@ -232,7 +232,7 @@ async function restoreFnVersion(fnEntity, versionId) {
   // Fetch the version row from the JSON API to pull the historic
   // field values — the partial is render-only, the data is in
   // `/api/fns/:id/versions`.
-  let target;
+  let target, current;
   try {
     const resp = await window.authFetch(
       API.api_fns_fn_id_versions(fnEntity.id));
@@ -241,7 +241,11 @@ async function restoreFnVersion(fnEntity, versionId) {
       return;
     }
     const body = await resp.json();
-    target = (body.versions || []).find((v) => v.id === versionId);
+    const versions = body.versions || [];
+    target = versions.find((v) => v.id === versionId);
+    // The server compares each version to the branch's visible fields.
+    // The newest entry can belong to a different branch.
+    current = versions.find(v => v['restore-needed?'] === false);
   } catch (err) {
     alert('Restore failed: ' + (err?.message || 'network error'));
     return;
@@ -265,8 +269,13 @@ async function restoreFnVersion(fnEntity, versionId) {
   for (const k of ['description', 'constraint',
                    'base-fn-id', 'element-fn-id', 'return-type-fn-id',
                    'anonymous-hash', 'expects-effects']) {
-    if (target[k] !== undefined) payload[k] = target[k];
+    // Avoid resubmitting unchanged type fields on a description restore.
+    // Without a matching visible row, send all available historic fields.
+    if (target[k] !== undefined && (!current || JSON.stringify(current[k]) !== JSON.stringify(target[k]))) {
+      payload[k] = target[k];
+    }
   }
+  if (!Object.keys(payload).length) return;
   try {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(payload)) {

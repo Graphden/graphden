@@ -248,9 +248,14 @@
   (remove :fields (tree-seq :fields :fields (get-in analysis [:public-input :root]))))
 
 
-(defn- reference-leaf?
+(defn- callable-leaf?
   [{:keys [kind type address]}]
-  (and (= :input-field kind) address (types/fn-type? type) (= #{} (types/fn-effects type))))
+  (and (= :input-field kind) address (types/fn-type? type)))
+
+
+(defn- reference-leaf?
+  [{:keys [type] :as field}]
+  (and (callable-leaf? field) (= #{} (types/fn-effects type))))
 
 
 (defn- inspect-input
@@ -259,7 +264,7 @@
   [ctx frozen root]
   (let [{:keys [analysis] :as prepared}
         (authorize-input ctx (compile/prepare-boot-stored (:base-fns ctx) frozen root))]
-    (if (and (= :checked (:status analysis)) (some reference-leaf? (public-leaves analysis)))
+    (if (and (= :checked (:status analysis)) (some callable-leaf? (public-leaves analysis)))
       {:analysis analysis}
       (assoc-in (compile/compile-prepared prepared) [:analysis :compiled-input?] true))))
 

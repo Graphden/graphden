@@ -144,6 +144,11 @@
                                        response (request origin token :get uri {})]
                                    (is (= 200 (:status response)))
                                    (is (str/includes? (:body response) "data-action=\"extend-fn\"")))))
+                             ;; An open callback may allow effects. Reading the menu must
+                             ;; neither instantiate that callback nor offer it as a JSON input.
+                             (let [id (ids/fn-id "core.hof" :map)
+                                   uri (str "/partials/row-actions?context=root-row&show-open=false&fn-id=" id)]
+                               (is (= 200 (:status (request origin token :get uri {})))))
                              (check-picker! origin token)
                              (check-editor! origin token (:storage ctx))
                              (check-series! origin token (:storage ctx))

@@ -13,7 +13,7 @@ const {chromium} = require('playwright');
 const {assert, newContext, api} = require('./edit-test-helpers');
 const {
   hardCleanup, closeTourBrowser, waitTourTitle, clickTourButton, filterAndSelect,
-  extendViaRowActions, changeTourInput, runSavedInputs, finishAndDelete,
+  extendViaRowActions, changeTourInput, bindTourFunction, runSavedInputs, finishAndDelete,
   tourWhere, clickTourAdvance, waitTourClosed,
 } = require('./tutorial-tour-helpers');
 
@@ -55,21 +55,7 @@ const {
     await waitTourTitle(page, 'Name the tag', 150000);
     await changeTourInput(page, 'tutorial-section', 'tag', 'Bind', 'section');
     await waitTourTitle(page, 'Put your button inside', 150000);
-    const inputs = page.locator('.node-overlay[data-fn-name="tutorial-section"]')
-      .getByRole('button', {name: 'Structured inputs', exact: true});
-    if (await inputs.getAttribute('aria-expanded') !== 'true') await inputs.press('Enter');
-    await page.getByRole('button', {name: 'Bind content', exact: true, disabled: false}).press('Enter');
-    const dialog = page.getByRole('dialog', {name: 'Bind content', exact: true});
-    await dialog.getByRole('button', {name: 'Choose function'}).press('Enter');
-    await page.getByPlaceholder('Filter fns…').fill('tutorial-button');
-    await page.locator('.fn-picker-row', {hasText: 'tutorial-button'}).click();
-    const [response] = await Promise.all([
-      page.waitForResponse(r => new URL(r.url()).pathname === '/api/structured-input/apply'
-        && r.request().method() === 'POST', {timeout: 150000}),
-      dialog.getByRole('button', {name: 'Bind', exact: true}).click(),
-    ]);
-    assert(response.request().postDataJSON()['ref-fn-id'] && (await response.json()).committed,
-      'the section stores a reference to the button');
+    await bindTourFunction(page, 'tutorial-section', 'content', 'tutorial-button');
     await waitTourTitle(page, 'Run the section', 150000);
     await runSavedInputs(page, 'tutorial-section', ['section', {}, button]);
     await waitTourTitle(page, 'Nested components', 150000);

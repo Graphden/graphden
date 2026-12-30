@@ -668,6 +668,30 @@ async function runSavedInputs(page, owner, expected, args = {}) {
 }
 
 
+async function bindTourFunction(page, owner, field, target) {
+  const id = await page.evaluate(name => _tourState.created.find(
+    row => row.type === 'fn' && row.name === name && row.receipt !== 'removed')?.id, target);
+  assert(id, 'lesson owns ' + target);
+  const card = page.locator('.node-overlay[data-fn-name="' + owner + '"]');
+  const inputs = card.getByRole('button', {name: /^(Remaining inputs|Structured inputs)$/});
+  if (await inputs.getAttribute('aria-expanded') !== 'true') await inputs.press('Enter');
+  const name = 'Bind ' + field;
+  await page.getByRole('button', {name, exact: true, disabled: false}).press('Enter');
+  const dialog = page.getByRole('dialog', {name, exact: true});
+  await dialog.getByRole('button', {name: 'Choose function'}).press('Enter');
+  await page.getByPlaceholder('Filter fns…').fill(target);
+  await page.locator('.fn-picker-row', {hasText: target}).click();
+  const [response] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === '/api/structured-input/apply'
+      && r.request().method() === 'POST', {timeout: 150000}),
+    dialog.getByRole('button', {name: 'Bind', exact: true}).click(),
+  ]);
+  const command = response.request().postDataJSON();
+  assert(command['ref-fn-id'] === id && JSON.stringify(command.path) === JSON.stringify([field])
+    && response.ok() && (await response.json()).committed, 'bound ' + field + ' to ' + target);
+}
+
+
 async function changeTourInput(page, owner, field, action, value, dialogTitle, previous) {
   const card = page.locator('.node-overlay[data-fn-name="' + owner + '"]');
   const inputs = card.getByRole('button', {name: /^(Remaining inputs|Structured inputs)$/});
@@ -683,8 +707,9 @@ async function changeTourInput(page, owner, field, action, value, dialogTitle, p
   if (action !== 'Remove') {
     const label = {Bind: 'Value for ', Edit: 'New value for ', Rename: 'New name for '}[action];
     const json = await dialog.getByLabel('Value format for ' + field, {exact: true}).count();
-    await dialog.getByLabel(label + field, {exact: true})
-      .fill(typeof value === 'string' && !json ? value : JSON.stringify(value));
+    const control = dialog.getByLabel(label + field, {exact: true});
+    if (typeof value === 'boolean' && !json) await control.selectOption(String(value));
+    else await control.fill(typeof value === 'string' && !json ? value : JSON.stringify(value));
   }
   const [response] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === '/api/structured-input/apply'
@@ -1900,7 +1925,7 @@ module.exports = {
   openTutorialCatalog,
   waitUntil, tourProgress, clickTourAdvance,
   installSpotlightAudit,
-  filterAndSelect, openRowActionsFor, extendViaRowActions, createTutorialSum, changeTourInput, runSavedInputs, bindFirstPlaceholder, setFnDescription, resetDescriptionTransient,
+  filterAndSelect, openRowActionsFor, extendViaRowActions, createTutorialSum, changeTourInput, bindTourFunction, runSavedInputs, bindFirstPlaceholder, setFnDescription, resetDescriptionTransient,
   pickIncompatFnRef, pickAnyway, removeUseSiteBinding, waitClickable,
   createBranchViaChip, cleanupRecordedTutorialBranches, compareBranchViaChip, exitBranchCompare, mergeBranchViaChip, switchBranchViaChip, editBoundValue, runViaRowActions, runFromOpenPane,
   appendSeqItemViaEdge,

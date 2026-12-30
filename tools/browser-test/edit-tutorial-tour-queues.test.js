@@ -6,7 +6,7 @@ const {chromium} = require('playwright');
 const {assert, newContext, BASE} = require('./edit-test-helpers');
 const {readQueueError} = require('./queue-error-diagnostic');
 const {waitTourTitle, clickTourButton, filterAndSelect, extendViaRowActions,
-  bindPlaceholderOn, openRowActionsFor, editBoundValue, openOperateSection,
+  changeTourInput, bindTourFunction, openRowActionsFor, openOperateSection,
   tourWhere, openTutorialCatalog} = require('./tutorial-tour-helpers');
 
 const REQUIRED = process.env.GRAPHDEN_REQUIRE_QUEUE_SERVICES === '1';
@@ -136,9 +136,9 @@ async function cleanup(page, finish) {
     await waitTourTitle(page, 'Open tutorial-queue-handler');
     await filterAndSelect(page, 'tutorial-queue-handler', 'tutorial-queue-handler');
     await waitTourTitle(page, 'Bind :string');
-    await bindPlaceholderOn(page, 'tutorial-queue-handler', 'string', 'literal', 'not JSON');
+    await changeTourInput(page, 'tutorial-queue-handler', 'string', 'Bind', 'not JSON');
     await waitTourTitle(page, 'Bind :keywordize');
-    await bindPlaceholderOn(page, 'tutorial-queue-handler', 'keywordize', 'literal', 'true');
+    await changeTourInput(page, 'tutorial-queue-handler', 'keywordize', 'Bind', true);
 
     await waitTourTitle(page, 'Open pg-queue-consumer');
     await filterAndSelect(page, 'pg-queue-consumer', 'pg-queue-consumer');
@@ -147,9 +147,9 @@ async function cleanup(page, finish) {
     await waitTourTitle(page, 'Open tutorial-queue-worker');
     await filterAndSelect(page, 'tutorial-queue-worker', 'tutorial-queue-worker');
     await waitTourTitle(page, 'Bind :queue');
-    await bindPlaceholderOn(page, 'tutorial-queue-worker', 'queue', 'literal', queue);
+    await changeTourInput(page, 'tutorial-queue-worker', 'queue', 'Bind', queue);
     await waitTourTitle(page, 'Bind :handler');
-    await bindPlaceholderOn(page, 'tutorial-queue-worker', 'handler', 'fn-ref', 'tutorial-queue-handler');
+    await bindTourFunction(page, 'tutorial-queue-worker', 'handler', 'tutorial-queue-handler');
     await waitTourTitle(page, 'Start the worker');
     await serviceSettings(page, true);
     await waitTourTitle(page, 'Open queue-publish', 90000);
@@ -162,25 +162,9 @@ async function cleanup(page, finish) {
     await waitTourTitle(page, 'Open tutorial-queue-publish');
     await filterAndSelect(page, 'tutorial-queue-publish', 'tutorial-queue-publish');
     await waitTourTitle(page, 'Bind :queue');
-    await bindPlaceholderOn(page, 'tutorial-queue-publish', 'queue', 'literal', queue);
+    await changeTourInput(page, 'tutorial-queue-publish', 'queue', 'Bind', queue);
     await waitTourTitle(page, 'Bind :payload');
-    try {
-      await bindPlaceholderOn(page, 'tutorial-queue-publish', 'payload', 'literal', '"original"');
-    } catch (error) {
-      console.error('Exact payload binder state: ' + JSON.stringify(await page.evaluate(() => ({
-        selected: selectedFnId,
-        root: lookups.fnMap.get(selectedFnId)?.name,
-        animating: graph.animating,
-        binders: document.querySelectorAll('.placeholder-binder').length,
-        chooser: !!document.querySelector('.literal-vs-ref-chooser'),
-        literalButtons: [...document.querySelectorAll('button')]
-          .filter(button => /^(Bind|Append) literal$/.test(button.textContent.trim())).length,
-        valuePopovers: document.querySelectorAll('.arg-value-edit-popover').length,
-        slotKnown: [...lookups.slotMap.values()].some(slot => slot.name === 'payload'),
-      }))));
-      console.error('Payload binder wait: ' + error.stack);
-      throw error;
-    }
+    await changeTourInput(page, 'tutorial-queue-publish', 'payload', 'Bind', 'original');
     await waitTourTitle(page, 'Publish once and observe dead letter');
     await openRun(page, 'tutorial-queue-publish', true);
     await waitTourTitle(page, 'Open tutorial-queue-worker', 90000);
@@ -224,7 +208,7 @@ async function cleanup(page, finish) {
     await backToGraph(page);
     await filterAndSelect(page, 'tutorial-queue-handler', 'tutorial-queue-handler');
     await waitTourTitle(page, 'Repair the handler');
-    await editBoundValue(page, '{}');
+    await changeTourInput(page, 'tutorial-queue-handler', 'string', 'Edit', '{}');
     await waitTourTitle(page, 'Open tutorial-queue-worker');
     await filterAndSelect(page, 'tutorial-queue-worker', 'tutorial-queue-worker');
     await waitTourTitle(page, 'Restart the same service');

@@ -148,10 +148,10 @@ const {
     await filterAndSelect(page, 'map', 'map');
     await waitTourTitle(page, 'Read the two slots', 150000);
     const mapInputs = page.locator('.node-overlay[data-fn-name="map"]')
-      .getByRole('button', {name: 'Remaining inputs', exact: true});
-    if (await mapInputs.getAttribute('aria-expanded') !== 'true') await mapInputs.press('Enter');
+      .getByRole('button', {name: 'Declared inputs (read-only)', exact: true});
+    if (await mapInputs.getAttribute('aria-expanded', {timeout: 15000}) !== 'true') await mapInputs.press('Enter');
     assert(await page.evaluate(() => {
-      const fields = window.gdStructuredInputFor(selectedFnId)?.fields || [];
+      const fields = window.gdStructuredInputFor(selectedFnId)?.['declared-fields'] || [];
       return fields.some(field => field.name === 'coll')
         && fields.some(field => field.name === 'func' && field.type[0] === 'fn');
     }), 'map accepts both a collection and a callable');

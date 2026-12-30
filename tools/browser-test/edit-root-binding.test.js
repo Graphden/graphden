@@ -3,6 +3,7 @@
 // only. No response interception; exact receipts clean up the throwaway branch.
 'use strict';
 const assert = require('node:assert/strict');
+const {readInput, writeInput} = require('./structured-input-helpers');
 const {randomUUID} = require('node:crypto');
 const {chromium} = require('playwright');
 const {newContext, api, BASE, waitFor, waitForServerHealthy} = require('./edit-test-helpers');
@@ -28,11 +29,6 @@ function menuView(plan) {
 function successful(result, action) {
   assert(result.ok !== false && (!result.status || result.status < 400), action + ': ' + JSON.stringify(result));
   return result;
-}
-function slotsOf(graph, owner) {
-  const slots = new Map(graph.slots.map(slot => [slot.id, slot]));
-  return Object.fromEntries(graph['fn-slots'].filter(row => row['fn-id'] === owner)
-    .map(row => [slots.get(row['slot-id']).name, row['slot-id']]));
 }
 async function checkedRoot(page) {
   // Fail closed on checker/source/ACL denials. Only pending recheck 409 or
@@ -60,30 +56,27 @@ async function checkedRoot(page) {
   await page.waitForFunction(() => gdShellMenuGraph.ready && !!gdEditorRoot.componentNow('account-menu'));
   return plan;
 }
-async function viewTree(page) {
-  return page.evaluate(() => {
+async function viewTree(page, label) {
+  return page.evaluate(label => {
     const g = GraphdenBrowser;
     const runtime = gdEditorRoot.componentNow('account-menu');
     const m = object => new Map(Object.entries(object).map(([key, value]) => [g.keyword(key), value]));
     const output = runtime.run('view', {state: runtime.run('initial', {}),
       theme: m({accent: '#336699', 'canvas-background': '#ffffff'}), server: m({phase: 'idle', label: '', 'branch-name': ''})});
-    const plain = value => {
-      if (Array.isArray(value) || g.isSequence(value)) return Array.from(value, plain);
-      if (value instanceof Map) return Object.fromEntries([...value].map(([key, item]) => [key.name || key, plain(item)]));
-      return value instanceof g.Keyword ? value.name : value;
-    };
-    const tree = plain(output.get(g.keyword('common-tree')));
-    const replaceSettings = node => {
-      if (!Array.isArray(node)) return false;
-      if (node[0] === 'button' && node[1]?.['data-action'] === 'settings') {
-        node.splice(2, node.length - 2, 'Persisted root settings');
-        return true;
+    const tree = g.encode(output.get(g.keyword('common-tree')));
+    let matches = 0;
+    function replaceLabel(item) {
+      if (item[0] === 'vector') return ['vector', item[1].map(replaceLabel)];
+      if (item[0] === 'string' && item[1] === label) {
+        matches++;
+        return ['string', 'Persisted root settings'];
       }
-      return node.some(replaceSettings);
-    };
-    if (!replaceSettings(tree)) throw new Error('No settings destination in actual view');
-    return tree;
-  });
+      return item;
+    }
+    const updated = replaceLabel(tree);
+    if (matches !== 1) throw new Error('Expected one settings label in the actual menu');
+    return updated;
+  }, label);
 }
 (async () => {
   await waitForServerHealthy();
@@ -102,12 +95,14 @@ async function viewTree(page) {
     custom.push({id: row.id, name: row.name, 'namespace-id': namespace});
     return row;
   };
-  const bind = async (fn, slot, fields) => {
-    successful(await branchApi('POST', '/api/entities/binding', new URLSearchParams({
-      'fn-id': fn, 'slot-id': slot, ...fields}).toString()), 'create user binding');
-    const graph = await subtree(branchApi, fn);
-    const row = graph.bindings.find(row => row['fn-id'] === fn && row['slot-id'] === slot);
-    assert(row?.id, 'exact created binding is readable');
+  const headers = {'X-Graphden-Branch': branchName};
+  const bind = async (fn, name, fields) => {
+    const receipt = await writeInput(page, {action: 'bind', 'fn-id': fn, path: [name], ...fields}, headers);
+    const input = await readInput(page, fn, headers);
+    const row = input.occupied.find(field => field['binding-id'] === receipt['binding-id']);
+    assert(row, 'exact created binding is readable');
+    assert.deepEqual(row.path, [name]);
+    assert.equal(row['version-id'], receipt['version-id']);
     return row;
   };
   try {
@@ -122,7 +117,7 @@ async function viewTree(page) {
     await page.locator('#auth-lock-btn').click();
     const originalLabel = await page.locator('[role="menuitem"][data-action="settings"]').innerText();
     await page.keyboard.press('Escape');
-    const replacementTree = await viewTree(page);
+    const replacementTree = await viewTree(page, originalLabel);
 
     setup = successful(await branchApi('POST', '/api/ui/configuration/prepare', {home: true}), 'prepare explicit personal home');
     const owner = await page.evaluate(() => gdPrefOwner);
@@ -135,52 +130,24 @@ async function viewTree(page) {
     const graph = await subtree(branchApi, view);
     const parent = graph.fns.find(row => row.id === view);
     assert(copy.manifest.functions.some(row => row.id === view), 'view is owned by the exact personal-copy receipt');
-    const viewSlots = slotsOf(graph, parent['parent-ids'][0]);
-    const keysBinding = graph.bindings.find(row => row['fn-id'] === view && row['slot-id'] === viewSlots.keys);
-    const valsBinding = graph.bindings.find(row => row['fn-id'] === view && row['slot-id'] === viewSlots.vals);
-    const items = graph['list-items'];
-    const treeKey = items.find(item => item['binding-id'] === keysBinding.id
-      && ['common-tree', ':common-tree'].includes(item.value));
-    assert(treeKey, 'view key sequence identifies the common-tree position');
-    const vals = items.filter(item => item['binding-id'] === valsBinding.id).sort((a, b) => a.position - b.position);
-    assert(vals.some(item => item.position === treeKey.position));
     const callbackA = await createFn(view, parent['namespace-id'], 'original-view', {'lambda-params': '[]'});
-    const callbackB = await createFn(view, parent['namespace-id'], 'changed-view', {'lambda-params': '[]'});
-    // A list binding appends to inherited items. Put the replacement values on
-    // a fresh producer, then reference it from B so the inherited vals close.
-    const list = originalPlan.primitives.find(primitive => primitive.op === 'list');
-    assert(list, 'generic list ABI is present');
-    const listSlots = slotsOf(await subtree(branchApi, list.id), list.id);
-    const producer = await createFn(list.id, parent['namespace-id'], 'view-values');
-    const overridden = await bind(producer.id, listSlots.items, {'list-append': 'true', 'list-closed': 'true'});
-    assert.equal(overridden['list-append'], true, 'the fresh producer owns a sequence binding');
-    for (const item of vals) {
-      const field = item.position === treeKey.position ? {value: JSON.stringify(replacementTree)}
-        : {'ref-fn-id': item['ref-fn-id']};
-      assert(field.value || field['ref-fn-id'], 'every retained output comes from its actual source reference');
-      successful(await branchApi('POST', '/api/entities/binding-list-item', new URLSearchParams({
-        'binding-id': overridden.id, position: String(item.position), ...field}).toString()), 'create exact output sequence item');
-    }
-    const produced = await subtree(branchApi, producer.id);
-    const ownItems = produced['list-items'].filter(item => item['binding-id'] === overridden.id)
-      .sort((a, b) => a.position - b.position);
-    assert.equal(ownItems.length, vals.length, 'replacement sequence has exactly the original output positions');
-    for (let index = 0; index < vals.length; index++) {
-      assert.equal(ownItems[index].position, vals[index].position);
-      if (ownItems[index].position === treeKey.position) assert.deepEqual(ownItems[index].value, replacementTree);
-      else assert.equal(ownItems[index]['ref-fn-id'], vals[index]['ref-fn-id']);
-    }
-    const replacement = await bind(callbackB.id, viewSlots.vals, {'ref-fn-id': producer.id});
-    assert.equal(replacement['ref-fn-id'], producer.id, 'B replaces inherited vals with the fresh producer');
+    // Derive the new view from the live output, retaining the rest of the record
+    // and its dynamic dependencies. The literal keeps keyword and map identities.
+    const assoc = originalPlan.primitives.find(primitive => primitive.op === 'assoc');
+    assert(assoc, 'generic map update is available');
+    const callbackB = await createFn(assoc.id, parent['namespace-id'], 'changed-view', {'lambda-params': '[]'});
+    const source = await bind(callbackB.id, 'map', {'ref-fn-id': view});
+    assert.equal(source['edit-ref']?.id, view);
+    await bind(callbackB.id, 'key', {'value-format': 'tagged', value: ['keyword', null, 'common-tree']});
+    await bind(callbackB.id, 'value', {'value-format': 'tagged', value: replacementTree});
     const call = originalPlan.primitives.find(primitive => primitive.op === 'call');
     assert(call, 'generic call ABI is present');
-    const callSlots = slotsOf(await subtree(branchApi, call.id), call.id);
     const wrapper = await createFn(call.id, parent['namespace-id'], 'view-call');
-    const hof = await bind(wrapper.id, callSlots.func, {'ref-fn-id': callbackA.id});
-    const arg = await bind(wrapper.id, callSlots.arg, {value: 'null'});
-    assert.equal(arg['value-present'], true, 'the stored call argument is a pinned literal, including null');
-    assert.equal(arg.value, null);
-    assert.equal(arg['ref-fn-id'] ?? null, null);
+    const hof = await bind(wrapper.id, 'func', {'ref-fn-id': callbackA.id});
+    const arg = await bind(wrapper.id, 'arg', {value: null});
+    assert.equal(Object.hasOwn(arg, 'edit-value'), true, 'the stored call argument is a pinned literal, including null');
+    assert.equal(arg['edit-value'], null);
+    assert.equal(arg['edit-ref'] ?? null, null);
     const callbacks = [];
     for (const callback of [callbackA, callbackB]) {
       const stored = (await subtree(branchApi, callback.id)).fns.find(row => row.id === callback.id);
@@ -188,14 +155,15 @@ async function viewTree(page) {
       callbacks.push({id: callback.id, 'lambda-params': stored['lambda-params']});
     }
     console.log('Stored user HOF fixture: ' + JSON.stringify({wrapper: wrapper.id, callbacks,
-      arg: {slot: arg['slot-id'], 'value-present': arg['value-present'],
-        'ref-fn-id': arg['ref-fn-id'] ?? null, 'value-is-null': arg.value === null}}));
+      arg: {path: arg.path, 'value-present': Object.hasOwn(arg, 'edit-value'),
+        'ref-fn-id': arg['edit-ref']?.id ?? null, 'value-is-null': arg['edit-value'] === null}}));
     const manifest = await subtree(branchApi, copy.manifest.roots['configuration-id']);
     const viewIdentities = manifest.bindings.filter(row => row['ref-fn-id'] === view && row['type-override-fn-id']);
     assert.equal(viewIdentities.length, 1, 'personal manifest has one terminal view identity');
     assert(copy.manifest.functions.some(row => row.id === viewIdentities[0]['fn-id']), 'selection edit is user-owned');
-    successful(await branchApi('PUT', '/api/entities/binding/' + viewIdentities[0].id,
-      new URLSearchParams({'ref-fn-id': wrapper.id}).toString()), 'select user view wrapper in personal manifest');
+    await writeInput(page, {
+      action: 'edit', 'fn-id': viewIdentities[0]['fn-id'], 'binding-id': viewIdentities[0].id, 'ref-fn-id': wrapper.id,
+    }, headers);
     await page.evaluate(() => gdCaptureUIConfiguration(new AbortController().signal));
     const state = await page.evaluate(() => gdUIConfigurationState());
     const proposal = successful(await branchApi('POST', '/api/ui/configuration/preview', {operation: 'activate', command: {
@@ -214,18 +182,20 @@ async function viewTree(page) {
     assert(effectiveView, 'exporter includes the migrated view derived from the selected wrapper');
     assert.equal(argument(effectiveView, 'func').fn, callbackA.id);
 
-    successful(await branchApi('PUT', '/api/entities/binding/' + hof.id,
-      new URLSearchParams({'ref-fn-id': callbackB.id}).toString()), 'persist user-owned HOF reference');
-    const stored = await subtree(branchApi, wrapper.id);
-    assert.equal(stored.bindings.find(row => row.id === hof.id)['ref-fn-id'], callbackB.id);
+    await writeInput(page, {
+      action: 'edit', 'fn-id': wrapper.id, 'binding-id': hof['binding-id'], 'ref-fn-id': callbackB.id,
+    }, headers);
+    const stored = await readInput(page, wrapper.id, headers);
+    assert.equal(stored.occupied.find(row => row['binding-id'] === hof['binding-id'])?.['edit-ref']?.id, callbackB.id);
     const changed = await checkedRoot(page);
     assert.equal(argument(changed.functions.find(fn => fn.id === derivedView.id), 'func').fn, callbackB.id,
       'actual checker/export returns the persisted HOF replacement');
     await page.locator('#auth-lock-btn').click();
     await page.getByRole('menuitem', {name: 'Persisted root settings', exact: true}).waitFor();
     await page.keyboard.press('Escape');
-    successful(await branchApi('PUT', '/api/entities/binding/' + hof.id,
-      new URLSearchParams({'ref-fn-id': callbackA.id}).toString()), 'restore original user HOF reference');
+    await writeInput(page, {
+      action: 'edit', 'fn-id': wrapper.id, 'binding-id': hof['binding-id'], 'ref-fn-id': callbackA.id,
+    }, headers);
     await checkedRoot(page);
     await page.locator('#auth-lock-btn').click();
     await page.getByRole('menuitem', {name: originalLabel, exact: true}).waitFor();

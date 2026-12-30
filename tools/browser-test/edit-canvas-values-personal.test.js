@@ -1,6 +1,7 @@
 // Persisted canvas-values: real authorization, scoped customization and measured geometry.
 // Exact receipt cleanup leaves existing personal configuration and graphs intact.
 const {componentsForRequest, decode: decodeComponentPlanReplies} = require('./component-plan-replies');
+const {readInput, writeInput} = require('./structured-input-helpers');
 const { chromium } = require('playwright');
 const {
   assert,
@@ -8,8 +9,6 @@ const {
   api,
   BASE,
   waitForServerHealthy,
-  getEntities,
-  synthArgs,
   waitFor,
 } = require('./edit-test-helpers');
 const { unexpectedSelectiveCopyErrors } = require('./selective-copy-errors');
@@ -62,7 +61,7 @@ const {observeRootServerCalls, withoutRecoveredServerErrors, withoutRecoveredRoo
     }
   });
   try {
-    await page.goto(BASE + '/#web-server');
+    await page.goto(BASE + '/#app.server/web-server');
     await page.waitForFunction(
       () =>
         window.gdPrefsReady &&
@@ -91,17 +90,28 @@ const {observeRootServerCalls, withoutRecoveredServerErrors, withoutRecoveredRoo
     async function editLiteral(name, slot, value, position) {
       const fn = p.manifest.functions.find(row => row.name === name);
       assert(fn, 'customization belongs to the exact created component');
-      const entities = await getEntities(page, fn.id);
-      const arg = synthArgs(entities).find(row => row['fn-id'] === fn.id && row.name === slot);
+      const input = await readInput(page, fn.id);
+      const arg = input.occupied.find(field => field.path.length === 1 && field.path[0] === slot);
       assert(arg?.['binding-id'], 'customization has its own binding');
-      const item = position === undefined ? null : entities['list-items'].find(row =>
-        row['binding-id'] === arg['binding-id'] && row.position === position);
-      assert(position === undefined || item, 'customization has its exact literal list item');
-      const edited = await api(page, 'PUT', '/api/entities/' + (item ? 'binding-list-item/' + item.id : 'binding/' + arg['binding-id']),
-        'value=' + encodeURIComponent(JSON.stringify(value)));
-      assert(edited.status === 200 || edited.ok, 'ordinary graph customization saved');
-      if (edited['type-warnings']?.length) console.log('customization warning count', edited['type-warnings'].length);
-      return arg;
+      let replacement = value;
+      if (position !== undefined) {
+        assert(arg['edit-ref']?.id, 'the style list has a readable source');
+        const list = await readInput(page, arg['edit-ref'].id);
+        replacement = list.occupied.map((_, index) => {
+          const field = list.occupied.find(item => item.path.length === 1 && item.path[0] === 'item-' + index);
+          assert(typeof field?.['edit-value'] === 'string', 'each style operand is a literal string');
+          return field['edit-value'];
+        });
+        assert(position < replacement.length, 'customization has its exact literal list item');
+        replacement[position] = value;
+      } else {
+        assert(Object.hasOwn(arg, 'edit-value'), 'customization replaces a saved literal');
+      }
+      const edited = await writeInput(page, {
+        action: 'edit', 'fn-id': fn.id, 'binding-id': arg['binding-id'], value: replacement,
+      });
+      assert(edited.committed, 'ordinary graph customization saved');
+      return {...arg, owner: fn.id};
     }
     await editLiteral('_canvas-values-label-tree', 'attrs', {class: 'gd-canvas-values-label gd-canvas-values-personal'});
     await editLiteral('_canvas-values-type-primary', 'attrs', {class: 'gd-canvas-values-primary gd-canvas-values-label gd-canvas-values-personal'});
@@ -113,9 +123,16 @@ const {observeRootServerCalls, withoutRecoveredServerErrors, withoutRecoveredRoo
     const colorId = await page.evaluate(async () => (await resolveFnByName('core.refinements/color'))?.id);
     assert(colorId, 'canonical installed color type resolved by qualified name');
     const defaultArg = await editLiteral('_canvas-values-surface', 'default', '#1234');
-    const narrowed = await api(page, 'PUT', '/api/entities/binding/' + defaultArg['binding-id'],
-      'type-override-fn-id=' + encodeURIComponent(colorId));
-    assert(narrowed.ok || narrowed.status === 200, 'copied default has an ordinary color binding override');
+    const narrowed = await writeInput(page, {
+      action: 'configure', 'fn-id': defaultArg.owner, path: ['default'], previous: {},
+      policy: {'type-override-fn-id': colorId},
+    });
+    assert(narrowed.committed, 'copied default has an ordinary color binding override');
+    const saved = await readInput(page, defaultArg.owner);
+    const policy = saved.policies.find(entry => entry.path.length === 1 && entry.path[0] === 'default');
+    assert(policy?.policy['type-override-fn-id'] === colorId, 'the field policy owns the color constraint');
+    assert(saved.occupied.some(entry => entry['binding-id'] === defaultArg['binding-id']
+      && entry['edit-value'] === '#1234'), 'narrowing preserves the literal and its identity');
     await editLiteral('_canvas-values-style-history-row', 'keys', 'padding', 2);
     await editLiteral('_canvas-values-style-history-row', 'vals', '160px', 2);
     const probe = p.manifest.functions.find(row => row.name === '_canvas-values-surface');
@@ -156,14 +173,13 @@ const {observeRootServerCalls, withoutRecoveredServerErrors, withoutRecoveredRoo
         && !previewState.has(card.dataset.nodeId)
         && document.querySelector('.edge-label-overlay[data-arg-name="default"] .edge-type-chain');
     });
-    const nativePresentation = await page.evaluate(async ({color, bindingId, owner}) => {
+    const nativePresentation = await page.evaluate(async ({bindingId, owner}) => {
       for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
       const label = document.querySelector('.edge-label-overlay[data-arg-name="default"] .edge-type-chain').closest('.edge-label-overlay');
       const edge = gv.edge(label.dataset.edgeId);
       const target = edge.target();
       const chain = edge.data('typeChain');
       const arg = argRowFromNode(target.data());
-      const binding = lookups.bindingMap.get(arg?.['binding-id']);
       const presentation = typeChipPresentation(arg);
       const card = getNodeOverlay(target.id());
       const preview = card.querySelector('.arg-literal-preview');
@@ -183,8 +199,7 @@ const {observeRootServerCalls, withoutRecoveredServerErrors, withoutRecoveredRoo
           && !previewState.size,
         // Preserve the server's existing flat chain separately from its rich
         // nominal refinement presentation; this test does not redefine types.
-        identity: arg?.['binding-id'] === bindingId && arg?.['fn-id'] === owner
-          && binding?.['type-override-fn-id'] === color,
+        identity: arg?.['binding-id'] === bindingId && arg?.['fn-id'] === owner,
         chain: Array.isArray(chain) && chain.length >= 2
           && chain[0].source === 'binding-override' && chain[0].type === resolveArgType(arg)
           && chain.some(entry => entry.type === 'any' && entry.source === 'slot-declared'),
@@ -198,7 +213,7 @@ const {observeRootServerCalls, withoutRecoveredServerErrors, withoutRecoveredRoo
         tall: label.offsetHeight > Math.max(...Object.keys(grid).filter(id => grid[id].row === row).map(id => gv.node(id)?.height() || 0)),
         clearance, historyHeight: label.offsetHeight, previewWidth: preview?.offsetWidth,
       };
-    }, {color: colorId, bindingId: defaultArg['binding-id'], owner: probe.id});
+    }, {bindingId: defaultArg['binding-id'], owner: probe.id});
     console.log('bounded native presentation', JSON.stringify(nativePresentation));
     assert(nativePresentation.committed && nativePresentation.identity && nativePresentation.chain
       && nativePresentation.nominal && nativePresentation.repr

@@ -144,6 +144,8 @@
                 :else (structured/analyze after fn-id))]
     (when-not (and (= :available (:status (input/call-with-types after #(structured/project-analysis graph))))
                    (or (nil? ref-fn-id)
+                       (= ref-fn-id (run/verified-identity-target
+                                      graph [[fn-id (:scope-path row)] (:target-path row)] (:id row)))
                        (some #(and (= (:id row) (:binding-id %)) (= ref-fn-id (:target-fn-id %))
                                    (or (= :value (:mode %)) (structured/verified-callable-reference? graph %)))
                              (:dependencies graph))))

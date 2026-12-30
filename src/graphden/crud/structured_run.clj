@@ -53,14 +53,34 @@
       :else (values/contract t))))
 
 
+(defn verified-identity-target
+  "Return the target only for a checked identity binding at this occurrence.
+   Identity references do not execute the target or create a value dependency."
+  [analysis [scope path :as address] binding-id]
+  (let [occurrence (get-in analysis [:scopes (second scope)])
+        {:keys [expression reference expected-type dispatch-type] :as binding} (get-in occurrence [:bindings address])
+        target (:fn-id expression)]
+    (when (and (:compiled-input? analysis) (= :checked (:status analysis))
+               (= (:fn-id analysis) (first scope)) (seq path)
+               (= address (:address binding)) (uuid? binding-id) (= binding-id (:binding-id binding))
+               (= :checked (get-in occurrence [:proofs address :status]))
+               (= :fn-ref expected-type dispatch-type (:actual-type reference))
+               (= :identity (:mode reference)) (uuid? target) (= {:kind :ref :fn-id target} expression))
+      target)))
+
+
 (defn- check-configured-fields!
   "Only a closure already lowered at this exact address stays inside the JVM.
    Public arguments, captured values and the result keep their wire contracts."
-  [callable-allowed? scope path {:keys [fields type]}]
+  [analysis callable-allowed? scope path {:keys [fields type]}]
   (let [callable (or (types/set-predicate-signature type) type)]
     (cond
       (and (types/record-type? type) fields)
-      (doseq [field fields] (check-configured-fields! callable-allowed? scope (conj path (:id field)) field))
+      (doseq [field fields] (check-configured-fields! analysis callable-allowed? scope (conj path (:id field)) field))
+
+      (and (= :fn-ref type)
+           (verified-identity-target analysis [scope path]
+                                     (get-in analysis [:scopes (second scope) :bindings [scope path] :binding-id]))) nil
 
       (and (types/fn-type? callable) (callable-allowed? scope path) (= #{} (types/fn-effects callable)))
       (do (run! values/contract (vals (types/fn-args callable)))
@@ -113,7 +133,7 @@
   [analysis callable-allowed?]
   (doseq [[use-path {:keys [signature configured-contract]}] (:scopes analysis)]
     (check-jvm-signature! signature)
-    (check-configured-fields! callable-allowed? [(:fn-id analysis) use-path] [] configured-contract)
+    (check-configured-fields! analysis callable-allowed? [(:fn-id analysis) use-path] [] configured-contract)
     (values/contract (:return signature))))
 
 
@@ -450,7 +470,7 @@
             (fn []
               (check-jvm-signature! signature)
               (when-not (parameter-template? signature configured-contract)
-                (check-configured-fields! (constantly true) [root []] [] configured-contract)
+                (check-configured-fields! nil (constantly true) [root []] [] configured-contract)
                 (values/contract (:return signature)))
               true)))))
     (catch clojure.lang.ExceptionInfo error (rejection error) nil)))

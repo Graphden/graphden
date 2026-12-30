@@ -395,3 +395,23 @@
       (with-redefs [read-view/authorized-functions (constantly {target {:id target}})]
         (is (= [{:label "x" :target-path [field] :kind "ref" :ref-fn-id target}]
                (structured/direct-inputs :storage owner)))))))
+
+
+(deftest only-an-exact-checked-binding-can-supply-an-identity
+  (let [[owner target field id] (repeatedly 4 random-uuid)
+        address [[owner []] [field]]
+        binding {:address address :binding-id id :dispatch-type :fn-ref :expected-type :fn-ref
+                 :expression {:kind :ref :fn-id target} :reference {:mode :identity :actual-type :fn-ref}}
+        scope {:bindings {address binding} :proofs {address {:status :checked}}}
+        graph {:fn-id owner :compiled-input? true :status :checked :scopes {[] scope}}
+        check #(run/verified-identity-target % address id)]
+    (is (= target (check graph)))
+    (is (nil? (run/verified-identity-target graph address (random-uuid))))
+    (is (nil? (run/verified-identity-target graph [[owner []] [(random-uuid)]] id)))
+    (doseq [[path value] [[[:compiled-input?] false] [[:fn-id] (random-uuid)] [[:status] :rejected]
+                          [[:scopes [] :proofs address :status] :deferred]
+                          [[:scopes [] :bindings address :reference :mode] :value]
+                          [[:scopes [] :bindings address :dispatch-type] :any]
+                          [[:scopes [] :bindings address :expression] {:kind :value :value target}]]]
+      (is (nil? (check (assoc-in graph path value)))))
+    (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! :fn-ref)))))

@@ -97,9 +97,16 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
   {
     const {ctx} = boot('feature-a');
+    let disposed = 0;
+    ctx.gdEditorRoot = {isLoading: () => true, dispose: () => { disposed++; }};
+    ctx.switchToBranch('feature-a');
+    assert(disposed === 0, 'same branch keeps its pending root');
     ctx.switchToBranch('main');
+    assert(disposed === 1, 'branch switch cancels an outstanding root retry before pagehide');
+    ctx.gdEditorRoot.isLoading = () => false;
     assert(ctx.location.href.endsWith('#feature-only'), 'ordinary branch switching keeps selection');
     ctx.switchToBranch('main', {clearSelection: true});
+    assert(disposed === 1, 'an already rendered root remains visible during navigation');
     assert(!ctx.location.href.includes('#'), 'deletion fallback explicitly clears selection');
   }
 

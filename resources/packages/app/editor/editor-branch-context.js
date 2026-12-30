@@ -68,6 +68,9 @@ function switchToBranch(name, {clearSelection = false} = {}) {
   if (clearSelection) url.hash = '';
   // Reload picks up branch context for every cached read (graph,
   // layout, types). hash component preserved.
+  // Navigation can take seconds before pagehide. Retire a pending root
+  // retry now, while leaving an already rendered editor intact.
+  if (target !== BOOT_BRANCH && window.gdEditorRoot?.isLoading?.()) window.gdEditorRoot.dispose();
   location.href = url.toString();
 }
 

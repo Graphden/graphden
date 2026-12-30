@@ -138,16 +138,16 @@ async function openVersionHistory(page) {
       && !_tourCheckPasses(_tourStep().check)), 'the second draft cannot complete restoration');
 
     // Restore the "first draft" row — the dialog handler accepts the confirm.
+    const restored = page.waitForResponse(response => response.request().method() === 'PUT'
+      && new URL(response.url()).pathname === '/api/entities/fn/' + _lessonFnId, {timeout: 90000});
     await page.evaluate(() => {
       const row = Array.from(document.querySelectorAll('#gd-insp-history .fn-versions-row'))
         .find((r) => /first draft/.test(r.textContent) && !/second draft/.test(r.textContent));
       row.querySelector('.fn-versions-restore').click();
     });
-    assert(await waitUntil(page, async (id) => {
-      const r = await fetch('/api/graph/entities?scope=search&q=tutorial-versioned');
-      const j = await r.json();
-      return (j.fns || []).some((f) => f.id === id && f.description === 'first draft');
-    }, _lessonFnId, 60000), 'restore put "first draft" back on the fn');
+    assert((await restored).ok(), 'restore committed the selected function’s field version');
+    await page.waitForFunction(id => lookups.fnMap.get(id)?.description === 'first draft',
+      _lessonFnId, {timeout: 60000});
 
     await waitTourTitle(page, 'History is append-only', 30000);
     // Re-open the popover and let the NEW row land: the restore's write and

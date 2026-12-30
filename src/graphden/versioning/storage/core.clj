@@ -402,7 +402,11 @@
                                 (select-keys current version-data-fields)
                                 (select-keys merged version-data-fields))
           (if (and (= :fn entity-name) (:input-type-fn-id current)
-                   (every? #{:name :description} (keys data)))
+                   ;; A field restore submits the full historic field set.
+                   ;; The input must come solely from the locked current row.
+                   (every? #{:name :description :constraint :expects-effects
+                             :base-fn-id :element-fn-id :return-type-fn-id :anonymous-hash}
+                           (keys data)))
             (write-retaining-input! st entity-name current
                                     (stamp/version-record (res/entity-config entity-name) id branch-id (now) merged))
             (create-version-record! st entity-name id branch-id merged)))

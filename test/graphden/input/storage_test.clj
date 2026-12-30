@@ -155,6 +155,23 @@
           (is (= {:status :unavailable} (structured owner))))))))
 
 
+(deftest restoring-fields-keeps-the-locked-input-and-bindings
+  (with-storage [base (base-storage)]
+    (let [v (vs/wrap-with-versioning base)
+          {:keys [owner input user name] :as ids} (seed! v)
+          row (sp/create-entity v :input-binding (literal ids [user name] "saved"))
+          original (sp/read-entity v :fn owner)]
+      (binding [access/*offline?* false]
+        (sp/update-entity v :fn owner {:description "second draft"})
+        (sp/update-entity v :fn owner {:description "first draft" :constraint nil
+                                       :expects-effects nil :return-type-fn-id (:return-type-fn-id original)})
+        (is (= ["first draft" input] ((juxt :description :input-type-fn-id) (sp/read-entity v :fn owner))))
+        (is (= "saved" (:value (sp/read-entity v :input-binding (:id row)))))
+        (is (= :input/offline-only
+               (attempt #(sp/update-entity v :fn owner {:description "changed" :input-type-fn-id (:return-type-fn-id original)}))))
+        (is (= input (:input-type-fn-id (sp/read-entity v :fn owner))))))))
+
+
 (deftest persisted-roundtrip-and-offline-admission-test
   (with-storage [base (base-storage)]
     (let [v (vs/wrap-with-versioning base)

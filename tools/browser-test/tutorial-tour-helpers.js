@@ -313,7 +313,7 @@ async function installSpotlightAudit(page) {
     flush();
   });
   const sampler = (secretRegions) => {
-    if (window.__gdTourAuditTimer) return;
+    if (window !== window.top || window.__gdTourAuditTimer) return;
     const desc = (el) => {
       if (!el) return null;
       const owner = el.closest('.node-overlay');

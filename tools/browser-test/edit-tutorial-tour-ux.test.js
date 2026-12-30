@@ -302,8 +302,7 @@ const {
     const persisted = (await api(page, 'GET', '/api/views')).find(view => view.id === viewId);
     assert(persisted?.filters.kinds.join() === 'fn' && persisted.filters.name === 'tutorial-function-view',
       'Edit preserves the kind and changes name on the same persisted view UUID');
-    await page.keyboard.press('Escape');
-    await page.click('#kind-filters .kind-toggle[data-kind="all"]');
+    await page.click('#gd-ws-pop [data-ws-all]');
     await waitTourTitle(page, 'Apply the saved view', 150000);
     await page.click('#gd-ws-chip');
     await page.getByRole('button', {name: 'Apply view tutorial-function-view from the graph', exact: true}).click();

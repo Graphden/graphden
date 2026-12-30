@@ -442,6 +442,21 @@ const tests = [
     assert((await ctx._tourSurvivors(created)).length === 2, 'pending item stays visible after reload');
   }),
 
+  test('confirmation reads each collection once and withdrawal rechecks the registry', async () => {
+    const namespaces = [NS('n1', 'first'), NS('n2', 'second')];
+    const packages = [PV(), PV('1.0.1')];
+    const {ctx, calls} = makeCtx({namespaces, packages});
+    const rows = [...namespaces, ...packages];
+    const found = await ctx._tourSurvivors(rows);
+    assert(found.length === rows.length && found.every((row, i) => row === rows[i]), 'ordered exact receipts');
+    assert(calls.filter(c => c.includes('scope=tree')).length === 1, 'one tree read');
+    assert(calls.filter(c => c === 'GET /api/packages').length === 1, 'one registry read');
+    packages[1] = {...packages[1], 'content-hash': 'changed'};
+    const failed = await ctx._tourRemovePackages(rows);
+    assert(failed.length === 1 && failed[0] === rows[3], 'changed release retained');
+    assert(calls.filter(c => c === 'GET /api/packages').length === 2, 'one fresh withdrawal read');
+  }),
+
   test('namespace cleanup refuses unknown receipts and never sweeps added contents', async () => {
     const {ctx, calls} = makeCtx({namespaces: [{id: 'ns-1', name: 'mycorp'}],
       fns: [FN('someone-added', 'ns-1')], refuse: (m, u) => m === 'DELETE' && u === '/api/entities/ns/ns-1'});

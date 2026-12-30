@@ -25,18 +25,21 @@
 
 // --- what still exists ------------------------------------------------------
 
-async function _tourPublishedVersions(name, options) {
+async function _tourPublicationIndex(options) {
   const r = await authFetch(API.api_packages, options);
-    if (!r.ok) throw new Error("Registry unavailable");
-    const rows = await r.json();
-    if (!Array.isArray(rows) && !Array.isArray(rows?.packages)) throw new Error("Invalid registry response");
-    return (Array.isArray(rows) ? rows : rows.packages)
-      .filter((row) => row?.name === name);
+  if (!r.ok) throw new Error('Registry unavailable');
+  const body = await r.json();
+  const rows = Array.isArray(body) ? body : body?.packages;
+  if (!Array.isArray(rows)) throw new Error('Invalid registry response');
+  return new Map(rows.filter(row => row?.id).map(row => [row.id, row]));
 }
 
 // `created` → the subset that is still there, in the same order. Async
 // because a published version lives in the registry, not in `graphData`.
 async function _tourSurvivors(created) {
+  // Only share reads inside this confirmation pass. Cleanup must observe
+  // changes made while the user was deciding what to keep.
+  let namespaces, publications, tokens;
   const out = [];
   for (const c of (created || [])) {
     if (c.receipt === 'removed') continue;
@@ -62,12 +65,16 @@ async function _tourSurvivors(created) {
         } catch (_) { out.push(c); }
         break;
       case 'ns':
-        try { if (c.id ? await _tourNsForCreation(c) : await _tourNsByName(c.name)) out.push(c); }
-        catch (_) { out.push(c); }
+        try {
+          namespaces ??= _tourNamespaceIndex();
+          const index = await namespaces;
+          if (c.id ? _tourMatchingNamespace(c, index)
+            : [...index.values()].some(row => row.name === c.name && !row['parent-id'])) out.push(c);
+        } catch (_) { out.push(c); }
         break;
       case 'package-version':
         try {
-          if (!c.id || (await _tourPublishedVersions(c.name)).some(row => row.id === c.id)) out.push(c);
+          if (!c.id || (await (publications ??= _tourPublicationIndex())).has(c.id)) out.push(c);
         } catch (_) { out.push(c); }
         break;
       case 'package-install':
@@ -75,7 +82,7 @@ async function _tourSurvivors(created) {
         out.push(c);
         break;
       case 'api-token':
-        try { if (!c.id || (await _tourReadTokens()).some(row => row.id === c.id)) out.push(c); }
+        try { if (!c.id || (await (tokens ??= _tourReadTokens())).some(row => row.id === c.id)) out.push(c); }
         catch (_) { out.push(c); }
         break;
       case 'app-route':
@@ -411,14 +418,15 @@ async function _tourDeletePinnedBranchFns(created) {
 }
 
 async function _tourRemovePackages(created, options) {
+  let publications;
   const failed = [];
   for (const entry of created.filter(row => row.type === 'package-version')) {
     if (!entry.id || !entry.version || !entry['content-hash'] || entry.receipt !== 'created') {
       failed.push(entry); continue;
     }
     try {
-      const rows = await _tourPublishedVersions(entry.name, options);
-      const row = rows.find(candidate => candidate.id === entry.id);
+      publications ??= _tourPublicationIndex(options);
+      const row = (await publications).get(entry.id);
       if (!row) continue;
       if (row.name !== entry.name || row.version !== entry.version
           || row['content-hash'] !== entry['content-hash']) { failed.push(entry); continue; }
@@ -430,37 +438,18 @@ async function _tourRemovePackages(created, options) {
   return failed;
 }
 
-// Resolve a namespace the same way `_tourFnIdByName` resolves a fn: through
-// the SERVER. The client's `graphData` is a view — it can be empty right after
-// a reload, and a lesson that ran before it populated would read as "already
-// gone" and leave the namespace behind for good.
-//
-// ROOT namespaces only — `name` is a SEGMENT, not a path, and every lesson
-// creates its namespace at the Explorer's root. Without that guard this
-// resolver matches the first row carrying the segment ANYWHERE: once the
-// platform shipped its own `core.tests` / `web.tests` self-tests, lesson 17's
-// recorded `tests` resolved to one of those and the cleanup walked a platform
-// namespace, deleting (403 / 409) its way through fns the lesson never made.
-// The `ns-exists` CHECK has carried this rule since the cloud's
-// `landing.tutorial` pages; the deleter has to agree with it.
-async function _tourNsByName(name) {
-  const rootNamed = (nss) => (nss || []).find((n) => n.name === name && !n['parent-id']) || null;
-  try {
-    const r = await authFetch(API.api_graph_entities + '?scope=tree');
-    const payload = await r.json();
-    return rootNamed(payload.namespaces);
-  } catch (_) {
-    return (typeof graphData !== 'undefined' && graphData
-      && rootNamed(graphData.namespaces)) || null;
-  }
-}
-
-async function _tourNsForCreation(created, options) {
+// The editor may only have a subtree. Absence must be confirmed by the
+// server before dropping a receipt from the confirmation list.
+async function _tourNamespaceIndex(options) {
   const response = await authFetch(API.api_graph_entities + '?scope=tree', options);
   if (!response.ok) throw new Error('Namespace lookup failed');
   const body = await response.json();
   if (!Array.isArray(body.namespaces)) throw new Error('Invalid namespace response');
-  const namespace = body.namespaces.find(row => row.id === created.id);
+  return new Map(body.namespaces.map(row => [row.id, row]));
+}
+
+function _tourMatchingNamespace(created, index) {
+  const namespace = index.get(created.id);
   if (!namespace) return null;
   if (namespace.name !== created.name || (namespace['parent-id'] || null) !== (created['parent-id'] || null)) {
     throw new Error('Created namespace identity changed');
@@ -477,7 +466,7 @@ async function _tourDeleteNamespaces(created, options) {
       failed.push(entry); continue;
     }
     try {
-      if (!await _tourNsForCreation(entry, options)) continue;
+      if (!_tourMatchingNamespace(entry, await _tourNamespaceIndex(options))) continue;
       if (!await _tourDeleted(() => options
         ? authFetch(API.api_entities_type_id('ns', entry.id), {...options, method: 'DELETE'})
         : authMutate('DELETE', API.api_entities_type_id('ns', entry.id)))) failed.push(entry);

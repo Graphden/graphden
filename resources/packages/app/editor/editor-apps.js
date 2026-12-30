@@ -32,6 +32,15 @@
 // primeAppsCacheOnce (editor-sidebar.js), refreshed on demand.
 let appRoutesCache = null;
 
+// Both HTMX events describe the same write. Reuse its exact post-write
+// snapshot for the sidebar and the tutorial receipt, in either event order.
+const appWriteRefreshes = new WeakMap();
+function refreshAppRoutesAfterWrite(xhr) {
+  if (!xhr) return refreshAppRoutesCache();
+  if (!appWriteRefreshes.has(xhr)) appWriteRefreshes.set(xhr, refreshAppRoutesCache());
+  return appWriteRefreshes.get(xhr);
+}
+
 async function refreshAppRoutesCache() {
   // Address the route by its window.API key ONLY — the boot-time URL-drift
   // guard scans editor JS for /api/* literals against the LIVE router, and
@@ -150,10 +159,10 @@ function ensureFnAppsPopoverEl() {
     const form = event.detail?.elt?.closest?.('.app-create-form');
     if (form?.gdTourAppTicket) event.detail.xhr.gdTourAppTicket = form.gdTourAppTicket;
   });
-  el.addEventListener('htmx:afterSwap', () => {
+  el.addEventListener('htmx:afterSwap', event => {
     // A create/delete just landed: the swap replaced [data-fn-apps] (focus
     // fell to <body>) and the org's app set changed.
-    Promise.resolve(refreshAppRoutesCache()).then(() => {
+    refreshAppRoutesAfterWrite(event.detail?.xhr).then(() => {
       if (typeof updateEntityList === 'function'
           && typeof graphData !== 'undefined' && graphData) {
         updateEntityList(graphData);

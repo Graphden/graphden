@@ -8,7 +8,7 @@ const dir = path.join(__dirname, '../../resources/packages/app/editor');
 function setup() {
   const active = {accountId: 'owner', orgId: 'organization'};
   const principal = {...active};
-  const world = {apps: [], unavailable: false, deleted: [], saves: 0};
+  const world = {apps: [], reads: 0, unavailable: false, deleted: [], saves: 0};
   const ctx = vm.createContext({console, URLSearchParams,
     window: {crypto: {randomUUID: () => 'new-app-id'}, API: {
       api_orgs_apps: '/api/orgs/apps', api_orgs_apps_delete: '/api/orgs/apps/delete',
@@ -22,7 +22,7 @@ function setup() {
     _tourSaveState: () => { world.saves++; },
     _tourPrincipalMatches: saved => !!saved?.principal
       && saved.principal.accountId === active.accountId && saved.principal.orgId === active.orgId,
-    refreshAppRoutesCache: async () => {},
+    installPopoverDismiss: () => {},
     getAppRoutesForFnId: id => world.apps.filter(row => row['handler-fn-id'] === id),
     authFetch: async (url, options) => {
       if (world.unavailable) return {ok: false, json: async () => null};
@@ -33,9 +33,11 @@ function setup() {
         // Ordinary storage delete DTO, not an invented {ok:true} response.
         return {ok: true, json: async () => ({id})};
       }
+      world.reads++;
       return {ok: true, json: async () => world.apps};
     },
   });
+  vm.runInContext(fs.readFileSync(path.join(dir, 'editor-apps.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(dir, 'editor-tour-receipts.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(dir, 'editor-tour-app-receipts.js'), 'utf8'), ctx);
   const form = {querySelector: selector => ({value: selector.includes('handler-fn-id') ? 'handler-id' : 'unique-label'})};
@@ -55,7 +57,12 @@ function setup() {
     world.apps.push({id: entry.id, label: entry.label, 'handler-fn-id': 'handler-id'});
     await ctx.gdTourRecordAppCreation(ticket, {status: 200, getResponseHeader: () => 'different-id'});
     assert.equal(entry.receipt, 'pending', 'mismatched response never adopts an existing route');
-    await ctx.gdTourRecordAppCreation(ticket, {status: 200, getResponseHeader: () => entry.id});
+    const xhr = {status: 200, getResponseHeader: () => entry.id};
+    await ctx.refreshAppRoutesAfterWrite(xhr);
+    await ctx.gdTourRecordAppCreation(ticket, xhr);
+    assert.equal(world.reads, 1, 'swap and receipt share the exact same write');
+    await ctx.refreshAppRoutesAfterWrite({});
+    assert.equal(world.reads, 2, 'a new write obtains fresh state');
     assert.equal(entry.receipt, 'created');
     assert.equal(ctx.gdTourAppCreationPasses({name: 'handler'}), true);
     world.apps[0]['handler-fn-id'] = 'another-handler';

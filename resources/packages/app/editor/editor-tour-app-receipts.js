@@ -47,12 +47,11 @@ async function gdTourRecordAppCreation(ticket, xhr) {
   if (xhr.status < 200 || xhr.status >= 300
       || xhr.getResponseHeader('X-Graphden-Created-Id') !== entry.id) return;
   try {
-    const rows = await _tourReadApps();
+    const rows = await refreshAppRoutesAfterWrite(xhr);
     if (_tourReceiptEntry(ticket) !== entry
         || !_tourAppTupleMatches(entry, rows.find(row => row.id === entry.id))) return;
     entry.receipt = 'created';
     _tourSaveState();
-    if (typeof refreshAppRoutesCache === 'function') await refreshAppRoutesCache();
   } catch (_) { /* Retain the exact pending attempt for cleanup/retry. */ }
 }
 

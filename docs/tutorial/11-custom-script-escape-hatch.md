@@ -121,6 +121,10 @@ against the page's actual DOM.
 
 ## Try it: a script fn, in the editor
 
+Extend `web.components/custom-script` as `tutorial-source`. Bind
+`document.title = 'Graphden';` to `body` as plain text. Run the child.
+The result is the source string. The editor's page title stays the same.
+
 1. Open `web.components/custom-script` in the Explorer. Follow `:body`
    through the projection to `:value`.
 2. Open `wrap-custom-script` and compare its return type. The wrapper

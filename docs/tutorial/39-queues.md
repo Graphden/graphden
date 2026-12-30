@@ -30,78 +30,46 @@ an effect and die before acknowledging the message.
 
 ## Try it: publish, fail, requeue, repair, acknowledge
 
-Use an isolated branch with an editable worker derived from
-`storage.queue/pg-queue-consumer` and a handler that accepts a queue
-message. The binding fragments below show the setup a package author can
-provide. Choose a fresh queue name such as `tutorial-39-<fresh UUID>` and
-use that exact text on both sides. Deleting a branch does not remove queue
-messages or service rows.
+Use the isolated lesson branch. Services and messages survive branch
+deletion. Keep the queue name, service UUID and message UUID separate.
 
-1. On a child of `storage.queue/queue-publish` named `tutorial-queue-publish`,
-   bind `queue` to the new name and `delay-ms` to `0`. Leave `payload` open.
-2. **Run** it with payload `"sample"`, with **Save to history** enabled. Record
-   the execution ID and the returned message UUID. Operate → Queues now shows
-   one pending message on this queue. Publishing alone does not run a consumer.
-3. Inspect the prepared handler. It reads `message.payload`, then calls a
-   local child of `core.system/parse-json` called `tutorial-queue-parser`.
-   On the parser, bind `string` to the text `not JSON` and `keywordize` to
-   the boolean `true`. This intentionally fails every time the handler
-   runs, without contacting any external service.
-4. Under **Remaining inputs** on the worker, bind `queue` to the same
-   name. For `handler`, use **Choose function** to select
-   `tutorial-queue-handler`. Confirm **Bind**. Leave the optional
-   `lease-every-ms` at its default.
-5. Open **⋯ → Service settings** on the worker. Select the lesson's exact branch,
-   keep **Enabled** on and use **singleton**. Choose **Create & reconcile**.
-   Record this service's UUID. Verify that its running instance appears; a
-   saved desired-state row alone is not proof that the worker started.
-6. Reopen Operate → Queues as it works. Each failed claim increments attempts.
-   With the production defaults, retries wait five seconds; after five attempts
-   the exact message is **dead** with its error recorded. This can take longer
-   on a busy executor. Do not republish while waiting.
-7. Disable this worker through its Service settings and **Save & reconcile**.
-   Verify its running instance disappears before continuing.
-8. In Operate → Queues, find this unique queue's dead message and choose
-   **Requeue**. The same UUID becomes pending, with attempts reset to zero and
-   the error cleared. It remains pending while the consumer is stopped.
-9. On `tutorial-queue-parser`, choose **Edit** beside `string` in **Bound
-   inputs**. Enter the two characters `{}` and click **Save**. Enable the
-   existing worker again on the same branch. The corrected graph returns
-   successfully, so the consumer ACKs the message: that exact message row
-   disappears. Inspect its handling execution to distinguish success from a
-   manual deletion.
-10. Disable the recorded service UUID and verify that no registered running
-    instance remains, then **Delete service**. Remove any remaining message by its recorded UUID. Only
-    then delete the lesson functions or branch.
-
-The handler has one input called `message`. The queue supplies its
-`id`, `queue`, `payload`, `attempts`, `trace-id` and `parent-execution-id`.
-In the following binding fragments, the payload reader takes the message
-as its collection. The handler passes its input through to that reader
-and runs the parser second. Only the parser's saved literal changes during
-the repair.
-
-```edn
-;; tutorial.queue/payload, derived from core.collections/get
-{:configure {[:coll] {:type :storage.queue/queue-message-shape}}
- :bind {:coll [:project [:message]]
-        :key [:value :payload]
-        :default [:value nil]}}
-
-;; tutorial.queue/tutorial-queue-handler, derived from core.concurrency/do
-{:alias-sources {:message {:path [:steps :item-0 :message]
-                           :type :storage.queue/queue-message-shape}}
- :bind {:steps [:list-builder
-                {:tail :append-only
-                 :items [[:ref :tutorial.queue/payload]
-                         [:ref :tutorial.queue/tutorial-queue-parser]]}]
-        [:steps :item-0 :message] [:project [:message]]}}
-```
-
-These fragments assume the message record has been declared in each
-input contract. They illustrate the connections within the package.
-For a real handler, process the actual payload instead of parsing a
-fixed string.
+1. Run `random-uuid` once and click **Copy result**. Keep the UUID in
+   a note. Use just that text as a fresh queue name in both graphs.
+   A function reference would generate a new name on every call.
+2. On `core.system/parse-json` choose **⋯ → Extend**, name your child
+   `tutorial-queue-handler` and **Save**. Under **Remaining inputs** bind
+   `string` to the text `not JSON` and `keywordize` to the boolean `true`.
+   This handler ignores the message and fails on a fixed string so you
+   can repair the graph while keeping the message unchanged.
+3. Extend `storage.queue/pg-queue-consumer` as `tutorial-queue-worker`.
+   Bind `queue` to your copied UUID as plain text. For `handler`, use
+   **Choose function** to select `tutorial-queue-handler` and confirm
+   **Bind**. Keep the default lease interval.
+4. Open **⋯ → Service settings** on the worker. Check the lesson branch,
+   keep **Enabled** checked and click **Create & reconcile**. Record
+   the service UUID. Wait for a running copy before publishing.
+5. Extend `storage.queue/queue-publish` as `tutorial-queue-publish`.
+   Bind `queue` to the same UUID as plain text. Bind `payload` to
+   the JSON string `"original"`, including both quotes. Keep the default
+   delay of zero.
+6. Open **Run**, confirm the side effects and click **Run** once.
+   History is saved automatically. Record the execution ID and returned
+   message UUID. Under **Operate → Queues** find the exact message.
+   After five failed attempts it becomes **dead**. Allow about 25 seconds,
+   longer on a busy executor. Do not republish while waiting.
+7. Return to the editor. In the worker's **Service settings**, clear
+   **Enabled**, choose **Save & reconcile** and wait for the worker to stop.
+8. In **Operate → Queues** click **Requeue** on the same dead message.
+   Its state becomes pending with zero attempts and no error. The stopped
+   worker leaves the message pending.
+9. Return to `tutorial-queue-handler`. Under **Bound inputs** choose
+   **Edit** beside `string`. Enter the two characters `{}` as plain text
+   and click **Save**. Enable and reconcile the same worker. The parser
+   now succeeds. Check the successful downstream execution and confirm
+   the original message has disappeared after acknowledgement.
+10. Disable the worker again, reconcile and wait for it to stop. Click
+    **Finish** and choose cleanup. Remove the service before deleting
+    the branch if cleaning up manually.
 
 If a publish response is lost, do not blindly run it again: it may already have
 queued a message. Stop the known worker before recovery. A known persisted
@@ -162,8 +130,8 @@ can carry many shapes. For example, an order might require a text
 Define the record `{:sku :text :qty :int}` in a shared contract.
 Check the producer's payload against it before publishing. In the
 consumer, extract `message.payload` and check its shape again before
-shipping the order. The `payload` reader above extracts the value
-without validating it.
+shipping the order. The practice handler above deliberately parses a
+constant to isolate retry behavior. An order handler needs the actual payload.
 
 Test with a valid order and one with `"qty":"three"`. The second
 message should fail before shipment. A thrown validation error triggers

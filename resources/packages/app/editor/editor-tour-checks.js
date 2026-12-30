@@ -90,6 +90,16 @@ function _tourStructuredInputPath(check) {
   if (state !== 'occupied' || occupied.length !== 1
       || (expectedReferenceInputs ? remaining?.kind !== 'reference-inputs' : !!remaining)) return false;
   const field = occupied[0];
+  if (check['owned-reference']) {
+    const created = _tourState?.created?.find(row => row.type === 'fn' && row.receipt === 'created'
+      && row.name === check['owned-reference'] && row.id);
+    if (!created || !_tourPrincipalMatches(_tourState) || field['edit-ref']?.id !== created.id) return false;
+  }
+  if (check['reference-role']) {
+    const target = _tourLessons?.['structured-template-refs']?.[_tourState.lessonId]?.[check['reference-role']];
+    if (!target || field['edit-ref']?.id !== target) return false;
+  }
+  if (check['captured-uuid?'] && (!_tourState.capturedUuid || field['edit-value'] !== _tourState.capturedUuid)) return false;
   if (Object.hasOwn(check, 'value')) {
     if (!Object.hasOwn(field, 'edit-value')) return false;
     const value = field['edit-value-format'] === 'tagged'
@@ -183,10 +193,22 @@ function _tourCreatedGraphView(name) {
 const _tourPriorRuns = new WeakMap();
 
 function _tourBeginResultCheck(check) {
-  if (check?.kind !== 'result-value' || !Object.hasOwn(check, 'name')) return;
+  if (!check || (!check['capture-uuid'] && check.kind !== 'package-run'
+      && !(check.kind === 'result-value' && Object.hasOwn(check, 'name')))) return;
   const host = document.querySelector('.execute-popover.visible .execute-result-host');
   if (host?.gdExecutionGeneration) _tourPriorRuns.set(check, host.gdExecutionGeneration);
   else _tourPriorRuns.delete(check);
+}
+
+function _tourCaptureUuid(check) {
+  const host = document.querySelector('.execute-popover.visible .execute-result-host');
+  const fn = _tourFindFn(check['capture-uuid']);
+  if (!fn || fn.id !== selectedFnId || host?.gdExecutionFnId !== fn.id
+      || !host.gdExecutionGeneration || _tourPriorRuns.get(check) === host.gdExecutionGeneration) return false;
+  const uuid = host.querySelector('.execute-result-scalar')?.textContent.trim();
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(uuid || '')) return false;
+  _tourState.capturedUuid = uuid;
+  return true;
 }
 
 function _tourCheckPasses(check) {
@@ -467,6 +489,7 @@ function _tourCheckPasses(check) {
         // includes "is still in the DOM but hidden".
         return !_tourDomVisible(check.selector);
       case 'result-value': {
+        if (check['persisted?'] && !document.body?.dataset?.gdPersistedRun) return false;
         // Inspect the current Run pane's value, using raw JSON for shaped
         // results and rendered text for scalars. Submitting clears the host, so an
         // earlier result cannot complete a step while the new run is pending.
@@ -520,6 +543,8 @@ function _tourCheckPasses(check) {
         return typeof _tourOwnedEntityPasses === 'function' && _tourOwnedEntityPasses(check);
       case 'app-route-created':
         return typeof gdTourAppCreationPasses === 'function' && gdTourAppCreationPasses(check);
+      case 'organization-change':
+        return _tourOrgPasses(check);
       case 'package-published':
         return typeof _tourPackagePublishedPasses === 'function' && _tourPackagePublishedPasses(check);
       case 'package-pin':
@@ -532,6 +557,7 @@ function _tourCheckPasses(check) {
         const host = document.querySelector('.execute-popover.visible .execute-result-host');
         return !!owner && _tourPrincipalMatches(_tourState)
           && host?.gdExecutionFnId === owner.id
+          && (!_tourPriorRuns.has(check) || host.gdExecutionGeneration !== _tourPriorRuns.get(check))
           && _tourCheckPasses({kind: 'result-value', value: check.value});
       }
       default:

@@ -129,17 +129,24 @@ storage, not in the UI.
 
 ## Try it
 
-(Requires an instance with the tenancy addon.)
+Use a separate training organization you own on a tenancy-enabled
+instance. Keep real users and data out of it. Membership changes apply
+across branches.
 
-1. Sign in as an org owner. Expand **Members** — you're there,
-   badged `owner`.
-2. Have a second account sign up at `/login` (and verify its
-   email).
-3. Add it by email — the row appears. Check **Grants**: a `write`
-   grant materialized. Then make a link invite with a role and
-   open it in a private window: the join page, then the org.
-4. Remove it (`×`, confirm) — the row and its grants go; the
-   person's account is unaffected.
+1. Open **Organization** → **Members**. Check your own owner badge.
+2. Enter a fresh address you control, unused by any account or pending
+   invite. An existing verified account would get organization-wide
+   `write` immediately. Click **Invite** once.
+3. Find the new pending invitation by its exact address. Leave it
+   unredeemed. Inspect the separate link invitation form without
+   submitting it.
+4. Click **×** on that pending invitation and confirm. Check that the
+   invitation is gone and the member list is unchanged.
+
+For a separate membership exercise, register and verify a second test
+account you control. Add that account by email and inspect its `write`
+grant under **Grants**. Remove only that test member and check that its
+grants in this organization disappear. Its account remains available.
 
 ## What we glossed over
 

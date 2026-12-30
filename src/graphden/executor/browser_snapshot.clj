@@ -386,8 +386,8 @@
            (mapv (fn [id]
                    [id (prepare-checked-definition prepared original-rich recovery id)])
                  (:ordered prepared)))
-    (catch InterruptedException error (throw error))
-    (catch Exception _
+    (catch Exception error
+      (when (instance? InterruptedException error) (throw error))
       ;; Preserve original error precedence: an earlier type error may
       ;; precede this later provenance/reconstruction error.
       nil)))
@@ -467,9 +467,9 @@
                       ;; it must never relax the original policy.
                       (= :plain (get classes id))
                       (= :plain (snapshot-class id))))}))))
-      (catch InterruptedException error (throw error))
       (catch Exception error
-        (if (= :browser-plan/unsupported (:type (ex-data error)))
+        (if (or (instance? InterruptedException error)
+                (= :browser-plan/unsupported (:type (ex-data error))))
           (throw error)
           (reject! :snapshot-check-failed {}))))))
 

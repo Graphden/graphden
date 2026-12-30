@@ -26,7 +26,7 @@
   (let [counter (java.util.concurrent.atomic.AtomicLong.)
         os (proxy [java.io.OutputStream] []
              (write
-               ([b]
+               ([_b]
                 (when (> (java.util.concurrent.atomic.AtomicLong/.incrementAndGet counter) limit)
                   (throw (ex-info "oversize" {::oversize true}))))
                ([_b _off len]

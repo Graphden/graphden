@@ -227,7 +227,7 @@
                        :bind {:key [:project [:verb]] :value [:ref :api/payload]}}
                       {:name :pair :namespace "api"
                        :bind {:parts [:list-builder {:tail :closed
-                                                    :items [[:project [:location]] [:ref :api/method-data]]}]}}
+                                                     :items [[:project [:location]] [:ref :api/method-data]]}]}}
                       {:name :patch :namespace "api" :parent :api/pair}
                       {:name :action :namespace "api" :parent :api/patch
                        :bind {[:parts :item-1 :value :work] [:ref :api/process]}}

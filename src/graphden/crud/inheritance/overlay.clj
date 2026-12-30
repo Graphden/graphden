@@ -81,8 +81,22 @@
 
   (query-ref-many-owners
     [this entity field target]
-    (into [] (keep #(when (some #{target} (get % field)) (:id %)))
-          (sp/query-entities this entity {})))
+    (sp/query-ref-many-owners-batch this entity field [target]))
+
+
+  sp/StorageRefManyOwners
+
+  (read-ref-many-owners
+    [_ entity field targets]
+    (let [changed (get rows entity {})
+          deleted (get removed entity #{})
+          excluded (into deleted (keys changed))
+          wanted (set targets)
+          inherited (sp/query-ref-many-owners-batch base entity field targets)]
+      (into (filterv #(not (contains? excluded %)) inherited)
+            (keep (fn [[id row]]
+                    (when (and (not (contains? deleted id)) (some wanted (get row field))) id)))
+            changed)))
 
 
   sp/ConstraintHelpers

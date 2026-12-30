@@ -266,18 +266,17 @@
                                                  (host-read-key ir address type source-key)
                                                  ;; A plain projection of the same assembled record must
                                                  ;; share the original acquisition, including whole-input identity.
-                                                 (and (= :record (first source-key) (get-in ir [:expressions source :op]))
-                                                      (= type (get-in ir [:expressions source :type]))
-                                                      (= #{:op :source :type} (set (keys expression)))
-                                                      (or (nil? (get-in ir [:container-obligations address]))
-                                                          (= (get-in ir [:container-obligations address])
-                                                             (get-in ir [:container-obligations source])))
-                                                      (not-any? #(get-in ir [% address])
-                                                                [:value-obligations :host-input-domains :whole-record-inputs]))
-                                                 source-key
-                                                 ;; An unchecked hop to the same external invocation cell
-                                                 ;; cannot distinguish two reads of one computed scalar.
-                                                 (or (and (= :cell (first source-key))
+                                                 (or (and (= :record (first source-key) (get-in ir [:expressions source :op]))
+                                                          (= type (get-in ir [:expressions source :type]))
+                                                          (= #{:op :source :type} (set (keys expression)))
+                                                          (or (nil? (get-in ir [:container-obligations address]))
+                                                              (= (get-in ir [:container-obligations address])
+                                                                 (get-in ir [:container-obligations source])))
+                                                          (not-any? #(get-in ir [% address])
+                                                                    [:value-obligations :host-input-domains :whole-record-inputs]))
+                                                     ;; An unchecked hop to the same external invocation cell
+                                                     ;; cannot distinguish two reads of one computed scalar.
+                                                     (and (= :cell (first source-key))
                                                           (#{:invoke :read} (get-in ir [:expressions source :op]))
                                                           (= type (second source-key) (get-in ir [:expressions source :type]))
                                                           (#{:text :int :bool :keyword :uuid [:union :null :uuid] [:union :null :text]} type)

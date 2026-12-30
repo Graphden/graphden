@@ -360,8 +360,10 @@
                          (Thread/sleep period)
                          (when-not @stop?
                            (try (beat)
-                                (catch InterruptedException e (throw e))
-                                (catch Exception e (log/warn e "heartbeat beat threw")))
+                                (catch Exception e
+                                  (if (instance? InterruptedException e)
+                                    (throw e)
+                                    (log/warn e "heartbeat beat threw"))))
                            (recur)))
                        (catch InterruptedException _ nil))))
                  "graphden-heartbeat")]

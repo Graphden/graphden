@@ -49,7 +49,6 @@ const {
       await filterAndSelect(page, 'tutorial-contract-answer', 'tutorial-contract-answer');
       await waitTourTitle(page, 'Change the response graph');
       await changeTourInput(page, 'tutorial-contract-answer', 'body', 'Edit', 'updated');
-      assert(await clickTourButton(page, 'Next'), 'changed graph saved');
       await waitTourTitle(page, 'Read the changed response');
       const changed = await external.reload();
       assert(changed.status() === 200, 'same URL remains available');

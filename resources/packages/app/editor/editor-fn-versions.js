@@ -232,7 +232,8 @@ async function restoreFnVersion(fnEntity, versionId) {
   // Fetch the version row from the JSON API to pull the historic
   // field values — the partial is render-only, the data is in
   // `/api/fns/:id/versions`.
-  let target, current;
+  let target;
+  let current;
   try {
     const resp = await window.authFetch(
       API.api_fns_fn_id_versions(fnEntity.id));

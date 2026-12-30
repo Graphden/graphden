@@ -139,20 +139,10 @@
   "Read the shipped namespace→role contract without loading the JVM app."
   []
   (try
-    (with-open [reader (java.io.PushbackReader.
-                         (io/reader "src/graphden/ui/component_contracts.clj"))]
-      (binding [*read-eval* false]
-        (loop []
-          (let [form (read {:eof nil} reader)]
-            (cond
-              (nil? form) {}
-              (and (seq? form) (= 'def (first form))
-                   (= 'component-contracts (second form)))
-              (reduce-kv (fn [roles role contract]
-                           (update roles (namespace (:reference contract))
-                                   (fnil conj #{}) (name role)))
-                         {} (last form))
-              :else (recur))))))
+    (reduce (fn [roles {:keys [component entries]}]
+              (let [view (some (fn [[role target]] (when (= role :view) target)) entries)]
+                (update roles (namespace view) (fnil conj #{}) (name component))))
+            {} (edn/read-string (slurp "resources/graphden/editor-components.edn")))
     (catch Exception e
       (println (str "⚠ component roles unavailable: " (ex-message e)
                     " — using conservative browser hints"))
@@ -279,18 +269,53 @@
         []))))
 
 
+(defn- module-functions
+  [{:keys [fns private-fns]}]
+  (concat fns private-fns))
+
+
+(defn- resolved-binding
+  "Follow projections through bindings in this definition only. A free input
+   or a cycle gives no static evidence. One-element paths allow either spelling."
+  [bindings path]
+  (loop [path path seen #{}]
+    (when-not (contains? seen path)
+      (let [expr (or (get bindings path)
+                     (when (= 1 (count path)) (get bindings (first path))))]
+        (when (vector? expr)
+          (if (= :project (first expr))
+            (when (vector? (second expr))
+              (recur (second expr) (conj seen path)))
+            expr))))))
+
+
+(defn- module-reference
+  [module-ns target]
+  (if (qualified-keyword? target) target (keyword module-ns (name target))))
+
+
+(defn- module-routes
+  "Read the literal path and the handler reference at its declared position
+   in a route graph. Do not descend into literal data or assume a wrapper."
+  [module]
+  (for [{:keys [bind]} (module-functions module)
+        :let [[op path] (resolved-binding bind [:path])]
+        :when (and (= :value op) (string? path) (str/starts-with? path "/"))
+        k (keys bind)
+        :let [address (if (vector? k) k [k])]
+        :when (= :handler (peek address))
+        :let [[kind target] (resolved-binding bind address)]
+        :when (and (= :ref kind) (keyword? target))]
+    [(module-reference (:namespace module) target) (str "/api" path)]))
+
+
 (defn- route-handler-paths
-  "Literal route paths indexed by their named handler. A package containing
-   the handler owns the browser impact even when the route lives elsewhere."
+  "Index routes by qualified handler so another module's local name cannot match."
   []
   (reduce (fn [paths file]
-            (reduce (fn [paths {:keys [args]}]
-                      (let [{:keys [path handler]} args]
-                        (if (and (keyword? handler) (string? path)
-                                 (str/starts-with? path "/"))
-                          (update paths handler (fnil conj #{}) (str "/api" path))
-                          paths)))
-                    paths (:fns (edn/read-string (slurp (str file))))))
+            (reduce (fn [index [handler path]]
+                      (update index handler (fnil conj #{}) path))
+                    paths (module-routes (edn/read-string (slurp (str file))))))
           {} (fs/glob "resources/packages" "**/fns.edn")))
 
 
@@ -301,16 +326,13 @@
 (defn- package-api-paths
   "Read literal routes and routes whose handler is defined by this package."
   [definitions handler-links?]
-  (let [fns (:fns (edn/read-string (slurp definitions)))
-        handler-paths (when handler-links?
-                        (cached-route-handler-paths (str (fs/cwd))))]
-    (set (concat
-           (keep (fn [{:keys [args]}]
-                   (let [path (:path args)]
-                     (when (and (contains? args :handler) (string? path)
-                                (str/starts-with? path "/"))
-                       (str "/api" path)))) fns)
-           (mapcat #(get handler-paths (:name %)) fns)))))
+  (let [module (edn/read-string (slurp definitions))
+        direct (set (map second (module-routes module)))]
+    (if handler-links?
+      (let [by-handler (cached-route-handler-paths (str (fs/cwd)))]
+        (into direct (mapcat #(get by-handler (module-reference (:namespace module) (:name %))))
+              (module-functions module)))
+      direct)))
 
 
 (defn- literal-api-consumer?

@@ -120,6 +120,12 @@ The enclosing operation decides how often to invoke it.
 ## Try it
 
 [Open the demo with lesson 09 selected](https://app.graphden.dev/?demo=1&tutorial=09).
+Inspect `core.hof/map` under **Declared inputs (read-only)**. Find
+`coll` and `func`. Run `core.strings/str-upper` with `alpha` to see the
+result of one possible callback invocation. For a real caller, find
+`_account-methods-identity-rows` under `app.ui-account`. Its callback
+renders one row per identity.
+
 For a hands-on callback exercise, use
 [Lesson 47](47-computed-record-and-callback.md) when your editor offers
 its templates.

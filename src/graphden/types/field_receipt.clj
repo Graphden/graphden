@@ -59,8 +59,10 @@
                                               (or (shapes/primitive? leaf) (= :never leaf)) leaf
                                               :else (reject! :invalid-field-type-receipt)))
                                       #(when (neg? (vswap! remaining dec)) (reject! :field-type-receipt-budget)) 0)
-                   (catch clojure.lang.ExceptionInfo error (throw error))
-                   (catch RuntimeException _ (reject! :invalid-field-type-receipt)))]
+                   (catch RuntimeException error
+                     (if (instance? clojure.lang.ExceptionInfo error)
+                       (throw error)
+                       (reject! :invalid-field-type-receipt))))]
     (when-not (closed-form? shape) (reject! :invalid-field-type-receipt))))
 
 

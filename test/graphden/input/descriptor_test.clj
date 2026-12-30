@@ -167,7 +167,7 @@
         positive [:refine :int [:> 0]]
         read-value #(field-default/read-envelope %1 %2 {:value %3})]
     (is (= 10000 (read-value field positive 10000)))
-    (is (= 0 (read-value field :int 0)))
+    (is (zero? (read-value field :int 0)))
     (doseq [[spec t value] [[field positive 0] [field positive -1] [field positive "10"]
                             [field :text 1] [(assoc field :required true) positive 1]]]
       (is (= :invalid-field-default

@@ -780,12 +780,9 @@
 
            ;; Access depends on the reader. Report the refusal to this
            ;; caller without changing the branch's last type diagnosis.
-           (= :authz/forbidden (get-in result [:diagnostic :type]))
-           nil
-
-           ;; Secret carve-out: the caller rolls the write back, so the
-           ;; store must not gain an entry for a row that won't exist.
-           (and secret? reject-secret?)
+           (or (= :authz/forbidden (get-in result [:diagnostic :type]))
+               ;; A rejected secret write rolls back with no persistent row.
+               (and secret? reject-secret?))
            nil
 
            :else

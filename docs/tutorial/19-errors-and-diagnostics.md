@@ -205,8 +205,8 @@ The ✕ failed filter answers *what broke and where*, the trace tree *why*, ⚐
    `tutorial-prefix`. In **Bindings**, choose **Bind** for `start`.
    Try a non-number. The integer field requires a valid number.
    Cancel and confirm that the field is still open.
-6. Bind `start` to `0` and `end` to `4`. Bind `string` to `Graphden`
-   and run. The end index is exclusive, so the result is `Grap`.
+6. Bind `start` to `0` and `end` to `5`. Bind `string` to `Graphden`
+   and run. The end index is exclusive, so the result is `Graph`.
 7. Make the same definition again under another name. If you prefer
    MCP, the following vector creates both functions on a fresh
    branch. Use it **instead of** creating them by hand.
@@ -214,10 +214,10 @@ The ✕ failed filter answers *what broke and where*, the trace tree *why*, ⚐
    ```edn
    [{:namespace "tutorial.diagnostics" :name :tutorial-prefix
      :parent :core.strings/subs
-     :bind {:string [:value "Graphden"] :start [:value 0] :end [:value 4]}}
+     :bind {:string [:value "Graphden"] :start [:value 0] :end [:value 5]}}
     {:namespace "tutorial.diagnostics" :name :tutorial-short-label
      :parent :core.strings/subs
-     :bind {:string [:value "Graphden"] :start [:value 0] :end [:value 4]}}]
+     :bind {:string [:value "Graphden"] :start [:value 0] :end [:value 5]}}]
    ```
 
 8. Click **⚐ lint**. Look for `duplicate-definition` in the Inspector

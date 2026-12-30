@@ -31,9 +31,9 @@
   ;; A full application export is a single string inside the JSON-RPC envelope.
   ;; Set the bound on this test client's decoder only.
   (doto (JsonFactory.)
-    (.setStreamReadConstraints (-> (StreamReadConstraints/builder)
-                                   (.maxStringLength (* 128 1024 1024))
-                                   .build))))
+    (JsonFactory/.setStreamReadConstraints (-> (StreamReadConstraints/builder)
+                                               (com.fasterxml.jackson.core.StreamReadConstraints$Builder/.maxStringLength (* 128 1024 1024))
+                                               (com.fasterxml.jackson.core.StreamReadConstraints$Builder/.build)))))
 
 
 (defn- rpc!

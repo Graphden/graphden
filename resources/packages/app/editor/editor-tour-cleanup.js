@@ -39,7 +39,9 @@ async function _tourPublicationIndex(options) {
 async function _tourSurvivors(created) {
   // Only share reads inside this confirmation pass. Cleanup must observe
   // changes made while the user was deciding what to keep.
-  let namespaces, publications, tokens;
+  let namespaces;
+  let publications;
+  let tokens;
   const out = [];
   for (const c of (created || [])) {
     if (c.receipt === 'removed') continue;
@@ -74,7 +76,8 @@ async function _tourSurvivors(created) {
         break;
       case 'package-version':
         try {
-          if (!c.id || (await (publications ??= _tourPublicationIndex())).has(c.id)) out.push(c);
+          if (c.id) publications ??= _tourPublicationIndex();
+          if (!c.id || (await publications).has(c.id)) out.push(c);
         } catch (_) { out.push(c); }
         break;
       case 'package-install':
@@ -82,7 +85,10 @@ async function _tourSurvivors(created) {
         out.push(c);
         break;
       case 'api-token':
-        try { if (!c.id || (await (tokens ??= _tourReadTokens())).some(row => row.id === c.id)) out.push(c); }
+        try {
+          if (c.id) tokens ??= _tourReadTokens();
+          if (!c.id || (await tokens).some(row => row.id === c.id)) out.push(c);
+        }
         catch (_) { out.push(c); }
         break;
       case 'app-route':

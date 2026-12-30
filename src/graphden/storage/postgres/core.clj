@@ -419,6 +419,13 @@
     (junction/read-junction-owners pool entity-name field-name target-id))
 
 
+  sp/StorageRefManyOwners
+
+  (read-ref-many-owners
+    [_this entity-name field-name target-ids]
+    (junction/read-junction-owners-batch pool entity-name field-name target-ids))
+
+
   sp/GraphConstraints
 
   (validate-no-dependency-cycle!

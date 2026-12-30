@@ -38,6 +38,11 @@ new requirements.
 
 ## Try it
 
+The guided exercise reproduces the installed test's sum of `10` with
+`[1, 2, 3, 4]`. The independent exercise below uses `[2, 2]` to build
+a new assertion. Finish the tour and clean up its practice branch before
+reusing the name `tutorial-sum`.
+
 > Prefer to be shown? This lesson exists as a guided in-editor tour:
 > [open the demo with the tour running](https://app.graphden.dev/?demo=1&tutorial=17)
 > (no sign-up), or pick “Interactive tutorial” in the editor's

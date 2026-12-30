@@ -407,15 +407,19 @@
    (ns-root, version), the first registry match is used (they materialise the
    same rows). Ordering and duplicate removal belong to the graph caller."
   [storage namespaces]
-  (into []
-        (comp (keep versioned-ns->root+version)
-              (distinct)
-              (keep (fn [{:keys [ns-root version]}]
-                      (when-let [pv (first (sp/query-entities
-                                             storage :package-version
-                                             {:ns-root ns-root :version version}))]
-                        {:name (:name pv) :version (:version pv)}))))
-        namespaces))
+  (let [coordinates (into [] (comp (keep versioned-ns->root+version) (distinct)) namespaces)]
+    (if (empty? coordinates)
+      []
+      (let [rows (sp/query-entities storage :package-version
+                                    {:ns-root (vec (distinct (map :ns-root coordinates)))
+                                     :version (vec (distinct (map :version coordinates)))})
+            ;; The two IN predicates admit crossed pairs. Retain the first
+            ;; visible match per exact coordinate and return only public facts.
+            index (reduce (fn [m row]
+                            (let [key (select-keys row [:ns-root :version])]
+                              (if (contains? m key) m (assoc m key (select-keys row [:name :version])))))
+                          {} rows)]
+        (into [] (keep index) coordinates)))))
 
 
 ;; The publishable BUNDLE for a subtree (formerly `export-namespace`)

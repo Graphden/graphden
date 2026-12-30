@@ -232,25 +232,26 @@ commands, and a layout that moved `Escape` would break every dialog.
 
 ## Try it
 
-1. **Settings → Appearance → Customize…**. Change *Paper* and *Flow*,
-   drag *Text size* to 110 %. Watch the editor follow.
-2. **Save / share…** — name it `my-board`, keep the suggested `1.0.0`,
-   tick **Public**, save. The *Saved themes* select now lists
-   `my-board@1.0.0`.
-3. Change *Paper* again; save as `1.0.1` (suggested). Now pick
-   `my-board@1.0.0` in the select — you rolled back.
-4. Open the **Marketplace** (`Space` `v` `m`), **Themes** tab. Your
-   `my-board` card is there with two versions, next to the starter
-   themes. Open it, give it five
-   stars and a note, post — the card shows ★ 5.0 (1).
-5. **Settings → Keyboard**: on *Fit the graph in view*, click
-   **Change**, press `f` `f`, `Enter`. Press `Space` `f` `f` on the
-   Build surface — the graph fits. Reload the page; the binding is
-   still yours.
-6. **Reset to defaults** on the Keyboard pane, **Reset to built-in** on
-   Appearance. Both preferences are cleared; the published `my-board`
-   versions remain in the registry (withdraw them with the API from
-   Lesson 32 if you want them gone).
+Use a practice account where `my-board` is available. These actions change
+your preferences, publish a theme and post a signed review. Skip publication
+if the name is taken or you prefer to keep the theme private.
+
+1. Open **Settings → Appearance → Customize…**. Change *Paper* and
+   check the contrast indicator.
+2. **Save / share…** as `my-board`, keep version `1.0.0`, tick
+   **Public** and **Save**. Click **Close**. Check **Saved themes**
+   for `my-board@1.0.0`.
+3. Open **Keyboard**. On *Fit the graph in view* click **Change**,
+   press `f` `f`, then **Enter**.
+4. Open **Marketplace** (`Space` `v` `m`) and click **Themes**. Open
+   your `my-board` card, rate it, write a public comment and post it.
+5. Click **Finish**. To undo the review use **Delete my review**.
+   **Reset to defaults** in Keyboard and **Reset to built-in** in Appearance
+   clear custom preferences. Published versions remain in the registry.
+
+Optional after the tour: change *Paper* again, publish `1.0.1`, then pick
+`my-board@1.0.0` under **Saved themes** to roll back. See Lesson 32 for
+withdrawal of unused versions.
 
 ## What we glossed over
 

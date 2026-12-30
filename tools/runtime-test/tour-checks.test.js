@@ -55,6 +55,7 @@ function checkIn(state, check, beforeCheck) {
     window: { location: { search: state.search || '' }, gdStructuredInputFor: state.structuredInputFor },
     URLSearchParams,
     document: {
+      body: {dataset: state.bodyDataset || {}},
       // A hit may carry the element itself (`{ value: 'add' }` for a form
       // control) — `input-value` reads that; the boolean form is the bare
       // "it exists" the other kinds need.
@@ -555,6 +556,9 @@ test('result-value verifies the current result, including the values in its rows
   }});
   const first = {kind: 'result-value', value: ['tick']};
   const second = {kind: 'result-value', value: ['tick', 'tick']};
+  const saved = {...first, 'persisted?': true};
+  assert(!checkIn(state('["tick"]'), saved), 'an unsaved run cannot pass a saved result step');
+  assert(checkIn({...state('["tick"]'), bodyDataset: {gdPersistedRun: 'run'}}, saved));
   assert(checkIn(state('["tick"]'), first), 'first tick passes');
   assert(!checkIn(state('[null]'), first), 'a null row does not pass');
   assert(!checkIn(state('["wrong"]'), first), 'a different value does not pass');

@@ -277,6 +277,10 @@ path or original exception.
 1. Find `:current-time-ms` in the editor. The Inspector's **Effects**
    row shows ONE chip: `:time`. Click the chip — the explainer
    popover gives the plain-English description.
+   Open **Run** and check the warning before acknowledging the time
+   effect. Execution also requires permission on the server. Inspect
+   `web.sql/sql-exec` to see the secret type on its password field.
+   Leave the credentials empty and the SQL operation unexecuted.
 
 2. Open `core.system/sha256-hex`. Locate the fixed algorithm and the
    remaining `:s` input. Compare its computed effects with those of

@@ -32,10 +32,10 @@ handler. The handler should respond with HTML for the preview page
 and its relative `fragment` request. The installed
 `web.response/html-ok-response` shows the response shape.
 
-Use a handler you own. Open **Bindings** and find its editable text
-field for the HTML body. If the panel shows a read-only declaration,
-select your own handler before continuing. Bind the following string
-as the body, or use **Edit** to replace the saved text.
+Choose **Extend** on `web.response/html-ok-response` and save the child
+as `tutorial-fragment-handler`. Open the child's input panel. Choose
+**Bind** beside `body` and enter the following HTML as text. Use
+**Edit** under **Structured inputs** to replace an existing value.
 
 ```html
 <!doctype html><html><head><meta name="htmx-config" content='{"selfRequestsOnly":false,"withCredentials":false,"allowEval":false}'><script src="assets/htmx.min.js"></script></head><body><button hx-get="fragment" hx-select="#fragment" hx-target="#out">Refresh</button><div id="out"><p id="fragment">First fragment</p></div></body></html>

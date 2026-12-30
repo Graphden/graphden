@@ -435,11 +435,35 @@
       (is (not (matches? path)) path))))
 
 
+(deftest route-hints-use-qualified-handlers-and-resolve-local-projections
+  (let [module {:input-format 2 :namespace "demo.public"
+                :fns [{:name :local
+                       :bind {:path [:value "/local"]
+                              :handler [:ref :serve]}}
+                      {:name :literal
+                       :bind {:path [:value "/data"]
+                              :handler [:value [:ref :serve]]}}
+                      {:name :cycle
+                       :bind {:path [:value "/cycle"]
+                              :handler [:project [:callback]]
+                              :callback [:project [:handler]]}}]
+                :private-fns [{:name :forward
+                               :bind {[:path] [:value "/forward"]
+                                      [:response :handler] [:project [:callback]]
+                                      :callback [:ref :demo.external/serve]}}]}]
+    (is (= #{[:demo.public/serve "/api/local"]
+             [:demo.external/serve "/api/forward"]}
+           (set (#'priority/module-routes module))))))
+
+
 (deftest exact-route-consumers-follow-local-helper-imports
   (let [dir (fs/create-temp-dir {:prefix "priority-api-"})
         scripts (str (fs/absolutize "scripts"))
         files {"resources/packages/demo/endpoint/fns.edn"
-               "{:namespace \"demo.endpoint\" :fns [{:name :route :args {:path \"/ui/configuration/apply\" :handler :handler}}]}"
+               (pr-str {:input-format 2 :namespace "demo.endpoint"
+                        :fns [{:name :route
+                               :bind {:path [:value "/ui/configuration/apply"]
+                                      :handler [:ref :handler]}}]})
                "tools/browser-test/helper.js" "fetch('/api/ui/configuration/apply');"
                "tools/browser-test/indirect.js" "require('./helper');"
                "tools/browser-test/edit-helper.test.js" "require('./indirect');"
@@ -594,6 +618,7 @@
                  ["core" "hof"]))
   (is (= ["graphden.large-forms-guard-test"
           "graphden.packages.core.hof-test"
+          "graphden.packages.input-source-guard-test"
           "graphden.types.branch-market-policy-contract-test"
           "graphden.types.crud-apply-policy-contract-test"
           "graphden.types.explorer-view-contract-test"

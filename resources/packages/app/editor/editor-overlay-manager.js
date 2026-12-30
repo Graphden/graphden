@@ -210,7 +210,7 @@ function createPlaceholderOverlay(node, container) {
   // A package-synced fn's bindings are re-synced on every boot and the API
   // refuses the write with a 403 — so don't offer a "+" that cannot land.
   // Extend it into a child and the placeholder appears there instead.
-  let canBind = editable
+  const canBind = editable
     && !(typeof isPackageOwnedFn === 'function' && isPackageOwnedFn(arg['fn-id']));
   if (!canBind && !diffD) return;
 

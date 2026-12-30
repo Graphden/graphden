@@ -256,6 +256,26 @@
      ref-many edge upstream."))
 
 
+(defprotocol StorageRefManyOwners
+  "Optional reverse-junction read for a set of targets. Implementations apply
+   the same visibility rules as query-ref-many-owners on each target."
+
+  (read-ref-many-owners
+    [this entity-name field-name target-ids]
+    "Return a vector of distinct owner IDs referencing any requested target."))
+
+
+(defn query-ref-many-owners-batch
+  "Use the supplied storage's own reverse index. A decorator without bulk
+   support must still enforce its policy on each scalar read."
+  [storage entity field target-ids]
+  (let [ids (vec (distinct (seq target-ids)))]
+    (cond
+      (empty? ids) []
+      (satisfies? StorageRefManyOwners storage) (read-ref-many-owners storage entity field ids)
+      :else (into [] (comp (mapcat #(query-ref-many-owners storage entity field %)) (distinct)) ids))))
+
+
 (defprotocol GraphConstraints
   "Constraints for graph integrity."
 

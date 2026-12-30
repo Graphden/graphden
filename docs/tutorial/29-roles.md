@@ -97,22 +97,22 @@ otherwise work; the affordance and the permission are the same fact.
 
 ## Try it
 
-(An org owner — or a `manage-roles` holder — on an instance with the
-tenancy addon.)
+Use a separate training organization you own on a tenancy-enabled
+instance. Roles apply across branches. Keep real users and data out of it.
 
-1. Account menu → **Organization** → **Roles**.
-2. Create a role: name `support`, tick `manage-users`, **+ Add role**. The row
-   appears with an empty member list.
-3. Invite a second person if you have not already (lesson 27), then
-   type their username into the role's member box and submit. The row
-   now names them.
-4. Sign in as that person (or ask them to reload): their account menu
-   now has **Members** under Organization — a panel that was not there
-   a moment ago.
-5. Take the capability back: untick nothing, just clear their name from
-   the member box and submit. The panel disappears for them again.
-6. Delete the role with ×. Their account, their org membership and any
-   namespace grants they hold are untouched.
+1. Open **Organization** → **Roles** from the account menu.
+2. Choose an unused name such as `tutorial-support`, select only
+   `manage-users` and click **+ Add role**. Verify that your new role
+   has an empty member list.
+3. In that role's member field, enter your own sign-in email and click
+   **Save**. Check the saved address. Saving replaces the entire list.
+4. The owner already has access to **Members**. A member who lacked
+   `manage-users` would gain that permission through this role.
+5. Check that only your own email appears in this role. Clear the
+   member field and click **Save**. Confirm that the role is still
+   listed with no members.
+6. Delete just this empty practice role with **×**. Your organization
+   membership and owner permissions remain unchanged.
 
 ## Where this shows up next
 

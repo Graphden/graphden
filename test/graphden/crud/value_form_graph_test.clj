@@ -13,18 +13,17 @@
 
 (defn- prepare-form
   [name]
-  (let [counts (case name
-                 "_render-leaf" {:input 4}
-                 "_render-exact" {:input 5}
-                 "_bounds-child" {:bounds-state 2 :item 1}
-                 "_bounds-collected" {:type-expr 2}
-                 ("_form-bounds" "_form-enum") {:type-expr 6}
-                 "_form-value-fits?" {:type-expr 6 :value 9}
-                 "_descriptor-step" {:input 16 :self 3}
-                 nil)]
-    (if counts
-      (installed/prepare-repeated harness/*context* (harness/fn-id name) counts)
-      (harness/prepare-stock name))))
+  (if-let [counts (case name
+                    "_render-leaf" {:input 4}
+                    "_render-exact" {:input 5}
+                    "_bounds-child" {:bounds-state 2 :item 1}
+                    "_bounds-collected" {:type-expr 2}
+                    ("_form-bounds" "_form-enum") {:type-expr 6}
+                    "_form-value-fits?" {:type-expr 6 :value 9}
+                    "_descriptor-step" {:input 16 :self 3}
+                    nil)]
+    (installed/prepare-repeated harness/*context* (harness/fn-id name) counts)
+    (harness/prepare-stock name)))
 
 
 (def ^:dynamic *forms* nil)

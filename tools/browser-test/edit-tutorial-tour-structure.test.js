@@ -129,6 +129,7 @@ const {
     const edited = await changeTourInput(page, 'tutorial-b', 'string', 'Edit', 'gamma');
     assert(edited === bBinding, 'editing preserves the binding identity');
     await page.waitForFunction(() => gdGraphEditsReady(), null, {timeout: 150000});
+    await waitTourTitle(page, 'Run the edited child', 150000);
     await runSavedInputs(page, 'tutorial-b', 'GAMMA');
     await waitTourTitle(page, 'Take it away', 150000);
     const removed = await changeTourInput(page, 'tutorial-b', 'string', 'Remove');

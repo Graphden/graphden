@@ -255,7 +255,7 @@
    candidate still goes through authorization and full postimage validation."
   [storage branch id f]
   (let [connection (tx/datasource storage)]
-    (if (and (instance? java.sql.Connection connection) (not (.getAutoCommit ^java.sql.Connection connection)))
+    (if (and (instance? java.sql.Connection connection) (not (java.sql.Connection/.getAutoCommit ^java.sql.Connection connection)))
       (binding [*edit-view* {:connection connection :branch branch :id id :snapshot (volatile! nil)}]
         (f))
       (f))))

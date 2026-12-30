@@ -66,6 +66,13 @@ two `:merge` orders).
 
 ## Try it: the smallest example
 
+In the editor, extend `web.components/button` as `tutorial-button`.
+Bind `Run` to `label` and `{"class":"primary"}` to `attrs`. Run the
+child to see its preview. Then extend `web.html/wrap-element` as
+`tutorial-section` and bind `section` to `tag`. For `content`, use
+**Bind → Choose function** and select `tutorial-button`. Confirm
+with **Bind** and run the section to see the nested button.
+
 Open `/demo/contact` on an installation with the contact demo. Find
 **Send**, inspect the button in your browser and look for
 `data-action="submit-form"` and `data-target="#contact-result"`.

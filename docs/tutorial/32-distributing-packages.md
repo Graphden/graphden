@@ -248,6 +248,14 @@ on Organization; acting on it happens on the Build packages chip.
 
 ## Try it
 
+Use a separate training workspace. A release can be visible beyond
+the current branch. Start with an unused package name and namespace.
+The guided tour publishes a child of `const`, installs `mycorp-hello`
+at `1.0.0` and removes that pin. The independent exercise below uses
+`str-upper` and publishes two versions. Finish the tour and check that
+its release and pin are gone before reusing those names. Leave any
+existing package, pin or namespace belonging to someone else alone.
+
 1. At the bottom of the Explorer click **New namespace** and type
    `mycorp`. Choose an unused namespace if a package already owns this name.
    Extend `core.strings/str-upper` as `greet` in that namespace. In

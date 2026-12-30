@@ -76,11 +76,8 @@
 
 (defn- validate-references!
   [storage ids]
-  ;; Parent ownership is an indexed ref-many query; the existing protocol is
-  ;; singular. Keep its branch/liveness semantics rather than unwrap storage.
-  (when (some (fn [id]
-                (some #(not (contains? ids %))
-                      (sp/query-ref-many-owners storage :fn :parent-ids id))) ids)
+  (when (some #(not (contains? ids %))
+              (sp/query-ref-many-owners-batch storage :fn :parent-ids ids))
     (refuse! :graph-write/functions-in-use))
   (input-refs/assert-unused! storage ids))
 

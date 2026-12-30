@@ -49,15 +49,22 @@
   (->> (:bindings frozen) vals (filter #(= owner (:fn-id %))) (sort-by :id) vec))
 
 
+(defn namespace-view
+  "One namespace read per inheritance request, inside its decorated transaction."
+  [storage]
+  (let [rows (sp/query-entities storage :ns {})]
+    {:paths (ns-path/path-map rows)
+     :namespaces (sort-by (comp str :id) rows)}))
+
+
 (defn descriptors
   "Return scoped identity/name facts for preview presentation. The package
    graph derives qualified names from these safe facts."
-  [storage fn-rows]
-  (let [paths (ns-path/path-map (sp/query-entities storage :ns {}))]
-    (into {} (map (fn [row]
-                    [(:id row) (assoc (select-keys row [:id :name :namespace-id])
-                                      :namespace-path (get paths (:namespace-id row)))]))
-          fn-rows)))
+  [{:keys [paths]} fn-rows]
+  (into {} (map (fn [row]
+                  [(:id row) (assoc (select-keys row [:id :name :namespace-id])
+                                    :namespace-path (get paths (:namespace-id row)))]))
+        fn-rows))
 
 
 (defn- canonical
@@ -69,28 +76,48 @@
         :else value))
 
 
-(defn fingerprint
-  "Fingerprint approved expressions and their winning versions. Include foreign
-   function versions because branch sharing restricts parent replacement."
-  [storage command rows]
+(defn fingerprint-basis
+  "Read winning versions once for the union of authorized rows in this plan.
+   Foreign branches matter because branch sharing restricts parent replacement."
+  [storage view rows]
   (let [base (vs/unwrap storage)
         versions (into {}
                        (keep (fn [[entity {:keys [version-entity version-id-field]}]]
                                (when-let [ids (seq (map :id (get rows entity)))]
-                                 [version-entity
+                                 [entity
                                   (sp/query-latest-per-group base version-entity
                                                              {version-id-field (vec ids)}
                                                              [version-id-field :branch-id])])))
                        (dissoc res/entity-config :input-binding))
         owners (into {} (map (juxt :id :fn-id)) (:input-binding rows))
-        winners (when (seq owners) (inputs/binding-versions storage owners))
-        branch-ids (into #{(:branch-id storage)} (keep :branch-id) (mapcat val versions))
-        branches (sp/read-entities base :branch (vec (remove nil? branch-ids)))
+        branch-ids (into #{(:branch-id storage)} (keep :branch-id) (mapcat val versions))]
+    {:versions (into {} (map (fn [[entity records]]
+                               [entity (group-by (get-in res/entity-config [entity :version-id-field]) records)]))
+                     versions)
+     :winners (when (seq owners) (inputs/binding-versions storage owners))
+     :branches (sp/read-entities base :branch (vec (remove nil? branch-ids)))
+     :branch-id (:branch-id storage)
+     :namespaces (:namespaces view)}))
+
+
+(defn fingerprint
+  "Each target keeps its standalone fingerprint. Include only that target's
+   version rows, binding winners and branches, even in a batch."
+  [{:keys [versions winners branches branch-id namespaces]} command rows]
+  (let [selected (into {}
+                       (keep (fn [[entity by-id]]
+                               (when-let [ids (seq (distinct (map :id (get rows entity))))]
+                                 [(get-in res/entity-config [entity :version-entity])
+                                  (sort-by (comp str :id) (mapcat by-id ids))])))
+                       versions)
+        branch-ids (into #{branch-id} (keep :branch-id) (mapcat val selected))
         shape {:command (dissoc command :expected-state :accepted-orphan-binding-ids)
                :org (tenancy/current-org) :user (:user-id (principal/current))
-               :input-versions winners :branch-id (:branch-id storage) :rows (update-vals rows #(sort-by (comp str :id) %))
-               :versions (update-vals versions #(sort-by (comp str :id) %)) :branches branches
-               :namespaces (sort-by (comp str :id) (sp/query-entities storage :ns {}))}]
+               :input-versions (when (seq (:input-binding rows))
+                                 (select-keys winners (map :id (:input-binding rows))))
+               :branch-id branch-id :rows (update-vals rows #(sort-by (comp str :id) %))
+               :versions selected :branches (select-keys branches branch-ids)
+               :namespaces namespaces}]
     (crypto/sha256-hex (pr-str (canonical shape)))))
 
 
@@ -116,8 +143,8 @@
   [storage roots visit!]
   (loop [seen (set roots) frontier roots]
     (when (seq frontier)
-      (let [children (into #{} (comp (mapcat #(sp/query-ref-many-owners storage :fn :parent-ids %))
-                                     (remove seen)) frontier)]
+      (let [owners (sp/query-ref-many-owners-batch storage :fn :parent-ids frontier)
+            children (into #{} (remove seen) owners)]
         (doseq [group (partition-all 32 children)]
           (visit-group! storage group visit!))
         (recur (into seen children) children)))))

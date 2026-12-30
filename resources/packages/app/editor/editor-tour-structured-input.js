@@ -55,7 +55,7 @@ function _tourStructuredMatches(sample, input, editable) {
         if (editable && spec.bind && !partial && JSON.stringify(field?.['bind-path']) !== key) return false;
         return matches(spec.fields, field?.fields || [], path);
       }
-      if (!field || field.kind !== 'input-field') return false;
+      if (field?.kind !== 'input-field') return false;
       if (editable && spec.bind && JSON.stringify(field['bind-path']) !== key) return false;
       if (spec.callable) {
         needsCallback = true;

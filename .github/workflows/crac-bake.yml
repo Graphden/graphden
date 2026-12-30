@@ -59,7 +59,7 @@ jobs:
           distribution: 'temurin'
           java-version: ${{ env.JAVA_VERSION }}
 
-      - uses: DeLaGuardo/setup-clojure@13.7.0
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
           cli: latest
           bb: latest

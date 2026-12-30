@@ -1,26 +1,26 @@
 {:paths ["src" "resources"]
 
  :deps
- {org.clojure/clojure {:mvn/version "1.12.7"}
+ {org.clojure/clojure {:mvn/version "1.12.8"}
   ;; Logging
   org.clojure/tools.logging {:mvn/version "1.3.2"}
-  ch.qos.logback/logback-classic {:mvn/version "1.6.8"}
+  ch.qos.logback/logback-classic {:mvn/version "1.6.10"}
   ;; Schema validation
-  metosin/malli {:mvn/version "0.20.3"}
+  metosin/malli {:mvn/version "0.20.4"}
   ;; PostgreSQL
-  org.postgresql/postgresql {:mvn/version "42.7.14"}
+  org.postgresql/postgresql {:mvn/version "42.7.15"}
   com.github.seancorfield/next.jdbc {:mvn/version "1.4.72"}
-  com.github.seancorfield/honeysql {:mvn/version "2.8.85"}
+  com.github.seancorfield/honeysql {:mvn/version "2.8.86"}
   com.zaxxer/HikariCP {:mvn/version "7.1.0"}
   cheshire/cheshire {:mvn/version "6.2.1"}
   ;; Pin jackson directly over cheshire's older transitive version. 2.22.3
   ;; includes fixes for earlier databind/core advisories and the current
   ;; forward-reference DoS (CVE-2026-91777). Keep core and databind aligned.
   ;; Surfaced by `bb trivy`'s JVM classpath scan — keep in sync with it.
-  com.fasterxml.jackson.core/jackson-core {:mvn/version "2.23.0"}
-  com.fasterxml.jackson.core/jackson-databind {:mvn/version "2.23.0"}
+  com.fasterxml.jackson.core/jackson-core {:mvn/version "2.23.1"}
+  com.fasterxml.jackson.core/jackson-databind {:mvn/version "2.23.1"}
   ;; Web
-  http-kit/http-kit {:mvn/version "2.8.1"}
+  http-kit/http-kit {:mvn/version "2.9.0"}
   ;; OkHttp — used ONLY for a tenant's RESTRICTED outbound call, where its
   ;; custom `Dns` hook lets us pin the connection to a validated-public IP
   ;; (closes the SSRF DNS-rebind window httpkit can't — httpkit re-resolves at
@@ -127,7 +127,7 @@
   :nrepl
   {:extra-deps
    {nrepl/nrepl {:mvn/version "1.8.0"}
-    cider/cider-nrepl {:mvn/version "0.64.1"}
+    cider/cider-nrepl {:mvn/version "0.65.1"}
     refactor-nrepl/refactor-nrepl {:mvn/version "3.16.0"}}
    :main-opts
    ["-m" "nrepl.cmdline"
@@ -135,7 +135,7 @@
 
   ;; Linters
   :kondo
-  {:extra-deps {clj-kondo/clj-kondo {:mvn/version "2026.10.26"}}
+  {:extra-deps {clj-kondo/clj-kondo {:mvn/version "2026.12.07"}}
    :main-opts ["-m" "clj-kondo.main"]}
 
   :cljstyle
@@ -148,7 +148,7 @@
    :main-opts ["-m" "cljstyle.main"]}
 
   :splint
-  {:extra-deps {io.github.noahtheduke/splint {:mvn/version "1.25.0"}}
+  {:extra-deps {io.github.noahtheduke/splint {:mvn/version "1.26.0"}}
    ;; Tool aliases resolve the ROOT :deps too, which include the mathx git
    ;; coord. This override resolves it from the in-tree copy so lint needs no
    ;; network fetch (the repo is public and would resolve over https, but
@@ -187,8 +187,8 @@
   ;; The release tools share the runtime package verifier.
   :structured-release
   {:extra-paths ["scripts"]
-   :extra-deps {babashka/fs {:mvn/version "0.5.34"}
-                babashka/process {:mvn/version "0.6.25"}
+   :extra-deps {babashka/fs {:mvn/version "0.5.35"}
+                babashka/process {:mvn/version "0.6.27"}
                 rewrite-clj/rewrite-clj {:mvn/version "1.3.59"}}
    :main-opts ["-m" "structured-input-release"]}
 

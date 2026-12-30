@@ -18,7 +18,7 @@
 
 
 (deftest ^:slow http-server-service-lifecycle-through-reconciler-test
-  (let [port (with-open [socket (java.net.ServerSocket. 0)] (.getLocalPort socket))]
+  (let [port (with-open [socket (java.net.ServerSocket. 0)] (java.net.ServerSocket/.getLocalPort socket))]
     (is (contains? (run/service-blocking-free-args (:ctx golden/*bootstrap*) (records/fn-id "web.http" :http-server)) :port))
     (service/exercise!
       [{:name :ready-response :parent :json-ok-response :bind {:body [:value "{\"ready\":true}"]}}

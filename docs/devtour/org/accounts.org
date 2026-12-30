@@ -49,13 +49,13 @@ Authenticates an API bearer token or the HttpOnly session cookie and returns an 
 :PROPERTIES:
 :CUSTOM_ID: accounts/make-router
 :FILE: src/graphden/accounts/routes.clj
-:LINE: 493
+:LINE: 494
 :MINS: 8.7
 :END:
 
 Builds the account HTTP routes for sign-in, identity management, verification, and two-factor [[file:glossary.org::#term/auth][authentication]]. It returns nil for unhandled paths so later routers can continue. Page presentation uses an injected graph renderer with a built-in fallback when graph rendering is unavailable.
 
-- source :: [[file:../../../src/graphden/accounts/routes.clj::(defn make-router][src/graphden/accounts/routes.clj:493]]
+- source :: [[file:../../../src/graphden/accounts/routes.clj::(defn make-router][src/graphden/accounts/routes.clj:494]]
 
 * 5. valid?
 :PROPERTIES:

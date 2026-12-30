@@ -647,27 +647,19 @@
            :owner-parents (get-in graph [:fns owner :parent-ids]) :snapshot-id (:snapshot-id graph)})))))
 
 
-(def ^:private walk-parameters
-  ;; The outer walk and the inner key transformation share the original
-  ;; parameter identity scheme used by both levels of the stored callback.
-  (set (map #(ids/slot-id (ids/fn-id "core.collections" %) :f) [:postwalk :update-keys])))
-
-
 (defn- callback-projection
   "Only forward a free parameter of this same callback to a deeper
    invocation. The two routes are verified independently by the reader."
   [graph route {:keys [fn-id scope-path target-path] :as row} payload]
   (let [{[[owner prefix] source] :address :as donor} (scoped-address graph fn-id payload)
         [writer] prefix
-        port (second (:from (first (:edges donor))))
-        domain (if (and (walk-parameters (first port)) (= :value (peek payload)))
-                 :archived-router-walk-parameter :archived-unary-parameter)]
+        port (second (:from (first (:edges donor))))]
     (when-not (and (= owner fn-id) (= 1 (count prefix)) (< 1 (count scope-path))
                    (= writer (first scope-path)) (= writer (ids/binding-id owner (first port))))
       (reject! :unverified-callback-projection))
     (assoc route :installed-donor donor :source-names payload
            :row (rows/normalize
-                  (assoc row :id (migration/derived-id domain writer scope-path target-path)
+                  (assoc row :id (migration/derived-id :archived-unary-parameter writer scope-path target-path)
                          :expression-kind "projection" :projection-scope-path prefix :projection-path source)))))
 
 

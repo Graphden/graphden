@@ -371,26 +371,6 @@ async function gdApplyView(view) {
   _editingGraphView = null;
   const f = _normFilters(view.filters);
   await _hydrateViewReferenceLabels(f);
-  // A view migrated from a text rule may carry `uses` by NAME — resolve
-  // once against the graph and persist the id.
-  if (f.uses.some((u) => !u.id) && typeof searchFns === 'function') {
-    const resolved = [];
-    for (const u of f.uses) {
-      if (u.id) { resolved.push(u); continue; }
-      const rows = await searchFns(u.name.replace(/\//g, '.')).catch(() => []);
-      const want = u.name.toLowerCase().replace(/\//g, '.');
-      const hit = (rows || []).find((r) => {
-        const q = (typeof getQualifiedFnName === 'function' ? getQualifiedFnName(r) : r.name) || '';
-        return q.toLowerCase() === want || String(r.name).toLowerCase() === want;
-      });
-      if (hit) resolved.push({ id: hit.id, name: (typeof getQualifiedFnName === 'function' ? getQualifiedFnName(hit) : hit.name) });
-      else if (typeof gdToast === 'function') gdToast('View "' + view.name + '": no fn named ' + u.name + ' — that filter was dropped');
-    }
-    f.uses = resolved;
-    if (!view.shared && authEpoch === _sharedViewsAuthEpoch) {
-      gdWriteViews(gdReadViews().map((v) => (v.name === view.name ? { name: v.name, filters: f } : v)));
-    }
-  }
   if (applySeq !== _viewApplySeq || revision !== _filterRevision || authEpoch !== _sharedViewsAuthEpoch) return false;
   _filters = f;
   _viewName = view.name;

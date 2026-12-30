@@ -349,7 +349,7 @@
         fn-slots-by-fn (:fn-slots-by-fn lookups)
         slot-owner-fn (into {}
                             (mapcat (fn [id]
-                                      (map #(vector (:slot-id %) id) (get fn-slots-by-fn id))))
+                                      (for [slot (get fn-slots-by-fn id)] [(:slot-id slot) id])))
                             (reverse chain))
         arg-map* (:arg-map lookups)
         position-of-fn-slot

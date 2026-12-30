@@ -32,12 +32,12 @@ async function openRun(page, name, persist) {
   }, persist);
   if (persist) assert(await page.locator('.execute-popover.visible .execute-persist-checkbox').isChecked(),
     'publisher Run retains the exact execution identity');
-  await page.locator('.execute-popover.visible .execute-run-btn').dispatchEvent('click');
+  await page.locator('.execute-popover.visible .execute-run-btn').click();
 }
 
 async function serviceSettings(page, enabled, existingId) {
   await openRowActionsFor(page, 'tutorial-queue-worker', 30000, {root: true});
-  await page.locator('.row-actions-popover [data-action="service-settings"]').dispatchEvent('click');
+  await page.locator('.row-actions-popover [data-action="service-settings"]').click();
   await page.waitForSelector('.service-popover.visible .service-popover-save-btn', {timeout: 30000});
   const actual = await page.locator('.service-popover.visible .service-popover-save-btn')
     .getAttribute('data-existing-service-id');
@@ -59,7 +59,7 @@ async function serviceSettings(page, enabled, existingId) {
   }
   const toggle = page.locator('.service-popover.visible .service-popover-enabled');
   if (enabled) await toggle.check(); else await toggle.uncheck();
-  await page.locator('.service-popover.visible .service-popover-save-btn').dispatchEvent('click');
+  await page.locator('.service-popover.visible .service-popover-save-btn').click();
   await page.waitForFunction(() => !document.querySelector('.service-popover.visible'), null,
     {timeout: 60000});
 }
@@ -73,7 +73,7 @@ async function messageState(page, id) {
 }
 
 async function backToGraph(page) {
-  await page.locator('#gd-brand-home').dispatchEvent('click');
+  await page.locator('#gd-brand-home').click();
 }
 
 async function cleanup(page, finish) {
@@ -83,7 +83,7 @@ async function cleanup(page, finish) {
   await page.waitForSelector('#gd-tour-pop .gd-tour-btn', {timeout: 30000});
   const remove = page.locator('#gd-tour-pop .gd-tour-btn')
     .filter({hasText: /^(Delete them|Delete branch & return)$/});
-  await remove.dispatchEvent('click');
+  await remove.click();
   await page.waitForFunction(() => !document.querySelector('#gd-tour-pop'), null, {timeout: 60000});
 }
 
@@ -110,7 +110,7 @@ async function cleanup(page, finish) {
     }
     await page.goto(BASE + '/');
     await openTutorialCatalog(page);
-    await page.locator('[data-lesson-id="39"] .gd-tour-btn-primary').dispatchEvent('click');
+    await page.locator('[data-lesson-id="39"] .gd-tour-btn-primary').click();
     await waitTourTitle(page, 'A real background worker', 120000);
     assert(await clickTourButton(page, 'Next'), 'queue lesson introduction');
     await waitTourTitle(page, 'Open random-uuid');

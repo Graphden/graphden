@@ -11,13 +11,8 @@
 # Per-file extension defaults — see [files] for path-glob ignores
 # (binary artifacts, vendored payloads).
 
-[default.extend-identifiers]
-# Exact hexadecimal suffixes of anonymous functions in the migration ledger.
-# The same IDs identify their original callers and ports during replay.
-2b5d2d948351dbe5 = "2b5d2d948351dbe5"
-42a978ba0ecf466f = "42a978ba0ecf466f"
-b4ba34f64b78d65f = "b4ba34f64b78d65f"
-d51777c52ba94d00 = "d51777c52ba94d00"
+# Anonymous definition suffixes are content hashes. Check the surrounding names.
+extend-ignore-re = ['_anon-[0-9a-f]{16}\b']
 
 [default.extend-words]
 # clojure.core/eduction applies transducers to a reducible collection.

@@ -38,8 +38,8 @@
         paths (mapv (fn [n field] [:items (keyword (str "item-" n)) field]) (range) labels)]
     {:name label :parent :list :return-type :results
      :input (zipmap labels (repeat {:type {:value :int} :required false :description nil}))
-     :alias-sources (zipmap labels (map #(hash-map :path % :type :item-record) paths))
-     :bind (assoc (zipmap paths (map #(vector :project [%]) labels))
+     :alias-sources (zipmap labels (for [path paths] {:path path :type :item-record}))
+     :bind (assoc (zipmap paths (for [label labels] [:project [label]]))
                   :items [:list-builder {:tail :append-only :items (mapv #(vector :ref %) children)}])}))
 
 

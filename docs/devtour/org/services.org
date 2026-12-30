@@ -127,26 +127,26 @@ Reads scoped listener rows and captures one clock value on the caller's branch. 
 :PROPERTIES:
 :CUSTOM_ID: services/publish!
 :FILE: src/graphden/http_host/core.clj
-:LINE: 196
+:LINE: 205
 :MINS: 3.4
 :END:
 
 Authorizes a typed request handler on an exact branch without invoking it. The existing graph writer and branch guards precede the publication capacity lock; the session lease and optional isolated app route commit together. The client supplies a create-only UUID so lost-response cleanup can revoke the exact publication.
 
-- source :: [[file:../../../src/graphden/http_host/core.clj::(defn publish!][src/graphden/http_host/core.clj:196]]
+- source :: [[file:../../../src/graphden/http_host/core.clj::(defn publish!][src/graphden/http_host/core.clj:205]]
 - same file :: [[file:services.org::#services/serve][serve]]
 
 * 11. serve
 :PROPERTIES:
 :CUSTOM_ID: services/serve
 :FILE: src/graphden/http_host/core.clj
-:LINE: 281
+:LINE: 288
 :MINS: 2.0
 :END:
 
 Checks deadline, branch existence, current owner and execute grants before each public request. A bounded shared-pool invocation receives sanitized request fields and returns only bounded text or JSON. It starts no persistent service or tenant listener.
 
-- source :: [[file:../../../src/graphden/http_host/core.clj::(defn serve][src/graphden/http_host/core.clj:281]]
+- source :: [[file:../../../src/graphden/http_host/core.clj::(defn serve][src/graphden/http_host/core.clj:288]]
 - same file :: [[file:services.org::#services/publish!][publish!]]
 
 * 12. call-with-capacity-lock

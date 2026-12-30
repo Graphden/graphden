@@ -29,7 +29,7 @@
     "binding-flag" "fn-sibling-variation" "bindings-count" "list-items" "selected" "on-branch" "arg-named" "expanded"
     "dom" "dom-absent" "input-value" "result-value" "binding-absent" "list-first" "list-values" "fn-field"
     "graph-view-filters" "graph-view-applied" "review-comment" "created-branch" "app-route-created"
-    "owned-entity" "package-published" "package-pin" "package-reference" "package-run" "structured-input-path"
+    "owned-entity" "organization-change" "package-published" "package-pin" "package-reference" "package-run" "structured-input-path"
     "token-created" "token-execute-denied" "token-revoked" "token-form-scopes"})
 
 
@@ -244,6 +244,11 @@
         (is (and (contains? #{"ns" "fn"} (get-in s [:check :type]))
                  (not (str/blank? (get-in s [:check :name]))))
             "owned-entity needs a supported type and name")
+        "organization-change"
+        (let [{:keys [resource state]} (:check s)]
+          (is (#{"invite" "grant" "role"} resource))
+          (is (or (#{"created" "revoked"} state)
+                  (and (= "role" resource) (#{"assigned" "unassigned"} state)))))
         ("package-published" "package-pin")
         (is (and (not (str/blank? (get-in s [:check :name])))
                  (not (str/blank? (get-in s [:check :version]))))
@@ -287,8 +292,13 @@
                 target (:target s)
                 body (:body s)]]
     (when (and (= "selected" (get-in s [:check :kind])) target)
-      (is (contains? #{"#search-input" "input[placeholder=\"Filter...\"]"} target)
-          (str where "start Explorer selection at the search field")))
+      (let [stages (or (:targets s) [target])]
+        (is (contains? #{"#search-input" "input[placeholder=\"Filter...\"]"} (last stages))
+            (str where "Explorer selection must lead to the search field"))
+        (when (next stages)
+          (is (and (= ["#gd-brand-home"] (butlast stages))
+                   (str/includes? body "[[Back to the editor]]"))
+              (str where "explain how to return to the editor before the search")))))
     (testing "a filter-anchored step does not also open the ⋯ menu"
       (is (not (and (string? target)
                     (str/includes? target "placeholder=\"Filter...\"")

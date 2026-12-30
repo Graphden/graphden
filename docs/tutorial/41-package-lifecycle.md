@@ -26,8 +26,10 @@ reuse an existing branch with either name.
 1. Switch to `main`, open the branch chip, enter `tutorial-vendor`,
    and click **Create**.
 2. Click **New namespace**, type `tutorial-greetings`, and press Enter.
-3. Extend `core.logic.const` as `greet` in `tutorial-greetings`.
-   Under **Remaining inputs**, bind `value` to the number `1`. Confirm **Bind**.
+3. Expand `tutorial-greetings`, click **+ → New graph…**, enter `greet`
+   and press **Enter**. On its card choose **set parent…**, search for
+   `str-upper` and select `core.strings.str-upper`. Under **Remaining inputs**
+   bind `string` to the text `1`. Confirm **Bind**.
 4. Hover `tutorial-greetings`, click **⬆**, enter package name
    `tutorial-greet` and version `1.0.0`, then **Publish**. Keep the
    release private: both roles use your current organization.
@@ -42,14 +44,13 @@ later changes neither that version nor any consumer's pin.
 2. Open **packages** → **+ Install a package** and click **Install**
    on `tutorial-greet 1.0.0`. The branch gets a pin and the Explorer
    gains `tutorial-greetings@1-0-0`. Close the panel with **×**.
-3. Create namespace `tutorial-shop`. Extend `core.strings.to-str` as
-   `welcome` in that namespace.
-4. Under **Remaining inputs**, select **Bind** for `value`, then **Choose
+3. Create namespace `tutorial-shop`. Use **+ → New graph…** there to
+   create `welcome`. Choose **set parent…** and select `core.strings.str-upper`.
+4. Under **Remaining inputs**, select **Bind** for `string`, then **Choose
    function**. Search for `greet`, select `tutorial-greetings@1-0-0.greet`
    and confirm **Bind**.
-5. Select `tutorial-shop.welcome`, click **▶ Run** on its card, then
-   **Run** in the Inspector. The displayed result is `1`, a string
-   produced by `to-str`.
+5. Select `tutorial-shop.welcome`, open **▶ Run** and click **Run**.
+   Uppercasing a digit leaves it unchanged. The result is the text `1`.
 
 **Reference or inherit?** This consumer references the package graph
 through a binding. A pin update rewrites its own references into the new
@@ -61,7 +62,7 @@ See [the parent-set identity decision](../adr/ADR-parent-set-identity.md).
 ## Publish an edit, then follow it
 
 1. Switch to `tutorial-vendor`; select `tutorial-greetings.greet`.
-   Under **Bound inputs**, choose **Edit** for `value`, enter the number `2`
+   Under **Bound inputs**, choose **Edit** for `string`, enter the text `2`
    and click **Save**.
 2. Clear the Explorer filter if needed, hover the source namespace,
    click **⬆**, and publish `tutorial-greet 1.0.1`. Close the form.
@@ -81,10 +82,9 @@ a major release; the publish action checks compatibility before saving.
 The version box also accepts `latest` and semver constraints, as explained
 in [Lesson 32](32-distributing-packages.md).
 
-The lesson checks three things separately: the saved branch pin, the
-actual binding's referenced function UUID, and the current run's result.
-A typed version, another graph called `greet`, or an old result alone
-cannot complete these steps.
+Check three things separately after each change. Inspect the saved branch
+pin, confirm that the reference points to `greet` in the expected versioned
+namespace, then run `welcome` again and check its result.
 
 ## Finish and retry safely
 

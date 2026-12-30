@@ -61,7 +61,7 @@
   (fs/with-temp-dir [root {}]
                     (let [prod ["core" "storage" "web" "app-base" "app" "registry" "mcp"]
                           path "resources/packages/core/demo/fns.edn"
-                          pin (apply str (repeat 64 "a"))
+                          pin (str/join (repeat 64 "a"))
                           entry {:sha256 pin :installation-digest pin :image-fingerprint pin}
                           env (str (fs/path root "env"))
                           pins (fs/file root "pins.edn")]

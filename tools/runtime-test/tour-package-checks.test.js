@@ -50,6 +50,23 @@ function boot() {
 (async () => {
   const check = {kind: 'package-pin', name: 'greetings', version: '1.0.0'};
   const t = boot();
+  const guard = boot();
+  Object.assign(guard.ctx, {URL, location: {href: 'https://example.test/'},
+    _tourStep: () => ({check: {...check, 'absent?': true}})});
+  guard.ctx.API.api_packages_uninstall = '/api/packages/uninstall';
+  const uninstall = name => {
+    const detail = {verb: 'delete', path: '/api/packages/uninstall?name=' + name};
+    let cancelled = false;
+    guard.ctx._tourGuardUninstall({detail, preventDefault() {cancelled = true;}});
+    return cancelled ? null : detail.path;
+  };
+  assert.equal(uninstall('greetings'), '/api/packages/uninstall?name=greetings&expected-id=pin');
+  assert.equal(uninstall('other'), null);
+  guard.setBranch('another');
+  assert.equal(uninstall('greetings'), null);
+  guard.setBranch('site');
+  guard.principal.accountId = 'different';
+  assert.equal(uninstall('greetings'), null);
   assert.equal(t.ctx._tourCheckPasses(check), false, 'saved receipt alone is not a live pin');
   await t.flush();
   assert.equal(t.ctx._tourCheckPasses(check), true);

@@ -1,4 +1,4 @@
-(ns type-sweep
+(ns tools.type-sweep
   "Offline verification of the same structured declarations loaded at boot.
    The approved layout ties signatures to the graph and its package files."
   (:require

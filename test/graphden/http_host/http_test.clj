@@ -39,7 +39,8 @@
 
 (use-fixtures :each
   (fn [run]
-    ((golden/fixture (symbol (str "http-host-" (random-uuid))) ["core" "web"]) run)))
+    (let [fixture (golden/fixture (symbol (str "http-host-" (random-uuid))) ["core" "web"])]
+      (fixture run))))
 
 
 (def ^:dynamic *calls* nil)

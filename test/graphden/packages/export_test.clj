@@ -6,7 +6,8 @@
     [graphden.packages.export :as export]
     [graphden.packages.records :as records]
     [graphden.packages.records.parse :as parse]
-    [graphden.packages.records.wire :as wire]))
+    [graphden.packages.records.wire :as wire]
+    [graphden.storage.protocol.core :as sp]))
 
 
 (defn- norm
@@ -152,3 +153,26 @@
       (is (= "ext.lib" (resolve* name->nss root :mixed "other.pkg"))))
     (testing "unknown / qualified names resolve to nil (classified non-external, as before)"
       (is (nil? (resolve* name->nss root :absent "dup.pkg"))))))
+
+
+(deftest registry-dependencies-batch-exact-visible-coordinates
+  (doseq [n [0 1 4 16]]
+    (let [calls (atom [])
+          versions (mapv #(hash-map :ns-root (str "lib" %) :version (str "1." %) :name (str "pkg" %)) (range n))
+          paths (mapv #(str "lib" % "@1-" % ".sub") (range n))
+          storage #_{:clj-kondo/ignore [:missing-protocol-method]}
+          (reify sp/StorageCRUD
+            (query-entities
+              [_ entity where]
+              (swap! calls conj [entity where])
+              ;; SQL IN predicates can return crossed pairs or multiple
+              ;; package names for the same namespace and version.
+              (concat (reverse versions)
+                      [{:ns-root "lib0" :version "1.0" :name "second"}
+                       {:ns-root "lib0" :version "1.1" :name "crossed"}])))
+          result (#'export/package-deps-from-namespaces storage (concat ["plain"] paths paths))]
+      (is (= (mapv #(select-keys % [:name :version]) versions) result))
+      (is (= (if (zero? n) 0 1) (count @calls)))
+      (when (pos? n)
+        (is (= [:package-version {:ns-root (mapv :ns-root versions) :version (mapv :version versions)}]
+               (first @calls)))))))

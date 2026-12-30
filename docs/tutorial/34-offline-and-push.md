@@ -22,8 +22,13 @@ test runs while iterating.
 
 ## 1. Start a local instance
 
-You need Docker and a checkout (see
-[DEPLOYMENT.md](../DEPLOYMENT.md) for the one-time build):
+Use Docker and a checkout. See the [deployment guide](../DEPLOYMENT.md)
+for prerequisites. Before starting the executor, follow the
+[structured package release procedure](../DEPLOYMENT.md#structured-package-release).
+Set `GD_BIND=127.0.0.1` in your environment before starting PostgreSQL.
+Provision the local database and use the matching release and receipt.
+Keep the exported Compose overlay, release directory, layout hash and
+installation digest in the shell for both examples in this chapter.
 
 ```bash
 GD_BIND=127.0.0.1 docker compose up -d
@@ -142,8 +147,8 @@ a team's self-hosted hub use its `AUTH_TOKEN`.
 
 ## Recap
 
-- A local instance is the same stack with loopback ports:
-  `GD_BIND=127.0.0.1 docker compose up -d`.
+- A local instance uses the provisioned database, matching package release
+  and Compose overlay from section 1. Bind ports to loopback with `GD_BIND=127.0.0.1`.
 - `bb graph-export` / `bb graph-import` round-trip the graph through a
   byte-stable, per-namespace git layout.
 - `cli push` publishes your work to the hub as an owner-protected

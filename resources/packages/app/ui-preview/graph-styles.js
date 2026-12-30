@@ -33,7 +33,7 @@
     // Only this component and its descendants; no sibling or global selectors.
     if (typeof value !== 'string' || value.length > 256 || !value.startsWith('&')
       || /[{},;@\\+~]/.test(value) || hasControl(value) || value.slice(1).includes('&')
-      || !/^&(?::(?:hover|focus-visible|disabled))?(?:(?:\s+|\s*>\s*)[a-zA-Z.\[][a-zA-Z0-9_[\]=".: ()-]*)?$/.test(value)) {
+      || !/^&(?::(?:hover|focus-visible|disabled))?(?:(?:\s+|\s*>\s*)[a-zA-Z.[][a-zA-Z0-9_[\]=".: ()-]*)?$/.test(value)) {
       throw new Error('Unsupported component selector');
     }
     if (!CSS.supports('selector([data-gd-ui-style]' + value.slice(1) + ')')) throw new Error('Invalid component selector');

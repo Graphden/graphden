@@ -164,7 +164,106 @@ function _tourPackageRequest(event) {
     version: url.searchParams.get('version') || parameters.version};
 }
 
+// A panel may contain entries from before the lesson. Only a successful
+// submission and one new matching row can identify the lesson's own entry.
+const _tourOrganizationPanels = {
+  invite: '[data-users-panel]',
+  grant: '[data-grants-panel]',
+  role: '[data-roles-panel]',
+};
+
+function _tourOrgRows(resource, root = document) {
+  const panel = root.querySelector(_tourOrganizationPanels[resource]);
+  if (!panel) return null;
+  const rows = new Map();
+  for (const row of panel.querySelectorAll(resource === 'invite' ? '[data-invite-row]' : 'tbody tr')) {
+    const id = resource === 'invite' ? row.querySelector('[name="invite-id"]')?.value
+      : row.querySelector('.grant-delete[hx-delete]')?.getAttribute('hx-delete');
+    if (id) rows.set(id, row);
+  }
+  return rows;
+}
+
+function _tourOrgRequest(event) {
+  const check = typeof _tourState !== 'undefined' && _tourState && _tourStep()?.check;
+  if (check?.kind !== 'organization-change' || !_tourPrincipalMatches(_tourState)) return;
+  const {resource, state} = check;
+  const {elt, xhr} = event.detail;
+  if (!xhr || !elt?.closest(_tourOrganizationPanels[resource])) return;
+  const rows = _tourOrgRows(resource);
+  if (!rows) return;
+  const form = elt.closest('form');
+  const get = name => form?.elements.namedItem(name)?.value?.trim() || '';
+  if (state === 'created' && check.capability) {
+    const valid = resource === 'role'
+      ? event.detail.requestConfig?.parameters?.capabilities === check.capability
+      : get('capability') === check.capability && !!window.gdAccount?.email
+        && get('subject').toLowerCase() === window.gdAccount.email.toLowerCase();
+    if (!valid) {
+      event.preventDefault();
+      if (typeof gdToast === 'function') gdToast('Use the account and capability shown in this exercise.');
+      return;
+    }
+  }
+  const row = elt.closest('tr');
+  const receipt = _tourState.organizationChange;
+  const removing = elt.matches('[hx-delete]') || !!get('invite-id');
+  // Never authorize an unrelated destructive operation from a guided step.
+  if (removing || get('usernames') || form?.elements.namedItem('usernames')) {
+    if (receipt?.resource !== resource || !row || rows.get(receipt.id) !== row
+        || (removing && state !== 'revoked')
+        || (!removing && (state === 'assigned' ? !window.gdAccount?.email
+          || get('usernames').toLowerCase() !== window.gdAccount.email.toLowerCase()
+          : state !== 'unassigned' || !!get('usernames')))) {
+      event.preventDefault();
+      return;
+    }
+  } else if (state !== 'created' || !form) return;
+  const values = resource === 'grant' ? [get('subject'), get('capability'), get('namespace')]
+    : [get(resource === 'role' ? 'role-name' : 'email')];
+  if (state === 'created' && values.some(value => !value)) return;
+  xhr.gdTourOrganization = {check, session: _tourState, existing: new Set(rows.keys()), values};
+}
+
+function _tourOrgResponse(xhr) {
+  const request = xhr?.gdTourOrganization;
+  if (!request || xhr.status < 200 || xhr.status >= 300 || _tourState !== request.session
+      || !_tourPrincipalMatches(_tourState) || _tourStep()?.check !== request.check) return;
+  const {resource, state} = request.check;
+  let id = _tourState.organizationChange?.id;
+  if (state === 'created') {
+    const rows = _tourOrgRows(resource, new DOMParser().parseFromString(xhr.responseText, 'text/html'));
+    if (!rows) return;
+    const matches = [...rows].filter(([key, row]) => !request.existing.has(key)
+      && request.values.every((value, i) => row.cells[i]?.textContent.trim().toLowerCase() === value.toLowerCase()));
+    if (matches.length !== 1) return;
+    id = matches[0][0];
+  }
+  if (!id) return;
+  _tourState.organizationChange = {resource, state, id};
+  _tourSaveState();
+}
+
+function _tourOrgPasses(check) {
+  const receipt = _tourState?.organizationChange;
+  if (!receipt || receipt.resource !== check.resource || !_tourPrincipalMatches(_tourState)) return false;
+  const rows = _tourOrgRows(check.resource);
+  if (!rows) return false;
+  const row = rows.get(receipt.id);
+  if (row) row.dataset.tourOwned = check.resource;
+  if (receipt.state !== check.state) return false;
+  if (check.state === 'revoked') return !row;
+  if (!row) return false;
+  const members = row.querySelector('[name="usernames"]')?.defaultValue?.trim();
+  if (check.state === 'assigned') return !!members && members.toLowerCase() === window.gdAccount?.email?.toLowerCase();
+  if (check.state === 'unassigned') return members === '';
+  return check.state === 'created';
+}
+
 if (typeof document !== 'undefined') {
+  document.addEventListener('htmx:configRequest', _tourGuardUninstall);
+  document.addEventListener('htmx:beforeRequest', _tourOrgRequest);
+  document.addEventListener('htmx:afterRequest', event => _tourOrgResponse(event.detail?.xhr));
   document.addEventListener('htmx:beforeRequest', event => {
     try {
       const command = _tourPackageRequest(event);
@@ -191,13 +290,35 @@ Object.assign(window, {gdTourBeginEntityCreation, gdTourRecordEntityCreation,
 // Checks read the persisted exact receipts. Installed state is refreshed from
 // the branch-scoped API; a typed version input or an earlier success is not a pin.
 let _tourPinCheck = null;
-function _tourPackagePinPasses(check) {
-  const entry = _tourState?.created?.find(row => row.type === 'package-install'
+function _tourInstalledEntry(check) {
+  return _tourState?.created?.find(row => row.type === 'package-install'
     && row.name === check.name && row.version === check.version && row.receipt === 'created'
     && row['branch-name'] === _tourSessionBranch());
+}
+
+// Bind a guided uninstall to the pin produced by this session, even if a
+// concurrent update replaces it between rendering the panel and clicking.
+function _tourGuardUninstall(event) {
+  const request = event.detail;
+  if (request?.verb !== 'delete' || typeof _tourState === 'undefined' || !_tourState) return;
+  const check = _tourStep()?.check;
+  if (check?.kind !== 'package-pin' || !check['absent?']) return;
+  const url = new URL(request.path, location.href);
+  if (url.pathname !== API.api_packages_uninstall) return;
+  const entry = _tourInstalledEntry(check);
+  if (!entry?.id || !_tourPrincipalMatches(_tourState) || url.searchParams.get('name') !== entry.name) {
+    event.preventDefault();
+    return;
+  }
+  url.searchParams.set('expected-id', entry.id);
+  request.path = url.pathname + url.search;
+}
+
+function _tourPackagePinPasses(check) {
+  const entry = _tourInstalledEntry(check);
   if (!entry || !_tourPrincipalMatches(_tourState)) return false;
   const key = JSON.stringify([_tourState.lessonId, _tourState.step, entry.id, entry.version,
-    entry['branch-id'], _tourState.principal]);
+    entry['branch-id'], _tourState.principal, !!check['absent?']]);
   if (_tourPinCheck?.key === key && Date.now() - _tourPinCheck.at < 1000) return _tourPinCheck.allowed;
   if (_tourPinCheck?.key === key && _tourPinCheck.pending) return false;
   const snapshot = {_state: _tourState, key, at: Date.now(), pending: true, allowed: false};
@@ -208,7 +329,12 @@ function _tourPackagePinPasses(check) {
       const rows = await response.json();
       if (_tourPinCheck !== snapshot || _tourState !== snapshot._state || !_tourPrincipalMatches(_tourState)
           || _tourSessionBranch() !== entry['branch-name']) return;
-      snapshot.allowed = Array.isArray(rows) && rows.some(row => row.id === entry.id
+      if (!Array.isArray(rows)) return;
+      if (check['absent?']) {
+        snapshot.allowed = rows.every(row => row.id !== entry.id && row['package-name'] !== entry.name);
+        return;
+      }
+      snapshot.allowed = rows.some(row => row.id === entry.id
         && row['branch-id'] === entry['branch-id'] && row['package-name'] === entry.name && row.version === entry.version);
     }).catch(() => { snapshot.allowed = false; })
     .finally(() => { snapshot.pending = false; snapshot.at = Date.now(); });

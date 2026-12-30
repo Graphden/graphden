@@ -261,14 +261,15 @@ Two consequences:
 > (no sign-up), or pick “Interactive tutorial” in the editor's
 > account menu.
 
-1. On `:str-len`, run with `:string = "hello"` (no persist).
-   See the result; the runs list under the form does not change.
-2. Run again with `:string = "world"` (also no persist).
-3. Tick `Save to history`. Run with `:string = "graphden"`.
-4. Refresh the page. The first two runs left no trace; the third
-   (persisted) is in the list.
-5. Click `Repeat` on the persisted row — the form pre-fills,
-   you run again, get the same result.
+1. Run `core.strings/str-len` with `hello` in `string`. Leave
+   **Save to history** unchecked. Check for `5`. The runs list stays
+   unchanged.
+2. Open **Run options**, check **Save to history**, replace `hello`
+   with `graphden` and run again. Check for `8`.
+3. Find the saved execution in the Runs tab and expand it.
+   **Repeat** fills the form with the saved input.
+4. After the tour, reload the page and reopen the same function on
+   the same branch to check which execution was saved.
 
 ## Tracing an execution
 

@@ -96,7 +96,13 @@ must be accessible and compatible with the receiving field.
 ## Try it
 
 [Open the demo with lesson 05 selected](https://app.graphden.dev/?demo=1&tutorial=05).
-On a writable branch, try the two MCP declarations above.
+In the editor, run `core.strings/str-upper` with `Ada`. Extend it as
+`tutorial-greeting` and bind `hello` to `string`. Running the child
+now gives `HELLO` without any input. Extend the original parent again
+as `tutorial-renamed`. Under **Remaining inputs**, rename `string` to
+`payload`. Run with `Grace` in that field to get `GRACE`.
+
+For a second exercise on a writable branch, try the two MCP declarations above.
 
 1. Run `shout` with `{:string "Ada"}`. Expect `"ADA"`.
 2. Read `shout-length` with `describe-fn`. Supply `Ada` at the reported

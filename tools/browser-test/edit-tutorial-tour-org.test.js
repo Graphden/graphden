@@ -102,18 +102,13 @@ function skip(reason) {
 // Fill a panel form by field name and submit it — the panels are htmx, so the
 // swap that follows is what the lesson's check watches for.
 async function submitPanelForm(page, formSelector, fields) {
-  await page.waitForSelector(formSelector, {timeout: 30000});
-  await page.evaluate(({sel, vals}) => {
-    const form = document.querySelector(sel);
-    for (const [name, value] of Object.entries(vals)) {
-      const el = form.querySelector('[name="' + name + '"]');
-      if (!el) throw new Error('no field ' + name + ' in ' + sel);
-      el.value = value;
-      el.dispatchEvent(new Event('input', {bubbles: true}));
-      el.dispatchEvent(new Event('change', {bubbles: true}));
-    }
-    form.querySelector('button[type="submit"]').click();
-  }, {sel: formSelector, vals: fields});
+  const form = page.locator(formSelector);
+  for (const [name, value] of Object.entries(fields)) {
+    const field = form.locator('[name="' + name + '"]');
+    if (await field.evaluate(el => el.tagName === 'SELECT')) await field.selectOption(value);
+    else await field.fill(value);
+  }
+  await form.locator('button[type="submit"]').click();
 }
 
 
@@ -185,19 +180,9 @@ async function lesson16(page) {
   assert(await clickTourButton(page, 'Next'), 'lesson 27 link-invite Next');
 
   await waitTourTitle(page, 'Take it back', 30000);
-  // The step's check wants NO invite rows left — a crashed earlier run may
-  // have left its own, so revoke ours first, then any stragglers.
-  for (let i = 0; i < 10; i++) {
-    const clicked = await page.evaluate((email) => {
-      const rows = Array.from(document.querySelectorAll('[data-users-panel] [data-invite-row]'));
-      const row = rows.find((r) => r.textContent.includes(email)) || rows[0];
-      if (!row) return false;
-      row.querySelector('.grant-delete').click();
-      return true;
-    }, INVITEE);
-    if (!clicked) break;
-    await page.waitForTimeout(2500);
-  }
+  const owned = page.locator('[data-users-panel] [data-tour-owned="invite"]');
+  assert((await owned.innerText()).includes(INVITEE), 'only this invite is highlighted');
+  await owned.locator('.grant-delete').click();
   await waitTourTitle(page, "That's membership", 60000);
   await finishTour(page, 'lesson 27');
   console.log('  lesson 27: walked — invited, read the row, revoked');
@@ -213,31 +198,24 @@ async function lesson17(page) {
   await openOperateSection(page, 'grants');
   await waitTourTitle(page, 'Grant a namespace', 60000);
 
-  // The lesson's remaining steps are manual, but a guard that only clicks
-  // Next verifies nothing about the panel it is teaching. Write the grant,
-  // read it back, revoke it.
   await submitPanelForm(page, '[data-grants-panel] form[hx-post="/api/grants"]',
                         {subject: EMAIL, capability: 'read', namespace: GRANT_NS});
   await page.waitForFunction((ns) => {
     return Array.from(document.querySelectorAll('[data-grants-panel] tbody tr'))
       .some((tr) => tr.textContent.includes(ns));
   }, GRANT_NS, {timeout: 30000, polling: 300});
-  assert(await clickTourButton(page, 'Next'), 'lesson 28 granted Next');
 
   await waitTourTitle(page, 'Read the row you just wrote', 30000);
   assert(await clickTourButton(page, 'Next'), 'lesson 28 read-row Next');
 
   await waitTourTitle(page, 'Revoke it', 30000);
-  await page.evaluate((ns) => {
-    const row = Array.from(document.querySelectorAll('[data-grants-panel] tbody tr'))
-      .find((tr) => tr.textContent.includes(ns));
-    row.querySelector('.grant-delete').click();
-  }, GRANT_NS);
+  const grant = page.locator('[data-grants-panel] [data-tour-owned="grant"]');
+  assert((await grant.innerText()).includes(GRANT_NS), 'only this grant is highlighted');
+  await grant.locator('.grant-delete').click();
   await page.waitForFunction((ns) => {
     return !Array.from(document.querySelectorAll('[data-grants-panel] tbody tr'))
       .some((tr) => tr.textContent.includes(ns));
   }, GRANT_NS, {timeout: 30000, polling: 300});
-  assert(await clickTourButton(page, 'Next'), 'lesson 28 revoked Next');
 
   await waitTourTitle(page, "That's authorization", 30000);
   await finishTour(page, 'lesson 28');
@@ -320,20 +298,11 @@ async function lesson31(page) {
   await openOperateSection(page, 'roles');
   await waitTourTitle(page, 'Create one', 60000);
 
-  // The capabilities field is a hidden comma-joined input that the panel's
-  // own JS fills from the checkboxes — tick the box, then submit, so the
-  // form goes out the way a reader's would.
-  await page.waitForSelector('[data-roles-panel] form', {timeout: 30000});
-  await page.evaluate((role) => {
-    const panel = document.querySelector('[data-roles-panel]');
-    const form = Array.from(panel.querySelectorAll('form'))
-      .find((f) => f.querySelector('[name="role-name"]'));
-    form.querySelector('[name="role-name"]').value = role;
-    const cb = Array.from(form.querySelectorAll('.role-cap-cb'))
-      .find((c) => c.value === 'manage-users');
-    if (cb && !cb.checked) cb.click();
-    form.querySelector('button[type="submit"]').click();
-  }, ROLE_NAME);
+  // The panel serializes the checkbox selection during htmx:configRequest.
+  const create = page.locator('[data-roles-panel] form:has([name="role-name"])');
+  await create.locator('[name="role-name"]').fill(ROLE_NAME);
+  await create.locator('.role-cap-cb[value="manage-users"]').check();
+  await create.locator('button[type="submit"]').click();
   await page.waitForFunction((role) => {
     const panel = document.querySelector('[data-roles-panel]');
     return panel && panel.textContent.includes(role);
@@ -346,7 +315,6 @@ async function lesson31(page) {
   }, ROLE_NAME);
   assert(row && /manage-users/.test(row),
          'the role row carries the capability that was ticked (got: ' + row + ')');
-  assert(await clickTourButton(page, 'Next'), 'lesson 29 created Next');
 
   await waitTourTitle(page, 'Give it a member', 30000);
   // Membership is a SET: submitting the field replaces the whole list. Put
@@ -358,45 +326,16 @@ async function lesson31(page) {
     window.__gdSwaps = 0;
     document.body.addEventListener('htmx:afterSettle', () => { window.__gdSwaps += 1; });
   });
-  await page.evaluate(({role, email}) => {
-    const tr = Array.from(document.querySelectorAll('[data-roles-panel] tbody tr'))
-      .find((r) => r.textContent.includes(role));
-    const form = tr.querySelector('form[hx-post*="/members"]');
-    const input = form.querySelector('[name="usernames"]');
-    input.value = email;
-    form.querySelector('button[type="submit"]').click();
-  }, {role: ROLE_NAME, email: EMAIL});
-  await page.waitForFunction(() => window.__gdSwaps >= 1, null, {timeout: 30000, polling: 100});
-  // Names are account emails since the 2026-09-09 roles fix: the swapped
-  // row carries the owner.
-  const memberCell = await page.evaluate((role) => {
-    const tr = Array.from(document.querySelectorAll('[data-roles-panel] tbody tr'))
-      .find((r) => r.textContent.includes(role));
-    return tr ? tr.querySelector('[name="usernames"]')?.value : null;
-  }, ROLE_NAME);
-  assert(memberCell && memberCell.includes(EMAIL),
-         'the role lists the owner by email (got: ' + memberCell + ')');
-  assert(await clickTourAdvance(page, 'Next'), 'lesson 29 member Next');
-
-  await waitTourTitle(page, 'What they can do now', 30000);
-  assert(await clickTourButton(page, 'Next'), 'lesson 29 effect Next');
-  await waitTourTitle(page, 'What a role is NOT', 30000);
-  assert(await clickTourButton(page, 'Next'), 'lesson 29 not-a-grant Next');
-
-  await waitTourTitle(page, 'Take it back', 30000);
-  const del = await page.evaluate((role) => {
-    const tr = Array.from(document.querySelectorAll('[data-roles-panel] tbody tr'))
-      .find((r) => r.textContent.includes(role));
-    const b = tr && tr.querySelector('.grant-delete');
-    if (!b) return {row: !!tr, btn: false};
-    b.click();
-    return {row: true, btn: true, hx: b.getAttribute('hx-delete'), cls: b.className};
-  }, ROLE_NAME);
-  assert(del.btn, 'the role row still has its × (got ' + JSON.stringify(del) + ')');
+  assert((await ownRole.innerText()).includes(ROLE_NAME), 'only this role is highlighted');
+  await ownRole.locator('[name="usernames"]').fill('');
+  await ownRole.locator('form button[type="submit"]').click();
+  await waitTourTitle(page, 'Delete the empty role', 30000);
+  await ownRole.locator('.grant-delete').click();
   await page.waitForFunction((role) => {
     const panel = document.querySelector('[data-roles-panel]');
     return panel && !panel.textContent.includes(role);
   }, ROLE_NAME, {timeout: 30000, polling: 300});
+  await waitTourTitle(page, "That's roles", 30000);
   await finishTour(page, 'lesson 29');
   console.log('  lesson 29: walked — created a role, set its members, deleted it');
 }

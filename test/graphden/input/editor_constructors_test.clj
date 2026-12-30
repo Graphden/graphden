@@ -320,7 +320,7 @@
         owners {owner {:id owner :input-type-fn-id input}}
         slots (sort [(random-uuid) (random-uuid)])
         claims (mapv (fn [id] {:id (ids/binding-id owner id) :fn-id owner :slot-id id :value-present true}) slots)
-        external (set (map #(vector owner %) slots))
+        external (set (for [slot slots] [owner slot]))
         links #(vec (captures/links owners {:binding %} external))
         stored (links claims)
         edges (mapv #(assoc % :expression-kind "value" :target-path [(:slot-id %)]) claims)

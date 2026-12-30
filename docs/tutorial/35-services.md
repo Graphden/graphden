@@ -23,10 +23,9 @@ domain, so you choose no port and install no certificate for the lesson.
 
 ## Try it: publish, request, stop
 
-1. Use a response handler you own. For this exercise, the graph
-   `tutorial-http-answer` should inherit the status and `text/plain` header
-   from `web.response/text-ok-response`. If the installed composition is
-   read-only, use a prepared lesson child in your branch.
+1. Find `web.response/text-ok-response` in the Explorer. On its card choose
+   **⋯ → Extend**, enter `tutorial-http-answer` and click **Save**.
+   Your child inherits the status and the `text/plain` header.
 2. On that child, locate `body` under **Remaining inputs**. Choose **Bind**,
    enter `hello HTTP` and confirm **Bind**. If the child already supplies
    this field, use **Edit** beside its path under **Bound inputs**.

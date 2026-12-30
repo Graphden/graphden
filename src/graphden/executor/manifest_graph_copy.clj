@@ -63,7 +63,7 @@
         (assoc :identity-target-ids (set (values/thaw (.-targets copy)))))))
 
 
-^{:splint/disable [#_{:clj-kondo/ignore [:unresolved-namespace]} lint/prefer-method-values]}
+^{:splint/disable [lint/prefer-method-values]}
 (defn charge-bytes
   [^Copy copy]
   (.-charge copy))

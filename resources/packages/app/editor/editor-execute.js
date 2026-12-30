@@ -133,7 +133,7 @@ function markSuccessfulRun(host, fnId) {
   // Copy only the text already rendered in this result. Never read a
   // response payload, execution history, or another pane's current value.
   const scalar = host.querySelector?.('.execute-result-scalar');
-  if (!scalar || !scalar.textContent) return;
+  if (!scalar?.textContent) return;
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'execute-copy-result';

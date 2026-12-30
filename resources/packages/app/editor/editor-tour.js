@@ -385,6 +385,10 @@ function _tourAdvance(skipped) {
   const lesson = _tourLesson();
   const step = _tourStep();
   if (!lesson || !step) return;
+  if (!skipped && step.check?.['capture-uuid'] && !_tourCaptureUuid(step.check)) {
+    if (typeof gdToast === 'function') gdToast('Run the selected function and copy the new UUID first.');
+    return;
+  }
   if (step.creates && !skipped) {
     const dup = _tourState.created.some(
       (c) => c.type === step.creates.type && c.name === step.creates.name);

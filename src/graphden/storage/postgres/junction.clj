@@ -91,23 +91,29 @@
                                                               :where [:= :owner_id owner-id]}) {}))))
 
 
-(defn read-junction-owners
-  "Reverse junction lookup: returns vector of owner-ids whose junction
-   row has `target-id`. Hits the `idx_<jt>_target` index installed by
-   `create-junction-table!` — O(log n) on the target column.
-
-   Used by reverse-dependency checks (e.g. \"which fns name this fn
-   as a parent?\") that previously had to full-scan the owner table."
-  [ds entity-name field-name target-id]
-  (let [jt (ddl/junction-table-name entity-name field-name)]
+(defn read-junction-owners-batch
+  "Read distinct owners via the target index, once per statement-sized
+   group. A shared descendant can occur in more than one group."
+  [ds entity-name field-name target-ids]
+  (let [jt (ddl/junction-table-name entity-name field-name)
+        fetch (fn [targets]
+                (util/exec-read! ds
+                                 {:select-distinct [:owner_id]
+                                  :from [(keyword jt)]
+                                  :where (if (next targets)
+                                           [:in :target_id (vec targets)]
+                                           [:= :target_id (first targets)])}
+                                 {:quoted true}))]
     (util/with-sql-error-handling "Database error" :read-junction-owners
-                                  {:entity-name entity-name :field-name field-name :target-id target-id}
-                                  (let [rows (util/exec-read! ds
-                                                              {:select-distinct [:owner_id]
-                                                               :from [(keyword jt)]
-                                                               :where [:= :target_id target-id]}
-                                                              {:quoted true})]
-                                    (mapv :owner_id rows)))))
+                                  {:entity-name entity-name :field-name field-name}
+                                  (into [] (comp (mapcat fetch) (map :owner_id) (distinct))
+                                        (partition-all util/*max-statement-params* target-ids)))))
+
+
+(defn read-junction-owners
+  "Reverse junction lookup for a single target."
+  [ds entity-name field-name target-id]
+  (read-junction-owners-batch ds entity-name field-name [target-id]))
 
 
 (defn read-junction-rows-batch

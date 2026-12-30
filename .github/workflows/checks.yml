@@ -59,9 +59,9 @@ jobs:
       # while every local/gate run (the pinned alias) stayed green
       # (2026-07-24: new :constant-condition linter did exactly that).
       # Bump BOTH together.
-      - uses: DeLaGuardo/setup-clojure@13.7.0
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          clj-kondo: '2026.10.26'
+          clj-kondo: '2026.12.07'
           bb: '1.13.226'
 
       # Delegate: the path set lives ONCE, in bb.edn's `all-paths`. When this
@@ -84,9 +84,9 @@ jobs:
           distribution: 'temurin'
           java-version: ${{ env.JAVA_VERSION }}
 
-      - uses: DeLaGuardo/setup-clojure@13.7.0
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.7.1681'
+          cli: '1.12.8.1691'
           bb: '1.13.226'
 
       - uses: actions/cache@v6
@@ -108,7 +108,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: DeLaGuardo/setup-clojure@13.7.0
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
           bb: '1.13.226'
 
@@ -128,9 +128,9 @@ jobs:
           distribution: 'temurin'
           java-version: ${{ env.JAVA_VERSION }}
 
-      - uses: DeLaGuardo/setup-clojure@13.7.0
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.7.1681'
+          cli: '1.12.8.1691'
           bb: '1.13.226'
 
       - uses: actions/cache@v6
@@ -191,9 +191,9 @@ jobs:
           distribution: 'temurin'
           java-version: ${{ env.JAVA_VERSION }}
 
-      - uses: DeLaGuardo/setup-clojure@13.7.0
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.7.1681'
+          cli: '1.12.8.1691'
           bb: '1.13.226'
 
       - uses: actions/cache@v6
@@ -276,9 +276,9 @@ jobs:
           distribution: 'temurin'
           java-version: ${{ env.JAVA_VERSION }}
 
-      - uses: DeLaGuardo/setup-clojure@13.7.0
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.7.1681'
+          cli: '1.12.8.1691'
           bb: '1.13.226'
 
       - uses: actions/cache@v6
@@ -320,9 +320,9 @@ jobs:
           distribution: 'temurin'
           java-version: ${{ env.JAVA_VERSION }}
 
-      - uses: DeLaGuardo/setup-clojure@13.7.0
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.7.1681'
+          cli: '1.12.8.1691'
           bb: '1.13.226'
 
       - uses: actions/cache@v6
@@ -372,9 +372,9 @@ jobs:
           distribution: 'temurin'
           java-version: ${{ env.JAVA_VERSION }}
 
-      - uses: DeLaGuardo/setup-clojure@13.7.0
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.7.1681'
+          cli: '1.12.8.1691'
           bb: '1.13.226'
 
       - uses: actions/cache@v6
@@ -414,9 +414,9 @@ jobs:
           distribution: 'temurin'
           java-version: ${{ env.JAVA_VERSION }}
 
-      - uses: DeLaGuardo/setup-clojure@13.7.0
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.7.1681'
+          cli: '1.12.8.1691'
           bb: '1.13.226'
 
       - uses: actions/cache@v6
@@ -440,7 +440,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install npm devDeps
@@ -458,7 +458,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - run: npm ci
@@ -491,9 +491,9 @@ jobs:
           distribution: 'temurin'
           java-version: ${{ env.JAVA_VERSION }}
 
-      - uses: DeLaGuardo/setup-clojure@13.7.0
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.7.1681'
+          cli: '1.12.8.1691'
           bb: '1.13.226'
 
       - uses: actions/cache@v6
@@ -529,9 +529,9 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
 
-      - uses: DeLaGuardo/setup-clojure@13.7.0
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
           bb: '1.13.226'
 
@@ -565,7 +565,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: DeLaGuardo/setup-clojure@13.7.0
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
           bb: '1.13.226'
 
@@ -629,7 +629,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - run: npm ci
@@ -722,10 +722,10 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
-      - uses: DeLaGuardo/setup-clojure@13.7.0
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
           bb: '1.13.226'
 
@@ -755,7 +755,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - run: npm ci

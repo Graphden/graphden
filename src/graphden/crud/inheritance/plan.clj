@@ -287,14 +287,14 @@
 (defn build
   "Build a transient plan from current decorated reads. Readable source/target
    descriptors survive writable and unsupported-source refusals."
-  [ctx storage requested]
+  [ctx storage view requested]
   (let [target (snap/required-fn storage (or (:target-fn-id requested) (:owner-fn-id requested)))
         source-id (or (:source-fn-id requested) (first (:parent-ids target)))
         source (when source-id (snap/required-fn storage source-id))
         ;; Namespace mismatch is a readable refusal, so normalize only after
         ;; assembling the descriptors that the source-navigation action uses.
         command (normalized-command (dissoc requested :namespace-id) target)
-        descriptors (snap/descriptors storage (remove nil? [source target]))
+        descriptors (snap/descriptors view (remove nil? [source target]))
         model (cond-> {:ok true :request command :target (get descriptors (:id target))}
                 source (assoc :source (get descriptors source-id))
                 (= "variation" (:action command))
@@ -309,7 +309,7 @@
             _ (validate-plan! ctx plan)
             before-slots (if (:initial-input plan) [] (check/effective-slots (:before plan) (:id target)))
             after-slots (check/effective-slots (:after plan) (:id target))]
-        (assoc plan :model (assoc model :allowed true :expected-state (snap/fingerprint storage command (:rows plan))
+        (assoc plan :model (assoc model :allowed true
                                   :effective-slots after-slots
                                   :slot-impact (slot-impact before-slots after-slots)
                                   :orphan-binding-ids (mapv :id (:orphans plan)))))

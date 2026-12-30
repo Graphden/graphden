@@ -675,9 +675,8 @@
 
 
 (defn- live-ref-many-owners
-  "Owners of `target-id` through the `field-name` junction, filtered to
-   the ones still ALIVE on this branch."
-  [base-storage branch-id entity-name field-name target-id]
+  "Owners of any requested target, filtered to the ones still alive on this branch."
+  [base-storage branch-id entity-name field-name target-ids]
   ;; Junction tables are NOT versioned (the model versions :parent-ids only via
   ;; fn re-creation, not a separate junction-version table), so the base query
   ;; has to answer from the junction rows — and those name every owner that
@@ -700,8 +699,7 @@
   ;; The junction is the right place to ask WHO pointed here. It is not the
   ;; place to ask WHO STILL EXISTS. Resolve the owners against this branch and
   ;; keep the living.
-  (let [owner-ids (sp/query-ref-many-owners base-storage entity-name
-                                            field-name target-id)]
+  (let [owner-ids (sp/query-ref-many-owners-batch base-storage entity-name field-name target-ids)]
     (if (or (empty? owner-ids) (not (res/versioned-entity? entity-name)))
       owner-ids
       (let [identity-records (vals (sp/read-entities base-storage entity-name
@@ -1063,7 +1061,14 @@
 
   (query-ref-many-owners
     [_ entity-name field-name target-id]
-    (live-ref-many-owners base-storage branch-id entity-name field-name target-id))
+    (live-ref-many-owners base-storage branch-id entity-name field-name [target-id]))
+
+
+  sp/StorageRefManyOwners
+
+  (read-ref-many-owners
+    [_ entity-name field-name target-ids]
+    (live-ref-many-owners base-storage branch-id entity-name field-name target-ids))
 
 
   sp/GraphConstraints

@@ -410,7 +410,7 @@ function openChildCreateMenu(anchorEl, parentNsId, parentNsPath) {
       e.preventDefault();
       const i = items.indexOf(document.activeElement);
       const n = items.length;
-      focusSafely(items[((i < 0 ? 0 : i) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n]);
+      focusSafely(items[(Math.max(i, 0) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n]);
     }
   });
   setTimeout(() => { if (items[0] && activeChildMenu === menu) focusSafely(items[0]); }, 0);

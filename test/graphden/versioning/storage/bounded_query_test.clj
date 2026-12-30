@@ -39,8 +39,8 @@
 
 
 (defn- input-fields!
-  [storage count]
-  (mapv #(setup/create-slot! storage (str "field-" %) :int) (range count)))
+  [storage field-count]
+  (mapv #(setup/create-slot! storage (str "field-" %) :int) (range field-count)))
 
 
 (deftest bounded-function-name-query-resolves-branch-names-before-selection
@@ -155,7 +155,7 @@
         field (setup/create-slot! storage "value" :int)
         owners (mapv #(input-owner! storage (str "batch-owner-" %) [field]) (range 64))
         rows (mapv #(hash-map :id (random-uuid) :fn-id (:id %) :scope-path [] :target-path [(:id field)]
-                               :expression-kind "value" :value-present true :value 1) owners)
+                              :expression-kind "value" :value-present true :value 1) owners)
         _ (access/with-binding-creates (vs/current-branch-id storage) rows
                                        #(sp/create-entities storage :input-binding rows))
         query (fn [ids]
@@ -183,9 +183,9 @@
         type (sp/create-entity storage :fn {:name "closure-shared" :parent-ids []})
         owners (reduce (fn [rows position]
                          (conj rows (setup/create-derived! storage
-                                                          {:id (random-uuid)
-                                                           :name (str "closure-depth-" position)
-                                                           :parent-ids [(or (:id (peek rows)) (:id type))]})))
+                                                           {:id (random-uuid)
+                                                            :name (str "closure-depth-" position)
+                                                            :parent-ids [(or (:id (peek rows)) (:id type))]})))
                        [] (range 12))
         inputs (mapv (fn [{:keys [id name]}]
                        (let [slot (sp/create-entity storage :slot {:name name :type-fn-id (:id type)})]
@@ -200,8 +200,8 @@
                                          resolution/*merges-memo* (atom {})
                                          resolution/*graph-load-memo* (atom {})]
                                  (view/collect storage (:id root) (fn [row]
-                                                                   (swap! authorized conj (:id row))
-                                                                   nil)))]
+                                                                    (swap! authorized conj (:id row))
+                                                                    nil)))]
                     {:bindings (set (keys (:bindings result)))
                      :authorized @authorized
                      :queries (count @calls)}))

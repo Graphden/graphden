@@ -440,10 +440,11 @@
     (let [ids (try
                 (let [ids (hinted-ids graph-hint roots mode)]
                   (when (every? uuid? ids) ids))
-                (catch InterruptedException error (throw error))
                 ;; A hint is not an execution authority. Malformed/unavailable
                 ;; advisory indexes retain ordinary fresh collection.
-                (catch Exception _ nil))
+                (catch Exception error
+                  (when (instance? InterruptedException error) (throw error))
+                  nil))
           rows (when (seq ids) (vec (read-rows storage :fn ids)))
           cache (when (= ids (set (map :id rows)))
                   {:storage storage :rows {:fn (into {} (map (juxt :id identity)) rows)}})]

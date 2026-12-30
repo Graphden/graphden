@@ -153,12 +153,12 @@ function openFnPicker(opts) {
   function buildCandidates() {
     if (fixedCandidates) return fixedCandidates.filter(c => c.id && !excludeSet.has(c.id));
     const local = (graphData.fns || [])
-      .filter(f => f?.name && !excludeSet.has(f.id))
+      .filter(f => f?.name && !f['anonymous-hash'] && !excludeSet.has(f.id))
       .map(toCandidate);
     const have = new Set(local.map(c => c.qualified));
     const extra = [];
     for (const [qualified, c] of serverRows) {
-      if (have.has(qualified) || !c?.name || c.name.startsWith('_anon-')) continue;
+      if (have.has(qualified) || !c?.name || c['anonymous-hash']) continue;
       extra.push({
         id: null,                       // resolved by name on pick
         name: c.name,
@@ -199,7 +199,7 @@ function openFnPicker(opts) {
     if (!data?.ok || !Array.isArray(data.candidates)) { giveUp(); return; }
     if (fnPickerEl !== el) return;   // closed while the fetch was in flight
     for (const c of data.candidates) {
-      if (!c?.name || c.name.startsWith('_anon-')) continue;
+      if (!c?.name || c['anonymous-hash']) continue;
       const qualified = c.ns ? (c.ns + '.' + c.name) : c.name;
       serverCompat.add(qualified);
       serverRows.set(qualified, c);

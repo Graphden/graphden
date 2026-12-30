@@ -582,9 +582,14 @@
   [{:keys [stock-application-source] :as ctx} handler router-options]
   (let [compile-entry (fn [storage authorize!]
                         (prepare-application-in-snapshot ctx storage authorize! handler router-options))
-        build (if (and stock-application-source (nil? router-options))
+        build (cond
+                (and stock-application-source (nil? router-options))
                 (stock-source/with-shared-application-snapshot ctx stock-application-source compile-entry)
-                (stock-source/with-snapshot ctx compile-entry))]
+
+                (:stock-source ctx)
+                (stock-source/with-snapshot ctx #(view/with-application-reads %1 %2 compile-entry))
+
+                :else (stock-source/with-snapshot ctx compile-entry))]
     (build)))
 
 

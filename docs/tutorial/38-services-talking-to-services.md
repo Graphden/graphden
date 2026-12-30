@@ -11,10 +11,11 @@ users can take this lesson; it creates no persistent service or listener port.
 1. Start with a response you own as in lesson 35. For this exercise use
    `tutorial-contract-answer` with `body` bound to `hello`. Choose
    **⋯ → HTTP → Publish for 30 minutes**.
-2. Open a prepared child of `service-endpoint` named `tutorial-http-address`.
-   Inspect its remaining input for the `service` field. Bind the identity
-   of `tutorial-contract-answer` at each required occurrence. This stores
-   the handler UUID without executing it.
+2. In `web.service`, find `_temporary-service-endpoint` including the
+   leading underscore. Choose **⋯ → Extend**, enter `tutorial-http-address`
+   and **Save**. On the new graph open **Remaining inputs**. Click **Bind**
+   beside `service`, then **Choose function**. Select `tutorial-contract-answer`
+   and confirm **Bind**. This stores the handler UUID without calling it.
 3. **Run** the address function and confirm the database effect if requested.
    Read its result: `host`, `port`, and `url`. Keep the whole URL, including any
    publication path. On a deployment behind TLS this is an HTTPS URL.

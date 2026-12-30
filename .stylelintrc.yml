@@ -68,7 +68,6 @@ rules:
   # (`.a { x: 1; y: 2; }`) — ~580 rules and ~320 declaration blocks would
   # have to be re-wrapped, and the compact form is the file's house style.
   rule-empty-line-before: null
-  declaration-block-single-line-max-declarations: null
 
   # why: same house style — a `/* … */` section marker sits directly on top
   # of the rule it labels (~180 sites); a forced blank line separates them.

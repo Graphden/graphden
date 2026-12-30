@@ -85,8 +85,8 @@
       (when-not (sequential? value) (mismatch! :type-mismatch))
       (let [seen (java.util.IdentityHashMap.)]
         (mapv (fn [item]
-                (or (.get seen item)
+                (or (java.util.IdentityHashMap/.get seen item)
                     (let [checked (guard item)]
-                      (.put seen item checked)
+                      (java.util.IdentityHashMap/.put seen item checked)
                       checked)))
               value)))))

@@ -68,6 +68,14 @@ rules on the parent too.
 ## Try it
 
 [Open the demo with lesson 07 selected](https://app.graphden.dev/?demo=1&tutorial=07).
+Extend `core.strings/subs` as `tutorial-cut`. Bind `graphden` to
+`string` and `5` to `start`. Leave `end` empty at Run and check for
+`den`. Under **Structured inputs**, open **Constraints** beside `end`,
+check **Require this input** and save. Run with `7` as the end index
+to get `de`. The end index is exclusive. Reopen the constraints,
+keep the requirement, check **Seal against descendants** and save.
+The caller still supplies the end index.
+
 If your editor offers the structured lessons, try these two exercises
 on separate scratch branches.
 

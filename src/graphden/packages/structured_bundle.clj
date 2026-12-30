@@ -524,18 +524,26 @@
         branch (vs/current-branch-id storage)
         pending (volatile! [])]
     (when-not (and (uuid? namespace-id) branch (vs/versioned-storage? storage)) (reject! :unsupported-relocation))
-    (doseq [definition definitions
-            :let [{:keys [id] :as child} (child-row namespace-id definition)]
-            :when (not (sp/read-entity storage :fn id))]
-      (authorized-child-write!
-        storage child
-        (fn []
-          (if (sp/read-entity (vs/unwrap storage) :fn id)
-            (if (authority/operations (vs/unwrap storage))
-              (revive-child! storage id)
-              (vswap! pending conj id))
-            (do (sp/create-entity storage :fn child)
-                (doseq [row (:bindings definition)] (create-binding! storage row)))))))
+    (when-not (= (count ids) (count (set ids))) (reject! :owner-conflict))
+    (let [visible (sp/read-entities storage :fn ids)
+          missing (filterv #(not (contains? visible %)) ids)
+          base (vs/unwrap storage)
+          ;; Scoped stores must check hidden rows inside the authorization
+          ;; for that particular child. Only unscoped reads can be shared.
+          scoped? (and (seq missing) (authority/operations base))
+          existing (when (and (seq missing) (not scoped?))
+                     (sp/read-entities base :fn missing))]
+      (doseq [definition definitions
+              :let [{:keys [id] :as child} (child-row namespace-id definition)]
+              :when (not (contains? visible id))]
+        (authorized-child-write!
+          storage child
+          (fn []
+            (cond
+              (contains? existing id) (vswap! pending conj id)
+              (and scoped? (sp/read-entity base :fn id)) (revive-child! storage id)
+              :else (do (sp/create-entity storage :fn child)
+                        (doseq [row (:bindings definition)] (create-binding! storage row))))))))
     (when (seq @pending)
       (binding [vs/*enforce-require-merge?* true]
         (try
@@ -1106,7 +1114,7 @@
                          (and name (seq parent-ids) (contains? (:fns catalog) (first parent-ids))
                               (= id (ids/fn-id (paths namespace-id) (keyword name))))))
         sources (cond
-                  (not (some installed? rows)) definitions
+                  (not-any? installed? rows) definitions
                   (:graph-fingerprint catalog) (export-installed ctx catalog definitions fn-rows paths)
                   :else (export-stock-definitions ctx definitions fn-rows paths))
         encoded (export-compositions ctx catalog sources rows paths selected)]

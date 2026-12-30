@@ -70,6 +70,13 @@ field can keep its name. See [Lesson 08](08-types.md) for refinements.
 ## Try it
 
 [Open the demo with lesson 04 selected](https://app.graphden.dev/?demo=1&tutorial=04).
+The guided exercise uses two children of `core.strings/str-upper`.
+Extend it as `tutorial-a`, bind `alpha` to `string` and run to get `ALPHA`.
+Return to the parent and extend it again as `tutorial-b`. Bind `beta`
+and check for `BETA`. Edit that binding to `gamma`, run to get `GAMMA`,
+then remove the binding on `tutorial-b`. Run `tutorial-a` again. Its
+own binding still produces `ALPHA`.
+
 For an exercise with nested inputs, use the template from
 [Lesson 43](43-structured-input.md) if it is installed.
 

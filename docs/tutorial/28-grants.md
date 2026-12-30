@@ -146,6 +146,15 @@ row is a **role** — the next lesson, [Lesson 29](29-roles.md).
 
 ## Try it
 
+Use a separate training organization you own. Grants apply across
+branches. For the guided exercise, give your own sign-in email `read` on
+an unused namespace such as `tutorial-grant`. Match the email, capability
+and namespace on the new row before revoking just that grant.
+
+The independent exercise below uses a second test account you control
+called Carol. Use that account’s email wherever the example says `carol`.
+Keep real accounts and data out of this organization.
+
 (An org owner — or a `manage-grants` holder — on a tenancy-addon
 instance.)
 

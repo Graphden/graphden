@@ -81,7 +81,7 @@
     (is (nil? (resolve-call (assoc-in graph [:scopes [] :signature-source :root-entry :control-op] :invoke-one))))
     (let [extra {:trace-id [:union :null :uuid] :parent-execution-id [:union :null :uuid]}
           traced (-> signature
-                     (update :argument-paths into (map #(vector % [(ids/slot-id id %)]) (keys extra)))
+                     (update :argument-paths into (for [k (keys extra)] [k [(ids/slot-id id k)]]))
                      (update :root-entry assoc :control-op :apply-traced :effects #{:db})
                      (update-in [:root-entry :args] merge extra))
           check #(resolve-call (assoc-in graph [:scopes [] :signature-source] %))]

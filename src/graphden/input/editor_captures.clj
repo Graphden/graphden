@@ -65,12 +65,12 @@
                        (when-let [row (or (parents id) (get-in installed [:fns id]))]
                          (or (some #(= slot (:slot-id %)) (get-in installed [:members (:input-type-fn-id row)]))
                              (recur (first (:parent-ids row)) (conj seen id))))))]
-    (into #{} (for [{:keys [kind fn-id slot-id ref-fn-id value-present]} records
-                    :when (and (= :binding kind) (or ref-fn-id value-present) (aliases slot-id))
-                    :let [base (first (:parent-ids (owners fn-id)))]
-                    :when (and (parents base) (not (inherited? base slot-id))
-                               (not (some #{slot-id} (vals (addresses fn-id)))))]
-                [fn-id slot-id]))))
+    (set (for [{:keys [kind fn-id slot-id ref-fn-id value-present]} records
+               :when (and (= :binding kind) (or ref-fn-id value-present) (aliases slot-id))
+               :let [base (first (:parent-ids (owners fn-id)))]
+               :when (and (parents base) (not (inherited? base slot-id))
+                          (not-any? #{slot-id} (vals (addresses fn-id))))]
+           [fn-id slot-id]))))
 
 
 (defn- positions

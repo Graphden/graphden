@@ -152,10 +152,10 @@
         authorized (atom #{})]
     (with-redefs-fn
       {#'view/exact-rows (fn [_ entity requested]
-                           (is (= entity :fn))
+                           (is (= :fn entity))
                            (into {} (map (fn [id] [id {:id id}])) requested))
        #'view/owned-rows (fn [_ entity owners limit]
-                           (is (= entity :input-binding))
+                           (is (= :input-binding entity))
                            (is (= @authorized owners))
                            (swap! reads conj owners)
                            [[binding] (dec limit)])}

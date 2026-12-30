@@ -170,8 +170,8 @@
   [error]
   (mapv (fn [^Throwable cause]
           (let [data (ex-data cause)]
-            (into {:exception (.getName (class cause))
-                   :frames (mapv str (take 5 (.getStackTrace cause)))}
+            (into {:exception (Class/.getName (class cause))
+                   :frames (mapv str (take 5 (Throwable/.getStackTrace cause)))}
                   (for [tag [:key :reason :type :code]
                         :let [value (get data tag)]
                         :when (keyword? value)]

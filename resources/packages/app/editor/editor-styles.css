@@ -2520,7 +2520,7 @@ textarea.value-form-hiccup {
    parent's `--muted-fg` × 0.7 opacity lands at ~#888 on white, which
    the a11y MCP flags as 3.54-contrast against the canvas. Pin
    opacity at full and the colour at a token darker than its
-   neighbour `currentColor` (which is itself muted) so the chip
+   neighbour `currentcolor` (which is itself muted) so the chip
    stays subordinate to actionable chips but clears WCAG 2 AA. */
 .arg-type-chip-readonly {
   cursor: default;
@@ -3705,7 +3705,7 @@ textarea.value-form-hiccup {
 
 /* Right-edge action icons — `i` (description) and `↗` (open in new tab).
    Highlight on hover so the click-target is obvious; the tint uses
-   `currentColor` so it picks up whichever fg the row has (white on a
+   `currentcolor` so it picks up whichever fg the row has (white on a
    header row, dark on a body row) without needing to know the theme. */
 .description-badge, .open-in-new-tab {
   opacity: 0.85;
@@ -5015,7 +5015,7 @@ body.editor-busy .fn-action-toolbar { cursor: progress; }
   font: inherit;
   color: inherit;
   background: transparent;
-  border: 1px solid currentColor;
+  border: 1px solid currentcolor;
   border-radius: 4px;
 }
 .execute-result-scalar {
@@ -5115,7 +5115,7 @@ body.editor-busy .fn-action-toolbar { cursor: progress; }
 }
 /* Typed-repr pane (:_value-repr-registry) — sanitized graph-authored
    hiccup inlined into the pane. `color` is the ink repr SVG strokes
-   pick up via currentColor. */
+   pick up via currentcolor. */
 .execute-result-repr .repr-sparkline-wrap {
   display: flex;
   flex-direction: column;
@@ -5859,7 +5859,7 @@ body.editor-busy .fn-action-toolbar { cursor: progress; }
   line-height: 1.2;
   text-align: left;
   text-decoration: none;
-  color: var(--card-fg, currentColor);
+  color: var(--card-fg, currentcolor);
   cursor: pointer;
 }
 /* The visible label, from the aria-label already present on every button/link.

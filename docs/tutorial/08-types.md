@@ -136,7 +136,14 @@ helps when several functions agree on the same record.
 ## Try it
 
 [Open the demo with lesson 08 selected](https://app.graphden.dev/?demo=1&tutorial=08).
-On a writable branch, compare three different field types.
+The guided exercise starts with `core.strings/str-len`. Inspect its text
+input and non-negative integer result. Extend it as `tutorial-typed`.
+Open **Constraints** beside `string`, inspect the choices and cancel.
+Clear the Explorer filter. In the `tutorial` namespace, choose
+**+ → New type… → Record**. Create `tutorial-point` with fields
+`x` and `y`, both of type `int`. Check the fields on the new card.
+
+For another exercise on a writable branch, compare three different field types.
 
 1. Find `str-upper` under `core.strings` and inspect `string`. Predict
    what a Run form should ask for.

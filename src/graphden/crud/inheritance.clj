@@ -24,13 +24,23 @@
 
 
 (defn- prepare-plan
-  [ctx storage command]
-  (res/call-with-fresh-memos #(plan/build (assoc ctx :storage storage) storage command)))
+  [ctx storage view command]
+  (res/call-with-fresh-memos #(plan/build (assoc ctx :storage storage) storage view command)))
+
+
+(defn- with-fingerprint
+  [basis {:keys [model rows] :as item}]
+  (if (:allowed model)
+    (assoc-in item [:model :expected-state] (snap/fingerprint basis (:request model) rows))
+    item))
 
 
 (defn- fresh-plan
-  [ctx storage command]
-  (plan/checked-descendants ctx storage (prepare-plan ctx storage command)))
+  [ctx storage view command]
+  (let [item (prepare-plan ctx storage view command)
+        basis (when (get-in item [:model :allowed])
+                (snap/fingerprint-basis storage view (:rows item)))]
+    (plan/checked-descendants ctx storage (with-fingerprint basis item))))
 
 
 (defn- ancestor-order
@@ -52,14 +62,15 @@
         edge-index (plan/selected-parent-index! target command)
         source (snap/required-fn storage (:source-fn-id command))
         ancestor-rows (snap/closure storage [(:id source)])
-        descriptors (snap/descriptors storage (vals ancestor-rows))]
+        view (snap/namespace-view storage)
+        descriptors (snap/descriptors view (vals ancestor-rows))]
     {:ok true
      :candidates
      (mapv (fn [id]
              (merge (get descriptors id) {:current? (= id (:id source))}
-                    (:model (fresh-plan ctx storage {:action "reparent" :kind "parent-edge"
-                                                     :target-fn-id (:target-fn-id command)
-                                                     :parent-ids (assoc (vec (:parent-ids target)) edge-index id)}))))
+                    (:model (fresh-plan ctx storage view {:action "reparent" :kind "parent-edge"
+                                                          :target-fn-id (:target-fn-id command)
+                                                          :parent-ids (assoc (vec (:parent-ids target)) edge-index id)}))))
            (ancestor-order ancestor-rows (:id source)))}))
 
 
@@ -104,7 +115,11 @@
 
 (defn- prepare-batch
   [ctx storage command]
-  (let [plans (mapv #(prepare-plan ctx storage %) (:commands command))
+  (let [view (snap/namespace-view storage)
+        items (mapv #(prepare-plan ctx storage view %) (:commands command))
+        rows (batch-rows items)
+        basis (when (seq rows) (snap/fingerprint-basis storage view rows))
+        plans (mapv (partial with-fingerprint basis) items)
         targets (mapv :model plans)
         refusal (some #(when-not (:allowed %) %) targets)
         related? (and (not refusal) (dependent-batch-targets? plans))
@@ -118,8 +133,7 @@
       collision? {:model {:ok true :action "batch" :allowed false :targets targets
                           :type :inheritance/batch-identity-collision
                           :reason "Batch changes create overlapping function identities"}}
-      :else (let [rows (batch-rows plans)
-                  normalized (assoc command :commands (mapv (comp :request :model) plans))
+      :else (let [normalized (assoc command :commands (mapv (comp :request :model) plans))
                   read-set (update-vals rows row-ids)
                   write-set (batch-write-set plans)
                   read-ids (:fn read-set)
@@ -130,7 +144,7 @@
                        :targets targets :read-set read-set :write-set write-set
                        :read-fn-ids read-ids :write-fn-ids write-ids
                        :orphan-binding-ids orphan-ids
-                       :expected-state (snap/fingerprint storage normalized rows)}}))))
+                       :expected-state (snap/fingerprint basis normalized rows)}}))))
 
 
 (defn- batch-plan
@@ -151,7 +165,7 @@
       (case (:action command)
         "candidates" (candidates ctx storage command)
         "batch" (:model (batch-plan ctx storage command))
-        (:model (fresh-plan ctx storage command))))))
+        (:model (fresh-plan ctx storage (snap/namespace-view storage) command))))))
 
 
 (defn- checked-result
@@ -315,7 +329,7 @@
       (fn [storage]
         (if (= "batch" (:action command))
           (apply-batch! storage (batch-plan ctx storage command) command)
-          (apply-plan! storage (fresh-plan ctx storage command) command))))
+          (apply-plan! storage (fresh-plan ctx storage (snap/namespace-view storage) command) command))))
     (catch clojure.lang.ExceptionInfo e
       (let [reason (or (:reason (ex-data e)) (ex-message e))]
         {:response {:ok false :committed false :type (:type (ex-data e))

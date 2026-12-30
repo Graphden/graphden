@@ -15,6 +15,25 @@ for (const file of ['web/vendor/preact.min.js', 'app/ui-preview/browser-runtime.
 const api = ctx.GraphdenBrowser;
 const k = api.keyword;
 const attrs = (value) => new Map(Object.entries(value).map(([name, item]) => [k(name), item]));
+{
+  const checks = [];
+  const supports = ctx.CSS.supports;
+  ctx.CSS.supports = (...args) => { checks.push(args); return !args.includes('invalid'); };
+  const declarations = attrs({color: 'red'});
+  const rules = [attrs({selector: '&:hover', declarations})];
+  ctx.GraphdenStyles.normalize(rules);
+  ctx.GraphdenStyles.normalize(rules);
+  assert.equal(checks.length, 2);
+  declarations.set(k('color'), 'invalid');
+  assert.throws(() => ctx.GraphdenStyles.normalize(rules), /Unsupported component declaration/);
+  declarations.set(k('color'), 'red');
+  declarations.set(k('position'), 'red');
+  assert.throws(() => ctx.GraphdenStyles.normalize(rules), /Unsupported component declaration/);
+  declarations.delete(k('position'));
+  rules[0].set(k('selector'), '& + body');
+  assert.throws(() => ctx.GraphdenStyles.normalize(rules), /Unsupported component selector/);
+  ctx.CSS.supports = supports;
+}
 const button = (id) => [k('button'), attrs({key: id, type: 'button'}), id];
 const tree = ctx.GraphdenRenderer.vnode([k('div'), attrs({class: 'rows'}), button('a'), button('b')]);
 assert.equal(tree.type, 'div');

@@ -17,10 +17,19 @@
     'opacity', 'box-shadow',
   ]);
   const hasControl = (value) => [...value].some((char) => char.charCodeAt(0) < 32);
+  // Hundreds of rows can share the same style. Reuse only successful
+  // checks of exact strings, never a mutable rule or a caller-owned Map.
+  const selectors = new Set();
+  const values = new Map();
+  const remember = (set, value) => {
+    if (set.size >= 128) set.clear();
+    set.add(value);
+  };
   const sheets = new Map();
   let nextId = 0;
 
   function selector(value) {
+    if (selectors.has(value)) return value;
     // Only this component and its descendants; no sibling or global selectors.
     if (typeof value !== 'string' || value.length > 256 || !value.startsWith('&')
       || /[{},;@\\+~]/.test(value) || hasControl(value) || value.slice(1).includes('&')
@@ -28,6 +37,7 @@
       throw new Error('Unsupported component selector');
     }
     if (!CSS.supports('selector([data-gd-ui-style]' + value.slice(1) + ')')) throw new Error('Invalid component selector');
+    remember(selectors, value);
     return value;
   }
 
@@ -35,11 +45,14 @@
     const entries = Object.entries(fields(value));
     if (entries.length > 64) throw new Error('Graph style declaration limit exceeded');
     return entries.sort(([a], [b]) => a.localeCompare(b)).map(([property, item]) => {
+      if (values.get(property)?.has(item)) return [property, item];
       if ((property === 'position' && !['static', 'relative', 'absolute'].includes(item))
         || !properties.has(property) || typeof item !== 'string' || item.length > 256
         || /[{};\\]|url\s*\(|@/i.test(item) || hasControl(item) || !CSS.supports(property, item)) {
         throw new Error('Unsupported component declaration');
       }
+      if (!values.has(property)) values.set(property, new Set());
+      remember(values.get(property), item);
       return [property, item];
     });
   }

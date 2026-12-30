@@ -133,6 +133,15 @@
                       (lint/lint-branch ctx (lint-values/suppression-keys ctx))))})
 
 
+(defn- name-predicate
+  [paths text]
+  (let [needle (str/lower-case text)]
+    (fn [{:keys [name namespace-id]}]
+      (let [path (get paths namespace-id)
+            qualified (if (seq path) (str path "." name) name)]
+        (str/includes? (str/lower-case qualified) needle)))))
+
+
 (defn- view-filter-preds
   "One `(fn [f] bool)` per active axis of a normalised filter set.
    Axes AND; within `:kinds` and `:namespaces` the values OR (a row is
@@ -142,14 +151,10 @@
   [{:keys [base] memberships :problem-members :as env} storage
    {:keys [name uses effects kinds problems namespaces exclude unused]}]
   (let [paths (delay (ns-path/path-map @(:namespaces env)))
-        qualified (fn [f]
-                    (let [p (get @paths (:namespace-id f))]
-                      (if (seq p) (str p "." (:name f)) (:name f))))
         adj (delay (reverse-ref-adjacency base))
         kinds-of (delay (kind-preds env storage))]
     (cond-> []
-      name (conj (let [needle (str/lower-case name)]
-                   (fn [f] (str/includes? (str/lower-case (qualified f)) needle))))
+      name (conj (name-predicate @paths name))
       (seq uses) (into (map (fn [target]
                               (let [users (transitive-user-ids @adj target)]
                                 (fn [f] (contains? users (:id f)))))
@@ -390,7 +395,15 @@
         ;; Views list named functions. Anonymous input descriptors can be
         ;; reference targets, but never need a selector invocation.
         visible @(:roled-fns env)
-        rows (filterv (selectable? ctx) visible)
+        paths (when (some #(or (:name %) (seq (:namespaces %)) (seq (:exclude %))) filters)
+                (ns-path/path-map @(:namespaces env)))
+        ;; The direct name clause is mandatory even when a view references
+        ;; other views. Bound the candidate set before constructing per-row
+        ;; facts, keeping the complete visibility set for dependency checks.
+        eligible? (selectable? ctx)
+        rows (filterv (if-let [text (:name normalized-filters)]
+                        (every-pred eligible? (name-predicate paths text))
+                        eligible?) visible)
         by-id (into {} (map (juxt :id identity)) rows)
         uses (into #{} (mapcat :uses) filters)
         kinds (into #{} (mapcat :kinds) filters)
@@ -402,8 +415,6 @@
                                        [kind @members]))) problems)
         adj (delay (reverse-ref-adjacency base))
         users (into {} (map (fn [target] [target (transitive-user-ids @adj target)])) uses)
-        paths (when (some #(or (:name %) (seq (:namespaces %)) (seq (:exclude %))) filters)
-                (ns-path/path-map @(:namespaces env)))
         effects? (boolean (some (comp seq :effects) filters))
         unused? (some :unused filters)
         facts (assoc (dissoc expanded :referenced-views)

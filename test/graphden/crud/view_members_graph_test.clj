@@ -21,7 +21,8 @@
 (defn- cohort
   [rows namespaces definitions effects problems run]
   (let [env {:base {:fns rows :slots [] :fn-slots [] :input-bindings []}
-             :roled-fns (delay rows) :namespaces (delay namespaces) :rev-index (delay {})}
+             :roled-fns (delay rows) :namespaces (delay namespaces)
+             :rev-index (delay {:as-parent (frequencies (mapcat :parent-ids rows))})}
         rich registry/rich-type-of-id
         query sp/query-entities
         ids (set (map :id rows))]
@@ -232,6 +233,22 @@
       (is (= [(:id omitted)] (mapv :id (:fns narrowed))))
       (is (= 1 (:total narrowed)))
       (is (false? (:truncated? narrowed))))))
+
+
+(deftest direct-name-bounds-facts-without-hiding-dependency-identities
+  (let [[ns-id matched other] (repeatedly 3 random-uuid)
+        rows [{:id matched :name "Foo" :namespace-id ns-id :parent-ids [other]}
+              {:id other :name "Foo" :parent-ids []}]
+        filters (views/normalise-filters {:name "TOOLS.f" :uses [other]})]
+    (cohort rows [{:id ns-id :name "tools"}] [] {} {}
+            (fn [_]
+              (views/project-view-cohort
+                harness/*context* filters
+                (fn [facts]
+                  (is (= [matched] (mapv :id (:rows facts))))
+                  (is (true? (get-in facts [:known-ids other])))
+                  (is (true? (get-in facts [:rows 0 :used-targets other])))
+                  {:ids [matched] :total 1 :truncated? false}))))))
 
 
 (deftest unmatched-tags-do-not-expand-the-cohort-facts

@@ -35,10 +35,10 @@ function fixture() {
   return {window, requests, events, calls, timers,
     elapse(ms) { clock += ms; },
     scope({org, branch: name}) { if (org) globals.graphdenCurrentOrg = org; if (name) currentBranch = name; },
-    async advance() {
+    async advance(expectedDelay = 1000) {
       assert.equal(timers.size, 1, 'only one bounded retry wait is queued');
       const [id, timer] = timers.entries().next().value;
-      assert.equal(timer.delay, 1000);
+      assert.equal(timer.delay, expectedDelay);
       timers.delete(id);
       clock += timer.delay;
       timer.callback();
@@ -211,10 +211,10 @@ const deadline = setTimeout(() => { console.error("UI component test did not set
     const loading = capture ? f.window.gdCaptureUIConfiguration(controller.signal)
       : f.window.gdLoadUIComponentRuntime('fn-picker', plan, {}, controller.signal);
     for (let attempt = 0; attempt < 4; attempt++) {
-    await settle();
+      await settle();
       f.finish(f.requests[attempt], waiting, false);
       await settle();
-      await f.advance();
+      await f.advance([1000, 1000, 2000, 2000][attempt]);
     }
     await settle();
     f.finish(f.requests[4], {ok: true, 'selection-id': first, plan});

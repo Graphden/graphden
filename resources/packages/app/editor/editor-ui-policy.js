@@ -1,6 +1,6 @@
 // Personal graph reads wait only for explicitly classified policy changes.
 // Their owners bound attempts and discard replies after selection changes.
-window.gdWaitForGraphPolicy = signal => {
+window.gdWaitForGraphPolicy = (signal, delay = 1000) => {
   if (signal?.aborted) return Promise.reject(new DOMException('Selection changed', 'AbortError'));
   return new Promise((resolve, reject) => {
     const finish = aborted => {
@@ -10,7 +10,7 @@ window.gdWaitForGraphPolicy = signal => {
       else resolve();
     };
     const abort = () => finish(true);
-    const timer = setTimeout(() => finish(false), 1000);
+    const timer = setTimeout(() => finish(false), delay);
     signal?.addEventListener('abort', abort, {once: true});
   });
 };
@@ -48,14 +48,17 @@ window.gdReadGraphResponse = async (request, signal, current, retryResponse,
     if (retryResponse?.(response, result) && responseRetries < maxResponseRetries
       && performance.now() < deadline) {
       responseRetries++;
-      // A checked input write can keep the policy stale for several seconds.
-      // Let the write settle before each component retries its rejected read.
-      do {
+      // Fast policy refusals can repeat for the full invalidation window.
+      // Back off the network requests, keeping the final retry opportunity.
+      const delay = responseRetries <= 2 ? 1000 : 2000;
+      const remaining = deadline - performance.now();
+      await window.gdWaitForGraphPolicy(signal, Math.min(delay, Math.max(1000, remaining - 1000)));
+      assertCurrent();
+      while (performance.now() < deadline && (globalThis.gdInputWritePending?.()
+        || (retryPending?.() && performance.now() + 1000 < deadline))) {
         await window.gdWaitForGraphPolicy(signal);
         assertCurrent();
-      } while (performance.now() < deadline && (globalThis.gdInputWritePending?.()
-        // Leave time for an independent attempt if the root remains busy.
-        || (retryPending?.() && performance.now() + 1000 < deadline)));
+      }
       if (performance.now() < deadline) continue;
     }
     return {response, result};

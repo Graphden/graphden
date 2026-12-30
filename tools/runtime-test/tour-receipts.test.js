@@ -86,7 +86,9 @@ console.log('✓ tour-receipts: exact success, lost response, retry and principa
   assert.equal(ctx.gdTourRecordBranchReceipt(ticket,
     {id: ticket.branchId, name: 'tutorial-site', 'base-branch-id': 'main-id'}), true);
   assert.equal(pending.receipt, 'created');
-  const rejected = await ctx.gdTourBeginBranchCreation('tutorial-site', 'main');
+  ctx.authFetch = async () => { throw new Error('Already have the base identity from the branch list'); };
+  const rejected = await ctx.gdTourBeginBranchCreation('tutorial-site', 'main', 'current-row-id');
+  assert.equal(rejected.baseBranchId, 'current-row-id');
   ctx.gdTourRejectBranchCreation(rejected, {status: 409, ok: false}, {ok: false});
   assert.equal(ctx._tourState.created.some(row => row.token === rejected.token), false,
     'a definite create-only refusal removes only the rejected attempt');

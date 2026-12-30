@@ -54,12 +54,12 @@ async function _tourReadBranchBase(baseRef) {
   return base;
 }
 
-async function gdTourBeginBranchCreation(name, baseRef) {
+async function gdTourBeginBranchCreation(name, baseRef, baseId) {
   const state = _tourState;
   const step = _tourStep();
   if (!state || !_tourPrincipalMatches(state) || step?.creates?.type !== 'branch'
       || step.creates.name !== name) return null;
-  const base = await _tourReadBranchBase(baseRef);
+  const base = baseId ? {id: baseId, name: baseRef} : await _tourReadBranchBase(baseRef);
   if (_tourState !== state || !_tourPrincipalMatches(state)) throw new Error('Branch creation context changed');
   const id = window.crypto.randomUUID();
   const ticket = _tourReceiptTicket('branch', name, {id, 'base-branch-id': base.id,

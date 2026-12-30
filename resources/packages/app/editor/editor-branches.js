@@ -370,15 +370,14 @@ function wireBranchPopoverHandlers(popover, current) {
     });
   });
 
+  // Both merge and fork refer to the current branch in this response.
+  // Keep its exact identity even if another branch later reuses the name.
+  const currentId = Array.from(popover.querySelectorAll('.branch-row[data-branch-name]'))
+    .find(row => row.getAttribute('data-branch-name') === current)?.getAttribute('data-branch-id') || null;
   popover.querySelectorAll('.branch-row-merge').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      // Target = the CURRENT branch; its row is in this very popover —
-      // use its id so a slash-named current branch can be a target.
-      const curRow = popover.querySelector(
-        '.branch-row[data-branch-name="' + (window.CSS?.escape ? CSS.escape(current) : current) + '"]');
-      mergeBranchInto(btn.getAttribute('data-merge-source'), current,
-                      null, curRow?.getAttribute('data-branch-id') || null);
+      mergeBranchInto(btn.getAttribute('data-merge-source'), current, null, currentId);
     });
   });
 
@@ -428,9 +427,9 @@ function wireBranchPopoverHandlers(popover, current) {
   const createInput = document.getElementById('branch-create-input');
   const createBtn = document.getElementById('branch-create-btn');
   if (createBtn && createInput) {
-    createBtn.addEventListener('click', () => createBranchFromInput(current));
+    createBtn.addEventListener('click', () => createBranchFromInput(current, currentId));
     createInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') createBranchFromInput(current);
+      if (e.key === 'Enter') createBranchFromInput(current, currentId);
     });
   }
 
@@ -662,7 +661,7 @@ async function populateReviewStatus(popover) {
   }
 }
 
-async function createBranchFromInput(parentName) {
+async function createBranchFromInput(parentName, parentId) {
   const input = document.getElementById('branch-create-input');
   const err = document.getElementById('branch-popover-error');
   const name = input.value.trim();
@@ -677,12 +676,12 @@ async function createBranchFromInput(parentName) {
   const policySel = document.getElementById('branch-create-policy');
   const policy = policySel && policySel.value !== 'open' ? policySel.value : null;
   try {
-    const receipt = await window.gdTourBeginBranchCreation?.(name, parentName);
+    const receipt = await window.gdTourBeginBranchCreation?.(name, parentName, parentId);
     const resp = await window.authFetch(API.api_branches, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(Object.assign(
-        { name, 'base-branch-id': receipt?.baseBranchId || parentName },
+        { name, 'base-branch-id': receipt?.baseBranchId || parentId || parentName },
         receipt ? {id: receipt.branchId} : {},
         policy ? { 'write-policy': policy } : {}
       )),

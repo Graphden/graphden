@@ -193,45 +193,11 @@
      `wait_for_server` 90s poll, a restart-window fault recovers
      transparently within ≤ 1 cascade-cap step.
 
-   - `--memory 3.5g` — bounds the JVM container HARD. With
-     `MaxRAMPercentage=60` (Dockerfile) the JVM gets ~2.1GB heap and the
-     remaining ~1.4GB holds its non-heap footprint (metaspace, code cache,
-     threads — ~830MB by the end of the suite, measured 2026-09-15 as
-     container usage minus committed heap). At 3g × 75% the heap ceiling
-     plus that footprint EXCEEDED the cap: the cgroup OOM-killer SIGKILLed
-     the JVM late in the suite (2948MB of 3072MB on the heartbeat, then
-     `2 startup(s), 0 Terminating` in the post-mortem) and one tour file
-     failed on ERR_EMPTY_RESPONSE — the flake that was 'always green on
-     retry' because the fresh JVM starts small. At 3g × 60% the suite ran
-     to the end but the ~1.8GB heap was tight for it: 31 G1 evacuation
-     failures against 0 at the old ceiling, the container plateaued at 87%.
-     3.5g × 60% restores the old heap size with ~600MB of cgroup margin.
-     COUNTERINTUITIVELY, a TIGHTER cap is better, not looser. The
-     dev host has 11GB RAM total but runs in parallel: e2e
-     testcontainer JVM + Chrome headless (Playwright) + the
-     always-on :9002 graphden-executor + its Postgres + dev tooling
-     + the test orchestrator JVM. Total demand can exceed host
-     RAM. When that happens the kernel fires the GLOBAL OOM-killer
-     (CONSTRAINT_NONE in dmesg — NOT cgroup-bound), randomly
-     killing the biggest tenants — including our JVM AND Chrome.
-     Previously we bumped to 5GB thinking more headroom meant
-     more stability; instead it let the JVM grow until it competed
-     with Chrome and tripped the host kill. 3–3.5GB keeps the JVM
-     small enough that it stays UNDER the global pressure threshold
-     even when Chrome is loaded (the demo executor is off by default
-     since 2026-08, which is what makes the extra half-gigabyte fit).
-     ExitOnOutOfMemoryError + restart-policy handles the rare JVM-side
-     OOM cleanly.
-
-   - `--memory-swap 3.5g` (== `--memory`) — DISABLES container swap. The
-     cap alone still let the kernel page the JVM's idle heap out under host
-     cache pressure; when the heavy type-editing test cluster then hit the
-     executor it faulted that heap back from swap — a multi-second stall that
-     timed out the test's 15s `waitForFunction` (root-caused from the gate
-     resource timeline: `swap_used ~2.3GB` during e2e, mem still available).
-     Equal memory/memory-swap pins the heap in RAM; a genuine over-cap burst OOMs
-     cleanly via ExitOnOutOfMemoryError + restart — a discrete, recoverable
-     event, not a swap-stall flake.
+   - The complete structured release retained 2.44 GiB of live objects
+     after collection during a lesson walk. Leave room for concurrent
+     snapshots and compilation with a 4.5 GiB heap and 1.5 GiB of native
+     headroom. Keep the memory and swap limits equal so an idle executor
+     is not paged out between tests. Budget the runner and browser separately.
 
    - `--publish <host-port>:8080` — pins the host-side port so it
      SURVIVES `--restart=on-failure`. Without this, Docker
@@ -247,17 +213,13 @@
    port-bindings / volumes there during create-cmd assembly, and a
    fresh `HostConfig/newHostConfig` would wipe them."
   [^CreateContainerCmd cmd ^long host-port]
-  (let [host-cfg (or (CreateContainerCmd/.getHostConfig cmd)
+  (let [memory-bytes (long (* 6 1024 1024 1024))
+        host-cfg (or (CreateContainerCmd/.getHostConfig cmd)
                      (HostConfig/newHostConfig))]
     (HostConfig/.withRestartPolicy
       host-cfg (RestartPolicy/onFailureRestart (int 3)))
-    (HostConfig/.withMemory
-      host-cfg (long (* 7 512 1024 1024)))
-    ;; == --memory ⇒ no container swap: the executor heap stays resident and
-    ;; never swap-faults mid-request under host cache pressure (see the
-    ;; --memory-swap docstring bullet above).
-    (HostConfig/.withMemorySwap
-      host-cfg (long (* 7 512 1024 1024)))
+    (HostConfig/.withMemory host-cfg memory-bytes)
+    (HostConfig/.withMemorySwap host-cfg memory-bytes)
     (HostConfig/.withPortBindings
       host-cfg
       (into-array PortBinding
@@ -281,6 +243,7 @@
   [^Network network auth-token host-port]
   (doto (GenericContainer. ^String executor-image)
     (release/mount!)
+    (GenericContainer/.withEnv "JAVA_TOOL_OPTIONS" "-Xmx4608m")
     (GenericContainer/.withEnv "PORT" "8080")
     (GenericContainer/.withEnv "JDBC_URL"
                                "jdbc:postgresql://postgres:5432/graphden")

@@ -544,9 +544,10 @@ async function gdPrefsRefresh(initial = false) {
     }
     _prefs = merged;
     window.gdPrefOwner = owner;
-    // Grouping helps the bounded retention path. Keep ordinary deployments
-    // parallel, and never restore a hint from a previous owner's response.
-    window.gdUIPlanBatchMax = r.headers?.get('X-Graphden-UI-Plan-Batch-Max') === '3' ? 3 : 1;
+    // The configuration endpoint shares selection reads within a batch.
+    // A deployment may explicitly request independent plans.
+    const batchMax = r.headers?.get('X-Graphden-UI-Plan-Batch-Max');
+    window.gdUIPlanBatchMax = batchMax == null || batchMax === '3' ? 3 : 1;
     window.gdPrefsReady = true;
     writePrefsMirror(_prefs);
     gdPrefApply('theme');

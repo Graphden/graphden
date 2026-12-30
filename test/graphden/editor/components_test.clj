@@ -198,10 +198,10 @@
                   resolution/capture (fn [& _]
                                        (swap! events conj :resolve)
                                        {:id fn-id :configuration configuration :revision "revision"})
-                  resolution/owned-writable-components (constantly {})
+                  resolution/owned-writable-components (fn [_ _] (swap! events conj :custom) {})
                   components/assert-current-policy! (constantly nil)
-                  sp/read-entity (fn [_ _ id] {:id id})
-                  sp/query-entities (constantly [])
+                  sp/read-entity (fn [_ _ id] (swap! events conj :row) {:id id})
+                  sp/query-entities (fn [& _] (swap! events conj :preferences) [])
                   source/collect-retained-closure (fn [_ ids authorize! _]
                                                     (doseq [id ids] (authorize! {:id id} false))
                                                     {:fns []})
@@ -219,6 +219,8 @@
           (is (true? (:batch-complete? batch)))
           (is (= 1 (count (filter #{:snapshot} @events))))
           (is (= 1 (count (filter #{:resolve} @events))))
+          (doseq [operation [:row :preferences :custom]]
+            (is (= 1 (count (filter #{operation} @events)))))
           (is (some #{[:authorize fn-id]} @events))
           (is (some #{[:authorize other]} @events))
           (is (= (mapv #(components/export-resolved ctx {:component %}) ["canvas" "canvas-values"])

@@ -199,4 +199,8 @@ test('plan grouping hint belongs to the current preference owner and is not rest
   f.reply(3, {}, 'owner-b', '999');
   await invalid;
   assert.equal(f.window.gdUIPlanBatchMax, 1, 'unknown hints keep the independent transport');
+  const standard = f.window.gdPrefsRefresh();
+  f.reply(4, {}, 'owner-b', null);
+  await standard;
+  assert.equal(f.window.gdUIPlanBatchMax, 3, 'standard deployment shares selection reads across components');
 });

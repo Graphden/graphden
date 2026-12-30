@@ -61,11 +61,21 @@
       (reject! :policy-refresh-required))))
 
 
+(defn- selection-snapshot
+  "Share only the selection metadata for this authorized read transaction.
+   Each component still collects and authorizes its own reachable bodies."
+  [ctx storage authorize! policy epoch]
+  (let [resolved (resolution/capture-for-context ctx storage authorize! policy)]
+    {:storage storage :authorize! authorize! :policy policy :epoch epoch
+     :resolved resolved :row (sp/read-entity storage :fn (:id resolved))
+     :preferences (delay (sp/query-entities storage :ui-pref
+                                            {:owner-id (tenancy/current-user-id) :key "components"} {:limit 2}))
+     :custom (delay (resolution/owned-writable-components storage resolved))}))
+
+
 (defn- export-in-snapshot
-  [ctx component {:keys [storage authorize! policy epoch resolved]}]
-  (let [resolved (or resolved (resolution/capture-for-context ctx storage authorize! policy))
-        id (:id resolved)
-        row (sp/read-entity storage :fn id)]
+  [ctx component {:keys [storage authorize! policy epoch resolved row preferences custom]}]
+  (let [id (:id resolved)]
     (when-not row (reject! :source-missing))
     ;; This selected root is distinct from the HTTP handler's own identity.
     (authorize! row true)
@@ -78,8 +88,7 @@
             body (source/collect-retained-closure storage (vals entries) authorize! (context/cached-graph ctx))
             body-snapshot {:graph body :namespaces (source/collect-namespaces storage body)}
             plan (snapshot/export-snapshot body-snapshot (:base-fns ctx) entries policy)
-            preference-rows (sp/query-entities storage :ui-pref
-                                               {:owner-id (tenancy/current-user-id) :key "components"} {:limit 2})]
+            preference-rows @preferences]
         (when (> (count preference-rows) 1) (reject! :invalid-selection))
         (assert-current-policy! storage)
         (when-not (= epoch (context/invalidation-epoch ctx))
@@ -116,7 +125,7 @@
                                           :value (:value (first preference-rows))}
                :configuration-branch-id (str (get-in resolved [:scope :branch-id]))
                :configuration-defaults-id (str resolution/defaults-id)
-               :custom-components (resolution/owned-writable-components storage resolved))))))
+               :custom-components @custom)))))
 
 
 (defn failure-facts
@@ -168,10 +177,8 @@
 
 
 (defn- export-batch
-  [ctx names {:keys [storage authorize! policy epoch] :as snapshot}]
-  (let [resolved (resolution/capture-for-context ctx storage authorize! policy)
-        snapshot (assoc snapshot :resolved resolved)
-        items (:items
+  [ctx names {:keys [storage epoch] :as snapshot}]
+  (let [items (:items
                 (reduce (fn [{:keys [items remaining]} component]
                           (let [item (batch-item ctx component snapshot)
                                 size (json-size/json-bytes-up-to item remaining)]
@@ -210,7 +217,7 @@
           policy (snapshot/capture-context-policy ctx)
           run #(source/with-context-snapshot ctx (request/require-storage ctx)
                                              (fn [storage authorize!]
-                                               (let [captured {:storage storage :authorize! authorize! :policy policy :epoch epoch}]
+                                               (let [captured (selection-snapshot ctx storage authorize! policy epoch)]
                                                  (if batch?
                                                    (export-batch ctx names captured)
                                                    (export-in-snapshot ctx (get component-keys (first names)) captured)))))]

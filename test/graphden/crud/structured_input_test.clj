@@ -1,4 +1,4 @@
-(ns graphden.crud.structured-input-test
+(ns ^:serial graphden.crud.structured-input-test
   (:require
     [clojure.test :refer [deftest is testing]]
     [graphden.crud.entities.list :as entities]
@@ -467,3 +467,28 @@
     (is (:polymorphic? (project 'element)))
     (is (:polymorphic? (project '[:list element])))
     (is (not (:polymorphic? (project :text))))))
+
+
+(deftest configure-compatible-refinement-on-a-bound-literal
+  (let [[owner input slot id refinement] (repeatedly 5 random-uuid)
+        text (ids/primitive-fn-id :text)
+        ctx (context/build-context
+              {:fns {owner {:id owner :input-type-fn-id input}
+                     refinement {:id refinement :base-fn-id text :constraint [:matches "^#[a-f0-9]{4}$"]}}
+               :members {input [{:slot-id slot :position 0}]}
+               :fields {slot {:id slot :name "label" :required false :type-fn-id text}}
+               :bindings {}})
+        command {:fn-id owner :path [:label] :previous {} :policy {:type-override-fn-id refinement}}
+        bind-value (fn [value]
+                     (assoc-in ctx [:bindings id]
+                               (bind/checked-row {} ctx {:fn-id owner :path [:label] :value value} id)))
+        snapshot (bind-value "#1234")
+        {:keys [row operation]} (#'metadata/configure {} snapshot command)
+        updated (assoc-in snapshot [:bindings (:id row)] row)
+        reset (#'metadata/configure {} updated (assoc command :previous (:policy command) :policy {}))]
+    (is (= :create operation))
+    (is (not= id (:id row)))
+    (is (= (:policy command) (structured/field-policy row)))
+    (is (= :remove (:operation reset)))
+    (is (= (:id row) (get-in reset [:row :id])))
+    (is (thrown? clojure.lang.ExceptionInfo (#'metadata/configure {} (bind-value "invalid") command)))))

@@ -44,7 +44,9 @@
                       (spit source (pr-str {@#'releases/packages {:directory (str root)}}))
                       (with-redefs-fn {#'releases/check-modules! (fn [_ path] (is (= (fs/path root "modules") path)))
                                        #'process/shell (fn [& args]
-                                                         (is (= 8 (count (edn/read-string (slurp (nth args 5))))))
+                                                         (let [sets (edn/read-string (slurp (nth args 5)))]
+                                                           (is (= 9 (count sets)))
+                                                           (is (some #{(releases/executor-packages)} sets)))
                                                          (swap! calls conj args))}
                         #(do
                            (releases/-main output source)
@@ -59,7 +61,7 @@
 
 (deftest relocated-test-sets
   (fs/with-temp-dir [root {}]
-                    (let [prod ["core" "storage" "web" "app-base" "app" "registry" "mcp"]
+                    (let [prod (releases/executor-packages)
                           path "resources/packages/core/demo/fns.edn"
                           pin (str/join (repeat 64 "a"))
                           entry {:sha256 pin :installation-digest pin :image-fingerprint pin}
@@ -68,6 +70,9 @@
                       (with-redefs [fs/cwd (constantly root)]
                         (module! root path "module")
                         (module! root (str "set-1/modules/" path) "module")
+                        (is (= ["core" "storage" "web" "app-base" "app" "registry" "mcp" "mathx"] prod))
+                        (spit pins (pr-str {(pop prod) entry releases/packages entry}))
+                        (is (thrown? Exception (ci/activate! root env)))
                         (spit pins (pr-str {prod entry releases/packages (assoc entry :sha256 "bad")}))
                         (is (thrown? Exception (ci/activate! root env)))
                         (is (not (fs/exists? env)))

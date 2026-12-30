@@ -7,14 +7,13 @@
     [structured-input-test-releases :as releases]))
 
 
-(def ^:private production ["core" "storage" "web" "app-base" "app" "registry" "mcp"])
 (def ^:private pins [:sha256 :image-fingerprint :installation-digest])
 
 
 (defn- read-manifest
   [file]
   (let [m (edn/read-string (slurp (fs/file file)))]
-    (when-not (and (map? m) (contains? m production) (contains? m releases/packages)
+    (when-not (and (map? m) (contains? m (releases/executor-packages)) (contains? m releases/packages)
                    (every? (fn [[names entry]]
                              (and (vector? names) (seq names) (every? (set releases/packages) names)
                                   (every? #(re-matches #"[0-9a-f]{64}" (str (get entry %))) pins))) m))
@@ -61,7 +60,7 @@
         entries (into {} (map-indexed (fn [idx [names entry]]
                                         [names (assoc entry :directory (str (fs/path root (str "set-" idx))))])) m)
         manifest (fs/path root "releases.edn")
-        {:keys [directory sha256 image-fingerprint installation-digest]} (entries production)]
+        {:keys [directory sha256 image-fingerprint installation-digest]} (entries (releases/executor-packages))]
     (when (re-find #"[\r\n]" (str root)) (throw (ex-info "Invalid run directory" {})))
     (releases/check-modules! (fs/cwd) (fs/path (get-in entries [releases/packages :directory]) "modules"))
     (spit (fs/file manifest) (pr-str entries))

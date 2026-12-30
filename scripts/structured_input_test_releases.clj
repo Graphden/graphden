@@ -10,6 +10,16 @@
   ["core" "storage" "web" "app-base" "app" "registry" "mcp" "examples" "mathx"])
 
 
+(defn executor-packages
+  "Match the bundled executor configuration, including external implementations.
+   Read tags as data without resolving environment settings or Integrant refs."
+  []
+  (let [system (edn/read-string {:default (fn [_ value] value)} (slurp "resources/system-prod.edn"))
+        manifest (fs/file "resources/executor-packages.edn")
+        external (when (fs/exists? manifest) (:packages (edn/read-string (slurp manifest))))]
+    (into (get-in system [:app/packages :package-names]) (map :name) external)))
+
+
 (def ^:private selections
   [["core"] ["core" "web"] ["core" "registry"] ["core" "web" "app"]
    ["core" "web" "app" "registry" "mcp"] ["core" "web" "app" "examples"] ["core" "examples"] packages])
@@ -41,7 +51,7 @@
     (when-not (and (= 1 (count manifest)) (string? directory) (fs/absolute? directory))
       (throw (ex-info "Expected a full stock release manifest" {})))
     (check-modules! (fs/cwd) (fs/path directory "modules"))
-    (spit requests (pr-str selections))
+    (spit requests (pr-str (conj selections (executor-packages))))
     (process/shell "clojure" "-J-Xmx6g" "-M:dev:structured-release" "stage-tests" source requests output)))
 
 

@@ -94,10 +94,11 @@ async function ledger(page) {
     await createBranchViaChip(page, 'tutorial-site');
     await waitTourTitle(page, 'Install 1.0.0');
     await openPackages(page);
-    const closed = page.locator('[data-packages-panel] details:not([open])');
+    const install = page.locator('[hx-post="/api/packages/panel-install?name=tutorial-greet&version=1.0.0"]');
+    await install.waitFor({state: 'attached', timeout: 30000});
+    const closed = page.locator('[data-packages-panel] details:not([open])').filter({has: install});
     if (await closed.count()) await closed.locator('summary').click();
-    await page.locator('[hx-post="/api/packages/panel-install?name=tutorial-greet&version=1.0.0"]')
-      .click();
+    await install.click();
     await closePackages(page);
     await waitTourTitle(page, 'Create tutorial-shop');
     await createRootNamespace(page, 'tutorial-shop');

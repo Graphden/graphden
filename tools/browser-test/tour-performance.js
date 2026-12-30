@@ -3,16 +3,25 @@ const {createHmac, randomBytes} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
+function requestToken(key, documentId, request) {
+  // A branch switch can leave the prior document's requests in flight.
+  // Never identify them as duplicate work in the new editor.
+  const context = [documentId, request.method(), request.url(),
+    request.headers()['x-graphden-branch'] || ''];
+  return createHmac('sha256', key).update(JSON.stringify(context))
+    .update(request.postDataBuffer() || '').digest('hex').slice(0, 16);
+}
+
 async function observeTourPerformance(page, dir, id) {
   const key = randomBytes(32);
   const output = fs.createWriteStream(path.join(dir, 'timing-' + id + '.jsonl'), {mode: 0o600});
   const write = record => output.write(JSON.stringify(record) + '\n');
   const pending = new WeakMap();
+  let documentId = 0;
   page.on('request', request => {
     const url = new URL(request.url());
     if (!/^\/(api|partials)\//.test(url.pathname)) return;
-    const token = createHmac('sha256', key).update(request.method()).update(request.url())
-      .update(request.postDataBuffer() || '').digest('hex').slice(0, 16);
+    const token = requestToken(key, documentId, request);
     const [, , group] = url.pathname.split('/');
     const route = ['/api/ui/root/plan', '/api/ui/configuration/plan', '/api/ui/server-call',
       '/api/graph/layout', '/api/graph/entities', '/api/structured-input/preview',
@@ -25,7 +34,10 @@ async function observeTourPerformance(page, dir, id) {
     write({kind: 'start', ...record});
   });
   page.on('response', response => {
-    const record = pending.get(response.request());
+    const request = response.request();
+    if (request.isNavigationRequest() && response.frame() === page.mainFrame()
+        && response.status() === 200) documentId++;
+    const record = pending.get(request);
     if (record) record.status = response.status();
   });
   const finish = (request, failed) => {
@@ -55,4 +67,4 @@ async function observeTourPerformance(page, dir, id) {
   await page.addInitScript(observe);
   await page.evaluate(observe);
 }
-module.exports = {observeTourPerformance};
+module.exports = {observeTourPerformance, requestToken};

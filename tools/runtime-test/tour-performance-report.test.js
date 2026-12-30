@@ -16,3 +16,12 @@ assert.deepEqual(result.routes['GET /api/graph/entities search'], {
 assert.equal(result.longTasks.max, 99);
 assert.equal(result.slowEvents.max, 56);
 assert.equal(summarize([]).longTasks, null);
+
+const {requestToken} = require('../browser-test/tour-performance');
+const token = (doc, branch) => requestToken('test', doc, {
+  method: () => 'GET', url: () => '/api/graph/entities',
+  headers: () => ({'x-graphden-branch': branch}), postDataBuffer: () => null
+});
+assert.equal(token(1, 'main'), token(1, 'main'));
+assert.notEqual(token(1, 'main'), token(1, 'review'));
+assert.notEqual(token(1, 'main'), token(2, 'main'));

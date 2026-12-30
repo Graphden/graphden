@@ -240,9 +240,10 @@
    `withCreateContainerCmdModifier` installs a Docker restart policy
    + memory cap + pinned host port (see `apply-restart-and-memory!`).
    `host-port` is pre-picked by the caller and survives restart."
-  [^Network network auth-token host-port]
+  [^Network network auth-token host-port installation]
   (doto (GenericContainer. ^String executor-image)
-    (release/mount!)
+    (release/mount! installation)
+    (GenericContainer/.withEnv "GRAPHDEN_ADDON_CONFIGS" "system-structured-lessons.edn")
     (GenericContainer/.withEnv "JAVA_TOOL_OPTIONS" "-Xmx4608m")
     (GenericContainer/.withEnv "PORT" "8080")
     (GenericContainer/.withEnv "JDBC_URL"
@@ -459,13 +460,14 @@
       (let [pg (start-postgres! network)
             _ (swap! containers conj pg)
             _ (release/seed! pg)
+            installation (release/install-lessons! pg)
             user-pg (start-user-postgres! network)
             _ (swap! containers conj user-pg)
             openbao (start-openbao! network)
             _ (swap! containers conj openbao)
             _ (seed-openbao! openbao)
             host-port (pick-free-host-port!)
-            executor (start-executor! network auth-token host-port)
+            executor (start-executor! network auth-token host-port installation)
             _ (swap! containers conj executor)
             host (GenericContainer/.getHost executor)
             ;; Use the pinned host-port directly — `getMappedPort`

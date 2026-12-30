@@ -4,8 +4,14 @@
   (:require
     [clojure.java.io :as io]
     [graphden.input.artifact-edn :as artifact]
-    [graphden.input.provision :as provision])
+    [graphden.input.provision :as provision]
+    [graphden.packages.structured-lessons :as lessons]
+    [graphden.storage.postgres.core :as pg]
+    [graphden.storage.protocol.core :as sp]
+    [graphden.versioning.storage.core :as vs])
   (:import
+    (java.io
+      File)
     (org.testcontainers.containers
       BindMode
       GenericContainer)
@@ -29,22 +35,48 @@
     {:directory dir :sha sha :digest digest :image image}))
 
 
-(defn seed!
+(defn- connection
   [^PostgreSQLContainer pg]
-  (let [{:keys [directory image]} (settings)
-        config {:jdbc-url (PostgreSQLContainer/.getJdbcUrl pg)
-                :username (PostgreSQLContainer/.getUsername pg)
-                :password (PostgreSQLContainer/.getPassword pg)}]
-    (provision/provision! config (artifact/read-one (io/reader (io/file directory "image.edn") :encoding "UTF-8")) image)))
+  {:jdbc-url (PostgreSQLContainer/.getJdbcUrl pg)
+   :username (PostgreSQLContainer/.getUsername pg)
+   :password (PostgreSQLContainer/.getPassword pg)})
+
+
+(defn seed!
+  [pg]
+  (let [{:keys [directory image]} (settings)]
+    (provision/provision! (connection pg) (artifact/read-one (io/reader (io/file directory "image.edn") :encoding "UTF-8")) image)))
+
+
+(defn install-lessons!
+  "Extend the isolated browser database before starting its executor.
+   The shared release directory and the fleet test receipt stay read-only."
+  [pg]
+  (let [{:keys [directory digest sha]} (settings)
+        receipt (artifact/read-one (io/reader (io/file directory "receipt.edn") :encoding "UTF-8"))
+        release {:structured-directory (str (io/file directory "modules")) :structured-sha256 sha}
+        db (pg/create-storage (connection pg))]
+    (try
+      (let [storage (vs/->VersionedStorage db (get-in receipt [:catalog :branch]))
+            extended (lessons/install! storage receipt digest release)
+            file (File/createTempFile "graphden-browser-lessons-" ".edn")]
+        (File/.deleteOnExit file)
+        (with-open [writer (io/writer file :encoding "UTF-8")]
+          (artifact/write-one! writer (:receipt extended)))
+        {:receipt file :digest (:digest extended)})
+      (finally (sp/close db)))))
 
 
 (defn mount!
-  [^GenericContainer executor]
-  (let [{:keys [directory sha digest]} (settings)]
-    (doto executor
-      (GenericContainer/.withFileSystemBind (str (io/file directory "modules")) "/opt/graphden/release/modules" BindMode/READ_ONLY)
-      (GenericContainer/.withFileSystemBind (str (io/file directory "receipt.edn")) "/opt/graphden/release/receipt.edn" BindMode/READ_ONLY)
-      (GenericContainer/.withEnv "GRAPHDEN_STRUCTURED_DIRECTORY" "/opt/graphden/release/modules")
-      (GenericContainer/.withEnv "GRAPHDEN_STRUCTURED_SHA256" sha)
-      (GenericContainer/.withEnv "GRAPHDEN_STOCK_RECEIPT" "/opt/graphden/release/receipt.edn")
-      (GenericContainer/.withEnv "GRAPHDEN_STOCK_DIGEST" digest))))
+  ([executor]
+   (let [{:keys [directory digest]} (settings)]
+     (mount! executor {:receipt (io/file directory "receipt.edn") :digest digest})))
+  ([^GenericContainer executor {:keys [receipt digest]}]
+   (let [{:keys [directory sha]} (settings)]
+     (doto executor
+       (GenericContainer/.withFileSystemBind (str (io/file directory "modules")) "/opt/graphden/release/modules" BindMode/READ_ONLY)
+       (GenericContainer/.withFileSystemBind (str receipt) "/opt/graphden/release/receipt.edn" BindMode/READ_ONLY)
+       (GenericContainer/.withEnv "GRAPHDEN_STRUCTURED_DIRECTORY" "/opt/graphden/release/modules")
+       (GenericContainer/.withEnv "GRAPHDEN_STRUCTURED_SHA256" sha)
+       (GenericContainer/.withEnv "GRAPHDEN_STOCK_RECEIPT" "/opt/graphden/release/receipt.edn")
+       (GenericContainer/.withEnv "GRAPHDEN_STOCK_DIGEST" digest)))))

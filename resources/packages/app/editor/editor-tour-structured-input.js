@@ -68,6 +68,25 @@ function _tourStructuredMatches(sample, input, editable) {
   return matches(sample.fields, input.fields, []) && !occupied.size && (needsCallback || input['run-available'] === true);
 }
 
+// The account menu and the catalogue can request the same templates at once.
+// Share only pending reads. A graph change invalidates even an unfinished read.
+const pendingTourTemplates = new Map();
+window.addEventListener?.('gd-graph-changed', () => pendingTourTemplates.clear());
+
+function _tourReadTemplate(id) {
+  const prior = pendingTourTemplates.get(id);
+  if (prior && _tourStartCurrent(prior.ticket)) return prior.promise;
+  const entry = {ticket: _tourStartTicket(false)};
+  entry.promise = authFetch(API.api_graph_entities + '?scope=subtree&root-id=' + encodeURIComponent(id),
+    {cache: 'no-store'}).then(response => response.ok ? response.json() : null)
+    .then(data => pendingTourTemplates.get(id) === entry && _tourStartCurrent(entry.ticket) ? data : null)
+    .finally(() => {
+      if (pendingTourTemplates.get(id) === entry) pendingTourTemplates.delete(id);
+    });
+  pendingTourTemplates.set(id, entry);
+  return entry.promise;
+}
+
 async function _tourScopeStructuredLesson(payload, current) {
   const lessons = payload?.lessons?.filter(item => item?.['template-id']);
   if (!lessons?.length) return payload;
@@ -112,12 +131,7 @@ async function _tourStructuredAvailable(lesson, saved, current, templateId, samp
   const id = child ? child.id : templateId;
   try {
     if (ownsBranch && (await _tourBranchStatus(saved, saved.sandboxBranch) !== 'available' || !current())) return false;
-    // Share only the authorized JSON within this catalogue pass. Evaluate
-    // each lesson's input shape and current session independently.
-    if (!reads.has(id)) {
-      reads.set(id, authFetch(API.api_graph_entities + '?scope=subtree&root-id=' + encodeURIComponent(id),
-        {cache: 'no-store'}).then(response => response.ok && current() ? response.json() : null));
-    }
+    if (!reads.has(id)) reads.set(id, _tourReadTemplate(id));
     const data = await reads.get(id);
     if (!data || !current()) return false;
     const row = data.fns?.find(item => item.id === id);

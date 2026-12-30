@@ -33,6 +33,7 @@ function boot() {
   const reads = [];
   const ctx = vm.createContext({
     API: {api_graph_entities: '/api/graph/entities', api_branches: '/api/branches'},
+    addEventListener(name, fn) { if (name === 'gd-graph-changed') ctx.invalidate = fn; },
     isAuthenticated: () => true,
     _tourStartTicket: () => ({branch}),
     _tourStartCurrent: ticket => ticket?.branch === branch,
@@ -57,6 +58,16 @@ async function run() {
   assert.strictEqual(await scope(), payload);
   assert.equal(t.ctx._tourStructuredLessonProved(lesson), true);
   assert.equal(t.reads.at(-1), '/api/graph/entities?scope=subtree&root-id=' + template);
+
+  const start = t.reads.length;
+  assert.deepEqual(await Promise.all([scope(), scope(), scope()]), [payload, payload, payload]);
+  assert.equal(t.reads.length, start + 1, 'overlapping checks share one pending template read');
+  const stale = scope();
+  t.ctx.invalidate();
+  const freshRead = scope();
+  assert.deepEqual(Array.from((await stale).lessons), [legacy]);
+  assert.strictEqual(await freshRead, payload);
+  assert.equal(t.reads.length, start + 3, 'a completed or invalidated read cannot satisfy a new check');
 
   const twin = {...lesson, id: '99'};
   const shared = {...payload, lessons: [lesson, twin],

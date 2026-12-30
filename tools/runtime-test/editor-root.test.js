@@ -74,12 +74,14 @@ const transientRefusal = () => ({ok: false, status: 422,
   const first = f.window.gdEditorRoot.reload();
   f.window.gdPrefOwner = 'second';
   const second = f.window.gdEditorRoot.reload();
+  assert.equal(f.window.gdEditorRoot.isLoading(), true);
   assert(f.requests[0].options.signal.aborted);
   f.reply(0, true, 'old account');
   f.reply(1, true, 'current account');
   await Promise.all([first, second]);
   assert.deepEqual(f.executed, ['current account']);
   assert.equal(f.legacy.dataset.gdRootAdapter, 'legacy');
+  assert.equal(f.window.gdEditorRoot.isLoading(), false);
   assert.equal(f.window.gdEditorRoot.rootId(), ROOT_ID);
 
   const pending = f.window.gdEditorRoot.reload();
@@ -140,6 +142,7 @@ const transientRefusal = () => ({ok: false, status: 422,
   assert.equal(f.executed.length, executionCount, 'a refused root never executes a plan');
   assert.equal(f.legacy.dataset.gdRootAdapter, undefined);
   assert.equal(root.componentNow('recents'), null, 'a refused root exposes no callbacks');
+  assert.equal(root.isLoading(), false);
   assert.equal(root.rootId(), null, 'a refused root exposes no root identity');
   assert.equal(root.componentIdentity('recents'), null, 'a refused root exposes no host identity');
   await assert.rejects(root.component('recents'), /Editor root component is unavailable/);

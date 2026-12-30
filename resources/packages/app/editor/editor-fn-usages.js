@@ -110,7 +110,11 @@
     host.addEventListener('click', click);
     host.addEventListener('keydown', keydown);
     window.addEventListener('gd-editor-root-ready', load);
+    window.addEventListener('gd-editor-root-error', load);
     function load() {
+      // Both root outcomes notify this host. Avoid an expensive rootless
+      // traversal just before the editor supplies the actual point of view.
+      if (window.gdEditorRoot?.isLoading?.()) return;
       const read = captureRead(host, load);
       if (!read.start) return;
       const doFetch = typeof authFetch === 'function' ? authFetch : fetch;
@@ -128,6 +132,7 @@
       unsubscribe(); controller.dispose(); renderer.dispose();
       host.removeEventListener('input', input); host.removeEventListener('click', click); host.removeEventListener('keydown', keydown);
       window.removeEventListener('gd-editor-root-ready', load);
+      window.removeEventListener('gd-editor-root-error', load);
       mounted.delete(host);
     }};
     mounted.set(host, lifecycle);

@@ -125,6 +125,7 @@
         }
         installed = {scope, output, selection: selection ?? null, rootId, editableRoles, accepted: new Map()};
         legacy.dataset.gdRootAdapter = 'legacy';
+        if (own === generation) pending = null;
         window.dispatchEvent(new Event('gd-editor-root-ready'));
       } catch (error) {
         if (!current() || error.name === 'AbortError') return;
@@ -141,6 +142,7 @@
           diagnostic.textContent = 'Editor configuration could not be loaded.';
           document.getElementById('app')?.before(diagnostic);
         }
+        if (own === generation) pending = null;
         window.dispatchEvent(new CustomEvent('gd-editor-root-error', {detail: {message: error.message}}));
       } finally {
         progress?.finish();
@@ -150,6 +152,7 @@
   }
   window.gdEditorRoot = {
     reload, componentNow, acceptComponent, releaseComponent, componentIdentity, rootId, editableRoleId,
+    isLoading: () => !!pending && !pending.signal.aborted,
     async component(name) {
       for (;;) {
         const awaited = loading || reload();

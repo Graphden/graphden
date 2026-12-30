@@ -10,25 +10,25 @@ const {installInspectorGraph} = require('./inspector-graph-fixture');
 const source = path.join(__dirname, '../../resources/packages/app/editor/editor-fn-usages.js');
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 const row = (id, name, extra = {}) => ({kind: 'ref-of', 'fn-id': id, 'fn-name': name, ...extra});
-function fixture() {
+function fixture(gdEditorRoot) {
   const document = createDocument();
   const requests = [];
   const navigations = [];
   let owned = true;
   let activeRead = null;
   let blurs = 0;
-  const context = vm.createContext({console, document, Map, Set, WeakMap, Promise, AbortController,
+  const context = vm.createContext({gdEditorRoot, console, document, Map, Set, WeakMap, Promise, AbortController,
     API: {api_fns_usages: '/api/fns/usages'},
     fetch(url, options) { return new Promise(resolve => requests.push({url, options, resolve})); },
     gdNavigateToFn(...args) { navigations.push(args); },
   });
   context.window = context;
+  installInspectorGraph(context, document);
   const windowListeners = new Map();
   context.addEventListener = (type, listener) => windowListeners.set(type, listener);
   context.removeEventListener = (type, listener) => {
     if (windowListeners.get(type) === listener) windowListeners.delete(type);
   };
-  installInspectorGraph(context, document);
   MiniElement.prototype.matches = function(selector) { return this.className.split(' ').includes(selector.slice(1)); };
   MiniElement.prototype.blur = function() { blurs++; if (document.activeElement === this) document.activeElement = null; };
   const body = document.createElement('div'); document.body.appendChild(body);
@@ -48,12 +48,24 @@ function fixture() {
       reachability: {state: 'unknown', path: []}, ...payload})});
     await flush();
   }
-  return {context, document, body, host, requests, navigations, reply,
+  return {context, document, body, host, requests, navigations, reply, windowListeners,
     blurs: () => blurs, rows: () => host.querySelectorAll('.gd-insp-usage-row'),
     refresh() { activeRead.retry(); },
     stop() { owned = false; context.gdDisposeFnUsages(body); }};
 }
 (async () => {
+  for (const outcome of ['ready', 'error']) {
+    let loading = true;
+    const rootId = outcome === 'ready' ? 'installed' : null;
+    const f = fixture({isLoading: () => loading, rootId: () => rootId});
+    assert.equal(f.requests.length, 0);
+    loading = false;
+    f.windowListeners.get('gd-editor-root-' + outcome)();
+    assert.equal(f.requests.length, 1);
+    assert.deepEqual(JSON.parse(f.requests[0].options.body), {'fn-id': 'selected', 'root-id': rootId});
+    f.stop();
+    assert.equal(f.windowListeners.has('gd-editor-root-' + outcome), false);
+  }
   {
     const f = fixture();
     await f.reply({usages: [row('a', 'add-10', {kind: 'parent-of'}), row('b', 'caller', {'slot-name': 'handler'}), row('c', 'other', {'slot-name': 'body'})]});

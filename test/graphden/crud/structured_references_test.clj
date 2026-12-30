@@ -1,4 +1,4 @@
-(ns graphden.crud.structured-references-test
+(ns ^:serial graphden.crud.structured-references-test
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.crud.entities.list :as listing]
@@ -7,6 +7,11 @@
     [graphden.input.read-view :as view]
     [graphden.packages.pin-usage :as pin]
     [graphden.storage.protocol.core :as sp]))
+
+
+(defn- unexpected
+  [method]
+  (throw (ex-info "Unexpected storage access" {:method method})))
 
 
 (deftest structured-references-respect-visibility-and-protect-package-pins
@@ -22,7 +27,6 @@
         slots [{:id field :name "callback"}]
         snapshot {:fns fns :slots slots :input-bindings []}
         reads (atom [])
-        unexpected #(throw (ex-info "Unexpected storage access" {:method %}))
         storage (reify
                   sp/StorageCRUD
                   (create-entity [_ _ _] (unexpected :create-entity))
@@ -96,7 +100,6 @@
   (let [[visible hidden resolver unrelated target other contract] (repeatedly 7 random-uuid)
         targets [target other]
         reads (atom [])
-        unexpected #(throw (ex-info "Unexpected storage access" {:method %}))
         storage (reify
                   sp/StorageCRUD
                   (create-entity [_ _ _] (unexpected :create-entity))
@@ -143,46 +146,68 @@
     (is (= 2 (count @reads)))))
 
 
+(defn- bindings-storage
+  [fetch]
+  (reify
+    sp/StorageBatchCRUD
+    (create-entities [_ _ _] (unexpected :create-entities))
+
+    (update-entities [_ _ _] (unexpected :update-entities))
+
+    (upsert-entities [_ _ _] (unexpected :upsert-entities))
+
+    (delete-entities [_ _ _] (unexpected :delete-entities))
+
+    (query-ref-many-owners [_ _ _ _] (unexpected :query-ref-many-owners))
+
+    (read-entities
+      [_ entity ids]
+      (is (= :fn entity))
+      (into {} (map (fn [id] [id {:id id}])) ids))
+
+
+    sp/StorageBoundedQuery
+
+    (query-identity-candidates [_ _ _ _ _] (unexpected :query-identity-candidates))
+
+    (query-bounded-entities
+      [_ entity where _limit]
+      (is (= :input-binding entity))
+      (fetch (set (:fn-id where))))))
+
+
 (deftest visible-view-clauses-are-read-in-authorized-batches
   (let [ids (vec (repeatedly 100 random-uuid))
         owner (first ids)
         binding {:id (random-uuid) :fn-id owner :scope-path [] :target-path [(random-uuid)]
                  :expression-kind "value" :value-present true :value 1}
         reads (atom [])
-        authorized (atom #{})]
-    (with-redefs-fn
-      {#'view/exact-rows (fn [_ entity requested]
-                           (is (= :fn entity))
-                           (into {} (map (fn [id] [id {:id id}])) requested))
-       #'view/owned-rows (fn [_ entity owners limit]
-                           (is (= :input-binding entity))
-                           (is (= @authorized owners))
-                           (swap! reads conj owners)
-                           [[binding] (dec limit)])}
-      #(let [result (view/bindings-by-owner nil (conj ids owner)
-                                            (fn [{:keys [id]}] (swap! authorized conj id) nil))]
-         (is (= [(set ids)] @reads))
-         (is (= (set ids) (set (keys result))))
-         (is (= [1] (mapv :value (get result owner))))
-         (is (= [] (get result (second ids))))
-         (is (thrown? clojure.lang.ExceptionInfo
-               (view/bindings-by-owner nil ids (fn [_] :denied))))
-         (is (= 1 (count @reads)))))))
+        authorized (atom #{})
+        storage (bindings-storage (fn [owners]
+                                    (is (= @authorized owners))
+                                    (swap! reads conj owners)
+                                    [binding]))
+        result (view/bindings-by-owner storage (conj ids owner)
+                                       (fn [{:keys [id]}] (swap! authorized conj id) nil))]
+    (is (= [(set ids)] @reads))
+    (is (= (set ids) (set (keys result))))
+    (is (= [1] (mapv :value (get result owner))))
+    (is (= [] (get result (second ids))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (view/bindings-by-owner storage ids (fn [_] :denied))))
+    (is (= 1 (count @reads)))))
 
 
 (deftest view-read-splits-only-on-the-candidate-budget
   (let [ids (vec (repeatedly 4 random-uuid))
-        calls (atom [])]
-    (with-redefs-fn
-      {#'view/exact-rows (fn [_ _ requested] (zipmap requested (repeat {})))
-       #'view/owned-rows (fn [_ _ owners limit]
-                           (swap! calls conj (count owners))
-                           (if (> (count owners) 2)
-                             (throw (ex-info "over budget" {:type :storage-error/candidate-limit}))
-                             [[] limit]))}
-      #(do
-         (is (= (zipmap ids (repeat [])) (view/bindings-by-owner nil ids (constantly nil))))
-         (is (= [4 2 2] @calls))))))
+        calls (atom [])
+        storage (bindings-storage (fn [owners]
+                                    (swap! calls conj (count owners))
+                                    (when (> (count owners) 2)
+                                      (throw (ex-info "over budget" {:type :storage-error/candidate-limit})))
+                                    []))]
+    (is (= (zipmap ids (repeat [])) (view/bindings-by-owner storage ids (constantly nil))))
+    (is (= [4 2 2] @calls))))
 
 
 (deftest negative-incoming-lookups-avoid-reading-unrelated-function-bodies

@@ -4,7 +4,23 @@
     [graphden.input.guarded-lookup :as guarded]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.memo :as memo]
-    [graphden.input.repeated-call :as repeated]))
+    [graphden.input.repeated-call :as repeated]
+    [graphden.input.scoped-program-memo :as scoped]))
+
+
+(deftest frame-comparison-preserves-presence-instructions-and-multiplicity
+  (let [scope [(random-uuid) []]
+        left {:address [scope [(random-uuid)]] :kind :supplied}
+        right {:address [scope [(random-uuid)]] :kind :always}
+        program (fn [instructions]
+                  (scoped/program {} {:scopes {scope {}}
+                                      :frame-layouts {scope {:scopes [scope] :presence-program instructions}}}
+                                  scope #{} {} (constantly true)))
+        expected (program [left right])]
+    (is (some? expected))
+    (is (= expected (program [right left])))
+    (is (not= expected (program [left right left])))
+    (is (not= expected (program [left (assoc right :kind :supplied)])))))
 
 
 (deftest direct-query-needs-the-same-typed-storage-cell

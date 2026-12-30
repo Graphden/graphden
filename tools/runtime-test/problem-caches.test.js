@@ -29,7 +29,8 @@ let apiReady = true;
 const fetched = [];
 const ctx = vm.createContext({
   console,
-  window: {},
+  AbortController,
+  window: {addEventListener(name, fn) { if (name === 'gd-auth-changed') this.invalidate = fn; }},
   graphData: { id: 1 },
   isAuthenticated: () => true,
   lookups: { nsPathMap: new Map([[NS_APP, 'app'], [NS_LIB, 'lib']]), nsTypeErrors: new Map([[NS_APP, 3]]) },
@@ -102,6 +103,25 @@ function assert(cond, msg) {
   release({ok: true, json: async () => []});
   await slow;
   assert(ctx.getFailureCountForFnId('f1') === 2, 'late startup data cannot erase a newer failure');
+
+  const pending = [];
+  ctx.authFetch = (url, opts) => new Promise(resolve => pending.push({url, resolve, signal: opts?.signal}));
+  const oldLint = ctx.loadLintRows();
+  const newLint = ctx.loadLintRows();
+  assert(pending[0].signal.aborted && !pending[1].signal.aborted, 'a new lint read cancels the outdated request');
+  pending[1].resolve({ok: true, json: async () => lint});
+  await newLint;
+  pending[0].resolve({ok: true, json: async () => []});
+  await oldLint;
+  assert(ctx.getLintTotal() === 2, 'late replies cannot clear fresh lint findings');
+  const leaving = ctx.loadProblemCaches();
+  ctx.window.invalidate();
+  for (const {url, resolve} of pending.slice(2)) {
+    resolve({ok: true, json: async () => url.endsWith('lint') ? lint : failures});
+  }
+  await leaving;
+  assert(ctx.getLintTotal() === null && ctx.getFailureTotal() === null, 'old account diagnostics stay cleared');
+  assert(!ctx.failedNsIds().size && !ctx.lintNsIds().size, 'old namespace totals stay cleared');
 
   console.log(fails === 0 ? 'PASS (' + passes + ' assertions)' : 'FAIL (' + fails + ' failed)');
   process.exitCode = fails === 0 ? 0 : 1;

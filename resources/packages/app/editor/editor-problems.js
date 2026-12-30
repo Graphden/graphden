@@ -23,7 +23,8 @@
 let _failureCounts = null;   // Map fn-id → {count, name, nsId}
 let _lintRows = null;        // the warnings array
 let _lintCounts = null;      // Map fn-id → {count, nsId} — findings naming the fn
-let _lintNsIds = null;       // Set of namespace ids with a finding member
+let _failedByNamespace = null;
+let _lintByNamespace = null;
 
 function getFailureCountForFnId(fnId) {
   return _failureCounts ? (_failureCounts.get(fnId)?.count || 0) : 0;
@@ -36,18 +37,21 @@ function getLintCountForFnId(fnId) {
 // Per-namespace tallies for the namespace-row chips: failed RUNS in the
 // namespace; fns with lint findings in the namespace. `null` is the root
 // bucket.
+function problemTotalsByNamespace(entries, weight) {
+  const totals = new Map();
+  for (const entry of entries.values()) {
+    if (entry.nsId === undefined) continue;
+    totals.set(entry.nsId, (totals.get(entry.nsId) || 0) + weight(entry));
+  }
+  return totals;
+}
+
 function nsFailureCount(nsId) {
-  if (!_failureCounts) return 0;
-  let n = 0;
-  _failureCounts.forEach((v) => { if (v.nsId === nsId) n += v.count; });
-  return n;
+  return _failedByNamespace?.get(nsId) || 0;
 }
 
 function nsLintCount(nsId) {
-  if (!_lintCounts) return 0;
-  let n = 0;
-  _lintCounts.forEach((v) => { if (v.nsId === nsId) n += 1; });
-  return n;
+  return _lintByNamespace?.get(nsId) || 0;
 }
 
 function getLintRowsForFnId(fnId) {
@@ -58,13 +62,11 @@ function getLintRowsForFnId(fnId) {
 // Namespace ids holding at least one fn with a problem — the lens's
 // "keep this unloaded namespace visible" signal (see nsHoldsLensKind).
 function failedNsIds() {
-  const s = new Set();
-  if (_failureCounts) _failureCounts.forEach((v) => { s.add(v.nsId); });
-  return s;
+  return new Set(_failedByNamespace?.keys());
 }
 
 function lintNsIds() {
-  return _lintNsIds || new Set();
+  return new Set(_lintByNamespace?.keys());
 }
 
 // Chip totals. Failed runs count RUNS (what the panel lists); lint counts
@@ -99,45 +101,53 @@ function loadFailureCounts() {
       if (request !== failureRequest) return null;
       _failureCounts = new Map((rows || []).map((row) => [row['fn-id'],
         { count: row.count || 0, name: row['fn-name'], nsId: row['namespace-id'] ?? null }]));
+      _failedByNamespace = problemTotalsByNamespace(_failureCounts, entry => entry.count);
       return _failureCounts;
     })
     .catch(() => null);
 }
 
+let lintRead = null;
 function loadLintRows() {
   if (!(window.API && API.api_lint)) return Promise.resolve(null);
-  return authFetch(API.api_lint)
+  lintRead?.abort();
+  const controller = new AbortController();
+  lintRead = controller;
+  return authFetch(API.api_lint, {signal: controller.signal})
     .then((r) => (r.ok ? r.json() : []))
     .then((rows) => {
+      if (controller.signal.aborted) return null;
       _lintRows = rows || [];
       _lintCounts = new Map();
-      _lintNsIds = new Set();
       const pathMap = (typeof lookups !== 'undefined' && lookups?.nsPathMap) ? lookups.nsPathMap : null;
+      const idsByPath = new Map();
+      for (const [id, path] of pathMap || []) {
+        if (!idsByPath.has(path)) idsByPath.set(path, id);
+      }
       _lintRows.forEach((row) => {
         (row.fns || []).forEach((f) => {
           // The JSON carries the dotted path; the tree keys namespaces by
           // id — resolve through the path map when it is loaded.
-          const nsId = pathMap ? nsIdForPath(f.ns) : null;
+          const nsId = pathMap && f.ns ? idsByPath.get(f.ns) : null;
           const cur = _lintCounts.get(f.id) || { count: 0, nsId };
           cur.count += 1;
           _lintCounts.set(f.id, cur);
-          if (nsId !== undefined) _lintNsIds.add(nsId);
         });
       });
+      _lintByNamespace = problemTotalsByNamespace(_lintCounts, () => 1);
       return _lintRows;
     })
-    .catch(() => null);
+    .catch(() => null)
+    .finally(() => { if (lintRead === controller) lintRead = null; });
 }
 
-// Reverse of lookups.nsPathMap (id → path): path → id; '' / null = the
-// root bucket (null nsId).
-function nsIdForPath(path) {
-  if (!path) return null;
-  for (const [id, p] of lookups.nsPathMap) {
-    if (p === path) return id;
-  }
-  return undefined;
-}
+window.addEventListener?.('gd-auth-changed', () => {
+  failureRequest++;
+  lintRead?.abort();
+  _failureCounts = _lintRows = _lintCounts = null;
+  _failedByNamespace = _lintByNamespace = null;
+  _problemsPrimedGraph = null;
+});
 
 // Running a function changes its failure history, not its definition.
 function loadProblemCaches(scope) {

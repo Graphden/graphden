@@ -308,8 +308,11 @@ function _tourWantedRowSel(step) {
     : check?.kind === 'fn-parent' ? check.parent : null;
   if (!name || typeof _tourFindFn !== 'function') return null;
   const fn = _tourFindFn(name);
-  return fn?.id
-    ? '#entity-list .entity-item[data-fn-id="' + fn.id + '"]' : null;
+  if (!fn?.id) return null;
+  const item = '.entity-item[data-fn-id="' + fn.id + '"]';
+  // An exact match appears twice, once pinned and once under its namespace.
+  const pinned = '#entity-list .search-exact-section ' + item;
+  return _tourTargetVisible(pinned) ? pinned : '#entity-list ' + item + ':not(.search-exact-section *)';
 }
 
 function _tourSearchUpgrade(step, sel) {

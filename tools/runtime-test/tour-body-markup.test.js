@@ -92,6 +92,23 @@ test('a body with no marks renders verbatim (kept “quotes” included)', () =>
   assert(host.children.every((c) => c.tagName === '#text'), 'no chips created');
 });
 
+test('search spotlight chooses one visible instance of a matching function', () => {
+  const {ctx, document} = tourCtx();
+  ctx._tourFindFn = () => ({id: 'selected'});
+  const step = {target: '#search-input', check: {kind: 'selected', name: 'example'}};
+  const item = '.entity-item[data-fn-id="selected"]';
+  const pinned = '#entity-list .search-exact-section ' + item;
+  const tree = '#entity-list ' + item + ':not(.search-exact-section *)';
+  const visible = new Set([pinned, tree]);
+  document.querySelector = sel => sel === step.target ? {id: 'search-input'} : visible.has(sel)
+    ? {getBoundingClientRect: () => ({width: 80, height: 20, top: 5, bottom: 25, left: 0, right: 80})} : null;
+  assert(ctx._tourEffTarget(step) === pinned, 'the exact match takes precedence');
+  visible.delete(pinned);
+  assert(ctx._tourEffTarget(step) === tree, 'a visible namespace row remains usable after scrolling');
+  visible.clear();
+  assert(ctx._tourEffTarget(step) === step.target, 'retain the filter when neither row is visible');
+});
+
 test('_tourEffTarget follows the deepest visible stage, else :target', () => {
   const { ctx, document } = tourCtx();
   const visible = new Set(['#a']);

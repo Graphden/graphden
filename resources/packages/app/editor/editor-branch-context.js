@@ -95,6 +95,7 @@ let graphdenWorkspace = null;    // null = unknown / no workspace hint
 let graphdenCurrentOrg = null;
 function captureCapabilities(resp) {
   try {
+    const wasActive = graphdenTenancyActive();
     const cap = resp?.headers?.get(CAP_HEADER);
     if (cap !== null && cap !== undefined) {
       graphdenCapabilities = new Set(cap.split(',').map((s) => s.trim()).filter(Boolean));
@@ -117,6 +118,7 @@ function captureCapabilities(resp) {
     if (org !== null && org !== undefined) {
       graphdenCurrentOrg = org.trim() || null;
     }
+    if (!wasActive && graphdenTenancyActive()) window.dispatchEvent(new Event('gd-tenancy-ready'));
   } catch (_) { /* never break a fetch over a header read */ }
 }
 // Platform tier = the operator (platform-admin) or a platform-access delegate.

@@ -10,6 +10,8 @@ const root = path.join(__dirname, '..', '..', 'resources', 'packages');
 const document = createDocument();
 const ctx = vm.createContext({console, document, Map, Set, WeakSet, Symbol, Date, URLSearchParams});
 ctx.window = ctx;
+const listeners = new Map();
+ctx.addEventListener = (name, handler) => listeners.set(name, handler);
 ctx.location = {href: '/'};
 for (const file of ['web/vendor/preact.min.js', 'app/ui-preview/browser-runtime.js',
   'app/ui-preview/graph-renderer.js', 'app/ui-preview/builtin-plans.js',
@@ -63,9 +65,22 @@ const pending = ctx.gdAcctLoadMethods();
 ctx.gdAccount = {id: 'bob'};
 answers[0]([200, {identities: [{provider: 'password', email: 'alice@example.test'}]}]);
 answers[1]([200, {providers: {github: true}}]);
-pending.then(() => {
+pending.then(async () => {
   if (mount.querySelector('.gd-acct-row') || mount.textContent.includes('alice@example.test')) {
     throw new Error('Late account response crossed the principal boundary');
   }
   console.log('account methods late principal response: passed');
+  for (const id of ['gd-acct-tok-sec', 'gd-acct-toks']) {
+    const node = document.createElement('div');
+    node.id = id;
+    document.body.appendChild(node);
+  }
+  let reads = 0;
+  ctx.gdAcctGet = async () => { reads++; return [403, {}]; };
+  ctx.graphdenTenancyActive = () => false;
+  await ctx.gdAcctLoadTokens();
+  if (reads) throw new Error('Standalone account requested an unavailable tenant endpoint');
+  ctx.graphdenTenancyActive = () => true;
+  await listeners.get('gd-tenancy-ready')();
+  if (reads !== 1) throw new Error('Late tenant discovery did not refresh the account panel');
 }).catch(error => { console.error(error); process.exitCode = 1; });

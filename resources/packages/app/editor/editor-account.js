@@ -277,7 +277,7 @@ async function gdAcctTotpDisable() {
   else gdAcctSay('That code did not match.');
 }
 
-// ---- API tokens (tenancy addon only — probe reveals the section) -----------
+// ---- API tokens (tenancy addon only) -----------
 
 let _gdAcctTokenEpoch = 0;
 let _gdAcctTokenListEpoch = 0;
@@ -295,7 +295,7 @@ function gdAcctTokenPrincipalMatches(principal) {
 async function gdAcctLoadTokens() {
   const sec = document.getElementById('gd-acct-tok-sec');
   const host = document.getElementById('gd-acct-toks');
-  if (!sec || !host) return;
+  if (!sec || !host || !window.graphdenTenancyActive?.()) return;
   const epoch = ++_gdAcctTokenListEpoch;
   const principal = gdAcctTokenPrincipal();
   const [s, j] = await gdAcctGet('/api/my-tokens/list'); // api-url-drift-allow: route-collection
@@ -511,6 +511,7 @@ async function gdAcctResendVerify() {
 
 window.gdRenderAccountCard = gdRenderAccountCard;
 if (typeof window.addEventListener === 'function') {
+  window.addEventListener('gd-tenancy-ready', gdAcctLoadTokens);
   window.addEventListener('gd-auth-changed', () => {
     ++_gdAcctCardEpoch;
     ++_gdAcctMethodsEpoch;

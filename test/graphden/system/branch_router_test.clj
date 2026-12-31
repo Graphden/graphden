@@ -953,6 +953,20 @@
           (finally (br-cache/set-pinned-branches-fn! nil)))))))
 
 
+(deftest recovery-skips-edge-reads-for-empty-and-singleton-shard-selections
+  (let [base (random-uuid)
+        row {:id (random-uuid) :org-id "own" :name "local" :parent-ids [base]}
+        other (assoc row :id (random-uuid) :org-id "other")
+        reads (atom [])]
+    (with-redefs [sp/query-entities (fn [_ entity _]
+                                      (swap! reads conj entity)
+                                      (when (= entity :fn) [row other {:id base}]))
+                  owned/owned-fn-id? (constantly false)]
+      (is (= [] (#'br-recheck/ordered-user-fn-ids {:storage {} :executor-orgs #{}})))
+      (is (= [(:id row)] (#'br-recheck/ordered-user-fn-ids {:storage {} :executor-orgs #{"own"}})))
+      (is (= [:fn :fn] @reads)))))
+
+
 (deftest recovery-order-does-not-use-a-stale-compile-index
   (let [parent (random-uuid)
         child (random-uuid)

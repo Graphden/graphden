@@ -81,6 +81,38 @@
   (get *impl-override* op))
 
 
+(defn- shard-reader
+  [storage orgs]
+  (fn [entity]
+    (let [rows (sp/query-entities storage entity {})]
+      (if orgs
+        (filterv #(org-in-shard? orgs (:org-id %)) rows)
+        rows))))
+
+
+(defn- graph-with-edges
+  [q fns]
+  {:fns fns
+   :slots (q :slot)
+   :fn-slots (q :fn-slot)
+   :input-edges (refs/dependency-edges (q :input-binding))})
+
+
+(defn fresh-dependency-order
+  "Order a selection within one caller-owned snapshot. Only selected
+   dependents contribute to their indegrees. Skip edge reads entirely
+   when there is no pair to order."
+  [storage orgs select-ids]
+  (let [q (shard-reader storage orgs)
+        rows (q :fn)
+        ids (select-ids rows)]
+    (if (next ids)
+      (let [selected (set ids)
+            graph (graph-with-edges q (filterv #(contains? selected (:id %)) rows))]
+        (:ordered (deps/dependency-order (deps/build-reverse-deps graph) ids)))
+      ids)))
+
+
 (defn- read-graph
   "Read the slot/fn-slot/binding model entities from storage. Bundled
    so `rebuild!` and the on-demand free-arg resolver share the same
@@ -102,15 +134,15 @@
   ([storage orgs]
    (if-let [f (impl :read-graph)]
      (f storage orgs)
-     (let [q (fn [entity]
-               (let [rows (sp/query-entities storage entity {})]
-                 (if orgs
-                   (filterv #(org-in-shard? orgs (:org-id %)) rows)
-                   rows)))]
-       {:fns        (q :fn)
-        :slots      (q :slot)
-        :fn-slots   (q :fn-slot)
-        :input-edges (refs/dependency-edges (q :input-binding))}))))
+     (let [q (shard-reader storage orgs)]
+       (graph-with-edges q (q :fn))))))
+
+
+(defn fresh-graph-snapshot
+  "Read one authoritative graph through the supplied storage handle without
+   using or priming a compiler cache. The caller owns snapshot consistency."
+  [storage executor-orgs]
+  (read-graph storage executor-orgs))
 
 
 (defonce ^:private per-org-aliases
@@ -209,7 +241,7 @@
             cached
             (assoc cached :input-edges (refs/dependency-edges (sp/query-entities storage :input-binding {}))))))
       (let [graph (do (counters/count! :registry/delta-read-graph)
-                      (read-graph storage (:executor-orgs ctx)))]
+                      (fresh-graph-snapshot storage (:executor-orgs ctx)))]
         ;; The read IS the cache's fill (same handle, same shape): prime
         ;; it, or a ctx nothing has compiled yet — a fresh pod, a cold
         ;; branch — pays this read on EVERY write until something else
@@ -359,13 +391,6 @@
    touching the type registries."
   [ctx]
   (graph-in-hand ctx (compile-storage ctx)))
-
-
-(defn fresh-graph-snapshot
-  "Read one authoritative graph through the supplied storage handle without
-   using or priming a compiler cache. The caller owns snapshot consistency."
-  [storage executor-orgs]
-  (read-graph storage executor-orgs))
 
 
 (defn ctx-reverse-deps
@@ -959,7 +984,7 @@
            epoch (some-> (:invalidation-count ctx) deref)
            {:keys [graph fns-map lookups]}
            (prep-compile-inputs
-             ctx (read-graph storage (:executor-orgs ctx)))
+             ctx (fresh-graph-snapshot storage (:executor-orgs ctx)))
            forward-deps (ctx-forward-deps ctx (constantly graph))
            cell (into #{}
                       (filter #(contains? fns-map %))

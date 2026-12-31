@@ -76,9 +76,7 @@
   (call-with-read-snapshot
     (:storage ctx)
     (fn [snapshot]
-      (let [graph (compile-runtime/fresh-graph-snapshot snapshot (:executor-orgs ctx))]
-        (:ordered (deps/dependency-order (deps/build-reverse-deps graph)
-                                         (user-authored-fn-ids (:fns graph))))))))
+      (compile-runtime/fresh-dependency-order snapshot (:executor-orgs ctx) user-authored-fn-ids))))
 
 
 (def ^:dynamic *ctx-build-async-recheck?*

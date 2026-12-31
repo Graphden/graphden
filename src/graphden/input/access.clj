@@ -79,6 +79,12 @@
            false))))
 
 
+(defn authorized-creation?
+  "Check one concrete row against the active writer's verified creation set."
+  [branch entity data]
+  (boolean (and (seq data) (= branch (:branch *command*)) (checked-create? entity data))))
+
+
 (defn- command-write?
   [entity data]
   (case entity

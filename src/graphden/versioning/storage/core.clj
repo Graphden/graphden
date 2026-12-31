@@ -777,12 +777,17 @@
   (authorize-graph-write!
     [_ entity-name data id]
     (assert-not-merge-protected! base-storage branch-id entity-name)
-    (writer/assert-write-authorized! base-storage entity-name data id)
-    (when-let [{:keys [version-entity version-id-field]}
-               (when id (get res/entity-config entity-name))]
-      (writer/assert-write-authorized!
-        base-storage version-entity
-        (assoc data version-id-field id :branch-id branch-id) nil)))
+    (let [check! (fn []
+                   (writer/assert-write-authorized! base-storage entity-name data id)
+                   (when-let [{:keys [version-entity version-id-field]}
+                              (when id (get res/entity-config entity-name))]
+                     (writer/assert-write-authorized!
+                       base-storage version-entity
+                       (assoc data version-id-field id :branch-id branch-id) nil)))]
+      (if (and (= entity-name :fn) id (:input-type-fn-id data))
+        (input-authority/call base-storage branch-id {:operation :retain-input :phase :check :owner id}
+                              check!)
+        (check!))))
 
 
   sp/StorageExpectedSource

@@ -38,7 +38,7 @@
 (deftest direct-expression-requires-an-unambiguous-root-address
   (let [owner (random-uuid) field (random-uuid)
         row {:id (random-uuid) :fn-id owner :target-path [field]}
-        lookup (fn [rows] (#'input/expression {[owner [field]] rows} owner field))]
+        lookup (fn [rows] (#'input/expression {} {[owner [field]] rows} owner field))]
     (is (thrown? clojure.lang.ExceptionInfo (lookup [])))
     (is (thrown? clojure.lang.ExceptionInfo (lookup [row (assoc row :id (random-uuid))])))))
 
@@ -59,3 +59,14 @@
     (is (= ["a" {:as :provider :type :text}] (mapv :value (lower projection))))
     (is (thrown? clojure.lang.ExceptionInfo (lower (assoc projection :scope-path []))))
     (is (thrown? clojure.lang.ExceptionInfo (lower (assoc projection :fn-id builder))))))
+
+
+(deftest projected-source-identity-and-storage-address-must-agree
+  (let [[owner field inherited] (repeatedly 3 random-uuid)
+        id (ids/binding-id owner field)
+        row {:id id :fn-id owner :scope-path [] :target-path [inherited] :expression-kind "ref" :ref-fn-id (random-uuid)}
+        resolve-edge (fn [edge writers] (#'input/expression {id edge} {[owner [field]] writers} owner field))]
+    (is (= (assoc row :slot-id field) (resolve-edge row [])))
+    (is (thrown? clojure.lang.ExceptionInfo (resolve-edge row [(assoc row :id (random-uuid))])))
+    (is (thrown? clojure.lang.ExceptionInfo (resolve-edge (assoc row :scope-path [(random-uuid)]) [])))
+    (is (thrown? clojure.lang.ExceptionInfo (resolve-edge (assoc row :fn-id (random-uuid)) [])))))

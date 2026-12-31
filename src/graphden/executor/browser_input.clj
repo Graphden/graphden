@@ -69,11 +69,17 @@
 
 
 (defn- expression
-  [direct owner field]
-  (let [[edge & others] (direct [owner [field]])
+  [by-id direct owner field]
+  ;; A source field and the inherited storage field can have different IDs.
+  ;; The occurrence and the current address must agree if both identify a writer.
+  (let [source (by-id (ids/binding-id owner field))
+        [writer & others] (direct [owner [field]])
+        edge (or source writer)
         id (:id edge)
         target (:ref-fn-id edge)]
-    (when-not (and (uuid? id) (not (seq others))) (reject!))
+    (when-not (and (uuid? id) (= owner (:fn-id edge)) (empty? (:scope-path edge))
+                   (not (seq others)) (or (nil? writer) (= id (:id writer))))
+      (reject!))
     (cond-> (assoc edge :slot-id field)
       (= target (ids/uuid-v5 id "list-builder"))
       (assoc :ref-fn-id nil :list-append true ::builder target))))
@@ -190,11 +196,11 @@
         [operations arguments] (when (seq personal) (applications installed personal custom authorize! read! query!))
         _ (verify! (mapcat (:bindings installed) owners) inputs)
         by-id (index inputs)
-        ;; Editing can move a binding while retaining its identity.
-        ;; Resolve the approved slot by address after verifying every row.
-        direct (group-by (juxt :fn-id :target-path) (filter #(empty? (:scope-path %)) inputs))
+        ;; Naming and constraint rows share the field address without providing a value.
+        direct (group-by (juxt :fn-id :target-path)
+                         (filter #(and (:expression-kind %) (empty? (:scope-path %))) inputs))
         edges (vec (mapcat (fn [owner]
-                             (map (partial expression direct owner)
+                             (map (partial expression by-id direct owner)
                                   (get-in installed [:browser-inputs owner :fields]))) owners))
         builders (set (keep ::builder edges))
         generated (when (seq builders) (read! :fn builders))

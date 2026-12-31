@@ -33,43 +33,42 @@
         node (get-in graph [:scopes scope-path :remaining-contract])]
     (letfn [(expose
               [node field]
-              (if (and (:public-root node) (::exports graph) (seq scope-path))
-                (do (vswap! (::exports graph) conj field) nil)
-                field))
+              (let [declared (:name node)
+                    public (when (::public-names? graph) (some-> (:public-name node) keyword))
+                    named (cond-> (assoc field :name (or public declared))
+                            (and public (not= public declared)) (assoc :declared-name declared))]
+                (if (and (:public-root node) (::exports graph) (seq scope-path))
+                  (do (vswap! (::exports graph) conj named) nil)
+                  named)))
             (visit
               [node path]
-              (let [address [scope path]
-                    edge (edge-at address)
-                    declared-name (:name node)
-                    public-name (when (::public-names? graph) (some-> (:public-name node) keyword))
-                    names (cond-> {:name (or public-name declared-name)}
-                            (and public-name (not= public-name declared-name))
-                            (assoc :declared-name declared-name))]
+              (let [address [scope path]]
                 (cond
                   (contains? (:hidden-input-addresses graph) address) nil
                   (= :bound (:state node))
-                  (when (and edge (get-in graph [:scopes (second (:to edge))]))
-                    (let [child (scope-input graph edge-at (second (:to edge)))
-                          required? (boolean (some :required-now? (:fields child)))]
-                      (when (seq (:fields child))
-                        (expose node (merge names {:kind :reference-inputs
-                                                   :input-scope (:to edge) :result-address address :result-type (:type node)
-                                                   :reference-binding-id (:binding-id edge) :target-fn-id (:target-fn-id edge)
-                                                   :reference-mode (:mode edge)
-                                                   :required required? :required-now? required?
-                                                   :type (:type child) :fields (:fields child)})))))
+                  (when-let [edge (edge-at address)]
+                    (when (get-in graph [:scopes (second (:to edge))])
+                      (let [child (scope-input graph edge-at (second (:to edge)))
+                            required? (boolean (some :required-now? (:fields child)))]
+                        (when (seq (:fields child))
+                          (expose node {:kind :reference-inputs
+                                        :input-scope (:to edge) :result-address address :result-type (:type node)
+                                        :reference-binding-id (:binding-id edge) :target-fn-id (:target-fn-id edge)
+                                        :reference-mode (:mode edge)
+                                        :required required? :required-now? required?
+                                        :type (:type child) :fields (:fields child)})))))
                   :else
                   (let [fields (when (:fields node)
                                  (named-fields (into [] (keep #(visit % (conj path (:id %)))) (:fields node))))
-                        route (merge names {:kind (if (empty? path) :input-record :input-field)
-                                            :origin-field-id (:id node) :address address
-                                            :type (if fields (residual-type (:type node) fields) (:type node))
-                                            :completion-type (:type node) :required (:required node)
-                                            :required-now? (:required-now? node)
-                                            :whole-bindable? (and (= :free (:state node))
-                                                                  (or (nil? fields)
-                                                                      (and (= (count fields) (count (:fields node)))
-                                                                           (every? :whole-bindable? fields))))})]
+                        route {:kind (if (empty? path) :input-record :input-field)
+                               :origin-field-id (:id node) :address address
+                               :type (if fields (residual-type (:type node) fields) (:type node))
+                               :completion-type (:type node) :required (:required node)
+                               :required-now? (:required-now? node)
+                               :whole-bindable? (and (= :free (:state node))
+                                                     (or (nil? fields)
+                                                         (and (= (count fields) (count (:fields node)))
+                                                              (every? :whole-bindable? fields))))}]
                     (when-not (and (seq (:fields node)) (empty? fields))
                       (expose node (cond-> route fields (assoc :fields fields))))))))]
       (or (visit node []) {:kind :input-record :type {} :fields []}))))
